@@ -156,7 +156,7 @@ pub(crate) struct CodexBot {
     last_sound_pos: Option<(Vec2, f32)>,
     active_order: Option<(TeamSignal, Vec2, Option<usize>, f32)>,
     ally_loot_drop: Option<(Vec2, f32)>,
-    focus_target: Option<(usize, f32)>,
+    focus_target: Option<(usize, Vec2, f32)>,
     pending_order_reply: Option<(TeamSignal, Option<Vec2>, f32)>,
     last_order_sent: f32,
     last_share_time: f32,
@@ -584,7 +584,11 @@ impl CodexBot {
     fn ingest_team_msg(&mut self, msg: TeamMessage) {
         self.brain.on_team_message(msg);
         if msg.packet.signal == TeamSignal::FocusTarget {
-            self.focus_target = msg.packet.target_id.map(|id| (id, msg.time));
+            self.focus_target = msg
+                .packet
+                .target_id
+                .zip(msg.packet.pos)
+                .map(|(id, pos)| (id, pos, msg.time));
         }
         let is_for_me = msg.packet.assignee.is_none() || msg.packet.assignee == Some(self.id);
         if !is_for_me {
@@ -648,6 +652,13 @@ impl CodexBot {
             // Broadcast the high-impact target to all living allies. A shared
             // target prevents the squad from splitting damage across enemies.
             self.last_order_sent = obs.time;
+            #[cfg(test)]
+            let remember_duo_focus = std::env::var_os("CODEX_TEAM_TARGET_PURSUIT").is_some();
+            #[cfg(not(test))]
+            let remember_duo_focus = true;
+            if obs.team_state.team_size == 2 && remember_duo_focus {
+                self.focus_target = Some((enemy.id, enemy.pos, obs.time));
+            }
             return Some(TeamPacket::quick(
                 TeamSignal::FocusTarget,
                 Some(enemy.pos),
@@ -822,6 +833,10 @@ fn avoid_visible_explosive_hazards(obs: &BotView<'_>, input: &mut BotInput) {
 }
 
 #[cfg(test)]
+static CODEX_FIRST_SEEN_BY_ID: std::sync::Mutex<[Option<f32>; MAX_SLOTS]> =
+    std::sync::Mutex::new([None; MAX_SLOTS]);
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::editor::combat::{Battle, MatchRules};
@@ -953,9 +968,41 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "short real TDM decision trace"]
+    fn codex_drive_trace_sample() {
+        let (mut battle, _) = team_match(1, 8700, true);
+        for _ in 0..(100 * 60) {
+            battle.update(None, 1.0 / 60.0);
+            if battle.is_finished() {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "short real duo decision trace"]
+    fn codex_duo_drive_trace_sample() {
+        let (mut battle, _) = team_match(2, 8700, true);
+        for _ in 0..(100 * 60) {
+            battle.update(None, 1.0 / 60.0);
+            if battle.is_finished() {
+                break;
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "release-mode real TDM benchmark"]
     fn codex_true_tdm_vs_neon() {
-        let seeds = 8usize;
+        let seeds = std::env::var("CODEX_TDM_SEEDS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(8usize);
+        let seed_start = std::env::var("CODEX_TDM_SEED_START")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(8700u64);
+        println!("[TDM seed set] start={seed_start} seeds={seeds}");
         for team_size in [1usize, 2, 4] {
             let mut codex_wins = 0usize;
             let mut completed_losses = 0usize;
@@ -987,12 +1034,17 @@ mod tests {
             let mut matches_with_codex_score = 0usize;
             let mut matches_with_neon_score = 0usize;
             let mut matches_with_codex_death = 0usize;
+            let mut first_codex_discovery_seconds = 0.0f64;
+            let mut first_codex_to_score_seconds = 0.0f64;
+            let mut matches_with_codex_discovery = 0usize;
+            let mut matches_with_codex_discovery_and_score = 0usize;
             let mut codex_stationary_matches = 0usize;
             let mut neon_stationary_matches = 0usize;
             for seed_idx in 0..seeds as u64 {
                 for codex_first in [true, false] {
                     let (mut battle, codex_team) =
-                        team_match(team_size, 8700 + seed_idx, codex_first);
+                        team_match(team_size, seed_start + seed_idx, codex_first);
+                    *CODEX_FIRST_SEEN_BY_ID.lock().unwrap() = [None; MAX_SLOTS];
                     if seed_idx == 0 && codex_first {
                         let codex_start: Vec<_> = (0..team_size)
                             .filter_map(|j| {
@@ -1122,6 +1174,25 @@ mod tests {
                         first_codex_score_seconds += f64::from(t);
                         matches_with_codex_score += 1;
                     }
+                    if std::env::var_os("CODEX_DISCOVERY_DIAG").is_some() {
+                        let seen = CODEX_FIRST_SEEN_BY_ID.lock().unwrap();
+                        let codex_indices = if codex_team == 0 {
+                            0..team_size
+                        } else {
+                            team_size..team_size * 2
+                        };
+                        if let Some(first_seen) =
+                            codex_indices.filter_map(|i| seen[i]).min_by(f32::total_cmp)
+                        {
+                            first_codex_discovery_seconds += f64::from(first_seen);
+                            matches_with_codex_discovery += 1;
+                            if let Some(first_score) = first_codex_score {
+                                first_codex_to_score_seconds +=
+                                    f64::from((first_score - first_seen).max(0.0));
+                                matches_with_codex_discovery_and_score += 1;
+                            }
+                        }
+                    }
                     if let Some(t) = first_neon_score {
                         first_neon_score_seconds += f64::from(t);
                         matches_with_neon_score += 1;
@@ -1182,7 +1253,7 @@ mod tests {
                 }
             }
             println!(
-                "[TDM {}v{}] mirror_games={} completed_W/L={}/{} completed={} timeouts={} timeout_score_leads={} equal_kill_timeouts={} exact_score_ties={} | Codex_k/d={}/{} K/D={:.2} Neon_k/d={}/{} K/D={:.2} damage_units_codex/neon={}/{} | first_score_sec_codex/neon={:.1}/{:.1} first_codex_death_sec={:.1} stationary_3s_matches_codex/neon={}/{} | explosive_deaths={} self/friendly_kills={}/{} self/friendly_HP_damage_units={}/{} weapon_deaths={:?} melee_deaths={} crate_opens={}/{} avg_update_us={:.1}",
+                "[TDM {}v{}] mirror_games={} completed_W/L={}/{} completed={} timeouts={} timeout_score_leads={} equal_kill_timeouts={} exact_score_ties={} | Codex_k/d={}/{} K/D={:.2} Neon_k/d={}/{} K/D={:.2} damage_units_codex/neon={}/{} | first_score_sec_codex/neon={:.1}/{:.1} first_codex_death_sec={:.1} first_codex_discovery_sec={} discovery_to_score_sec={} stationary_3s_matches_codex/neon={}/{} | explosive_deaths={} self/friendly_kills={}/{} self/friendly_HP_damage_units={}/{} weapon_deaths={:?} melee_deaths={} crate_opens={}/{} avg_update_us={:.1}",
                 team_size,
                 team_size,
                 seeds * 2,
@@ -1204,6 +1275,23 @@ mod tests {
                 first_codex_score_seconds / matches_with_codex_score.max(1) as f64,
                 first_neon_score_seconds / matches_with_neon_score.max(1) as f64,
                 first_codex_death_seconds / matches_with_codex_death.max(1) as f64,
+                if matches_with_codex_discovery > 0 {
+                    format!(
+                        "{:.1}",
+                        first_codex_discovery_seconds / matches_with_codex_discovery as f64
+                    )
+                } else {
+                    "n/a".to_owned()
+                },
+                if matches_with_codex_discovery_and_score > 0 {
+                    format!(
+                        "{:.1}",
+                        first_codex_to_score_seconds
+                            / matches_with_codex_discovery_and_score as f64
+                    )
+                } else {
+                    "n/a".to_owned()
+                },
                 codex_stationary_matches,
                 neon_stationary_matches,
                 codex_explosive_deaths,
@@ -1918,8 +2006,20 @@ impl BotController for CodexBot {
             self.last_enemy_pos = Some(nearest.pos);
             self.last_enemy_seen = obs.time;
         }
+        #[cfg(test)]
+        if !obs.visible_enemies.is_empty()
+            && std::env::var_os("CODEX_DISCOVERY_DIAG").is_some()
+            && let Some(first_seen) = CODEX_FIRST_SEEN_BY_ID.lock().unwrap().get_mut(self.id)
+            && first_seen.is_none()
+        {
+            *first_seen = Some(obs.time);
+        }
 
         let mut input = self.brain.drive(obs);
+        #[cfg(test)]
+        let sdk_navigation = self.brain.navigation();
+        #[cfg(test)]
+        let sdk_movement = input.movement;
         let density = obs.board.density() as f32 / 100.0;
 
         // Close the gap on a slow, one-shot bolt. Its long flight gives a
@@ -2089,7 +2189,7 @@ impl BotController for CodexBot {
         }
 
         // Focus fire on leader's FocusTarget if visible with clean LOS.
-        if let Some((ft_id, ft_t)) = self.focus_target {
+        if let Some((ft_id, _, ft_t)) = self.focus_target {
             if obs.time - ft_t > 3.5 {
                 self.focus_target = None;
             } else if let Some(fe) = obs
@@ -2158,6 +2258,38 @@ impl BotController for CodexBot {
             // Solo aggressive third-partying toward fresh gunshots/crates.
             input.movement = self.step_toward_world(obs.board, obs.board_version, obs.pos, snd_pos);
             input.run = true;
+        }
+
+        // A teammate's FocusTarget packet carries a recent last-seen position.
+        // Follow it only after our own sight is lost and only when the SDK's
+        // chosen route is not already converging on that point.
+        #[cfg(test)]
+        let team_target_pursuit = std::env::var_os("CODEX_TEAM_TARGET_PURSUIT").is_some();
+        #[cfg(not(test))]
+        let team_target_pursuit = true;
+        if team_target_pursuit
+            && obs.team_state.play_mode == PlayMode::TeamDeathmatch
+            && obs.team_state.team_size == 2
+            && obs.visible_enemies.is_empty()
+            && obs.hp >= 5.2
+            && self.active_order.is_none()
+            && self.ally_loot_drop.is_none()
+            && input.drop_item.is_none()
+            && obs
+                .visible_crates
+                .iter()
+                .all(|c| obs.pos.distance(c.pos) > 260.0)
+            && let Some((_, target_pos, target_t)) = self.focus_target
+            && obs.time - target_t <= 2.2
+        {
+            let to_target = target_pos - obs.pos;
+            let distance = to_target.length();
+            let target_dir = to_target.normalize_or_zero();
+            if distance > 64.0 && input.movement.normalize_or_zero().dot(target_dir) < 0.55 {
+                input.movement =
+                    self.step_toward_world(obs.board, obs.board_version, obs.pos, target_pos);
+                input.run = distance > 125.0;
+            }
         }
 
         // After a clean fight, convert visible team crates into durable armor
@@ -2327,7 +2459,50 @@ impl BotController for CodexBot {
 
         // This must stay last: pursuit, pickups, or automatic brain choices
         // above can all replace movement after the SDK's first decision.
+        #[cfg(test)]
+        let before_safety_movement = input.movement;
         avoid_visible_explosive_hazards(obs, &mut input);
+        #[cfg(test)]
+        if std::env::var_os("CODEX_DRIVE_TRACE").is_some()
+            && self.id == 0
+            && obs.team_state.my_team == 0
+            && (obs.time * 2.0).round() as i32 != ((obs.time - obs.dt) * 2.0).round() as i32
+        {
+            let visible: Vec<_> = obs
+                .visible_enemies
+                .iter()
+                .map(|e| (e.id, (e.pos - obs.pos).round().as_ivec2(), e.hp))
+                .collect();
+            let nav = sdk_navigation;
+            eprintln!(
+                "[DRIVE] t={:.2} team={} pos=({:.0},{:.0}) hp={:.1} vis={:?} sdk_return={:?} nav_target_waypoint={:?} last_seen_pos={:?} seen_age={:.1} strategy_output={:?} final_input={:?} strategy_override={} safety_override={} hazards=fragfire:{}/{}",
+                obs.time,
+                obs.team_state.my_team,
+                obs.pos.x,
+                obs.pos.y,
+                obs.hp,
+                visible,
+                sdk_movement.round().as_ivec2(),
+                nav,
+                self.last_enemy_pos.map(|p| (p.x, p.y)),
+                obs.time - self.last_enemy_seen,
+                before_safety_movement.round().as_ivec2(),
+                input.movement.round().as_ivec2(),
+                sdk_movement.dot(before_safety_movement) < 0.95,
+                before_safety_movement
+                    .normalize_or_zero()
+                    .dot(input.movement.normalize_or_zero())
+                    < 0.95,
+                obs.grenade_threats
+                    .iter()
+                    .filter(|t| t.fuse > 0.0 && t.fuse <= 1.75)
+                    .count(),
+                obs.fire_hazards
+                    .iter()
+                    .filter(|h| h.remaining > 0.0)
+                    .count(),
+            );
+        }
         input
     }
 }
