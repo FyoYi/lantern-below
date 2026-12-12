@@ -152,6 +152,7 @@ pub(crate) struct CodexBot {
     brain: BotBrain,
     swap_cooldown: f32,
     last_enemy_pos: Option<Vec2>,
+    last_enemy_velocity: Vec2,
     last_enemy_seen: f32,
     last_sound_pos: Option<(Vec2, f32)>,
     active_order: Option<(TeamSignal, Vec2, Option<usize>, f32)>,
@@ -175,6 +176,7 @@ impl CodexBot {
             brain: BotBrain::new(ctx.id, ctx.spawn),
             swap_cooldown: 0.0,
             last_enemy_pos: None,
+            last_enemy_velocity: Vec2::ZERO,
             last_enemy_seen: -100.0,
             last_sound_pos: None,
             active_order: None,
@@ -835,6 +837,11 @@ fn avoid_visible_explosive_hazards(obs: &BotView<'_>, input: &mut BotInput) {
 #[cfg(test)]
 static CODEX_FIRST_SEEN_BY_ID: std::sync::Mutex<[Option<f32>; MAX_SLOTS]> =
     std::sync::Mutex::new([None; MAX_SLOTS]);
+#[cfg(test)]
+static CODEX_REACQUISITIONS_BY_WINDOW: std::sync::Mutex<[u32; 3]> = std::sync::Mutex::new([0; 3]);
+#[cfg(test)]
+static CODEX_LOST_SIGHT_MOVEMENT_BY_MODE: std::sync::Mutex<[[u32; 2]; 4]> =
+    std::sync::Mutex::new([[0; 2]; 4]);
 
 #[cfg(test)]
 mod tests {
@@ -1002,8 +1009,15 @@ mod tests {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(8700u64);
+        let only_solo = std::env::var_os("CODEX_TDM_ONLY_SOLO").is_some();
         println!("[TDM seed set] start={seed_start} seeds={seeds}");
-        for team_size in [1usize, 2, 4] {
+        for team_size in if only_solo {
+            vec![1usize]
+        } else {
+            vec![1, 2, 4]
+        } {
+            *CODEX_REACQUISITIONS_BY_WINDOW.lock().unwrap() = [0; 3];
+            *CODEX_LOST_SIGHT_MOVEMENT_BY_MODE.lock().unwrap() = [[0; 2]; 4];
             let mut codex_wins = 0usize;
             let mut completed_losses = 0usize;
             let mut completed_matches = 0usize;
@@ -1032,8 +1046,11 @@ mod tests {
             let mut first_neon_score_seconds = 0.0f64;
             let mut first_codex_death_seconds = 0.0f64;
             let mut matches_with_codex_score = 0usize;
+            let mut codex_no_score_matches = 0usize;
             let mut matches_with_neon_score = 0usize;
             let mut matches_with_codex_death = 0usize;
+            let mut matches_with_multiple_deaths_before_score = 0usize;
+            let mut total_deaths_before_score = 0usize;
             let mut first_codex_discovery_seconds = 0.0f64;
             let mut first_codex_to_score_seconds = 0.0f64;
             let mut matches_with_codex_discovery = 0usize;
@@ -1069,6 +1086,7 @@ mod tests {
                     let mut first_codex_score = None;
                     let mut first_neon_score = None;
                     let mut first_codex_death = None;
+                    let mut deaths_before_first_codex_score = 0usize;
                     let mut still_ticks = [0u16; MAX_SLOTS];
                     let mut longest_still_ticks = [0u16; MAX_SLOTS];
                     let mut previous_positions: [Option<Vec2>; MAX_SLOTS] =
@@ -1125,6 +1143,9 @@ mod tests {
                                 if victim_on_codex {
                                     first_codex_death.get_or_insert(event.time);
                                     first_neon_score.get_or_insert(event.time);
+                                    if first_codex_score.is_none() {
+                                        deaths_before_first_codex_score += 1;
+                                    }
                                 } else {
                                     first_codex_score.get_or_insert(event.time);
                                 }
@@ -1173,6 +1194,8 @@ mod tests {
                     if let Some(t) = first_codex_score {
                         first_codex_score_seconds += f64::from(t);
                         matches_with_codex_score += 1;
+                    } else {
+                        codex_no_score_matches += 1;
                     }
                     if std::env::var_os("CODEX_DISCOVERY_DIAG").is_some() {
                         let seen = CODEX_FIRST_SEEN_BY_ID.lock().unwrap();
@@ -1200,6 +1223,10 @@ mod tests {
                     if let Some(t) = first_codex_death {
                         first_codex_death_seconds += f64::from(t);
                         matches_with_codex_death += 1;
+                    }
+                    total_deaths_before_score += deaths_before_first_codex_score;
+                    if deaths_before_first_codex_score >= 2 {
+                        matches_with_multiple_deaths_before_score += 1;
                     }
                     if longest_still_ticks[..team_size].iter().any(|&n| n >= 180) {
                         if codex_team == 0 {
@@ -1252,8 +1279,10 @@ mod tests {
                     }
                 }
             }
+            let reacquisitions_by_age = *CODEX_REACQUISITIONS_BY_WINDOW.lock().unwrap();
+            let lost_sight_movement = *CODEX_LOST_SIGHT_MOVEMENT_BY_MODE.lock().unwrap();
             println!(
-                "[TDM {}v{}] mirror_games={} completed_W/L={}/{} completed={} timeouts={} timeout_score_leads={} equal_kill_timeouts={} exact_score_ties={} | Codex_k/d={}/{} K/D={:.2} Neon_k/d={}/{} K/D={:.2} damage_units_codex/neon={}/{} | first_score_sec_codex/neon={:.1}/{:.1} first_codex_death_sec={:.1} first_codex_discovery_sec={} discovery_to_score_sec={} stationary_3s_matches_codex/neon={}/{} | explosive_deaths={} self/friendly_kills={}/{} self/friendly_HP_damage_units={}/{} weapon_deaths={:?} melee_deaths={} crate_opens={}/{} avg_update_us={:.1}",
+                "[TDM {}v{}] mirror_games={} completed_W/L={}/{} completed={} timeouts={} timeout_score_leads={} equal_kill_timeouts={} exact_score_ties={} | Codex_k/d={}/{} K/D={:.2} Neon_k/d={}/{} K/D={:.2} damage_units_codex/neon={}/{} | first_score_sec_codex/neon={:.1}/{:.1} first_codex_death_sec={:.1} first_codex_discovery_sec={} discovery_to_score_sec={} scored_matches={} no_codex_score_matches={} repeat_death_matches_before_first_score={} deaths_before_first_score={} reacquisitions_1_2_2_4_4_6sec={:?} lost_sight_legacy_predictive_blend_combined_active_changed={:?} stationary_3s_matches_codex/neon={}/{} | explosive_deaths={} self/friendly_kills={}/{} self/friendly_HP_damage_units={}/{} weapon_deaths={:?} melee_deaths={} crate_opens={}/{} avg_update_us={:.1}",
                 team_size,
                 team_size,
                 seeds * 2,
@@ -1292,6 +1321,12 @@ mod tests {
                 } else {
                     "n/a".to_owned()
                 },
+                matches_with_codex_score,
+                codex_no_score_matches,
+                matches_with_multiple_deaths_before_score,
+                total_deaths_before_score,
+                reacquisitions_by_age,
+                lost_sight_movement,
                 codex_stationary_matches,
                 neon_stationary_matches,
                 codex_explosive_deaths,
@@ -1984,6 +2019,7 @@ impl BotController for CodexBot {
         self.brain.on_respawn(spawn);
         self.swap_cooldown = 0.0;
         self.last_enemy_pos = None;
+        self.last_enemy_velocity = Vec2::ZERO;
         self.last_enemy_seen = -100.0;
         self.last_sound_pos = None;
         self.active_order = None;
@@ -2003,7 +2039,24 @@ impl BotController for CodexBot {
                 .distance_squared(obs.pos)
                 .total_cmp(&b.pos.distance_squared(obs.pos))
         }) {
+            #[cfg(test)]
+            if std::env::var_os("CODEX_DISCOVERY_DIAG").is_some() {
+                let unseen_age = obs.time - self.last_enemy_seen;
+                let bucket = if (1.0..2.0).contains(&unseen_age) {
+                    Some(0)
+                } else if (2.0..4.0).contains(&unseen_age) {
+                    Some(1)
+                } else if (4.0..=6.0).contains(&unseen_age) {
+                    Some(2)
+                } else {
+                    None
+                };
+                if let Some(bucket) = bucket {
+                    CODEX_REACQUISITIONS_BY_WINDOW.lock().unwrap()[bucket] += 1;
+                }
+            }
             self.last_enemy_pos = Some(nearest.pos);
+            self.last_enemy_velocity = nearest.velocity;
             self.last_enemy_seen = obs.time;
         }
         #[cfg(test)]
@@ -2350,11 +2403,72 @@ impl BotController for CodexBot {
             && (1.0..=6.0).contains(&(obs.time - self.last_enemy_seen))
             && let Some(last_pos) = self.last_enemy_pos
         {
-            let distance = obs.pos.distance(last_pos);
-            if distance > 64.0 {
-                input.movement =
-                    self.step_toward_world(obs.board, obs.board_version, obs.pos, last_pos);
-                input.run = distance > 135.0;
+            let age = obs.time - self.last_enemy_seen;
+            #[cfg(test)]
+            let pursuit_mode =
+                std::env::var("CODEX_LOST_SIGHT_MODE").unwrap_or_else(|_| "legacy".to_owned());
+            #[cfg(not(test))]
+            let pursuit_mode = "blend";
+            if pursuit_mode != "off" {
+                // A remembered coordinate is a measurement, not a current
+                // target. The prediction ablation extrapolates it briefly
+                // with damped velocity; production keeps the SDK direction
+                // and applies only a bounded bias toward the last contact.
+                let horizon = age.min(0.85);
+                let predicted = if pursuit_mode == "predictive"
+                    || pursuit_mode == "predictive_blend"
+                {
+                    let damped_horizon = horizon * (1.0 - 0.28 * horizon).max(0.35);
+                    let lead = (self.last_enemy_velocity * damped_horizon).clamp_length_max(72.0);
+                    obs.board.move_body(last_pos, lead)
+                } else {
+                    last_pos
+                };
+                let distance = obs.pos.distance(predicted);
+                if distance > 64.0 {
+                    #[cfg(test)]
+                    let sdk_movement_before_pursuit = input.movement;
+                    let pursuit =
+                        self.step_toward_world(obs.board, obs.board_version, obs.pos, predicted);
+                    if pursuit_mode == "blend" || pursuit_mode == "predictive_blend" {
+                        // Keep a strong SDK decision (for a pickup, cover, or
+                        // route waypoint) and bend it toward the last contact
+                        // only when it is not already closing the angle.
+                        let sdk_dir = input.movement.normalize_or_zero();
+                        let route_dir = pursuit.normalize_or_zero();
+                        if sdk_dir == Vec2::ZERO {
+                            input.movement = route_dir;
+                        } else if sdk_dir.dot(route_dir) < 0.72 {
+                            let pursuit_weight = if pursuit_mode == "blend" { 0.38 } else { 0.52 };
+                            input.movement = (sdk_dir * (1.0 - pursuit_weight)
+                                + route_dir * pursuit_weight)
+                                .normalize_or_zero();
+                        }
+                        input.run |= distance > 150.0;
+                    } else {
+                        input.movement = pursuit;
+                        input.run = distance > 135.0;
+                    }
+                    #[cfg(test)]
+                    if std::env::var_os("CODEX_DISCOVERY_DIAG").is_some() {
+                        let mode_index = match pursuit_mode.as_str() {
+                            "legacy" => 0,
+                            "predictive" => 1,
+                            "blend" => 2,
+                            "predictive_blend" => 3,
+                            _ => 0,
+                        };
+                        let mut counts = CODEX_LOST_SIGHT_MOVEMENT_BY_MODE.lock().unwrap();
+                        counts[mode_index][0] += 1;
+                        if sdk_movement_before_pursuit
+                            .normalize_or_zero()
+                            .dot(input.movement.normalize_or_zero())
+                            < 0.995
+                        {
+                            counts[mode_index][1] += 1;
+                        }
+                    }
+                }
             }
         }
 
