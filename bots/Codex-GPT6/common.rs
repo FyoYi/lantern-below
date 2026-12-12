@@ -993,6 +993,70 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "release-mode multi-opponent solo TDM benchmark"]
+    fn codex_tdm_multi_solo() {
+        let seeds = 8usize;
+        let mut wins = 0usize;
+        let mut kills = 0u32;
+        let mut deaths = 0u32;
+        let mut damage = 0u32;
+        let (tuning, profiles) = crate::bots::sdk::active_tuning_and_profiles();
+        for seed_idx in 0..seeds {
+            let seed = 11_200 + seed_idx as u64;
+            let total = 4usize;
+            let (board, spawns) = Board::generate_level(seed, total);
+            let mut slots = [Slot::empty(spawns[0]); MAX_SLOTS];
+            let codex_slot = seed_idx % total;
+            for i in 0..total {
+                slots[i] = Slot {
+                    role: Role::Author(if i == codex_slot {
+                        "Codex-GPT6"
+                    } else {
+                        "Antigravity-Gemini4Neon"
+                    }),
+                    weapon: WeaponKind::Carbine,
+                    tile: spawns[i],
+                    armor: ArmorLevel::Lv1,
+                };
+            }
+            let config = MatchConfig {
+                mode: MatchMode::LoadoutDeathmatch,
+                target_kills: 10,
+                crate_interval: 12,
+                crate_count: 3,
+                crate_pool: default_crate_pool(),
+            };
+            let mut rules = MatchRules::default();
+            rules.play_mode = PlayMode::TeamDeathmatch;
+            rules.team_preset = TeamPreset::Custom;
+            rules.teams = std::array::from_fn(|i| if i < total { i as u8 } else { 0 });
+            let mut battle =
+                Battle::new_with_rules(board, slots, config, rules, seed, &tuning, &profiles);
+            for _ in 0..(120 * 60) {
+                battle.update(None, 1.0 / 60.0);
+                if battle.is_finished() {
+                    break;
+                }
+            }
+            let team = codex_slot as u8;
+            let own_kills = u32::from(battle.team_kills(team));
+            kills += own_kills;
+            deaths += u32::from(battle.team_deaths(team));
+            damage += battle.team_damage(team);
+            wins += usize::from(battle.winning_team() == Some(team));
+            println!(
+                "[TDM 1v1v1v1 seed {seed}] Codex seat={codex_slot} rank-kills={own_kills} damage={} winner={:?}",
+                battle.team_damage(team),
+                battle.winning_team()
+            );
+        }
+        println!(
+            "[TDM multi-solo summary] wins={wins}/{seeds} kills/deaths={kills}/{deaths} K/D={:.2} damage={damage}",
+            kills as f32 / deaths.max(1) as f32
+        );
+    }
+
+    #[test]
     #[ignore = "release-mode fixed weapon counterprobe in real TDM"]
     fn codex_tdm_weapon_probe() {
         for kind in [
