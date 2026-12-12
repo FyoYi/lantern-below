@@ -837,9 +837,15 @@ mod tests {
     #[test]
     #[ignore = "release-mode real TDM benchmark"]
     fn codex_true_tdm_vs_neon() {
-        let seeds = 16usize;
+        let seeds = 8usize;
         for team_size in [1usize, 2, 4] {
             let mut codex_wins = 0usize;
+            let mut completed_losses = 0usize;
+            let mut completed_matches = 0usize;
+            let mut timed_out_matches = 0usize;
+            let mut timeout_score_leads = 0usize;
+            let mut equal_kill_timeouts = 0usize;
+            let mut exact_score_ties = 0usize;
             let mut codex_kills = 0u32;
             let mut neon_kills = 0u32;
             let mut codex_damage = 0u32;
@@ -857,127 +863,231 @@ mod tests {
             let mut neon_crate_opens = 0u32;
             let mut updates = 0u64;
             let mut elapsed_us = 0u64;
+            let mut first_codex_score_seconds = 0.0f64;
+            let mut first_neon_score_seconds = 0.0f64;
+            let mut first_codex_death_seconds = 0.0f64;
+            let mut matches_with_codex_score = 0usize;
+            let mut matches_with_neon_score = 0usize;
+            let mut matches_with_codex_death = 0usize;
+            let mut codex_stationary_matches = 0usize;
+            let mut neon_stationary_matches = 0usize;
             for seed_idx in 0..seeds as u64 {
-                let codex_first = seed_idx.is_multiple_of(2);
-                let (mut battle, codex_team) = team_match(team_size, 8700 + seed_idx, codex_first);
-                if seed_idx == 0 {
-                    let codex_start: Vec<_> = (0..team_size)
-                        .filter_map(|j| {
-                            battle.fighters[if codex_team == 0 { j } else { j + team_size }]
-                                .as_ref()
-                        })
-                        .map(|f| f.slot.weapon)
-                        .collect();
-                    let neon_start: Vec<_> = (0..team_size)
-                        .filter_map(|j| {
-                            battle.fighters[if codex_team == 0 { j + team_size } else { j }]
-                                .as_ref()
-                        })
-                        .map(|f| f.slot.weapon)
-                        .collect();
-                    println!(
-                        "[TDM weapon start {}v{}] Codex={codex_start:?} Neon={neon_start:?}",
-                        team_size, team_size
-                    );
-                }
-                let mut processed_events = HashSet::new();
-                for _ in 0..(120 * 60) {
-                    let start = Instant::now();
-                    battle.update(None, 1.0 / 60.0);
-                    elapsed_us += start.elapsed().as_micros() as u64;
-                    updates += 1;
-                    for &(owner, target, amount) in &battle.impacts {
-                        let victim_on_codex = (target < team_size) == (codex_team == 0);
-                        if victim_on_codex && owner == target {
-                            codex_self_damage += amount;
-                        } else if victim_on_codex && battle.team_of(owner) == codex_team as u8 {
-                            codex_friendly_damage += amount;
-                        }
+                for codex_first in [true, false] {
+                    let (mut battle, codex_team) =
+                        team_match(team_size, 8700 + seed_idx, codex_first);
+                    if seed_idx == 0 && codex_first {
+                        let codex_start: Vec<_> = (0..team_size)
+                            .filter_map(|j| {
+                                battle.fighters[if codex_team == 0 { j } else { j + team_size }]
+                                    .as_ref()
+                            })
+                            .map(|f| f.slot.weapon)
+                            .collect();
+                        let neon_start: Vec<_> = (0..team_size)
+                            .filter_map(|j| {
+                                battle.fighters[if codex_team == 0 { j + team_size } else { j }]
+                                    .as_ref()
+                            })
+                            .map(|f| f.slot.weapon)
+                            .collect();
+                        println!(
+                            "[TDM weapon start {}v{}] Codex={codex_start:?} Neon={neon_start:?}",
+                            team_size, team_size
+                        );
                     }
-                    for event in &battle.sound_events {
-                        if event.kind == SoundKind::Crate
-                            && let Some(owner) = event.source
-                        {
-                            if battle.team_of(owner) == codex_team as u8 {
-                                codex_crate_opens += 1;
-                            } else {
-                                neon_crate_opens += 1;
+                    let mut processed_events = HashSet::new();
+                    let mut first_codex_score = None;
+                    let mut first_neon_score = None;
+                    let mut first_codex_death = None;
+                    let mut still_ticks = [0u16; MAX_SLOTS];
+                    let mut longest_still_ticks = [0u16; MAX_SLOTS];
+                    let mut previous_positions: [Option<Vec2>; MAX_SLOTS] =
+                        std::array::from_fn(|i| battle.fighters[i].as_ref().map(|f| f.pos));
+                    for _ in 0..(600 * 60) {
+                        let start = Instant::now();
+                        battle.update(None, 1.0 / 60.0);
+                        elapsed_us += start.elapsed().as_micros() as u64;
+                        updates += 1;
+                        for i in 0..team_size * 2 {
+                            if let Some(fighter) = battle.fighters[i].as_ref() {
+                                if fighter.hp > 0.0
+                                    && previous_positions[i]
+                                        .is_some_and(|p| p.distance_squared(fighter.pos) < 0.16)
+                                {
+                                    still_ticks[i] = still_ticks[i].saturating_add(1);
+                                    longest_still_ticks[i] =
+                                        longest_still_ticks[i].max(still_ticks[i]);
+                                } else {
+                                    still_ticks[i] = 0;
+                                }
+                                previous_positions[i] = Some(fighter.pos);
                             }
                         }
-                    }
-                    for &event in &battle.kill_feed {
-                        if !processed_events.insert((
-                            event.killer,
-                            event.victim,
-                            event.time.to_bits(),
-                        )) {
-                            continue;
+                        for &(owner, target, amount) in &battle.impacts {
+                            let victim_on_codex = (target < team_size) == (codex_team == 0);
+                            if victim_on_codex && owner == target {
+                                codex_self_damage += amount;
+                            } else if victim_on_codex && battle.team_of(owner) == codex_team as u8 {
+                                codex_friendly_damage += amount;
+                            }
                         }
-                        let victim_on_codex = (event.victim < team_size) == (codex_team == 0);
-                        if victim_on_codex
-                            && matches!(
-                                event.cause,
-                                crate::editor::combat::KillCause::Frag
-                                    | crate::editor::combat::KillCause::Incendiary
-                            )
-                        {
-                            codex_explosive_deaths += 1;
+                        for event in &battle.sound_events {
+                            if event.kind == SoundKind::Crate
+                                && let Some(owner) = event.source
+                            {
+                                if battle.team_of(owner) == codex_team as u8 {
+                                    codex_crate_opens += 1;
+                                } else {
+                                    neon_crate_opens += 1;
+                                }
+                            }
                         }
-                        if victim_on_codex {
-                            match event.cause {
-                                crate::editor::combat::KillCause::Weapon(kind) => {
-                                    if let Some((_, count)) = codex_weapon_deaths
-                                        .iter_mut()
-                                        .find(|(weapon, _)| *weapon == kind)
-                                    {
-                                        *count += 1;
-                                    } else {
-                                        codex_weapon_deaths.push((kind, 1));
+                        for &event in &battle.kill_feed {
+                            if !processed_events.insert((
+                                event.killer,
+                                event.victim,
+                                event.time.to_bits(),
+                            )) {
+                                continue;
+                            }
+                            let victim_on_codex = (event.victim < team_size) == (codex_team == 0);
+                            if event.killer != event.victim {
+                                if victim_on_codex {
+                                    first_codex_death.get_or_insert(event.time);
+                                    first_neon_score.get_or_insert(event.time);
+                                } else {
+                                    first_codex_score.get_or_insert(event.time);
+                                }
+                            }
+                            if victim_on_codex
+                                && matches!(
+                                    event.cause,
+                                    crate::editor::combat::KillCause::Frag
+                                        | crate::editor::combat::KillCause::Incendiary
+                                )
+                            {
+                                codex_explosive_deaths += 1;
+                            }
+                            if victim_on_codex {
+                                match event.cause {
+                                    crate::editor::combat::KillCause::Weapon(kind) => {
+                                        if let Some((_, count)) = codex_weapon_deaths
+                                            .iter_mut()
+                                            .find(|(weapon, _)| *weapon == kind)
+                                        {
+                                            *count += 1;
+                                        } else {
+                                            codex_weapon_deaths.push((kind, 1));
+                                        }
                                     }
+                                    crate::editor::combat::KillCause::Melee => {
+                                        codex_melee_deaths += 1;
+                                    }
+                                    _ => {}
                                 }
-                                crate::editor::combat::KillCause::Melee => {
-                                    codex_melee_deaths += 1;
-                                }
-                                _ => {}
+                            }
+                            if victim_on_codex && event.killer == event.victim {
+                                codex_self_kills += 1;
+                            }
+                            if victim_on_codex
+                                && event.killer != event.victim
+                                && battle.team_of(event.killer) == codex_team as u8
+                            {
+                                codex_friendly_kills += 1;
                             }
                         }
-                        if victim_on_codex && event.killer == event.victim {
-                            codex_self_kills += 1;
-                        }
-                        if victim_on_codex
-                            && event.killer != event.victim
-                            && battle.team_of(event.killer) == codex_team as u8
-                        {
-                            codex_friendly_kills += 1;
+                        if battle.is_finished() {
+                            break;
                         }
                     }
+                    if let Some(t) = first_codex_score {
+                        first_codex_score_seconds += f64::from(t);
+                        matches_with_codex_score += 1;
+                    }
+                    if let Some(t) = first_neon_score {
+                        first_neon_score_seconds += f64::from(t);
+                        matches_with_neon_score += 1;
+                    }
+                    if let Some(t) = first_codex_death {
+                        first_codex_death_seconds += f64::from(t);
+                        matches_with_codex_death += 1;
+                    }
+                    if longest_still_ticks[..team_size].iter().any(|&n| n >= 180) {
+                        if codex_team == 0 {
+                            codex_stationary_matches += 1;
+                        } else {
+                            neon_stationary_matches += 1;
+                        }
+                    }
+                    if longest_still_ticks[team_size..team_size * 2]
+                        .iter()
+                        .any(|&n| n >= 180)
+                    {
+                        if codex_team == 1 {
+                            codex_stationary_matches += 1;
+                        } else {
+                            neon_stationary_matches += 1;
+                        }
+                    }
+                    let ck = u32::from(battle.team_kills(codex_team as u8));
+                    let nk = u32::from(battle.team_kills(1 - codex_team as u8));
+                    codex_kills += ck;
+                    neon_kills += nk;
+                    codex_damage += battle.team_damage(codex_team as u8);
+                    neon_damage += battle.team_damage(1 - codex_team as u8);
+                    codex_deaths += u32::from(battle.team_deaths(codex_team as u8));
+                    neon_deaths += u32::from(battle.team_deaths(1 - codex_team as u8));
+                    let neon_team = 1 - codex_team as u8;
+                    let codex_score = (
+                        battle.team_kills(codex_team as u8),
+                        battle.team_damage(codex_team as u8),
+                        u16::MAX.saturating_sub(battle.team_deaths(codex_team as u8)),
+                    );
+                    let neon_score = (
+                        battle.team_kills(neon_team),
+                        battle.team_damage(neon_team),
+                        u16::MAX.saturating_sub(battle.team_deaths(neon_team)),
+                    );
+                    exact_score_ties += usize::from(codex_score == neon_score);
                     if battle.is_finished() {
-                        break;
+                        completed_matches += 1;
+                        if battle.winning_team() == Some(codex_team as u8) {
+                            codex_wins += 1;
+                        } else {
+                            completed_losses += 1;
+                        }
+                    } else {
+                        timed_out_matches += 1;
+                        timeout_score_leads += usize::from(codex_score > neon_score);
+                        equal_kill_timeouts += usize::from(codex_score.0 == neon_score.0);
                     }
                 }
-                let ck = u32::from(battle.team_kills(codex_team as u8));
-                let nk = u32::from(battle.team_kills(1 - codex_team as u8));
-                codex_kills += ck;
-                neon_kills += nk;
-                codex_damage += battle.team_damage(codex_team as u8);
-                neon_damage += battle.team_damage(1 - codex_team as u8);
-                codex_deaths += u32::from(battle.team_deaths(codex_team as u8));
-                neon_deaths += u32::from(battle.team_deaths(1 - codex_team as u8));
-                codex_wins += usize::from(battle.winning_team() == Some(codex_team as u8));
             }
             println!(
-                "[TDM {}v{}] Codex wins={}/{} kills/deaths={}/{} dmg={} | Neon kills/deaths={}/{} dmg={} | Codex K/D={:.2} explosive_deaths={} self_kills={} friendly_kills={} self_damage={} friendly_damage={} weapon_deaths={:?} melee_deaths={} crates_codex/neon={}/{} avg_update_us={:.1}",
+                "[TDM {}v{}] mirror_games={} completed_W/L={}/{} completed={} timeouts={} timeout_score_leads={} equal_kill_timeouts={} exact_score_ties={} | Codex_k/d={}/{} K/D={:.2} Neon_k/d={}/{} K/D={:.2} damage_units_codex/neon={}/{} | first_score_sec_codex/neon={:.1}/{:.1} first_codex_death_sec={:.1} stationary_3s_matches_codex/neon={}/{} | explosive_deaths={} self/friendly_kills={}/{} self/friendly_HP_damage_units={}/{} weapon_deaths={:?} melee_deaths={} crate_opens={}/{} avg_update_us={:.1}",
                 team_size,
                 team_size,
+                seeds * 2,
                 codex_wins,
-                seeds,
+                completed_losses,
+                completed_matches,
+                timed_out_matches,
+                timeout_score_leads,
+                equal_kill_timeouts,
+                exact_score_ties,
                 codex_kills,
                 codex_deaths,
-                codex_damage,
+                codex_kills as f32 / codex_deaths.max(1) as f32,
                 neon_kills,
                 neon_deaths,
+                neon_kills as f32 / neon_deaths.max(1) as f32,
+                codex_damage,
                 neon_damage,
-                codex_kills as f32 / codex_deaths.max(1) as f32,
+                first_codex_score_seconds / matches_with_codex_score.max(1) as f64,
+                first_neon_score_seconds / matches_with_neon_score.max(1) as f64,
+                first_codex_death_seconds / matches_with_codex_death.max(1) as f64,
+                codex_stationary_matches,
+                neon_stationary_matches,
                 codex_explosive_deaths,
                 codex_self_kills,
                 codex_friendly_kills,
@@ -990,6 +1100,41 @@ mod tests {
                 elapsed_us as f64 / updates.max(1) as f64
             );
         }
+    }
+
+    #[test]
+    fn codex_tdm_preparation_deploys_package_selected_spawns() {
+        let (mut battle, _) = team_match(1, 13_111, true);
+        battle.enable_prep_phase_for_test(15.0);
+        assert_eq!(battle.prep_timer, 15.0);
+        assert!(
+            battle.fighters[..2]
+                .iter()
+                .all(|f| f.as_ref().unwrap().hp == 0.0)
+        );
+        for _ in 0..(3 * 60) {
+            battle.update(None, 1.0 / 60.0);
+            if battle.prep_timer <= 0.0 {
+                break;
+            }
+        }
+        assert_eq!(battle.prep_timer, 0.0);
+        assert!(battle.selected_spawn[..2].iter().all(Option::is_some));
+        assert!(
+            battle.fighters[..2]
+                .iter()
+                .all(|f| f.as_ref().unwrap().hp > 0.0)
+        );
+        assert_eq!(battle.team_kills(0), 0);
+        assert_eq!(battle.team_kills(1), 0);
+        println!(
+            "[TDM prep] elapsed_to_deploy_frames<=180 selections={:?} hp={:?}",
+            &battle.selected_spawn[..2],
+            &battle.fighters[..2]
+                .iter()
+                .map(|f| f.as_ref().unwrap().hp)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -1118,6 +1263,7 @@ mod tests {
         let mut wins = [0usize; MAX_SLOTS];
         let mut kills = [0u32; MAX_SLOTS];
         let mut deaths = [0u32; MAX_SLOTS];
+        let mut damage_units = [0u64; MAX_SLOTS];
         let (tuning, profiles) = crate::bots::sdk::active_tuning_and_profiles();
         println!("[FFA roster] {:?}", &roster[..competitors]);
 
@@ -1162,6 +1308,7 @@ mod tests {
             for i in 0..competitors {
                 kills[i] += u32::from(battle.stats[i].eliminations);
                 deaths[i] += u32::from(battle.stats[i].deaths);
+                damage_units[i] += u64::from(battle.stats[i].damage);
             }
             codex_rank_sum += rank;
             codex_wins += usize::from(rank == 1);
@@ -1193,14 +1340,118 @@ mod tests {
         );
         for (slot, name) in roster[..competitors].iter().enumerate() {
             println!(
-                "[FFA bot {name}] avg_rank={:.2}/{} wins={}/{} K/D={:.2} ({}/{})",
+                "[FFA bot {name}] avg_rank={:.2}/{} wins={}/{} win_pct={:.1}% K/D={:.2} ({}/{}) avg_damage_units={:.0} avg_damage_HP={:.2}",
                 rank_sums[slot] as f32 / seeds as f32,
                 competitors,
                 wins[slot],
                 seeds,
+                wins[slot] as f32 * 100.0 / seeds as f32,
                 kills[slot] as f32 / deaths[slot].max(1) as f32,
                 kills[slot],
                 deaths[slot],
+                damage_units[slot] as f64 / seeds as f64,
+                damage_units[slot] as f64
+                    / seeds as f64
+                    / f64::from(crate::weapon::HEALTH_UNITS_PER_POINT),
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "release-mode all-roster team TDM brawl"]
+    fn codex_full_roster_true_tdm_brawl() {
+        let seeds = 6usize;
+        let roster = crate::bots::list_bots_for_mode(MatchMode::LoadoutDeathmatch, false);
+        let competitors = roster.len().min(MAX_SLOTS);
+        assert!(
+            competitors >= 6,
+            "full roster must contain at least six bots"
+        );
+        let teams = competitors.div_ceil(3);
+        let mut wins = vec![0usize; teams];
+        let mut timed_out = 0usize;
+        let mut timeout_score_leads = vec![0usize; teams];
+        let mut kills = vec![0u32; teams];
+        let mut deaths = vec![0u32; teams];
+        let mut damage_units = vec![0u64; teams];
+        let (tuning, profiles) = crate::bots::sdk::active_tuning_and_profiles();
+        println!("[TDM brawl roster] {:?}", &roster[..competitors]);
+        for seed_idx in 0..seeds as u64 {
+            let seed = 12_400 + seed_idx;
+            let (board, spawns) = Board::generate_level(seed, competitors);
+            let mut slots = [Slot::empty(spawns[0]); MAX_SLOTS];
+            let codex_slot = roster[..competitors]
+                .iter()
+                .position(|name| name.starts_with("Codex-GPT6/"));
+            for i in 0..competitors {
+                slots[i] = Slot {
+                    role: Role::Author(roster[i]),
+                    weapon: WeaponKind::Carbine,
+                    tile: spawns[i],
+                    armor: ArmorLevel::Lv1,
+                };
+            }
+            let config = MatchConfig {
+                mode: MatchMode::LoadoutDeathmatch,
+                target_kills: 30,
+                crate_interval: 12,
+                crate_count: 3,
+                crate_pool: default_crate_pool(),
+            };
+            let mut rules = MatchRules::default();
+            rules.play_mode = PlayMode::TeamDeathmatch;
+            rules.team_preset = TeamPreset::Custom;
+            rules.teams = std::array::from_fn(|i| if i < competitors { (i / 3) as u8 } else { 0 });
+            let mut battle =
+                Battle::new_with_rules(board, slots, config, rules, seed, &tuning, &profiles);
+            for _ in 0..(600 * 60) {
+                battle.update(None, 1.0 / 60.0);
+                if battle.is_finished() {
+                    break;
+                }
+            }
+            let winning = battle.winning_team().unwrap_or(0) as usize;
+            if battle.is_finished() {
+                wins[winning] += 1;
+            } else {
+                timed_out += 1;
+                timeout_score_leads[winning] += 1;
+            }
+            let codex_team = codex_slot.map(|i| i / 3);
+            let mut line = format!(
+                "[TDM brawl seed {seed}] completed={} timeout_score_lead_team={winning}",
+                battle.is_finished()
+            );
+            for team in 0..teams {
+                let team_id = team as u8;
+                let team_kills = u32::from(battle.team_kills(team_id));
+                let team_deaths = u32::from(battle.team_deaths(team_id));
+                let team_damage = u64::from(battle.team_damage(team_id));
+                kills[team] += team_kills;
+                deaths[team] += team_deaths;
+                damage_units[team] += team_damage;
+                line.push_str(&format!(
+                    " team{team}={team_kills}/{team_deaths}/dmg{team_damage}"
+                ));
+            }
+            line.push_str(&format!(" codex_team={codex_team:?}"));
+            println!("{line}");
+        }
+        for team in 0..teams {
+            println!(
+                "[TDM brawl team {team}] completed_wins={}/{} all_games={} timeouts={} timeout_score_leads={} win_pct_of_completed={:.1}% kills/deaths={}/{} K/D={:.2} avg_damage_HP={:.2}",
+                wins[team],
+                seeds - timed_out,
+                seeds,
+                timed_out,
+                timeout_score_leads[team],
+                wins[team] as f32 * 100.0 / (seeds - timed_out).max(1) as f32,
+                kills[team],
+                deaths[team],
+                kills[team] as f32 / deaths[team].max(1) as f32,
+                damage_units[team] as f64
+                    / seeds as f64
+                    / f64::from(crate::weapon::HEALTH_UNITS_PER_POINT)
             );
         }
     }
@@ -1836,6 +2087,24 @@ impl BotController for CodexBot {
                 input.movement = away;
                 input.run = true;
                 input.ads = false;
+            }
+        }
+
+        // Reacquire pressure from a recently seen enemy after line of sight breaks.
+        // The SDK's last-seen memory was previously used only for grenade throws,
+        // leaving loadout bots to resume crate seeking while a known rival was nearby.
+        if obs.team_state.play_mode == PlayMode::TeamDeathmatch
+            && obs.team_state.team_size == 1
+            && obs.visible_enemies.is_empty()
+            && obs.hp >= 5.2
+            && (1.0..=6.0).contains(&(obs.time - self.last_enemy_seen))
+            && let Some(last_pos) = self.last_enemy_pos
+        {
+            let distance = obs.pos.distance(last_pos);
+            if distance > 64.0 {
+                input.movement =
+                    self.step_toward_world(obs.board, obs.board_version, obs.pos, last_pos);
+                input.run = distance > 135.0;
             }
         }
 
