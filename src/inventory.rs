@@ -1,0 +1,540 @@
+use crate::ammo::AmmoCaliber;
+use crate::armor::{ArmorLevel, ArmorState};
+use crate::attachments::{AttachmentKind, WeaponAttachments};
+use crate::editor::combat::DropItem;
+use crate::grenade::{GrenadeKind, MAX_THROWABLE_STACK, SlotEntry, SlotItem};
+use crate::localization::Language;
+use crate::weapon::WeaponKind;
+
+pub const BASE_CAPACITY: u16 = 50;
+const THROWABLE_UNIT_WEIGHT: u16 = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackpackKind {
+    Lv1,
+    Lv2,
+    Lv3,
+}
+
+impl BackpackKind {
+    pub const ALL: [Self; 3] = [Self::Lv1, Self::Lv2, Self::Lv3];
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    pub const fn tier(self) -> u8 {
+        match self {
+            Self::Lv1 => 1,
+            Self::Lv2 => 2,
+            Self::Lv3 => 3,
+        }
+    }
+
+    pub const fn name(self, lang: Language) -> &'static str {
+        match (self, lang) {
+            (Self::Lv1, Language::English) => "LV.1 BACKPACK",
+            (Self::Lv1, Language::SimplifiedChinese) => "1级背包",
+            (Self::Lv2, Language::English) => "LV.2 BACKPACK",
+            (Self::Lv2, Language::SimplifiedChinese) => "2级背包",
+            (Self::Lv3, Language::English) => "LV.3 BACKPACK",
+            (Self::Lv3, Language::SimplifiedChinese) => "3级背包",
+        }
+    }
+
+    pub const fn short_name(self, lang: Language) -> &'static str {
+        match (self, lang) {
+            (Self::Lv1, Language::English) => "LV.1",
+            (Self::Lv1, Language::SimplifiedChinese) => "1级包",
+            (Self::Lv2, Language::English) => "LV.2",
+            (Self::Lv2, Language::SimplifiedChinese) => "2级包",
+            (Self::Lv3, Language::English) => "LV.3",
+            (Self::Lv3, Language::SimplifiedChinese) => "3级包",
+        }
+    }
+
+    pub const fn capacity_bonus(self) -> u16 {
+        match self {
+            Self::Lv1 => 150,
+            Self::Lv2 => 200,
+            Self::Lv3 => 250,
+        }
+    }
+
+    pub const fn weight(self) -> u16 {
+        match self {
+            Self::Lv1 => 25,
+            Self::Lv2 => 35,
+            Self::Lv3 => 45,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvItemKind {
+    Weapon {
+        kind: WeaponKind,
+        ammo: Option<u8>,
+        attachments: WeaponAttachments,
+    },
+    Throwable { kind: GrenadeKind, count: u8 },
+    Armor(ArmorState),
+    Backpack(BackpackKind),
+    Ammo { caliber: AmmoCaliber, count: u16 },
+    Attachment(AttachmentKind),
+}
+
+impl InvItemKind {
+    pub fn unit_weight(self) -> u16 {
+        match self {
+            Self::Throwable { .. } => THROWABLE_UNIT_WEIGHT,
+            Self::Armor(vest) => match vest.level {
+                ArmorLevel::None => 0,
+                ArmorLevel::Lv1 => 35,
+                ArmorLevel::Lv2 => 45,
+                ArmorLevel::Lv3 => 55,
+            },
+            Self::Backpack(kind) => kind.weight(),
+            Self::Ammo { caliber, count } => caliber.stack_weight(count),
+            Self::Attachment(att) => att.weight(),
+            Self::Weapon {
+                kind,
+                attachments,
+                ..
+            } => {
+                let base = match kind {
+                    WeaponKind::Dagger | WeaponKind::Pistol => 25,
+                    WeaponKind::Shotgun | WeaponKind::Saber => 40,
+                    WeaponKind::Carbine | WeaponKind::Crossbow => 45,
+                    WeaponKind::Rifle | WeaponKind::Spear => 55,
+                    k => match k.asset_index().map(|i| crate::weapon::FIREARMS[i].group) {
+                        Some("pistols") => 25,
+                        Some("smgs") => 35,
+                        Some("snipers") => 55,
+                        _ => 45,
+                    },
+                };
+                let extra: u16 = attachments
+                    .slots
+                    .into_iter()
+                    .flatten()
+                    .map(AttachmentKind::weight)
+                    .sum();
+                base + extra
+            }
+        }
+    }
+
+    pub fn total_weight(self) -> u16 {
+        match self {
+            Self::Throwable { count, .. } => THROWABLE_UNIT_WEIGHT * u16::from(count.max(1)),
+            Self::Ammo { caliber, count } => caliber.stack_weight(count),
+            other => other.unit_weight(),
+        }
+    }
+
+    pub fn from_slot_entry(entry: SlotEntry) -> Self {
+        match entry.item {
+            SlotItem::Weapon(kind) => Self::Weapon {
+                kind,
+                ammo: entry.ammo,
+                attachments: entry.attachments,
+            },
+            SlotItem::Throwable(kind) => Self::Throwable {
+                kind,
+                count: entry.count.clamp(1, MAX_THROWABLE_STACK),
+            },
+        }
+    }
+
+    pub fn to_slot_entry(self) -> Option<SlotEntry> {
+        match self {
+            Self::Weapon {
+                kind,
+                ammo,
+                attachments,
+            } => Some(SlotEntry::weapon_with(kind, ammo, attachments)),
+            Self::Throwable { kind, count } => Some(SlotEntry::throwable(kind, count)),
+            Self::Armor(_) | Self::Backpack(_) | Self::Ammo { .. } | Self::Attachment(_) => None,
+        }
+    }
+
+    pub fn from_drop_item(item: DropItem) -> Self {
+        match item {
+            DropItem::Slot(entry) => Self::from_slot_entry(entry),
+            DropItem::Armor(vest) => Self::Armor(vest),
+            DropItem::Backpack(kind) => Self::Backpack(kind),
+            DropItem::Ammo { caliber, count } => Self::Ammo { caliber, count },
+            DropItem::Attachment(att) => Self::Attachment(att),
+        }
+    }
+
+    pub fn to_drop_item(self) -> DropItem {
+        match self {
+            Self::Armor(vest) => DropItem::Armor(vest),
+            Self::Backpack(kind) => DropItem::Backpack(kind),
+            Self::Ammo { caliber, count } => DropItem::Ammo { caliber, count },
+            Self::Attachment(att) => DropItem::Attachment(att),
+            other => {
+                DropItem::Slot(other.to_slot_entry().expect("weapon/throwable maps to SlotEntry"))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BagEntry {
+    pub id: u32,
+    pub kind: InvItemKind,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlayerInventory {
+    pub backpack: Option<BackpackKind>,
+    pub items: Vec<BagEntry>,
+    next_id: u32,
+}
+
+impl Default for PlayerInventory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PlayerInventory {
+    pub fn new() -> Self {
+        Self {
+            backpack: None,
+            items: Vec::new(),
+            next_id: 1,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.backpack = None;
+        self.items.clear();
+    }
+
+    pub fn max_capacity(&self) -> u16 {
+        BASE_CAPACITY + self.backpack.map_or(0, BackpackKind::capacity_bonus)
+    }
+
+    pub fn used_capacity(&self) -> u16 {
+        self.items.iter().map(|it| it.kind.total_weight()).sum()
+    }
+
+    pub fn remaining_capacity(&self) -> u16 {
+        self.max_capacity().saturating_sub(self.used_capacity())
+    }
+
+    pub fn can_fit(&self, item: InvItemKind) -> bool {
+        item.total_weight() <= self.remaining_capacity()
+    }
+
+    /// Adds an item into the flat list (stacking throwables cleanly while respecting remaining capacity).
+    /// Returns any remainder that did not fit.
+    pub fn add_item(&mut self, item: InvItemKind) -> Option<InvItemKind> {
+        if let InvItemKind::Throwable { kind, count } = item {
+            let mut left = count;
+            if left == 0 {
+                return None;
+            }
+            let max_units = (self.remaining_capacity() / THROWABLE_UNIT_WEIGHT)
+                .min(u16::from(left)) as u8;
+            if max_units == 0 {
+                return Some(item);
+            }
+            let mut budget = max_units;
+            for entry in &mut self.items {
+                if budget == 0 {
+                    break;
+                }
+                if let InvItemKind::Throwable {
+                    kind: eg,
+                    count: ec,
+                } = &mut entry.kind
+                    && *eg == kind
+                    && *ec < MAX_THROWABLE_STACK
+                {
+                    let take = budget.min(MAX_THROWABLE_STACK - *ec);
+                    *ec += take;
+                    budget -= take;
+                    left -= take;
+                }
+            }
+            if budget > 0 {
+                let take = budget.min(left).min(MAX_THROWABLE_STACK);
+                if take > 0 {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    self.items.push(BagEntry {
+                        id,
+                        kind: InvItemKind::Throwable { kind, count: take },
+                    });
+                    left -= take;
+                }
+            }
+            return (left > 0).then_some(InvItemKind::Throwable { kind, count: left });
+        }
+
+        if let InvItemKind::Ammo { caliber, count } = item {
+            let mut left = count;
+            if left == 0 {
+                return None;
+            }
+            // Top up existing stacks first so ammo merges neatly in the bag list.
+            let mut cap_left = self.remaining_capacity();
+            for entry in &mut self.items {
+                if left == 0 {
+                    break;
+                }
+                if let InvItemKind::Ammo {
+                    caliber: ec,
+                    count: ecnt,
+                } = &mut entry.kind
+                    && *ec == caliber
+                    && *ecnt < caliber.max_stack()
+                {
+                    let before_w = caliber.stack_weight(*ecnt);
+                    let fit = caliber.max_additional_fit(*ecnt, cap_left).min(left);
+                    if fit > 0 {
+                        *ecnt += fit;
+                        let delta_w = caliber.stack_weight(*ecnt).saturating_sub(before_w);
+                        cap_left = cap_left.saturating_sub(delta_w);
+                        left -= fit;
+                    }
+                }
+            }
+            while left > 0 {
+                let fit = caliber.max_additional_fit(0, cap_left).min(left);
+                if fit == 0 {
+                    break;
+                }
+                let id = self.next_id;
+                self.next_id += 1;
+                self.items.push(BagEntry {
+                    id,
+                    kind: InvItemKind::Ammo {
+                        caliber,
+                        count: fit,
+                    },
+                });
+                cap_left = cap_left.saturating_sub(caliber.stack_weight(fit));
+                left -= fit;
+            }
+            return (left > 0).then_some(InvItemKind::Ammo {
+                caliber,
+                count: left,
+            });
+        }
+
+        if item.total_weight() > self.remaining_capacity() {
+            return Some(item);
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.items.push(BagEntry { id, kind: item });
+        None
+    }
+
+    pub fn ammo_count(&self, caliber: AmmoCaliber) -> u16 {
+        self.items
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                InvItemKind::Ammo { caliber: c, count } if c == caliber => Some(count),
+                _ => None,
+            })
+            .sum()
+    }
+
+    pub fn consume_ammo(&mut self, caliber: AmmoCaliber, amount: u16) -> u16 {
+        if amount == 0 {
+            return 0;
+        }
+        let mut needed = amount;
+        // Drain smallest matching stacks first to naturally clean up partial stacks.
+        let mut indices: Vec<(usize, u16)> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match e.kind {
+                InvItemKind::Ammo { caliber: c, count } if c == caliber && count > 0 => {
+                    Some((i, count))
+                }
+                _ => None,
+            })
+            .collect();
+        indices.sort_by_key(|&(_, count)| count);
+        for (idx, _) in indices {
+            if needed == 0 {
+                break;
+            }
+            if let InvItemKind::Ammo { count, .. } = &mut self.items[idx].kind {
+                let take = needed.min(*count);
+                *count -= take;
+                needed -= take;
+            }
+        }
+        self.items
+            .retain(|e| !matches!(e.kind, InvItemKind::Ammo { count: 0, .. }));
+        amount - needed
+    }
+
+    pub fn take_item(&mut self, id: u32) -> Option<BagEntry> {
+        let idx = self.items.iter().position(|it| it.id == id)?;
+        Some(self.items.remove(idx))
+    }
+
+    /// Equips a backpack model and spills tail items if the new capacity cannot hold everything.
+    pub fn equip_backpack(&mut self, kind: BackpackKind) -> (Option<BackpackKind>, Vec<InvItemKind>) {
+        let prev = self.backpack.replace(kind);
+        let spilled = self.trim_to_capacity();
+        (prev, spilled)
+    }
+
+    /// Unequips the backpack and spills tail items that exceed base pocket capacity.
+    pub fn unequip_backpack(&mut self) -> Option<(BackpackKind, Vec<InvItemKind>)> {
+        let prev = self.backpack.take()?;
+        let spilled = self.trim_to_capacity();
+        Some((prev, spilled))
+    }
+
+    fn trim_to_capacity(&mut self) -> Vec<InvItemKind> {
+        let cap = self.max_capacity();
+        let mut spilled = Vec::new();
+        while self.used_capacity() > cap {
+            let Some(last) = self.items.pop() else {
+                break;
+            };
+            spilled.push(last.kind);
+        }
+        spilled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_capacity_and_backpack_tiers_control_weight_storage() {
+        let mut inv = PlayerInventory::new();
+        assert_eq!(inv.max_capacity(), BASE_CAPACITY); // 50
+
+        // Carbine (45) fits base 50 capacity, leaving 5 remaining; Knife/Frag(12) cannot fit.
+        let carbine = InvItemKind::Weapon {
+            kind: WeaponKind::Carbine,
+            ammo: Some(30),
+            attachments: WeaponAttachments::new(),
+        };
+        let frag = InvItemKind::Throwable {
+            kind: GrenadeKind::Frag,
+            count: 1,
+        };
+        assert_eq!(inv.add_item(carbine), None);
+        assert_eq!(inv.remaining_capacity(), 5);
+        assert_eq!(inv.add_item(frag), Some(frag));
+
+        // Equipping Lv1 (200), Lv2 (250), Lv3 (300) expands capacity cleanly.
+        assert_eq!(inv.equip_backpack(BackpackKind::Lv1), (None, Vec::new()));
+        assert_eq!(inv.max_capacity(), 200);
+        assert_eq!(inv.equip_backpack(BackpackKind::Lv2), (Some(BackpackKind::Lv1), Vec::new()));
+        assert_eq!(inv.max_capacity(), 250);
+        assert_eq!(inv.equip_backpack(BackpackKind::Lv3), (Some(BackpackKind::Lv2), Vec::new()));
+        assert_eq!(inv.max_capacity(), 300);
+
+        let rifle = InvItemKind::Weapon {
+            kind: WeaponKind::Rifle,
+            ammo: Some(10),
+            attachments: WeaponAttachments::new(),
+        };
+        let armor3 = InvItemKind::Armor(ArmorState::from_level(ArmorLevel::Lv3));
+        assert_eq!(carbine.total_weight(), 45);
+        assert_eq!(rifle.total_weight(), 55);
+        assert_eq!(armor3.total_weight(), 55);
+        assert_eq!(inv.add_item(rifle), None);
+        assert_eq!(inv.add_item(armor3), None);
+        assert_eq!(inv.used_capacity(), 155);
+    }
+
+    #[test]
+    fn throwables_stack_up_to_cap_and_partial_fit_respects_weight_budget() {
+        let mut inv = PlayerInventory::new();
+        assert_eq!(inv.max_capacity(), 50); // Fits up to 4 throwables (48 weight <= 50).
+
+        let stack3 = InvItemKind::Throwable {
+            kind: GrenadeKind::Frag,
+            count: 3,
+        };
+        let stack2 = InvItemKind::Throwable {
+            kind: GrenadeKind::Frag,
+            count: 2,
+        };
+        assert_eq!(inv.add_item(stack3), None);
+        assert_eq!(inv.used_capacity(), 36);
+        assert_eq!(inv.remaining_capacity(), 14);
+
+        // Adding 2 more has weight budget for only 1 (12 <= 14 < 24); returns 1 leftover.
+        assert_eq!(
+            inv.add_item(stack2),
+            Some(InvItemKind::Throwable {
+                kind: GrenadeKind::Frag,
+                count: 1
+            })
+        );
+        assert_eq!(inv.items.len(), 2);
+        assert_eq!(inv.used_capacity(), 48);
+    }
+
+    #[test]
+    fn backpack_downgrade_spills_excess_weight_cleanly() {
+        let mut inv = PlayerInventory::new();
+        inv.equip_backpack(BackpackKind::Lv2); // 250 cap
+        for _ in 0..4 {
+            assert_eq!(
+                inv.add_item(InvItemKind::Weapon {
+                    kind: WeaponKind::Rifle,
+                    ammo: None,
+                    attachments: WeaponAttachments::new(),
+                }),
+                None
+            );
+        }
+        assert_eq!(inv.used_capacity(), 220);
+
+        // Downgrading to Lv1 (200 cap) spills 1 Rifle (55 weight), leaving 165 used.
+        let (prev, spilled) = inv.equip_backpack(BackpackKind::Lv1);
+        assert_eq!(prev, Some(BackpackKind::Lv2));
+        assert_eq!(spilled.len(), 1);
+        assert!(inv.used_capacity() <= 200);
+        assert_eq!(inv.used_capacity(), 165);
+    }
+
+    #[test]
+    fn ammo_stacks_merge_consume_and_respect_weight_limits() {
+        let mut inv = PlayerInventory::new();
+        inv.equip_backpack(BackpackKind::Lv1); // 200 cap
+        assert_eq!(
+            inv.add_item(InvItemKind::Ammo {
+                caliber: AmmoCaliber::Mm556,
+                count: 40,
+            }),
+            None
+        );
+        assert_eq!(
+            inv.add_item(InvItemKind::Ammo {
+                caliber: AmmoCaliber::Mm556,
+                count: 70,
+            }),
+            None
+        );
+        // Should merge up to max_stack (90) + remainder stack (20) = 110 total rounds.
+        assert_eq!(inv.items.len(), 2);
+        assert_eq!(inv.ammo_count(AmmoCaliber::Mm556), 110);
+
+        // Consuming 25 rounds drains the 20-round stack first, then 5 from the 90-round stack.
+        assert_eq!(inv.consume_ammo(AmmoCaliber::Mm556, 25), 25);
+        assert_eq!(inv.items.len(), 1);
+        assert_eq!(inv.ammo_count(AmmoCaliber::Mm556), 85);
+    }
+}

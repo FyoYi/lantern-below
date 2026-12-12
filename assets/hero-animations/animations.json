@@ -1,0 +1,144 @@
+{
+  "character": "feiyu",
+  "frame_size": [
+    40,
+    40
+  ],
+  "reference_sprite_size": [
+    34,
+    34
+  ],
+  "foot_baseline_y": 37,
+  "facing": "right",
+  "mirror_for_left": true,
+  "animations": {
+    "idle": {
+      "loop": true,
+      "frame_count": 6,
+      "total_duration_ms": 660,
+      "durations_ms": [
+        130,
+        90,
+        130,
+        110,
+        90,
+        110
+      ],
+      "frames": [
+        "frames/idle/idle_00.png",
+        "frames/idle/idle_01.png",
+        "frames/idle/idle_02.png",
+        "frames/idle/idle_03.png",
+        "frames/idle/idle_04.png",
+        "frames/idle/idle_05.png"
+      ],
+      "spritesheet": "spritesheets/feiyu_idle_sheet.png",
+      "gif": "gifs/feiyu_idle.gif",
+      "preview_6x_gif": "previews/feiyu_idle_6x.gif"
+    },
+    "walk": {
+      "loop": true,
+      "frame_count": 8,
+      "total_duration_ms": 720,
+      "durations_ms": [
+        100,
+        80,
+        90,
+        90,
+        100,
+        80,
+        90,
+        90
+      ],
+      "frames": [
+        "frames/walk/walk_00.png",
+        "frames/walk/walk_01.png",
+        "frames/walk/walk_02.png",
+        "frames/walk/walk_03.png",
+        "frames/walk/walk_04.png",
+        "frames/walk/walk_05.png",
+        "frames/walk/walk_06.png",
+        "frames/walk/walk_07.png"
+      ],
+      "spritesheet": "spritesheets/feiyu_walk_sheet.png",
+      "gif": "gifs/feiyu_walk.gif",
+      "preview_6x_gif": "previews/feiyu_walk_6x.gif"
+    },
+    "run": {
+      "loop": true,
+      "frame_count": 6,
+      "total_duration_ms": 400,
+      "durations_ms": [
+        70,
+        60,
+        70,
+        70,
+        60,
+        70
+      ],
+      "frames": [
+        "frames/run/run_00.png",
+        "frames/run/run_01.png",
+        "frames/run/run_02.png",
+        "frames/run/run_03.png",
+        "frames/run/run_04.png",
+        "frames/run/run_05.png"
+      ],
+      "spritesheet": "spritesheets/feiyu_run_sheet.png",
+      "gif": "gifs/feiyu_run.gif",
+      "preview_6x_gif": "previews/feiyu_run_6x.gif"
+    },
+    "start": {
+      "loop": false,
+      "frame_count": 3,
+      "total_duration_ms": 210,
+      "durations_ms": [
+        70,
+        70,
+        70
+      ],
+      "frames": [
+        "frames/start/start_00.png",
+        "frames/start/start_01.png",
+        "frames/start/start_02.png"
+      ],
+      "spritesheet": "spritesheets/feiyu_start_sheet.png",
+      "gif": "gifs/feiyu_start.gif",
+      "preview_6x_gif": "previews/feiyu_start_6x.gif"
+    },
+    "stop": {
+      "loop": false,
+      "frame_count": 4,
+      "total_duration_ms": 340,
+      "durations_ms": [
+        70,
+        80,
+        90,
+        100
+      ],
+      "frames": [
+        "frames/stop/stop_00.png",
+        "frames/stop/stop_01.png",
+        "frames/stop/stop_02.png",
+        "frames/stop/stop_03.png"
+      ],
+      "spritesheet": "spritesheets/feiyu_stop_sheet.png",
+      "gif": "gifs/feiyu_stop.gif",
+      "preview_6x_gif": "previews/feiyu_stop_6x.gif"
+    }
+  },
+  "combined_spritesheet": {
+    "file": "spritesheets/feiyu_all_sheet.png",
+    "rows": [
+      "idle",
+      "walk",
+      "run",
+      "start",
+      "stop"
+    ],
+    "cell_size": [
+      40,
+      40
+    ]
+  }
+}

@@ -1,0 +1,2129 @@
+use crate::arena::{HEIGHT, WIDTH};
+use crate::attachments::AttachmentSlot;
+use crate::balance::{BalanceField, CombatBalance, combat_balance};
+use crate::gun_settings::{Field, FireMode, Gun, GunSettings, Tuning};
+use crate::localization::Language;
+use crate::pixel_text::{height, label, width};
+use crate::training::{TargetField, TargetSettings};
+use crate::weapon::WeaponKind;
+use crate::weapon_art::WeaponSprites;
+use crate::weapon_settings::{
+    CATEGORIES, MAX_ATTACK_SOUND, MAX_RELOAD_SOUND, MeleeField, MeleeProfile, Module,
+    WeaponProfiles,
+};
+use macroquad::prelude::*;
+
+const PANEL: Color = color_u8!(21, 29, 42, 255);
+const INK: Color = color_u8!(11, 15, 24, 255);
+const EDGE: Color = color_u8!(48, 64, 78, 255);
+const MUTED: Color = color_u8!(142, 165, 176, 255);
+const IVORY: Color = color_u8!(237, 233, 215, 255);
+const AQUA: Color = color_u8!(117, 224, 205, 255);
+const GOLD: Color = color_u8!(255, 201, 124, 255);
+const CORAL: Color = color_u8!(251, 119, 122, 255);
+
+const RESUME: Rect = Rect::new(158.0, 99.0, 164.0, 20.0);
+const DEVELOPER: Rect = Rect::new(158.0, 125.0, 164.0, 20.0);
+const LANGUAGE: Rect = Rect::new(158.0, 151.0, 164.0, 20.0);
+const VOLUME: Rect = Rect::new(225., 231., 97., 14.);
+const HOME: Rect = Rect::new(158., 203., 164., 20.);
+const RESTART: Rect = Rect::new(158.0, 177.0, 164.0, 20.0);
+const CHINESE: Rect = Rect::new(158.0, 110.0, 164.0, 20.0);
+const ENGLISH: Rect = Rect::new(158.0, 136.0, 164.0, 20.0);
+const LANGUAGE_BACK: Rect = Rect::new(158.0, 172.0, 164.0, 20.0);
+
+// 5-Region Developer Weapon Settings layout (within 18, 23, 444, 225 outer box)
+const DEV_SURFACE: Rect = Rect::new(18.0, 23.0, 444.0, 225.0);
+const REGION1_RECT: Rect = Rect::new(22.0, 46.0, 436.0, 18.0);
+const REGION2_RECT: Rect = Rect::new(22.0, 67.0, 56.0, 149.0);
+const REGION3_RECT: Rect = Rect::new(82.0, 67.0, 66.0, 149.0);
+const SYSTEM_GROUPS_RECT: Rect = Rect::new(22.0, 67.0, 124.0, 149.0);
+const REGION4_NAME_RECT: Rect = Rect::new(192.0, 68.0, 263.0, 15.0);
+const REGION4_VIEW: Rect = Rect::new(154.0, 86.0, 302.0, 116.0);
+const PLOT: Rect = Rect::new(182.0, 94.0, 260.0, 68.0);
+
+// Region 5 bottom action bar
+const BACK: Rect = Rect::new(22.0, 222.0, 56.0, 18.0);
+const WEAPON_DEFAULTS: Rect = Rect::new(166.0, 222.0, 96.0, 18.0);
+const DEFAULTS: Rect = Rect::new(268.0, 222.0, 96.0, 18.0);
+const APPLY: Rect = Rect::new(370.0, 222.0, 88.0, 18.0);
+
+// Top header bar debug visualization toggles inside Developer Mode
+const DEV_OPT_SOUND_WAVES: Rect = Rect::new(178.0, 27.0, 88.0, 15.0);
+const DEV_OPT_CROSSHAIR_DIST: Rect = Rect::new(270.0, 27.0, 88.0, 15.0);
+const DEV_OPT_NO_PLAYER_FOG: Rect = Rect::new(362.0, 27.0, 94.0, 15.0);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DevOverlayOptions {
+    pub show_sound_waves: bool,
+    pub show_crosshair_distance: bool,
+    pub disable_player_fog: bool,
+}
+
+const BALLISTICS_FIELDS: [Field; 4] = [
+    Field::Damage,
+    Field::Pellets,
+    Field::Speed,
+    Field::Range,
+];
+
+const HANDLING_BASE_FIELDS: [Field; 5] = [
+    Field::Capacity,
+    Field::ReloadTime,
+    Field::Weight,
+    Field::AimTime,
+    Field::AimLook,
+];
+
+const HANDLING_SNIPER_FIELDS: [Field; 6] = [
+    Field::Capacity,
+    Field::ReloadTime,
+    Field::RoundLoadTime,
+    Field::Weight,
+    Field::AimTime,
+    Field::AimLook,
+];
+
+const RECOIL_SPREAD_FIELDS: [Field; 15] = [
+    Field::Recoil,
+    Field::CameraShake,
+    Field::Offset,
+    Field::MuzzleSpread,
+    Field::IdleMin,
+    Field::IdleMax,
+    Field::WalkMin,
+    Field::WalkMax,
+    Field::RunMin,
+    Field::RunMax,
+    Field::AimIdleMin,
+    Field::AimIdleMax,
+    Field::AimWalkMin,
+    Field::AimWalkMax,
+    Field::AirSpread,
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GunTab {
+    Ballistics,
+    Handling,
+    Modes,
+    RecoilSpread,
+    Curve,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Ballistics,
+    Handling,
+    Modes,
+    RecoilSpread,
+    Curve,
+    Melee(Module),
+    Sound,
+    Attachments,
+}
+
+impl Section {
+    fn label(self, _weapon: WeaponKind, language: Language) -> &'static str {
+        match self {
+            Self::Ballistics => language.text("BALLISTICS", "弹道伤害"),
+            Self::Handling => language.text("HANDLING", "装填机动"),
+            Self::Modes => language.text("RATES", "模式射速"),
+            Self::RecoilSpread => language.text("SPREAD", "后坐散布"),
+            Self::Curve => language.text("CURVE", "伤害曲线"),
+            Self::Melee(m) => m.label(language),
+            Self::Sound => language.text("SOUND", "声噪设置"),
+            Self::Attachments => language.text("MODS", "配件槽位"),
+        }
+    }
+
+    fn as_gun_tab(self) -> Option<GunTab> {
+        match self {
+            Self::Ballistics => Some(GunTab::Ballistics),
+            Self::Handling => Some(GunTab::Handling),
+            Self::Modes => Some(GunTab::Modes),
+            Self::RecoilSpread => Some(GunTab::RecoilSpread),
+            Self::Curve => Some(GunTab::Curve),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScrollZone {
+    Region1,
+    Region2,
+    Region3,
+    Region4,
+}
+
+#[derive(Clone, Copy)]
+struct DragScroll {
+    zone: ScrollZone,
+    start_pos: Vec2,
+    start_scroll: f32,
+    moved: bool,
+}
+
+enum Page {
+    Closed,
+    Pause,
+    Developer,
+    Language,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SystemTab {
+    Basic,
+    Sound,
+    Armor,
+    Throwables,
+    ControlPoint,
+    Shop,
+}
+
+impl SystemTab {
+    const ALL: [Self; 6] = [
+        Self::Basic,
+        Self::Sound,
+        Self::Armor,
+        Self::Throwables,
+        Self::ControlPoint,
+        Self::Shop,
+    ];
+
+    fn label(self, language: Language) -> &'static str {
+        match self {
+            Self::Basic => language.text("BASIC", "基础设置"),
+            Self::Sound => language.text("SOUND", "声音设置"),
+            Self::Armor => language.text("ARMOR", "护甲设置"),
+            Self::Throwables => language.text("GRENADES", "投掷物"),
+            Self::ControlPoint => language.text("CONTROL PT", "占点规则"),
+            Self::Shop => language.text("SHOP", "商城价格"),
+        }
+    }
+
+    fn groups(self) -> &'static [SystemGroup] {
+        use SystemGroup::*;
+        match self {
+            Self::Basic => &[Movement, Combat],
+            Self::Sound => &[Footsteps, WorldSfx],
+            Self::Armor => &[ArmorBullet, ArmorMelee, ArmorThrow, ArmorDurability],
+            Self::Throwables => &[Frag, Smoke, Incendiary],
+            Self::ControlPoint => &[CpZones, CpEconomy],
+            Self::Shop => &[ShopWeapons, ShopGear],
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SystemGroup {
+    Movement,
+    Combat,
+    Footsteps,
+    WorldSfx,
+    ArmorBullet,
+    ArmorMelee,
+    ArmorThrow,
+    ArmorDurability,
+    Frag,
+    Smoke,
+    Incendiary,
+    CpZones,
+    CpEconomy,
+    ShopWeapons,
+    ShopGear,
+}
+
+impl SystemGroup {
+    fn label(self, language: Language) -> &'static str {
+        match self {
+            Self::Movement => language.text("MOVEMENT", "移动跳跃"),
+            Self::Combat => language.text("COMBAT", "战斗回复"),
+            Self::Footsteps => language.text("MOVEMENT SND", "移动声噪"),
+            Self::WorldSfx => language.text("WORLD SFX", "爆炸与空投"),
+            Self::ArmorBullet => language.text("BULLET %", "枪械减伤%"),
+            Self::ArmorMelee => language.text("MELEE %", "近战减伤%"),
+            Self::ArmorThrow => language.text("THROW %", "投掷减伤%"),
+            Self::ArmorDurability => language.text("DURABILITY", "护甲耐久"),
+            Self::Frag => language.text("FRAG", "破片手雷"),
+            Self::Smoke => language.text("SMOKE", "烟雾弹"),
+            Self::Incendiary => language.text("INCENDIARY", "燃烧弹"),
+            Self::CpZones => language.text("ZONES", "区域积分"),
+            Self::CpEconomy => language.text("ECONOMY", "金币经济"),
+            Self::ShopWeapons => language.text("WEAPONS", "武器价格"),
+            Self::ShopGear => language.text("GEAR & AMMO", "护甲投掷弹药"),
+        }
+    }
+
+    fn fields(self) -> &'static [BalanceField] {
+        use BalanceField::*;
+        match self {
+            Self::Movement => &[WalkSpeed, RunSpeed, AimWalkScale, JumpSpeed, Gravity],
+            Self::Combat => &[
+                SpawnInvuln,
+                RespawnDelay,
+                TdmWeaponLockLives,
+                RegenDelay,
+                RegenRate,
+                HitMergeWindow,
+            ],
+            Self::Footsteps => &[
+                SoundWalkStep,
+                SoundRunStep,
+                SoundJumpLand,
+                SoundDetourPenalty,
+                SoundSpeed,
+            ],
+            Self::WorldSfx => &[
+                SoundGrenadeBounce,
+                SoundGrenade,
+                SoundExplosion,
+                SoundCrate,
+            ],
+            Self::ArmorBullet => &[ArmorBulletLv1, ArmorBulletLv2, ArmorBulletLv3],
+            Self::ArmorMelee => &[ArmorMeleeLv1, ArmorMeleeLv2, ArmorMeleeLv3],
+            Self::ArmorThrow => &[ArmorThrowLv1, ArmorThrowLv2, ArmorThrowLv3],
+            Self::ArmorDurability => &[
+                ArmorDurabilityLv1,
+                ArmorDurabilityLv2,
+                ArmorDurabilityLv3,
+            ],
+            Self::Frag => &[FragMaxDamage, FragMinDamage, FragRadius, FragFuse],
+            Self::Smoke => &[
+                SmokeRadius,
+                SmokeDuration,
+                SmokeFuse,
+                SmokeBlindDuration,
+            ],
+            Self::Incendiary => &[
+                FireDps,
+                BurnDps,
+                FireDuration,
+                BurnDuration,
+                FireSpreadRadius,
+            ],
+            Self::CpZones => &[
+                CpTargetScore,
+                CpScoreRate,
+                CpZoneDuration,
+                CpZoneRadius,
+            ],
+            Self::CpEconomy => &[CpStartGold, CpKillGold, CpZoneGoldRate],
+            Self::ShopWeapons => &[
+                ShopPricePistol,
+                ShopPriceDagger,
+                ShopPriceSpear,
+                ShopPriceSmg,
+                ShopPriceShotgun,
+                ShopPriceCrossbow,
+                ShopPriceCarbine,
+                ShopPriceSniper,
+            ],
+            Self::ShopGear => &[
+                ShopPriceArmorLv1,
+                ShopPriceArmorLv2,
+                ShopPriceArmorLv3,
+                ShopPriceFrag,
+                ShopPriceSmoke,
+                ShopPriceIncendiary,
+                ShopPriceAmmo,
+            ],
+        }
+    }
+}
+
+pub enum Event {
+    None,
+    Changed,
+    Restart,
+    Home,
+    SetVolume(u8),
+    Apply(Tuning, WeaponProfiles, CombatBalance),
+    ApplyTargets(TargetSettings),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Setting {
+    Gun(Field),
+    Melee(MeleeField),
+    AttackSound,
+    ReloadSound,
+    Name,
+    Target(TargetField),
+    Balance(BalanceField),
+}
+
+impl Setting {
+    fn label(self, language: Language) -> &'static str {
+        match self {
+            Self::Gun(field) => field.label(language),
+            Self::Melee(field) => field.label(language),
+            Self::AttackSound => language.text("ATK SOUND", "攻击声噪"),
+            Self::ReloadSound => language.text("RLD SOUND", "换弹声噪"),
+            Self::Name => language.text("NAME", "武器名称"),
+            Self::Target(field) => field.label(language),
+            Self::Balance(field) => field.label(language),
+        }
+    }
+
+    fn step(self) -> f32 {
+        match self {
+            Self::Gun(field) => field.limits().2,
+            Self::Melee(field) => field.limits().2,
+            Self::AttackSound => 25.0,
+            Self::ReloadSound => 20.0,
+            Self::Name => unreachable!("text field"),
+            Self::Target(field) => field.limits().2,
+            Self::Balance(field) => field.limits().2,
+        }
+    }
+}
+
+struct Edit {
+    field: Setting,
+    input: String,
+    replace: bool,
+}
+
+pub struct Menu {
+    page: Page,
+    category: usize,
+    weapon: WeaponKind,
+    section: Section,
+    scroll_cat: f32,
+    scroll_weapons: f32,
+    scroll_sections: f32,
+    scroll_detail: f32,
+    drag_scroll: Option<DragScroll>,
+    dragged: Option<usize>,
+    profiles: WeaponProfiles,
+    draft: Tuning,
+    balance_draft: CombatBalance,
+    system_group: SystemGroup,
+    target_draft: TargetSettings,
+    from_console: bool,
+    edit: Option<Edit>,
+    notice: &'static str,
+    language: Language,
+    language_save_failed: bool,
+    overlay: DevOverlayOptions,
+}
+
+impl Menu {
+    pub fn new(tuning: Tuning, language: Language) -> Self {
+        Self {
+            page: Page::Closed,
+            category: 0,
+            weapon: WeaponKind::Carbine,
+            section: Section::Ballistics,
+            scroll_cat: 0.0,
+            scroll_weapons: 0.0,
+            scroll_sections: 0.0,
+            scroll_detail: 0.0,
+            drag_scroll: None,
+            dragged: None,
+            profiles: WeaponProfiles::default(),
+            draft: tuning,
+            balance_draft: combat_balance(),
+            system_group: SystemGroup::Movement,
+            target_draft: TargetSettings::default(),
+            from_console: false,
+            edit: None,
+            notice: "",
+            language,
+            language_save_failed: false,
+            overlay: DevOverlayOptions::default(),
+        }
+    }
+
+    pub const fn overlay_options(&self) -> DevOverlayOptions {
+        self.overlay
+    }
+
+    pub fn open(&self) -> bool {
+        !matches!(self.page, Page::Closed)
+    }
+
+    pub fn developer(&self) -> bool {
+        matches!(self.page, Page::Developer)
+    }
+
+    pub fn close(&mut self) {
+        self.dragged = None;
+        self.drag_scroll = None;
+        self.edit = None;
+        self.from_console = false;
+        self.page = Page::Closed;
+    }
+
+    pub fn set_language(&mut self, language: Language) {
+        self.language = language;
+    }
+
+    pub fn open_developer(&mut self, tuning: Tuning, profiles: &WeaponProfiles) {
+        self.draft = tuning;
+        self.profiles = profiles.clone();
+        self.balance_draft = combat_balance();
+        self.from_console = false;
+        self.edit = None;
+        self.notice = "";
+        self.drag_scroll = None;
+        self.ensure_valid_section();
+        self.page = Page::Developer;
+    }
+
+    fn system_tab(&self) -> Option<SystemTab> {
+        self.category
+            .checked_sub(CATEGORIES.len())
+            .and_then(|idx| SystemTab::ALL.get(idx).copied())
+    }
+
+    fn total_categories() -> usize {
+        CATEGORIES.len() + SystemTab::ALL.len()
+    }
+
+    pub fn open_targets(&mut self, settings: TargetSettings) {
+        self.page = Page::Developer;
+        self.target_draft = settings;
+        self.from_console = true;
+        self.drag_scroll = None;
+        self.notice = "";
+    }
+
+    fn back_from_settings(&mut self) {
+        self.dragged = None;
+        self.drag_scroll = None;
+        self.close();
+    }
+
+    fn gun(&self) -> Option<Gun> {
+        match self.weapon {
+            WeaponKind::Carbine => Some(Gun::Carbine),
+            WeaponKind::Shotgun => Some(Gun::Shotgun),
+            WeaponKind::Crossbow => Some(Gun::Crossbow),
+            kind => kind.asset_index().map(Gun::Catalog),
+        }
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        if self.gun().is_some() {
+            vec![
+                Section::Ballistics,
+                Section::Handling,
+                Section::Modes,
+                Section::RecoilSpread,
+                Section::Curve,
+                Section::Sound,
+                Section::Attachments,
+            ]
+        } else {
+            let mut list: Vec<Section> = self
+                .melee_modules()
+                .iter()
+                .copied()
+                .map(Section::Melee)
+                .collect();
+            list.push(Section::Sound);
+            list.push(Section::Attachments);
+            list
+        }
+    }
+
+    fn ensure_valid_section(&mut self) {
+        let valid = self.sections();
+        if !valid.contains(&self.section) {
+            self.section = valid[0];
+        }
+    }
+
+    fn melee_modules(&self) -> &'static [Module] {
+        if self.weapon == WeaponKind::Spear {
+            &Module::ALL
+        } else {
+            &Module::ALL[..2]
+        }
+    }
+
+    fn detail_fields(&self) -> Vec<Setting> {
+        if self.from_console {
+            return TargetField::ALL.into_iter().map(Setting::Target).collect();
+        }
+        if self.system_tab().is_some() {
+            return self
+                .system_group
+                .fields()
+                .iter()
+                .copied()
+                .map(Setting::Balance)
+                .collect();
+        }
+        match self.section {
+            Section::Sound => vec![Setting::AttackSound, Setting::ReloadSound],
+            Section::Attachments | Section::Curve => Vec::new(),
+            Section::Ballistics => BALLISTICS_FIELDS.into_iter().map(Setting::Gun).collect(),
+            Section::Handling => {
+                let Some(gun) = self.gun() else {
+                    return Vec::new();
+                };
+                handling_fields(gun)
+                    .iter()
+                    .copied()
+                    .map(Setting::Gun)
+                    .collect()
+            }
+            Section::RecoilSpread => RECOIL_SPREAD_FIELDS.into_iter().map(Setting::Gun).collect(),
+            Section::Modes => {
+                let Some(gun) = self.gun() else {
+                    return Vec::new();
+                };
+                let settings = self.gun_settings(gun);
+                let mut out = Vec::new();
+                for mode in FireMode::ALL
+                    .into_iter()
+                    .filter(|mode| mode.supported(gun) && settings.mode_enabled(*mode))
+                {
+                    match mode {
+                        FireMode::Burst => {
+                            out.push(Setting::Gun(Field::BurstSpacing));
+                            out.push(Setting::Gun(Field::BurstInterval));
+                        }
+                        _ => out.push(Setting::Gun(mode.interval_field())),
+                    }
+                }
+                out
+            }
+            Section::Melee(module) => {
+                if self.profiles.melee(self.weapon).enabled(module) {
+                    module.fields().iter().copied().map(Setting::Melee).collect()
+                } else {
+                    Vec::new()
+                }
+            }
+        }
+    }
+
+    fn max_cat_scroll(&self) -> f32 {
+        let total = Self::total_categories() as f32 * 73.0 - 3.0;
+        (total - REGION1_RECT.w).max(0.0)
+    }
+
+    fn max_weapon_scroll(&self) -> f32 {
+        if self.system_tab().is_some() {
+            return 0.0;
+        }
+        let count = CATEGORIES[self.category].2.len();
+        let total = if count == 0 {
+            0.0
+        } else {
+            count as f32 * 25.0 - 2.0
+        };
+        (total - REGION2_RECT.h).max(0.0)
+    }
+
+    fn max_section_scroll(&self) -> f32 {
+        if let Some(tab) = self.system_tab() {
+            let count = tab.groups().len();
+            let total = if count == 0 {
+                0.0
+            } else {
+                count as f32 * 25.0 - 3.0
+            };
+            return (total - SYSTEM_GROUPS_RECT.h).max(0.0);
+        }
+        let count = self.sections().len();
+        let total = if count == 0 {
+            0.0
+        } else {
+            count as f32 * 21.0 - 3.0
+        };
+        (total - REGION3_RECT.h).max(0.0)
+    }
+
+    fn max_detail_scroll(&self) -> f32 {
+        if self.from_console {
+            return 0.0;
+        }
+        let len = self.detail_fields().len();
+        if self.system_tab().is_some() {
+            let content_h = 4.0 + len as f32 * 20.0 + 4.0;
+            return (content_h - REGION4_VIEW.h).max(0.0);
+        }
+        let content_h = match self.section {
+            Section::Modes => {
+                if len == 0 {
+                    54.0
+                } else {
+                    34.0 + len as f32 * 20.0
+                }
+            }
+            Section::Sound => 82.0,
+            Section::Attachments | Section::Curve => 112.0,
+            _ => 4.0 + len.div_ceil(2) as f32 * 19.0 + 2.0,
+        };
+        (content_h - REGION4_VIEW.h).max(0.0)
+    }
+
+    fn clamp_scrolls(&mut self) {
+        self.scroll_cat = self.scroll_cat.clamp(0.0, self.max_cat_scroll());
+        self.scroll_weapons = self.scroll_weapons.clamp(0.0, self.max_weapon_scroll());
+        self.scroll_sections = self.scroll_sections.clamp(0.0, self.max_section_scroll());
+        self.scroll_detail = self.scroll_detail.clamp(0.0, self.max_detail_scroll());
+    }
+
+    fn gun_settings(&self, gun: Gun) -> GunSettings {
+        match gun {
+            Gun::Catalog(i) => self.draft.catalog[i],
+            Gun::Carbine => self.draft.carbine,
+            Gun::Shotgun => self.draft.shotgun,
+            Gun::Crossbow => self.draft.crossbow,
+        }
+    }
+
+    fn detail_controls(&self, index: usize, field: Setting) -> (Rect, Rect, Rect, Vec2) {
+        if self.from_console {
+            let x = 28.0;
+            let y = 85.0 + index as f32 * 18.0;
+            return (
+                Rect::new(x + 83.0, y, 16.0, 16.0),
+                Rect::new(x + 101.0, y, 44.0, 16.0),
+                Rect::new(x + 147.0, y, 16.0, 16.0),
+                vec2(x, y),
+            );
+        }
+        if matches!(field, Setting::Balance(_)) {
+            let y = REGION4_VIEW.y + 4.0 + index as f32 * 20.0 - self.scroll_detail;
+            return (
+                Rect::new(288.0, y, 16.0, 16.0),
+                Rect::new(306.0, y, 56.0, 16.0),
+                Rect::new(364.0, y, 16.0, 16.0),
+                vec2(158.0, y),
+            );
+        }
+        if matches!(self.section, Section::Sound) {
+            let y = REGION4_VIEW.y + 6.0 + index as f32 * 40.0 - self.scroll_detail;
+            return (
+                Rect::new(244.0, y, 16.0, 16.0),
+                Rect::new(262.0, y, 52.0, 16.0),
+                Rect::new(316.0, y, 16.0, 16.0),
+                vec2(158.0, y),
+            );
+        }
+        if matches!(self.section, Section::Modes) {
+            let y_base = REGION4_VIEW.y + 34.0 - self.scroll_detail;
+            let y = y_base + index as f32 * 20.0;
+            let _ = field;
+            return (
+                Rect::new(280.0, y, 16.0, 15.0),
+                Rect::new(298.0, y, 54.0, 15.0),
+                Rect::new(354.0, y, 16.0, 15.0),
+                vec2(158.0, y),
+            );
+        }
+        // Two compact columns inside REGION4_VIEW (x = 156..452)
+        let col = index % 2;
+        let row = index / 2;
+        let x = 156.0 + col as f32 * 150.0;
+        let y = REGION4_VIEW.y + 4.0 + row as f32 * 19.0 - self.scroll_detail;
+        (
+            Rect::new(x + 71.0, y, 14.0, 15.0),
+            Rect::new(x + 86.0, y, 42.0, 15.0),
+            Rect::new(x + 129.0, y, 14.0, 15.0),
+            vec2(x, y),
+        )
+    }
+
+    fn value(&self, setting: Setting) -> f32 {
+        match setting {
+            Setting::Gun(field) => match self.gun().expect("firearm field") {
+                Gun::Carbine => self.draft.carbine[field],
+                Gun::Shotgun => self.draft.shotgun[field],
+                Gun::Crossbow => self.draft.crossbow[field],
+                Gun::Catalog(i) => self.draft.catalog[i][field],
+            },
+            Setting::Melee(field) => self.profiles.melee(self.weapon).value(field),
+            Setting::AttackSound => self.profiles.attack_sound(self.weapon),
+            Setting::ReloadSound => self.profiles.reload_sound(self.weapon),
+            Setting::Target(field) => self.target_draft.get(field),
+            Setting::Balance(field) => field.get(&self.balance_draft),
+            Setting::Name => unreachable!("text field"),
+        }
+    }
+
+    fn set_value(&mut self, setting: Setting, value: f32) {
+        match setting {
+            Setting::Gun(field) => {
+                let gun = self.gun().expect("firearm field");
+                self.draft.gun_mut(gun).set(field, value);
+            }
+            Setting::Melee(field) => self.profiles.melee_mut(self.weapon).set(field, value),
+            Setting::AttackSound => self.profiles.set_attack_sound(self.weapon, value),
+            Setting::ReloadSound => self.profiles.set_reload_sound(self.weapon, value),
+            Setting::Target(field) => self.target_draft.set(field, value),
+            Setting::Balance(field) => field.set(&mut self.balance_draft, value),
+            Setting::Name => unreachable!("text field"),
+        }
+    }
+
+    pub fn editing_name(&self) -> bool {
+        self.edit
+            .as_ref()
+            .is_some_and(|edit| edit.field == Setting::Name)
+    }
+
+    pub fn report_saved(&mut self, saved: bool) {
+        self.notice = if saved {
+            self.language.text("APPLIED AND SAVED", "已应用并保存")
+        } else {
+            self.language
+                .text("APPLIED / SAVE FAILED", "已应用，保存失败")
+        };
+    }
+
+    fn finish_edit(&mut self) {
+        if let Some(edit) = self.edit.take() {
+            if edit.field == Setting::Name {
+                if !edit.replace {
+                    self.profiles.set_name(self.weapon, &edit.input);
+                }
+            } else if let Ok(value) = edit.input.parse() {
+                self.set_value(edit.field, value);
+            }
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        pointer: Vec2,
+        tuning: Tuning,
+        target_settings: TargetSettings,
+        profiles: &WeaponProfiles,
+    ) -> Event {
+        if !self.open() {
+            return Event::None;
+        }
+        if is_key_pressed(KeyCode::Escape) {
+            if self.edit.take().is_some() {
+                return Event::None;
+            }
+            self.back_from_settings();
+            return Event::Changed;
+        }
+        let press = is_mouse_button_pressed(MouseButton::Left);
+        if matches!(self.page, Page::Pause) && press {
+            if VOLUME.contains(pointer) {
+                let step = ((pointer.x - VOLUME.x) / (VOLUME.w - 1.) * 10.)
+                    .round()
+                    .clamp(0., 10.) as u8;
+                return Event::SetVolume(step * 10);
+            }
+            if RESUME.contains(pointer) {
+                self.close();
+                return Event::Changed;
+            }
+            if DEVELOPER.contains(pointer) {
+                self.draft = tuning;
+                self.profiles = profiles.clone();
+                self.balance_draft = combat_balance();
+                self.target_draft = target_settings;
+                self.notice = "";
+                self.drag_scroll = None;
+                self.ensure_valid_section();
+                self.page = Page::Developer;
+                return Event::Changed;
+            }
+            if LANGUAGE.contains(pointer) {
+                self.page = Page::Language;
+                return Event::Changed;
+            }
+            if HOME.contains(pointer) {
+                self.close();
+                return Event::Home;
+            }
+            if RESTART.contains(pointer) {
+                self.close();
+                return Event::Restart;
+            }
+        }
+        if matches!(self.page, Page::Language) && press {
+            if LANGUAGE_BACK.contains(pointer) {
+                self.page = Page::Pause;
+                return Event::Changed;
+            }
+            if CHINESE.contains(pointer) || ENGLISH.contains(pointer) {
+                self.language = if CHINESE.contains(pointer) {
+                    Language::SimplifiedChinese
+                } else {
+                    Language::English
+                };
+                self.language_save_failed = self.language.save().is_err();
+                return Event::Changed;
+            }
+        }
+        if !self.developer() {
+            return Event::None;
+        }
+
+        // Mouse wheel scrolling for Regions 1..4
+        if !self.from_console {
+            let (wx, wy) = mouse_wheel();
+            if wx.abs() > 0.01 || wy.abs() > 0.01 {
+                let wheel = if REGION1_RECT.contains(pointer) && wx.abs() > wy.abs() {
+                    wx
+                } else {
+                    wy
+                };
+                if REGION1_RECT.contains(pointer) {
+                    self.scroll_cat += -wheel.signum() * 36.5;
+                } else if self.system_tab().is_some() && SYSTEM_GROUPS_RECT.contains(pointer) {
+                    self.scroll_sections += -wheel.signum() * 18.0;
+                } else if self.system_tab().is_none() && REGION2_RECT.contains(pointer) {
+                    self.scroll_weapons += -wheel.signum() * 18.0;
+                } else if self.system_tab().is_none() && REGION3_RECT.contains(pointer) {
+                    self.scroll_sections += -wheel.signum() * 18.0;
+                } else if REGION4_VIEW.contains(pointer) {
+                    self.scroll_detail += -wheel.signum() * 18.0;
+                }
+                self.clamp_scrolls();
+            }
+        }
+
+        if let Some(edit) = &mut self.edit {
+            let name = edit.field == Setting::Name;
+            let control = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+            if name
+                && control
+                && is_key_pressed(KeyCode::V)
+                && let Some(text) = macroquad::miniquad::window::clipboard_get()
+            {
+                if edit.replace {
+                    edit.input.clear();
+                }
+                edit.replace = false;
+                let room = 20_usize.saturating_sub(edit.input.chars().count());
+                edit.input
+                    .extend(text.chars().filter(|c| !c.is_control()).take(room));
+            }
+            while let Some(character) = get_char_pressed() {
+                if name && !control && !character.is_control() {
+                    if edit.replace {
+                        edit.input.clear();
+                    }
+                    edit.replace = false;
+                    if edit.input.chars().count() < 20 {
+                        edit.input.push(character);
+                    }
+                } else if !name
+                    && edit.input.len() < 9
+                    && (character.is_ascii_digit() || character == '.')
+                {
+                    edit.input.push(character);
+                }
+            }
+            if is_key_pressed(KeyCode::Backspace) {
+                if edit.replace {
+                    edit.input.clear();
+                } else {
+                    edit.input.pop();
+                }
+                edit.replace = false;
+            }
+            if is_key_pressed(KeyCode::Enter) || press {
+                self.finish_edit();
+            }
+        }
+
+        if press {
+            if DEV_OPT_SOUND_WAVES.contains(pointer) {
+                self.overlay.show_sound_waves = !self.overlay.show_sound_waves;
+                return Event::Changed;
+            }
+            if DEV_OPT_CROSSHAIR_DIST.contains(pointer) {
+                self.overlay.show_crosshair_distance = !self.overlay.show_crosshair_distance;
+                return Event::Changed;
+            }
+            if DEV_OPT_NO_PLAYER_FOG.contains(pointer) {
+                self.overlay.disable_player_fog = !self.overlay.disable_player_fog;
+                return Event::Changed;
+            }
+        }
+
+        // Damage curve control point dragging takes priority over Region 4 scroll drag.
+        if self.section == Section::Curve
+            && !self.from_console
+            && let Some(gun) = self.gun()
+        {
+            if press {
+                self.dragged = self
+                    .gun_settings(gun)
+                    .curve
+                    .points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &p)| (i, plot_point(p).distance(pointer)))
+                    .filter(|(_, d)| *d <= 6.0)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(i, _)| i);
+            }
+            if let Some(i) = self.dragged {
+                if is_mouse_button_down(MouseButton::Left) {
+                    self.draft.gun_mut(gun).curve.move_point(
+                        i,
+                        vec2(
+                            (pointer.x - PLOT.x) / PLOT.w,
+                            (PLOT.bottom() - pointer.y) / PLOT.h,
+                        ),
+                    );
+                    self.notice = "";
+                    return Event::None;
+                }
+                self.dragged = None;
+                return Event::None;
+            }
+        }
+
+        // Left-button drag scrolling vs click detection across Regions 1..4
+        if !self.from_console && press && self.drag_scroll.is_none() {
+            if REGION1_RECT.contains(pointer) {
+                self.drag_scroll = Some(DragScroll {
+                    zone: ScrollZone::Region1,
+                    start_pos: pointer,
+                    start_scroll: self.scroll_cat,
+                    moved: false,
+                });
+            } else if self.system_tab().is_some() && SYSTEM_GROUPS_RECT.contains(pointer) {
+                self.drag_scroll = Some(DragScroll {
+                    zone: ScrollZone::Region3,
+                    start_pos: pointer,
+                    start_scroll: self.scroll_sections,
+                    moved: false,
+                });
+            } else if self.system_tab().is_none() && REGION2_RECT.contains(pointer) {
+                self.drag_scroll = Some(DragScroll {
+                    zone: ScrollZone::Region2,
+                    start_pos: pointer,
+                    start_scroll: self.scroll_weapons,
+                    moved: false,
+                });
+            } else if self.system_tab().is_none() && REGION3_RECT.contains(pointer) {
+                self.drag_scroll = Some(DragScroll {
+                    zone: ScrollZone::Region3,
+                    start_pos: pointer,
+                    start_scroll: self.scroll_sections,
+                    moved: false,
+                });
+            } else if REGION4_VIEW.contains(pointer) {
+                self.drag_scroll = Some(DragScroll {
+                    zone: ScrollZone::Region4,
+                    start_pos: pointer,
+                    start_scroll: self.scroll_detail,
+                    moved: false,
+                });
+            }
+        }
+
+        if let Some(mut ds) = self.drag_scroll {
+            if is_mouse_button_down(MouseButton::Left) {
+                if pointer.distance(ds.start_pos) >= 3.0 {
+                    ds.moved = true;
+                }
+                if ds.moved {
+                    match ds.zone {
+                        ScrollZone::Region1 => {
+                            self.scroll_cat = ds.start_scroll - (pointer.x - ds.start_pos.x);
+                        }
+                        ScrollZone::Region2 => {
+                            self.scroll_weapons = ds.start_scroll - (pointer.y - ds.start_pos.y);
+                        }
+                        ScrollZone::Region3 => {
+                            self.scroll_sections = ds.start_scroll - (pointer.y - ds.start_pos.y);
+                        }
+                        ScrollZone::Region4 => {
+                            self.scroll_detail = ds.start_scroll - (pointer.y - ds.start_pos.y);
+                        }
+                    }
+                    self.clamp_scrolls();
+                }
+                self.drag_scroll = Some(ds);
+                return Event::None;
+            }
+            self.drag_scroll = None;
+            if ds.moved {
+                return Event::None;
+            }
+            return self.handle_developer_click(pointer);
+        }
+
+        if self.from_console && press {
+            return self.handle_developer_click(pointer);
+        }
+
+        // Bottom bar and name bar are outside scroll zones; handle immediate press for instant feedback.
+        if press
+            && (BACK.contains(pointer)
+                || WEAPON_DEFAULTS.contains(pointer)
+                || DEFAULTS.contains(pointer)
+                || APPLY.contains(pointer)
+                || (self.system_tab().is_none() && REGION4_NAME_RECT.contains(pointer)))
+        {
+            return self.handle_developer_click(pointer);
+        }
+
+        Event::None
+    }
+
+    fn handle_developer_click(&mut self, pointer: Vec2) -> Event {
+        if BACK.contains(pointer) {
+            self.back_from_settings();
+            return Event::Changed;
+        }
+        if !self.from_console {
+            if REGION1_RECT.contains(pointer) {
+                for index in 0..Self::total_categories() {
+                    let r = self.category_button(index);
+                    if r.x >= REGION1_RECT.x - 1.0
+                        && r.right() <= REGION1_RECT.right() + 1.0
+                        && r.contains(pointer)
+                    {
+                        if let Some(&(_, _, items)) = CATEGORIES.get(index) {
+                            if !items.is_empty() {
+                                if self.category != index {
+                                    self.category = index;
+                                    self.scroll_weapons = 0.0;
+                                    self.scroll_sections = 0.0;
+                                    self.scroll_detail = 0.0;
+                                    self.weapon = items[0];
+                                    self.ensure_valid_section();
+                                    self.clamp_scrolls();
+                                }
+                                self.notice = "";
+                            }
+                        } else if let Some(sys_tab) =
+                            SystemTab::ALL.get(index - CATEGORIES.len()).copied()
+                        {
+                            if self.category != index {
+                                self.category = index;
+                                self.system_group = sys_tab.groups()[0];
+                                self.scroll_weapons = 0.0;
+                                self.scroll_sections = 0.0;
+                                self.scroll_detail = 0.0;
+                                self.clamp_scrolls();
+                            }
+                            self.notice = "";
+                        }
+                        return Event::None;
+                    }
+                }
+            }
+            if let Some(sys_tab) = self.system_tab() {
+                if SYSTEM_GROUPS_RECT.contains(pointer) {
+                    for (idx, &grp) in sys_tab.groups().iter().enumerate() {
+                        if self.system_group_button(idx).contains(pointer) {
+                            if self.system_group != grp {
+                                self.system_group = grp;
+                                self.scroll_detail = 0.0;
+                                self.clamp_scrolls();
+                            }
+                            self.notice = "";
+                            return Event::None;
+                        }
+                    }
+                }
+            } else {
+                if REGION2_RECT.contains(pointer) {
+                    for (index, &weapon) in CATEGORIES[self.category].2.iter().enumerate() {
+                        if self.weapon_button(index).contains(pointer) {
+                            if self.weapon != weapon {
+                                self.weapon = weapon;
+                                self.scroll_sections = 0.0;
+                                self.scroll_detail = 0.0;
+                                self.ensure_valid_section();
+                                self.clamp_scrolls();
+                                self.notice = "";
+                            }
+                            return Event::None;
+                        }
+                    }
+                }
+                if REGION3_RECT.contains(pointer) {
+                    let secs = self.sections();
+                    for (idx, sec) in secs.into_iter().enumerate() {
+                        let cell = self.section_button(idx);
+                        if cell.contains(pointer) {
+                            if let Section::Melee(module) = sec {
+                                let toggle = Rect::new(cell.x, cell.y, 15.0, cell.h);
+                                if toggle.contains(pointer) {
+                                    self.profiles.melee_mut(self.weapon).toggle(module);
+                                }
+                            }
+                            if self.section != sec {
+                                self.section = sec;
+                                self.scroll_detail = 0.0;
+                                self.clamp_scrolls();
+                            }
+                            self.notice = "";
+                            return Event::None;
+                        }
+                    }
+                }
+                if REGION4_NAME_RECT.contains(pointer) {
+                    while get_char_pressed().is_some() {}
+                    self.edit = Some(Edit {
+                        field: Setting::Name,
+                        input: self.profiles.name(self.weapon, self.language).to_owned(),
+                        replace: true,
+                    });
+                    return Event::None;
+                }
+                if REGION4_VIEW.contains(pointer) {
+                    if self.section == Section::Modes
+                        && let Some(gun) = self.gun()
+                    {
+                        for (index, mode) in FireMode::ALL
+                            .into_iter()
+                            .filter(|mode| mode.supported(gun))
+                            .enumerate()
+                        {
+                            if self.fire_mode_button(index).contains(pointer) {
+                                let settings = self.draft.gun_mut(gun);
+                                settings.set_mode_enabled(mode, !settings.mode_enabled(mode));
+                                self.clamp_scrolls();
+                                self.notice = "";
+                                return Event::None;
+                            }
+                        }
+                    }
+                    if self.section == Section::Attachments {
+                        for slot in AttachmentSlot::ALL {
+                            if self.attachment_toggle_button(slot).contains(pointer) {
+                                self.profiles.toggle_attachment_slot(self.weapon, slot);
+                                self.notice = "";
+                                return Event::None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let is_system = !self.from_console && self.system_tab().is_some();
+        let reset_all = (!self.from_console && (is_system || self.gun().is_some()))
+            && WEAPON_DEFAULTS.contains(pointer);
+        if DEFAULTS.contains(pointer) || reset_all {
+            if self.from_console {
+                self.target_draft = TargetSettings::default();
+            } else if is_system {
+                let defaults = CombatBalance::default();
+                if reset_all {
+                    self.balance_draft = defaults;
+                } else {
+                    for &field in self.system_group.fields() {
+                        field.set(&mut self.balance_draft, field.get(&defaults));
+                    }
+                }
+            } else if let Some(gun) = self.gun() {
+                if reset_all {
+                    self.profiles.set_name(self.weapon, "");
+                    self.profiles.reset_audio_mods(self.weapon);
+                    *self.draft.gun_mut(gun) = GunSettings::defaults(gun);
+                } else if let Some(tab) = self.section.as_gun_tab() {
+                    restore_gun_tab(self.draft.gun_mut(gun), gun, tab);
+                } else {
+                    self.profiles.reset_audio_mods(self.weapon);
+                }
+            } else {
+                self.profiles.set_name(self.weapon, "");
+                self.profiles.reset_audio_mods(self.weapon);
+                *self.profiles.melee_mut(self.weapon) = MeleeProfile::defaults(self.weapon);
+            }
+            self.notice = self
+                .language
+                .text("DEFAULTS SELECTED", "已恢复默认值，等待应用");
+            return Event::None;
+        } else if APPLY.contains(pointer) {
+            return if self.from_console {
+                Event::ApplyTargets(self.target_draft)
+            } else {
+                Event::Apply(self.draft, self.profiles.clone(), self.balance_draft)
+            };
+        }
+
+        let fields = self.detail_fields();
+        for (index, field) in fields.into_iter().enumerate() {
+            let (minus, entry, plus, _) = self.detail_controls(index, field);
+            if !self.from_console
+                && (minus.y < REGION4_VIEW.y - 1.0 || minus.bottom() > REGION4_VIEW.bottom() + 1.0)
+            {
+                continue;
+            }
+            if minus.contains(pointer) || plus.contains(pointer) {
+                let step = field.step() * if plus.contains(pointer) { 1.0 } else { -1.0 };
+                self.set_value(
+                    field,
+                    (10000.0 * (self.value(field) + step)).round() / 10000.0,
+                );
+                self.notice = "";
+                return Event::None;
+            } else if entry.contains(pointer) {
+                while get_char_pressed().is_some() {}
+                self.edit = Some(Edit {
+                    field,
+                    input: String::new(),
+                    replace: false,
+                });
+                self.notice = "";
+                return Event::None;
+            }
+        }
+        Event::None
+    }
+
+    fn category_button(&self, index: usize) -> Rect {
+        Rect::new(
+            REGION1_RECT.x + index as f32 * 73.0 - self.scroll_cat,
+            REGION1_RECT.y + 1.0,
+            70.0,
+            15.0,
+        )
+    }
+
+    fn system_group_button(&self, index: usize) -> Rect {
+        Rect::new(
+            SYSTEM_GROUPS_RECT.x + 2.0,
+            SYSTEM_GROUPS_RECT.y + 2.0 + index as f32 * 25.0 - self.scroll_sections,
+            SYSTEM_GROUPS_RECT.w - 6.0,
+            22.0,
+        )
+    }
+
+    fn weapon_button(&self, index: usize) -> Rect {
+        Rect::new(
+            REGION2_RECT.x + 1.0,
+            REGION2_RECT.y + 1.0 + index as f32 * 25.0 - self.scroll_weapons,
+            51.0,
+            23.0,
+        )
+    }
+
+    fn section_button(&self, index: usize) -> Rect {
+        Rect::new(
+            REGION3_RECT.x + 1.0,
+            REGION3_RECT.y + 1.0 + index as f32 * 21.0 - self.scroll_sections,
+            61.0,
+            18.0,
+        )
+    }
+
+    fn fire_mode_button(&self, index: usize) -> Rect {
+        Rect::new(
+            REGION4_VIEW.x + 4.0 + index as f32 * 98.0,
+            REGION4_VIEW.y + 6.0 - self.scroll_detail,
+            92.0,
+            18.0,
+        )
+    }
+
+    fn attachment_toggle_button(&self, slot: AttachmentSlot) -> Rect {
+        let i = slot.index();
+        let col = (i % 3) as f32;
+        let row = (i / 3) as f32;
+        Rect::new(
+            REGION4_VIEW.x + 6.0 + col * 97.0,
+            REGION4_VIEW.y + 22.0 + row * 44.0 - self.scroll_detail,
+            92.0,
+            38.0,
+        )
+    }
+
+    pub fn draw(&self, pointer: Vec2, weapons: &WeaponSprites, in_match: bool, volume: u8) {
+        if !self.open() {
+            return;
+        }
+        draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, color_u8!(7, 11, 19, 185));
+        let tr = |en, zh| self.language.text(en, zh);
+        if matches!(self.page, Page::Language) {
+            surface(Rect::new(140.0, 73.0, 200.0, 129.0));
+            centered(tr("LANGUAGE", "界面语言"), 240.0, 88.0, 1.0, IVORY);
+            button(
+                CHINESE,
+                "简体中文",
+                pointer,
+                self.language == Language::SimplifiedChinese,
+            );
+            button(
+                ENGLISH,
+                "ENGLISH",
+                pointer,
+                self.language == Language::English,
+            );
+            if self.language_save_failed {
+                centered(
+                    tr("SAVE FAILED", "语言选择未能保存"),
+                    240.0,
+                    159.0,
+                    1.0,
+                    GOLD,
+                );
+            }
+            button(LANGUAGE_BACK, tr("BACK", "返回"), pointer, false);
+            return;
+        }
+        if !self.developer() {
+            surface(Rect::new(140.0, 66.0, 200.0, 186.0));
+            centered(tr("PAUSED", "已暂停"), 240.0, 80.0, 1.0, IVORY);
+            button(RESUME, tr("RESUME", "继续游戏"), pointer, false);
+            button(DEVELOPER, tr("DEVELOPER MODE", "开发者模式"), pointer, true);
+            button(LANGUAGE, "语言 / LANGUAGE", pointer, false);
+            button(
+                HOME,
+                if in_match {
+                    tr("EDIT MATCH", "返回布置")
+                } else {
+                    tr("ARENA EDITOR", "返回编辑模式")
+                },
+                pointer,
+                false,
+            );
+            button(RESTART, tr("RESTART", "重新开始"), pointer, false);
+            label(
+                &format!("{} {}%", tr("SFX", "音效"), volume),
+                158.,
+                235.,
+                1.,
+                IVORY,
+            );
+            draw_rectangle(VOLUME.x, VOLUME.y + 5., VOLUME.w, 4., EDGE);
+            let fill = VOLUME.w * f32::from(volume) / 100.;
+            draw_rectangle(VOLUME.x, VOLUME.y + 5., fill, 4., AQUA);
+            draw_rectangle(
+                (VOLUME.x + fill - 1.).clamp(VOLUME.x, VOLUME.right() - 2.),
+                VOLUME.y + 2.,
+                2.,
+                10.,
+                IVORY,
+            );
+            return;
+        }
+
+        surface(DEV_SURFACE);
+        let heading = if self.from_console {
+            tr("TARGET SETTINGS", "标靶设置")
+        } else {
+            tr("DEVELOPER MODE", "开发者模式")
+        };
+        label(heading, 24.0, 27.0, 1.5, IVORY);
+        draw_dev_toggle(
+            DEV_OPT_SOUND_WAVES,
+            tr("SOUND WAVES", "声纹传播线"),
+            pointer,
+            self.overlay.show_sound_waves,
+        );
+        draw_dev_toggle(
+            DEV_OPT_CROSSHAIR_DIST,
+            tr("AIM DIST", "准心测距"),
+            pointer,
+            self.overlay.show_crosshair_distance,
+        );
+        draw_dev_toggle(
+            DEV_OPT_NO_PLAYER_FOG,
+            tr("NO PLAYER FOG", "关玩家迷雾"),
+            pointer,
+            self.overlay.disable_player_fog,
+        );
+
+        if !self.from_console {
+            // Region 1: Category bar box (Weapon categories + scrollable System tabs)
+            draw_rectangle(
+                REGION1_RECT.x,
+                REGION1_RECT.y,
+                REGION1_RECT.w,
+                REGION1_RECT.h,
+                INK,
+            );
+            draw_rectangle_lines(
+                REGION1_RECT.x,
+                REGION1_RECT.y,
+                REGION1_RECT.w,
+                REGION1_RECT.h,
+                1.0,
+                EDGE,
+            );
+            for index in 0..Self::total_categories() {
+                let r = self.category_button(index);
+                if r.x >= REGION1_RECT.x - 1.0 && r.right() <= REGION1_RECT.right() + 1.0 {
+                    let tab_label = if let Some(&(en, zh, _)) = CATEGORIES.get(index) {
+                        tr(en, zh)
+                    } else {
+                        SystemTab::ALL[index - CATEGORIES.len()].label(self.language)
+                    };
+                    button(r, tab_label, pointer, self.category == index);
+                }
+            }
+            draw_h_scrollbar(
+                Rect::new(
+                    REGION1_RECT.x + 1.0,
+                    REGION1_RECT.bottom() - 2.0,
+                    REGION1_RECT.w - 2.0,
+                    2.0,
+                ),
+                self.scroll_cat,
+                self.max_cat_scroll(),
+            );
+
+            if let Some(sys_tab) = self.system_tab() {
+                draw_line(150.0, 66.0, 150.0, 218.0, 1.0, EDGE);
+                for (idx, &grp) in sys_tab.groups().iter().enumerate() {
+                    let cell = self.system_group_button(idx);
+                    if cell.y < SYSTEM_GROUPS_RECT.y - 1.0
+                        || cell.bottom() > SYSTEM_GROUPS_RECT.bottom() + 1.0
+                    {
+                        continue;
+                    }
+                    button(cell, grp.label(self.language), pointer, self.system_group == grp);
+                }
+                label(
+                    self.system_group.label(self.language),
+                    156.0,
+                    70.0,
+                    1.05,
+                    AQUA,
+                );
+                let hint_right = tr("WHEEL TO SWITCH TABS", "顶部栏可滚轮/拖动滑动");
+                label(
+                    hint_right,
+                    454.0 - width(hint_right, 0.8),
+                    71.5,
+                    0.8,
+                    MUTED,
+                );
+                draw_line(154.0, 84.0, 456.0, 84.0, 1.0, EDGE);
+                draw_v_scrollbar(
+                    Rect::new(REGION4_VIEW.right() - 2.0, REGION4_VIEW.y, 2.0, REGION4_VIEW.h),
+                    self.scroll_detail,
+                    self.max_detail_scroll(),
+                );
+            } else {
+                // Dividers separating Regions 2 / 3 / 4
+                draw_line(80.0, 66.0, 80.0, 218.0, 1.0, EDGE);
+                draw_line(150.0, 66.0, 150.0, 218.0, 1.0, EDGE);
+
+                // Region 2: Narrow left vertical weapon icon column (52x23 cards + scrollbar)
+                for (index, &weapon) in CATEGORIES[self.category].2.iter().enumerate() {
+                    let cell = self.weapon_button(index);
+                    if cell.y < REGION2_RECT.y - 1.0 || cell.bottom() > REGION2_RECT.bottom() + 1.0 {
+                        continue;
+                    }
+                    surface(cell);
+                    if weapon == self.weapon || cell.contains(pointer) {
+                        draw_rectangle_lines(
+                            cell.x,
+                            cell.y,
+                            cell.w,
+                            cell.h,
+                            1.0,
+                            if weapon == self.weapon { AQUA } else { GOLD },
+                        );
+                    }
+                    weapons.draw_sprite_box(
+                        weapon,
+                        vec2(cell.x + cell.w * 0.5, cell.y + cell.h * 0.5),
+                        vec2(44.0, 17.0),
+                        1.35,
+                        false,
+                        WHITE,
+                    );
+                }
+                draw_v_scrollbar(
+                    Rect::new(REGION2_RECT.right() - 2.0, REGION2_RECT.y, 2.0, REGION2_RECT.h),
+                    self.scroll_weapons,
+                    self.max_weapon_scroll(),
+                );
+
+                // Region 3: Vertical section tabs (separating Sound and Attachments cleanly)
+                let secs = self.sections();
+                for (idx, sec) in secs.into_iter().enumerate() {
+                    let cell = self.section_button(idx);
+                    if cell.y < REGION3_RECT.y - 1.0 || cell.bottom() > REGION3_RECT.bottom() + 1.0 {
+                        continue;
+                    }
+                    let active = self.section == sec;
+                    if let Section::Melee(module) = sec {
+                        button(cell, "", pointer, active);
+                        let enabled = self.profiles.melee(self.weapon).enabled(module);
+                        checkbox(cell.x + 3.0, cell.y + 3.5, enabled);
+                        let text = sec.label(self.weapon, self.language);
+                        let tx = cell.x + 17.0;
+                        let max_w = (cell.w - 19.0).max(8.0);
+                        let sc = (max_w / width(text, 1.0).max(1.0)).min(0.88);
+                        label(
+                            text,
+                            tx,
+                            (cell.y + (cell.h - height(text, sc)) * 0.5).round(),
+                            sc,
+                            if active { INK } else { IVORY },
+                        );
+                    } else {
+                        button(cell, sec.label(self.weapon, self.language), pointer, active);
+                    }
+                }
+                draw_v_scrollbar(
+                    Rect::new(REGION3_RECT.right() - 2.0, REGION3_RECT.y, 2.0, REGION3_RECT.h),
+                    self.scroll_sections,
+                    self.max_section_scroll(),
+                );
+
+                // Region 4 Top: Weapon Name
+                label(
+                    Setting::Name.label(self.language),
+                    155.0,
+                    71.0,
+                    0.9,
+                    IVORY,
+                );
+                let current = self.profiles.name(self.weapon, self.language);
+                if let Some(edit) = self
+                    .edit
+                    .as_ref()
+                    .filter(|edit| edit.field == Setting::Name)
+                {
+                    let value = format!("{}_", edit.input);
+                    button(REGION4_NAME_RECT, &value, pointer, true);
+                } else {
+                    button(REGION4_NAME_RECT, current, pointer, false);
+                }
+
+                // Region 4 Main Scrollable Body
+                self.draw_region4_body(pointer);
+                draw_v_scrollbar(
+                    Rect::new(REGION4_VIEW.right() - 2.0, REGION4_VIEW.y, 2.0, REGION4_VIEW.h),
+                    self.scroll_detail,
+                    self.max_detail_scroll(),
+                );
+            }
+        }
+
+        // Shared field parameter rows (Target console OR Region 4 parameters/sound/modes/spread/melee/system)
+        let fields = self.detail_fields();
+        for (index, field) in fields.into_iter().enumerate() {
+            let (minus, cell, plus, origin) = self.detail_controls(index, field);
+            if !self.from_console
+                && (minus.y < REGION4_VIEW.y - 1.0 || minus.bottom() > REGION4_VIEW.bottom() + 1.0)
+            {
+                continue;
+            }
+            let title = field.label(self.language);
+            let label_w = if self.from_console {
+                80.0
+            } else if matches!(field, Setting::Balance(_)) {
+                124.0
+            } else if matches!(self.section, Section::Sound) {
+                82.0
+            } else if matches!(self.section, Section::Modes) {
+                116.0
+            } else {
+                69.0
+            };
+            let sc = (label_w / width(title, 1.0).max(1.0)).min(0.95);
+            label(
+                title,
+                origin.x,
+                origin.y + ((cell.h - height(title, sc)) * 0.5).round(),
+                sc,
+                IVORY,
+            );
+            button(minus, "-", pointer, false);
+            button(plus, "+", pointer, false);
+            let edit = self.edit.as_ref().filter(|edit| edit.field == field);
+            let value = match edit {
+                Some(edit) => format!("{}_", edit.input),
+                None => {
+                    let rounded = format!("{:.4}", self.value(field));
+                    rounded
+                        .trim_end_matches('0')
+                        .trim_end_matches('.')
+                        .to_owned()
+                }
+            };
+            button(cell, &value, pointer, edit.is_some());
+        }
+
+        if self.from_console {
+            label(
+                tr("100% KEEPS ORIGINAL SPEED", "速度为百分比，零可停住移动靶"),
+                28.0,
+                160.0,
+                1.0,
+                IVORY,
+            );
+        }
+
+        // Region 4 Footer Status Notice
+        let notice_text = if !self.notice.is_empty() {
+            self.notice
+        } else if self.from_console {
+            tr("CLICK A VALUE TO TYPE / ENTER", "点击数字后输入，按回车确认")
+        } else if let Some(sys_tab) = self.system_tab() {
+            match sys_tab {
+                SystemTab::Basic => tr(
+                    "MOVEMENT · JUMP · SPAWN INVULN · REGEN · HIT WINDOW",
+                    "角色移速/跳跃/重力、复活无敌、脱战回血与同帧合并窗口",
+                ),
+                SystemTab::Sound => tr(
+                    "0 = SILENT · RADIUS WHERE SOUND DROPS TO 0 (WRAPS WALLS)",
+                    "0 = 静音 · 脚步/跳跃/手雷等传播半径与绕墙额外衰减",
+                ),
+                SystemTab::Armor => tr(
+                    "ARMOR DAMAGE REDUCTION % & DURABILITY POINTS (SAVED TO JSON)",
+                    "一/二/三级护甲对枪械/近战/投掷物减伤%与护甲耐久点",
+                ),
+                SystemTab::Throwables => tr(
+                    "FRAG · SMOKE · INCENDIARY TUNING (SAVED TO JSON)",
+                    "破片手雷、烟雾弹与燃烧弹的伤害/范围/引信/持续时间",
+                ),
+                SystemTab::ControlPoint => tr(
+                    "TARGET SCORE · CAPTURE RATE · ZONE TIMER · GOLD INCOME",
+                    "占点目标积分、积分速度、区域存在时长、半径与金币收益",
+                ),
+                SystemTab::Shop => tr(
+                    "CONTROL POINT RESPAWN SHOP PRICES (SAVED TO JSON)",
+                    "占点模式复活商城中武器、护甲与投掷物的金币售价",
+                ),
+            }
+        } else {
+            match self.section {
+                Section::Ballistics => tr(
+                    "DAMAGE · PELLETS · PROJECTILE SPEED · MAX RANGE",
+                    "基础弹丸伤害 · 每次发射弹丸数 · 初速与射程",
+                ),
+                Section::Handling => tr(
+                    "MAGAZINE · RELOAD · WEIGHT · ADS ZOOM",
+                    "弹匣容量 · 换弹耗时 · 枪重与开镜瞄准参数",
+                ),
+                Section::RecoilSpread => tr(
+                    "RECOIL · MUZZLE SPREAD · POSTURE MIN/MAX (SCROLL)",
+                    "后坐与基础散布 · 各姿势最小/最大散布（可上下滚动）",
+                ),
+                Section::Curve => tr(
+                    "DRAG CONTROL POINTS TO EDIT DAMAGE CURVE",
+                    "拖动控制点调整各距离段伤害倍率",
+                ),
+                Section::Sound => tr(
+                    "0 = SILENT · RADIUS WHERE SOUND DROPS TO 0",
+                    "0 = 完全静音 · 数值即声波线性衰减至 0 的半径",
+                ),
+                Section::Attachments => tr(
+                    "CLICK ANY OF 6 SLOTS TO LOCK OR UNLOCK",
+                    "点击 6 个固定配件槽位以启用或禁用锁定",
+                ),
+                _ => tr(
+                    "CLICK TO EDIT · WHEEL/DRAG TO SCROLL",
+                    "点击数字输入回车 · 滚轮或按住左键上下拖动滚动",
+                ),
+            }
+        };
+        label(
+            notice_text,
+            if self.from_console { 28.0 } else { 155.0 },
+            207.0,
+            0.90,
+            AQUA,
+        );
+
+        // Region 5 Bottom Buttons
+        button(BACK, tr("BACK", "返回"), pointer, false);
+        if !self.from_console && self.system_tab().is_some() {
+            button(
+                WEAPON_DEFAULTS,
+                tr("Reset all", "全部恢复默认"),
+                pointer,
+                false,
+            );
+            button(DEFAULTS, tr("Reset tab", "本页恢复默认"), pointer, false);
+        } else if !self.from_console && self.gun().is_some() {
+            button(
+                WEAPON_DEFAULTS,
+                tr("Reset weapon", "整把恢复默认"),
+                pointer,
+                false,
+            );
+            button(DEFAULTS, tr("Reset tab", "本页恢复默认"), pointer, false);
+        } else {
+            button(DEFAULTS, tr("DEFAULTS", "恢复默认"), pointer, false);
+        }
+        button(APPLY, tr("APPLY", "应用并保存"), pointer, true);
+    }
+
+    fn draw_region4_body(&self, pointer: Vec2) {
+        let tr = |en, zh| self.language.text(en, zh);
+        match self.section {
+            Section::Curve => {
+                let Some(gun) = self.gun() else {
+                    return;
+                };
+                let settings = self.gun_settings(gun);
+                surface(PLOT);
+                for row in 0..=2 {
+                    let y = PLOT.y + row as f32 * PLOT.h * 0.5;
+                    draw_line(PLOT.x, y, PLOT.right(), y, 1., EDGE);
+                    label(&format!("{}%", 100 - 50 * row), 156.0, y - 4.0, 0.78, IVORY);
+                }
+                let curve = settings.curve;
+                let mut prev = plot_point(curve.points[0]);
+                for px in 1..=PLOT.w as usize {
+                    let x = px as f32 / PLOT.w;
+                    let next = plot_point(vec2(x, curve.sample(x)));
+                    draw_line(prev.x, prev.y, next.x, next.y, 1.4, AQUA);
+                    prev = next;
+                }
+                for (i, p) in curve.points.into_iter().enumerate() {
+                    let at = plot_point(p);
+                    draw_circle(at.x, at.y, 3.4, INK);
+                    draw_circle(
+                        at.x,
+                        at.y,
+                        2.4,
+                        if self.dragged == Some(i) || at.distance(pointer) < 5. {
+                            GOLD
+                        } else {
+                            IVORY
+                        },
+                    );
+                }
+                label("0", PLOT.x, PLOT.bottom() + 3., 0.85, IVORY);
+                let end = format!("{} {}", tr("RANGE", "射程"), settings[Field::Range]);
+                label(
+                    &end,
+                    PLOT.right() - width(&end, 0.85),
+                    PLOT.bottom() + 3.,
+                    0.85,
+                    IVORY,
+                );
+                if let Some(i) = self.dragged {
+                    let p = curve.points[i];
+                    let value = format!(
+                        "{} {:.1}   {} {:.0}% ({:.2})",
+                        tr("DIST", "距离"),
+                        p.x * settings[Field::Range],
+                        tr("DMG", "伤害"),
+                        p.y * 100.,
+                        p.y * settings[Field::Damage]
+                    );
+                    label(&value, PLOT.x, PLOT.bottom() + 16.0, 0.88, GOLD);
+                }
+            }
+            Section::Modes => {
+                let Some(gun) = self.gun() else {
+                    return;
+                };
+                let settings = self.gun_settings(gun);
+                for (index, mode) in FireMode::ALL
+                    .into_iter()
+                    .filter(|mode| mode.supported(gun))
+                    .enumerate()
+                {
+                    let cell = self.fire_mode_button(index);
+                    if cell.y < REGION4_VIEW.y - 1.0 || cell.bottom() > REGION4_VIEW.bottom() + 1.0
+                    {
+                        continue;
+                    }
+                    let checked = settings.mode_enabled(mode);
+                    button(cell, "", pointer, checked);
+                    crate::view::mode_icon(
+                        cell.x + 22.0,
+                        cell.y + 3.0,
+                        mode,
+                        if checked { INK } else { IVORY },
+                        if checked { AQUA } else { INK },
+                    );
+                    checkbox(cell.x + 4.0, cell.y + 3.5, checked);
+                    if checked {
+                        let interval = settings[mode.interval_field()];
+                        let rpm = match mode {
+                            FireMode::Burst => {
+                                180.0 / (2.0 * settings[Field::BurstSpacing] + interval)
+                            }
+                            _ => 60.0 / interval,
+                        };
+                        let rate = format!("{:.0}", rpm);
+                        label(
+                            &rate,
+                            cell.x + 56.0,
+                            cell.y + 4.0,
+                            0.85,
+                            if checked { INK } else { AQUA },
+                        );
+                    }
+                }
+                if !FireMode::ALL
+                    .into_iter()
+                    .any(|mode| settings.mode_enabled(mode))
+                {
+                    label(
+                        tr("FIRING DISABLED", "未启用任何射击模式"),
+                        158.0,
+                        REGION4_VIEW.y + 38.0,
+                        0.95,
+                        CORAL,
+                    );
+                }
+            }
+            Section::Melee(module) => {
+                if !self.profiles.melee(self.weapon).enabled(module) {
+                    label(
+                        tr("CHECK LEFT MODULE TO ENABLE", "请在左侧列表勾选此模组后调整参数"),
+                        158.0,
+                        REGION4_VIEW.y + 24.0,
+                        0.95,
+                        GOLD,
+                    );
+                }
+            }
+            Section::Sound => {
+                // Visual acoustic propagation gauges below each slider
+                for (idx, (val, max_val, col)) in [
+                    (self.profiles.attack_sound(self.weapon), MAX_ATTACK_SOUND, CORAL),
+                    (self.profiles.reload_sound(self.weapon), MAX_RELOAD_SOUND, GOLD),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let bar_y = REGION4_VIEW.y + 26.0 + idx as f32 * 40.0 - self.scroll_detail;
+                    if bar_y >= REGION4_VIEW.y && bar_y + 6.0 <= REGION4_VIEW.bottom() {
+                        let bar = Rect::new(158.0, bar_y, 286.0, 5.0);
+                        draw_rectangle(bar.x, bar.y, bar.w, bar.h, INK);
+                        let fill_w = (bar.w * (val / max_val).clamp(0.0, 1.0)).round();
+                        draw_rectangle(bar.x, bar.y, fill_w, bar.h, col);
+                        draw_rectangle_lines(bar.x, bar.y, bar.w, bar.h, 1.0, EDGE);
+                        let hint = format!("{:.0} / {:.0} px", val, max_val);
+                        label(&hint, 344.0, bar_y - 17.0, 0.85, MUTED);
+                    }
+                }
+            }
+            Section::Attachments => {
+                let title_y = REGION4_VIEW.y + 5.0 - self.scroll_detail;
+                if title_y >= REGION4_VIEW.y && title_y + 10.0 <= REGION4_VIEW.bottom() {
+                    label(
+                        tr(
+                            "6 FIXED WEAPON ATTACHMENT SLOTS",
+                            "武器 6 个固定配件槽位（单独开关控制）",
+                        ),
+                        160.0,
+                        title_y,
+                        0.92,
+                        IVORY,
+                    );
+                }
+                for slot in AttachmentSlot::ALL {
+                    let cell = self.attachment_toggle_button(slot);
+                    if cell.y < REGION4_VIEW.y - 1.0 || cell.bottom() > REGION4_VIEW.bottom() + 1.0
+                    {
+                        continue;
+                    }
+                    let open = self.profiles.attachment_slot_enabled(self.weapon, slot);
+                    let hovered = cell.contains(pointer);
+                    let border = if hovered {
+                        GOLD
+                    } else if open {
+                        AQUA
+                    } else {
+                        CORAL
+                    };
+                    draw_rectangle(cell.x, cell.y, cell.w, cell.h, if open { EDGE } else { INK });
+                    draw_rectangle_lines(cell.x, cell.y, cell.w, cell.h, 1.0, border);
+                    centered(
+                        slot.label(self.language),
+                        cell.x + cell.w * 0.5,
+                        cell.y + 6.0,
+                        0.95,
+                        if open { IVORY } else { MUTED },
+                    );
+                    centered(
+                        if open {
+                            tr("OPEN", "已启用")
+                        } else {
+                            tr("LOCKED x", "已锁定 ×")
+                        },
+                        cell.x + cell.w * 0.5,
+                        cell.y + 21.0,
+                        0.82,
+                        if open { AQUA } else { CORAL },
+                    );
+                }
+            }
+            Section::Ballistics | Section::Handling | Section::RecoilSpread => {}
+        }
+    }
+}
+
+fn draw_v_scrollbar(track: Rect, scroll: f32, max_scroll: f32) {
+    if max_scroll <= 0.5 {
+        return;
+    }
+    draw_rectangle(track.x, track.y, track.w, track.h, INK);
+    let view_ratio = (track.h / (track.h + max_scroll)).clamp(0.18, 1.0);
+    let thumb_h = (track.h * view_ratio).max(8.0);
+    let pos_ratio = (scroll / max_scroll).clamp(0.0, 1.0);
+    let thumb_y = track.y + (track.h - thumb_h) * pos_ratio;
+    draw_rectangle(track.x, thumb_y, track.w, thumb_h, AQUA);
+}
+
+fn draw_h_scrollbar(track: Rect, scroll: f32, max_scroll: f32) {
+    if max_scroll <= 0.5 {
+        return;
+    }
+    draw_rectangle(track.x, track.y, track.w, track.h, INK);
+    let view_ratio = (track.w / (track.w + max_scroll)).clamp(0.18, 1.0);
+    let thumb_w = (track.w * view_ratio).max(12.0);
+    let pos_ratio = (scroll / max_scroll).clamp(0.0, 1.0);
+    let thumb_x = track.x + (track.w - thumb_w) * pos_ratio;
+    draw_rectangle(thumb_x, track.y, thumb_w, track.h, AQUA);
+}
+
+fn handling_fields(gun: Gun) -> &'static [Field] {
+    if matches!(gun, Gun::Catalog(i) if crate::weapon::FIREARMS[i].group == "snipers") {
+        &HANDLING_SNIPER_FIELDS
+    } else {
+        &HANDLING_BASE_FIELDS
+    }
+}
+
+fn restore_gun_tab(settings: &mut GunSettings, gun: Gun, tab: GunTab) {
+    let defaults = GunSettings::defaults(gun);
+    match tab {
+        GunTab::Ballistics => {
+            for f in BALLISTICS_FIELDS {
+                settings.set(f, defaults[f]);
+            }
+        }
+        GunTab::Handling => {
+            for &f in handling_fields(gun) {
+                settings.set(f, defaults[f]);
+            }
+        }
+        GunTab::Modes => {
+            for mode in FireMode::ALL {
+                settings.set_mode_enabled(mode, defaults.mode_enabled(mode));
+                let f = mode.interval_field();
+                settings.set(f, defaults[f]);
+            }
+            settings.set(Field::BurstSpacing, defaults[Field::BurstSpacing]);
+        }
+        GunTab::RecoilSpread => {
+            for f in RECOIL_SPREAD_FIELDS {
+                settings.set(f, defaults[f]);
+            }
+        }
+        GunTab::Curve => settings.curve = defaults.curve,
+    }
+}
+
+fn plot_point(p: Vec2) -> Vec2 {
+    vec2(PLOT.x + p.x * PLOT.w, PLOT.bottom() - p.y * PLOT.h)
+}
+
+fn checkbox(x: f32, y: f32, checked: bool) {
+    draw_rectangle(x, y, 11.0, 11.0, INK);
+    draw_rectangle_lines(x, y, 11.0, 11.0, 1.0, AQUA);
+    if checked {
+        draw_line(x + 2.0, y + 5.0, x + 5.0, y + 8.0, 1.0, AQUA);
+        draw_line(x + 5.0, y + 8.0, x + 9.0, y + 2.0, 1.0, AQUA);
+    }
+}
+
+fn draw_dev_toggle(rect: Rect, text: &str, pointer: Vec2, checked: bool) {
+    let hovered = rect.contains(pointer);
+    let border = if hovered {
+        GOLD
+    } else if checked {
+        AQUA
+    } else {
+        EDGE
+    };
+    draw_rectangle(rect.x, rect.y, rect.w, rect.h, INK);
+    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, border);
+    checkbox(rect.x + 2.0, rect.y + 2.0, checked);
+    let tx = rect.x + 16.0;
+    let max_w = (rect.w - 19.0).max(8.0);
+    let sc = (max_w / width(text, 1.0).max(1.0)).min(0.88);
+    label(
+        text,
+        tx,
+        (rect.y + (rect.h - height(text, sc)) * 0.5).round(),
+        sc,
+        if checked { AQUA } else { IVORY },
+    );
+}
+
+fn surface(rect: Rect) {
+    draw_rectangle(rect.x, rect.y, rect.w, rect.h, PANEL);
+    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, EDGE);
+}
+
+fn button(rect: Rect, name: &str, pointer: Vec2, active: bool) {
+    let hovered = rect.contains(pointer);
+    let color = if hovered {
+        GOLD
+    } else if active {
+        AQUA
+    } else {
+        EDGE
+    };
+    draw_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        if active { color } else { INK },
+    );
+    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, color);
+    if !name.is_empty() {
+        let scale = ((rect.w - 4.0) / width(name, 1.0).max(1.0)).min(1.0);
+        centered(
+            name,
+            rect.x + rect.w * 0.5,
+            rect.y + (rect.h - height(name, scale)) * 0.5,
+            scale,
+            if active { INK } else { IVORY },
+        );
+    }
+}
+
+fn centered(name: &str, x: f32, y: f32, scale: f32, color: Color) {
+    label(
+        name,
+        (x - width(name, scale) * 0.5).round(),
+        y.round(),
+        scale,
+        color,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn resetting_rate_preserves_damage_spread_and_curve() {
+        let mut gun = GunSettings::defaults(Gun::Carbine);
+        gun.set(Field::Damage, 7.25);
+        gun.set(Field::MuzzleSpread, 8.);
+        gun.set(Field::BurstSpacing, 0.31);
+        gun.set_mode_enabled(FireMode::Burst, false);
+        gun.curve.move_point(2, vec2(0.4, 0.51));
+        let curve = gun.curve.points;
+        restore_gun_tab(&mut gun, Gun::Carbine, GunTab::Modes);
+        assert!(gun.mode_enabled(FireMode::Burst));
+        assert_eq!(
+            gun[Field::BurstSpacing],
+            GunSettings::defaults(Gun::Carbine)[Field::BurstSpacing]
+        );
+        assert_eq!(gun[Field::Damage], 7.25);
+        assert_eq!(gun[Field::MuzzleSpread], 8.);
+        assert_eq!(gun.curve.points, curve);
+        restore_gun_tab(&mut gun, Gun::Carbine, GunTab::Ballistics);
+        assert_eq!(gun[Field::MuzzleSpread], 8.);
+        assert_eq!(gun.curve.points, curve);
+        restore_gun_tab(&mut gun, Gun::Carbine, GunTab::Handling);
+        assert_eq!(gun[Field::MuzzleSpread], 8.);
+        assert_eq!(gun.curve.points, curve);
+    }
+}

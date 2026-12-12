@@ -1,0 +1,385 @@
+mod animation;
+
+pub use animation::{Footstep, HeroAnimation, HeroFrame};
+
+use animation::FRAME_SIZE;
+use macroquad::prelude::*;
+use std::sync::OnceLock;
+
+const FOOT_BASELINE: f32 = 37.0;
+const RIGHT_ANCHOR_X: f32 = 21.0;
+const SHEET_BYTES: &[u8] = include_bytes!("../assets/hero-animations/spritesheets/feiyu_all_sheet.png");
+const FRAME_DIM: usize = 40;
+const SHEET_ROWS: usize = 5;
+const SHEET_COLS: usize = 8;
+
+#[derive(Clone, Copy)]
+struct FrameMask {
+    rows: [u64; FRAME_DIM],
+    min_x: f32,
+    max_x: f32,
+    min_y: f32,
+    max_y: f32,
+    non_empty: bool,
+}
+
+impl FrameMask {
+    fn contains_near(&self, sx: f32, sy: f32, pad: f32) -> bool {
+        let ix0 = (sx - pad).floor() as i32;
+        let ix1 = (sx + pad).floor() as i32;
+        let iy0 = (sy - pad).floor() as i32;
+        let iy1 = (sy + pad).floor() as i32;
+        let pad_sq = pad * pad;
+        for py in iy0.max(0)..=iy1.min((FRAME_DIM - 1) as i32) {
+            let row_bits = self.rows[py as usize];
+            if row_bits == 0 {
+                continue;
+            }
+            for px in ix0.max(0)..=ix1.min((FRAME_DIM - 1) as i32) {
+                if (row_bits >> (px as u32)) & 1 == 0 {
+                    continue;
+                }
+                let dx = sx - sx.clamp(px as f32, (px + 1) as f32);
+                let dy = sy - sy.clamp(py as f32, (py + 1) as f32);
+                if dx * dx + dy * dy <= pad_sq {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+fn sprite_masks() -> &'static [[FrameMask; SHEET_COLS]; SHEET_ROWS] {
+    static MASKS: OnceLock<[[FrameMask; SHEET_COLS]; SHEET_ROWS]> = OnceLock::new();
+    MASKS.get_or_init(|| {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(SHEET_BYTES));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+        let mut reader = decoder.read_info().expect("valid hero spritesheet PNG");
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let info = reader
+            .next_frame(&mut buf)
+            .expect("decode hero spritesheet frame");
+        let bytes = &buf[..info.buffer_size()];
+        let stride_w = info.width as usize;
+        let stride_h = info.height as usize;
+        let channel_bytes = match info.bit_depth {
+            png::BitDepth::Sixteen => 2,
+            _ => 1,
+        };
+        let samples = info.color_type.samples();
+        let bpp = samples * channel_bytes;
+
+        let empty = FrameMask {
+            rows: [0; FRAME_DIM],
+            min_x: 0.0,
+            max_x: 0.0,
+            min_y: 0.0,
+            max_y: 0.0,
+            non_empty: false,
+        };
+        let mut grid = [[empty; SHEET_COLS]; SHEET_ROWS];
+
+        for (row_idx, row_masks) in grid.iter_mut().enumerate() {
+            for (col_idx, mask) in row_masks.iter_mut().enumerate() {
+                let mut rows = [0u64; FRAME_DIM];
+                let mut min_x = FRAME_DIM;
+                let mut max_x = 0usize;
+                let mut min_y = FRAME_DIM;
+                let mut max_y = 0usize;
+                let mut non_empty = false;
+
+                for (py, row_bits) in rows.iter_mut().enumerate() {
+                    let sy = row_idx * FRAME_DIM + py;
+                    if sy >= stride_h {
+                        continue;
+                    }
+                    let mut bits = 0u64;
+                    for px in 0..FRAME_DIM {
+                        let sx = col_idx * FRAME_DIM + px;
+                        if sx >= stride_w {
+                            continue;
+                        }
+                        let off = (sy * stride_w + sx) * bpp;
+                        let opaque = match info.color_type {
+                            png::ColorType::Rgba | png::ColorType::GrayscaleAlpha => {
+                                let alpha_off = off + (samples - 1) * channel_bytes;
+                                bytes[alpha_off] >= 16
+                            }
+                            _ => bytes[off..off + bpp].iter().any(|&v| v > 0),
+                        };
+                        if opaque {
+                            bits |= 1u64 << (px as u32);
+                            min_x = min_x.min(px);
+                            max_x = max_x.max(px + 1);
+                            min_y = min_y.min(py);
+                            max_y = max_y.max(py + 1);
+                            non_empty = true;
+                        }
+                    }
+                    *row_bits = bits;
+                }
+
+                *mask = FrameMask {
+                    rows,
+                    min_x: min_x as f32,
+                    max_x: max_x as f32,
+                    min_y: min_y as f32,
+                    max_y: max_y as f32,
+                    non_empty,
+                };
+            }
+        }
+        grid
+    })
+}
+
+fn frame_top_left(frame: HeroFrame, facing_left: bool, feet: Vec2) -> Vec2 {
+    let anchor_x = if facing_left {
+        FRAME_SIZE - RIGHT_ANCHOR_X
+    } else {
+        RIGHT_ANCHOR_X
+    };
+    vec2(
+        feet.x - anchor_x,
+        feet.y - FOOT_BASELINE - frame.lift + frame.squash,
+    )
+}
+
+fn segment_aabb(a: Vec2, b: Vec2, min: Vec2, max: Vec2) -> Option<(f32, f32)> {
+    let d = b - a;
+    let mut tmin = 0.0f32;
+    let mut tmax = 1.0f32;
+    for (start, delta, bmin, bmax) in [(a.x, d.x, min.x, max.x), (a.y, d.y, min.y, max.y)] {
+        if delta.abs() < 1e-6 {
+            if start < bmin || start > bmax {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / delta;
+            let t1 = (bmin - start) * inv;
+            let t2 = (bmax - start) * inv;
+            tmin = tmin.max(t1.min(t2));
+            tmax = tmax.min(t1.max(t2));
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    Some((tmin, tmax))
+}
+
+/// Checks if a bullet segment in visual-space (`world - Vec2::Y * bullet_height`) grazes any opaque pixel
+/// of the rendered sprite frame (accounting for facing, lift, and squash) while moving `prev_feet -> curr_feet`.
+pub fn frame_contour_hit_fraction(
+    frame: HeroFrame,
+    facing_left: bool,
+    prev_feet: Vec2,
+    curr_feet: Vec2,
+    seg_from_visual: Vec2,
+    seg_to_visual: Vec2,
+    pad: f32,
+) -> Option<f32> {
+    let row = (frame.row as usize).min(SHEET_ROWS - 1);
+    let col = usize::from(frame.column).min(SHEET_COLS - 1);
+    let mask = &sprite_masks()[row][col];
+    if !mask.non_empty {
+        return None;
+    }
+
+    let dest_h = (FRAME_SIZE - frame.squash).max(1.0);
+    let r0 = seg_from_visual - frame_top_left(frame, facing_left, prev_feet);
+    let r1 = seg_to_visual - frame_top_left(frame, facing_left, curr_feet);
+
+    let (bx0, bx1) = if facing_left {
+        (FRAME_SIZE - mask.max_x, FRAME_SIZE - mask.min_x)
+    } else {
+        (mask.min_x, mask.max_x)
+    };
+    let y_scale = dest_h / FRAME_SIZE;
+    let by0 = mask.min_y * y_scale;
+    let by1 = mask.max_y * y_scale;
+
+    let (t0, t1) = segment_aabb(
+        r0,
+        r1,
+        vec2(bx0 - pad, by0 - pad),
+        vec2(bx1 + pad, by1 + pad),
+    )?;
+
+    let span_len = r0.distance(r1) * (t1 - t0).max(0.0);
+    let steps = (span_len / 0.5).ceil().max(1.0) as usize;
+    for step in 0..=steps {
+        let frac = t0 + (t1 - t0) * (step as f32 / steps as f32);
+        let local = r0.lerp(r1, frac);
+        let sx = if facing_left {
+            FRAME_SIZE - 1e-3 - local.x
+        } else {
+            local.x
+        };
+        let sy = local.y / y_scale;
+        if mask.contains_near(sx, sy, pad) {
+            return Some(frac);
+        }
+    }
+    None
+}
+
+pub fn contour_hit_fraction(
+    animation: &HeroAnimation,
+    facing_left: bool,
+    prev_feet: Vec2,
+    curr_feet: Vec2,
+    seg_from_visual: Vec2,
+    seg_to_visual: Vec2,
+    pad: f32,
+) -> Option<f32> {
+    frame_contour_hit_fraction(
+        animation.frame(),
+        facing_left,
+        prev_feet,
+        curr_feet,
+        seg_from_visual,
+        seg_to_visual,
+        pad,
+    )
+}
+
+pub struct HeroArt {
+    sheet: Texture2D,
+    outline: Texture2D,
+}
+
+impl HeroArt {
+    pub fn load() -> Self {
+        let sheet = Texture2D::from_file_with_format(SHEET_BYTES, Some(ImageFormat::Png));
+        sheet.set_filter(FilterMode::Nearest);
+
+        let masks = sprite_masks();
+        let mut outline_img = Image::gen_image_color(
+            (SHEET_COLS * FRAME_DIM) as u16,
+            (SHEET_ROWS * FRAME_DIM) as u16,
+            Color::new(0.0, 0.0, 0.0, 0.0),
+        );
+        for (row_idx, row_masks) in masks.iter().enumerate() {
+            for (col_idx, mask) in row_masks.iter().enumerate() {
+                if !mask.non_empty {
+                    continue;
+                }
+                for py in 0..FRAME_DIM {
+                    for px in 0..FRAME_DIM {
+                        if (mask.rows[py] >> (px as u32)) & 1 != 0 {
+                            continue;
+                        }
+                        let mut adj = false;
+                        if px > 0 && ((mask.rows[py] >> ((px - 1) as u32)) & 1 != 0) {
+                            adj = true;
+                        } else if px + 1 < FRAME_DIM
+                            && ((mask.rows[py] >> ((px + 1) as u32)) & 1 != 0)
+                        {
+                            adj = true;
+                        } else if py > 0 && ((mask.rows[py - 1] >> (px as u32)) & 1 != 0) {
+                            adj = true;
+                        } else if py + 1 < FRAME_DIM
+                            && ((mask.rows[py + 1] >> (px as u32)) & 1 != 0)
+                        {
+                            adj = true;
+                        }
+                        if adj {
+                            outline_img.set_pixel(
+                                (col_idx * FRAME_DIM + px) as u32,
+                                (row_idx * FRAME_DIM + py) as u32,
+                                WHITE,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let outline = Texture2D::from_image(&outline_img);
+        outline.set_filter(FilterMode::Nearest);
+        Self { sheet, outline }
+    }
+
+    fn draw_layer(&self, tex: &Texture2D, animation: &HeroAnimation, feet: Vec2, facing_left: bool, tint: Color) {
+        let frame = animation.frame();
+        let top_left = frame_top_left(frame, facing_left, feet);
+        draw_texture_ex(
+            tex,
+            top_left.x,
+            top_left.y,
+            tint,
+            DrawTextureParams {
+                source: Some(Rect::new(
+                    f32::from(frame.column) * FRAME_SIZE,
+                    f32::from(frame.row as u8) * FRAME_SIZE,
+                    FRAME_SIZE,
+                    FRAME_SIZE,
+                )),
+                dest_size: Some(vec2(FRAME_SIZE, FRAME_SIZE - frame.squash)),
+                flip_x: facing_left,
+                ..Default::default()
+            },
+        );
+    }
+
+    pub fn draw(&self, animation: &HeroAnimation, feet: Vec2, facing_left: bool, tint: Color) {
+        self.draw_layer(&self.sheet, animation, feet, facing_left, tint);
+    }
+
+    pub fn draw_outline(
+        &self,
+        animation: &HeroAnimation,
+        feet: Vec2,
+        facing_left: bool,
+        color: Color,
+    ) {
+        self.draw_layer(&self.outline, animation, feet, facing_left, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ground_contour_grazes_head_and_edges_while_ignoring_empty_corners() {
+        let anim = HeroAnimation::default();
+        let feet = vec2(200.0, 200.0);
+        // Aiming through head region (~28px above feet) should hit the sprite mask.
+        let head_hit = contour_hit_fraction(
+            &anim,
+            false,
+            feet,
+            feet,
+            vec2(170.0, feet.y - 26.0),
+            vec2(230.0, feet.y - 26.0),
+            0.75,
+        );
+        assert!(head_hit.is_some(), "bullet grazing head silhouette should hit");
+
+        // Passing far above hat top (42px above feet) should cleanly miss.
+        let sky_miss = contour_hit_fraction(
+            &anim,
+            false,
+            feet,
+            feet,
+            vec2(170.0, feet.y - 42.0),
+            vec2(230.0, feet.y - 42.0),
+            0.75,
+        );
+        assert!(sky_miss.is_none());
+
+        // Passing below feet should miss.
+        let floor_miss = contour_hit_fraction(
+            &anim,
+            false,
+            feet,
+            feet,
+            vec2(170.0, feet.y + 8.0),
+            vec2(230.0, feet.y + 8.0),
+            0.75,
+        );
+        assert!(floor_miss.is_none());
+    }
+}

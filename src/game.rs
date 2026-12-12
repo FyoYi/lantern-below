@@ -1,0 +1,6189 @@
+use crate::ammo::AmmoCaliber;
+use crate::arena::{Map, MapView, PLAYER_RADIUS, SPAWN_POINTS, TARGET_CONSOLE_POS};
+use crate::armor::{ArmorState, DamageSource};
+#[cfg(test)]
+use crate::armor::ArmorLevel;
+use crate::attachments::{AttachmentKind, AttachmentSlot};
+use crate::carbine::{self, Carbine, CarbineEffects, CarbineSound, ShotOrigin};
+use crate::crossbow::{Crossbow, CrossbowSound};
+use crate::grenade::{
+    self, BurnState, COMBAT_SLOTS, GrenadeHandState, GrenadeKind, GrenadeWorld, Loadout,
+    MAX_THROWABLE_STACK, SLOT_PRIMARY_1, SLOT_PRIMARY_2, SLOT_SIDEARM, SLOT_THROWABLE, SlotEntry,
+    SlotItem,
+};
+use crate::gun_settings::{Field, FireControl, FireMode, Gun, GunSettings, Tuning};
+use crate::hero::{Footstep, HeroAnimation};
+use crate::inventory::{BackpackKind, InvItemKind, PlayerInventory};
+use crate::shotgun::{self, Shotgun};
+use crate::sound_print::{
+    SoundEvent, SoundKind, SoundPrint, SoundWaveVis, advance_sound_prints, advance_sound_waves,
+    push_sound_print, push_sound_print_on_board, spawn_sound_wave,
+};
+use crate::spear::{Spear, TIP_FROM_GRIP, TIP_RADIUS, brace_contact_tuned, contact_fraction};
+use crate::training::{
+    GroundWeapon, Pickup, TARGET_RADIUS, TargetSettings, TrainingRange, TrainingVicinity,
+    WEAPON_RESET_TIME,
+};
+#[cfg(test)]
+use crate::weapon::DAGGER_THRUST;
+use crate::weapon::{
+    Attack, DAGGER_TIP_FROM_GRIP, Dagger, GRIP_HEIGHT, HeldPose, MeleeHit, ThrowPower, WeaponKind,
+    health_units, thrust_hit_distance, weapon_path_clear,
+};
+use crate::weapon_settings::{MeleeField, Module, WeaponProfiles};
+use macroquad::prelude::*;
+
+pub const MAX_HEALTH: u8 = 5;
+pub const WAVES: u8 = 3;
+const BASE_AGILITY: u8 = 50;
+const MAX_AGILITY: u8 = 100;
+#[cfg(test)]
+const WALK_SPEED: f32 = 74.0;
+#[cfg(test)]
+const AIM_WALK_SCALE: f32 = 0.4;
+#[cfg(test)]
+const RUN_SPEED: f32 = 128.0;
+pub const ENEMY_SPAWN_TIME: f32 = 0.42;
+pub const ENEMY_BOLT_HEIGHT: f32 = 5.0;
+pub const DAMAGE_POPUP_TIME: f32 = 0.85;
+const SPEAR_FALL_SPEED: f32 = 80.0;
+const SPEAR_PICKUP_RADIUS: f32 = 20.0;
+const POINTER_DEAD_ZONE: f32 = 4.0;
+
+#[derive(Clone, Copy)]
+pub enum AimTarget {
+    Screen(Vec2, MapView),
+    World(Vec2),
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Controls {
+    pub movement: Vec2,
+    pub aim_at: Option<AimTarget>,
+    pub run: bool,
+    pub jump: bool,
+    pub attack: bool,
+    pub attack_pressed: bool,
+    pub attack_released: bool,
+    pub charge: bool,
+    pub aim_pressed: bool,
+    pub reload: bool,
+    pub cycle_fire_mode: bool,
+    pub pick_up: bool,
+    pub equip: Option<WeaponKind>,
+    pub switch_slot: Option<usize>,
+    pub scroll_slot: i8,
+}
+
+impl Controls {
+    // Keep movement, projectile collisions and timers advancing during a slow render frame.
+    // A menu pause or a long OS stall must not replay a backlog of missed input.
+    pub fn frame_steps(self, elapsed: f32) -> impl Iterator<Item = (f32, Self)> {
+        let time = elapsed.clamp(0., 0.125);
+        let count = (time * 30.).ceil() as u32;
+        let dt = time / count.max(1) as f32;
+        (0..count).map(move |i| {
+            let step = if i == 0 {
+                Self {
+                    attack: self.attack || self.attack_pressed,
+                    ..self
+                }
+            } else {
+                Self {
+                    jump: false,
+                    attack_pressed: false,
+                    attack_released: false,
+                    aim_pressed: false,
+                    reload: false,
+                    cycle_fire_mode: false,
+                    pick_up: false,
+                    equip: None,
+                    switch_slot: None,
+                    scroll_slot: 0,
+                    ..self
+                }
+            };
+            (dt, step)
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Incoming,
+    Fighting,
+    Won,
+    Lost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VicinityRef {
+    SkirmishCrate(u32),
+    SkirmishDrop(u32),
+    TrainingGroundItem(usize),
+    TrainingGroundArmor(usize),
+    TrainingGroundBackpack(usize),
+    TrainingGroundAmmo(usize),
+    TrainingGroundAttachment(usize),
+    TrainingBench(usize),
+    TrainingRack(usize),
+    TrainingArmorStand(usize),
+    TrainingBackpackStand(usize),
+    TrainingAmmoRack(usize),
+    TrainingAttachmentStand(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VicinityDisplay {
+    Crate,
+    Item(InvItemKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VicinityEntry {
+    pub reference: VicinityRef,
+    pub display: VicinityDisplay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquippedSlotRef {
+    Combat(usize),
+    Armor,
+    Backpack,
+}
+
+pub struct Player {
+    pub pos: Vec2,
+    pub aim: Vec2,
+    pub facing_left: bool,
+    pub height: f32,
+    pub health: u8,
+    pub agility: u8,
+    pub invulnerable: f32,
+    pub weapon: Option<WeaponKind>,
+    pub dagger: Dagger,
+    pub dagger_throw: Spear,
+    pub spear: Spear,
+    pub profiles: WeaponProfiles,
+    pub carbine: Carbine,
+    magazine_slot: usize,
+    holstered: Vec<Carbine>,
+    pub shotgun: Shotgun,
+    pub crossbow: Crossbow,
+    vertical_speed: f32,
+    pub animation: HeroAnimation,
+    last_clear_pos: Vec2,
+    last_hurt_time: f32,
+    regen_accum: f32,
+    pub loadout: Loadout,
+    pub grenade_hand: GrenadeHandState,
+    pub burn: BurnState,
+    pub in_smoke: bool,
+    pub smoke_blind: f32,
+    pub switch_timer: f32,
+    pub switch_duration: f32,
+    pub scroll_cooldown: f32,
+    pub armor: ArmorState,
+    pub inventory: PlayerInventory,
+}
+
+impl Player {
+    fn new(map: Map, tuning: Tuning, profiles: WeaponProfiles) -> Self {
+        let entry = map.entry();
+        let initial_loadout = if map == Map::Combat {
+            Loadout::single_weapon(WeaponKind::default())
+        } else {
+            Loadout::empty()
+        };
+        Self {
+            pos: entry,
+            aim: -Vec2::Y,
+            facing_left: false,
+            height: 0.0,
+            health: MAX_HEALTH,
+            agility: BASE_AGILITY,
+            invulnerable: 0.0,
+            weapon: (map == Map::Combat).then(WeaponKind::default),
+            dagger: Dagger::default(),
+            dagger_throw: Spear::default(),
+            spear: Spear::default(),
+            profiles,
+            magazine_slot: tuning.catalog.len(),
+            holstered: tuning
+                .catalog
+                .into_iter()
+                .chain([tuning.carbine])
+                .enumerate()
+                .map(|(i, settings)| {
+                    let mut gun = Carbine::new(
+                        settings,
+                        (map == Map::Combat).then_some(3 * u16::from(settings.capacity())),
+                        None,
+                    );
+                    let mode = if crate::weapon::FIREARMS
+                        .get(i)
+                        .is_some_and(|asset| asset.group == "smgs")
+                    {
+                        FireMode::Auto
+                    } else {
+                        FireMode::Single
+                    };
+                    gun.fire_control = FireControl::new(mode, settings);
+                    gun
+                })
+                .collect(),
+            carbine: Carbine::new(tuning.carbine, (map == Map::Combat).then_some(90), None),
+            shotgun: Shotgun::new(tuning.shotgun, (map == Map::Combat).then_some(24), None),
+            crossbow: Crossbow::new(tuning.crossbow, (map == Map::Combat).then_some(20), None),
+            vertical_speed: 0.0,
+            animation: HeroAnimation::default(),
+            last_clear_pos: entry,
+            last_hurt_time: -100.0,
+            regen_accum: 0.0,
+            loadout: initial_loadout,
+            grenade_hand: GrenadeHandState::default(),
+            burn: BurnState::default(),
+            in_smoke: false,
+            smoke_blind: 0.0,
+            switch_timer: 0.0,
+            switch_duration: 0.0,
+            scroll_cooldown: 0.0,
+            armor: ArmorState::NONE,
+            inventory: PlayerInventory::new(),
+        }
+    }
+
+    pub fn is_switching(&self) -> bool {
+        self.switch_timer > 0.0
+    }
+
+    pub fn switch_progress(&self) -> f32 {
+        if self.switch_duration > 0.0 {
+            (1.0 - self.switch_timer / self.switch_duration).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    fn switch_duration_for(item: Option<SlotItem>) -> f32 {
+        match item {
+            None => 0.0,
+            Some(SlotItem::Throwable(_)) => 0.24,
+            Some(SlotItem::Weapon(WeaponKind::Dagger)) => 0.22,
+            Some(SlotItem::Weapon(w)) => match w.asset_index() {
+                Some(i) if crate::weapon::FIREARMS[i].group == "pistols" => 0.24,
+                Some(i) if crate::weapon::FIREARMS[i].group == "smgs" => 0.26,
+                _ => 0.32,
+            },
+        }
+    }
+
+    fn start_switch(&mut self) {
+        let dur = Self::switch_duration_for(self.loadout.active_item());
+        self.switch_duration = dur;
+        self.switch_timer = dur;
+    }
+
+    pub fn active_throwable(&self) -> Option<(GrenadeKind, u8)> {
+        self.loadout.active_throwable()
+    }
+
+    pub fn save_active_ammo(&mut self) {
+        let rounds = match self.weapon {
+            Some(k) if k.magazine_fed() => Some(self.carbine.rounds()),
+            Some(WeaponKind::Shotgun) => Some(self.shotgun.rounds),
+            Some(WeaponKind::Crossbow) => Some(self.crossbow.ammo_in_rail()),
+            _ => None,
+        };
+        if let Some(r) = rounds {
+            self.loadout.set_active_ammo(r);
+        }
+    }
+
+    pub fn apply_active_slot(&mut self, fresh_if_none: bool) {
+        self.dagger = Dagger::default();
+        self.dagger_throw = Spear::default();
+        self.spear = Spear::default();
+        self.carbine.holster();
+        self.shotgun.holster();
+        self.crossbow.holster();
+        let Some(entry) = self.loadout.active_entry() else {
+            self.weapon = None;
+            return;
+        };
+        match entry.item {
+            SlotItem::Weapon(kind) => {
+                if entry.ammo.is_none() && fresh_if_none {
+                    self.equip_fresh(kind);
+                } else {
+                    self.equip(kind);
+                    if let Some(r) = entry.ammo {
+                        if kind.magazine_fed() {
+                            self.carbine.set_rounds(r);
+                        } else if kind == WeaponKind::Shotgun {
+                            self.shotgun.rounds = r.min(self.shotgun.settings.capacity());
+                        } else if kind == WeaponKind::Crossbow {
+                            self.crossbow = Crossbow::from_saved(
+                                self.crossbow.settings,
+                                Some(r),
+                                self.crossbow.reserve,
+                            );
+                        }
+                    }
+                }
+                self.save_active_ammo();
+            }
+            SlotItem::Throwable(_) => {
+                self.weapon = None;
+            }
+        }
+    }
+
+    fn grip_origin(&self) -> Vec2 {
+        self.pos - Vec2::Y * (GRIP_HEIGHT + self.height)
+    }
+
+    pub fn render_grip_origin(&self) -> Vec2 {
+        self.grip_origin().round()
+    }
+
+    pub fn equip(&mut self, kind: WeaponKind) {
+        self.carbine.holster();
+        if kind.magazine_fed() {
+            let next = kind.asset_index().unwrap_or(self.holstered.len() - 1);
+            if self.magazine_slot != next {
+                self.carbine.fire_control.cancel_burst();
+                self.carbine.aim = Default::default();
+                std::mem::swap(&mut self.carbine, &mut self.holstered[self.magazine_slot]);
+                std::mem::swap(&mut self.carbine, &mut self.holstered[next]);
+                self.magazine_slot = next;
+            }
+        }
+        self.carbine.group = kind
+            .asset_index()
+            .map_or("rifles", |i| crate::weapon::FIREARMS[i].group);
+        self.weapon = Some(kind);
+        self.dagger = Dagger::default();
+        self.dagger_throw = Spear::default();
+        self.spear = Spear::default();
+        self.carbine.fire_control.cancel_burst();
+        self.shotgun.fire_control.cancel_burst();
+    }
+
+    pub fn equip_fresh(&mut self, kind: WeaponKind) {
+        if kind.magazine_fed() {
+            let slot = kind.asset_index().unwrap_or(self.holstered.len() - 1);
+            let settings = if slot == self.magazine_slot {
+                self.carbine.settings
+            } else {
+                self.holstered[slot].settings
+            };
+            let mode = if slot == self.magazine_slot {
+                self.carbine.fire_control.mode()
+            } else {
+                self.holstered[slot].fire_control.mode()
+            }
+            .unwrap_or_else(|| {
+                if kind
+                    .asset_index()
+                    .is_some_and(|i| crate::weapon::FIREARMS[i].group == "smgs")
+                {
+                    FireMode::Auto
+                } else {
+                    FireMode::Single
+                }
+            });
+            let mut fresh = Carbine::new(settings, None, None);
+            fresh.fire_control = FireControl::new(mode, settings);
+            if slot == self.magazine_slot {
+                self.carbine = fresh;
+            } else {
+                self.holstered[slot] = fresh;
+            }
+        } else if kind == WeaponKind::Shotgun {
+            let mode = self.shotgun.fire_control.mode().unwrap_or(FireMode::Single);
+            let mut fresh = Shotgun::new(self.shotgun.settings, None, None);
+            fresh.fire_control = FireControl::new(mode, self.shotgun.settings);
+            self.shotgun = fresh;
+        } else if kind == WeaponKind::Crossbow {
+            self.crossbow = Crossbow::fresh(self.crossbow.settings);
+        }
+        self.equip(kind);
+    }
+
+    pub fn weapon_pose(&self, kind: WeaponKind) -> HeldPose {
+        let idle = kind.pose(
+            self.aim,
+            self.facing_left,
+            &self.dagger,
+            self.profiles.dagger.value(MeleeField::Reach),
+        );
+        match kind {
+            WeaponKind::Spear => self.spear.pose(idle, self.aim, self.profiles.spear),
+            WeaponKind::Dagger => self.dagger_throw.pose(idle, self.aim, self.profiles.dagger),
+            kind if kind.magazine_fed() => self.carbine.pose(idle, self.facing_left),
+            WeaponKind::Shotgun => self.shotgun.pose(idle, self.facing_left),
+            WeaponKind::Crossbow => self.crossbow.pose(idle, self.facing_left),
+            _ => idle,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnemyKind {
+    Skitter,
+    Sentinel,
+}
+
+pub struct Enemy {
+    pub kind: EnemyKind,
+    pub pos: Vec2,
+    previous_pos: Vec2,
+    pub hit: f32,
+    pub age: f32,
+    pub windup: f32,
+    health: u16,
+    cooldown: f32,
+    sidestep: f32,
+    pub burn: BurnState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TargetId {
+    Enemy(usize),
+    Training(usize),
+    Fighter(usize),
+}
+
+struct Damageable {
+    id: TargetId,
+    pos: Vec2,
+    previous_pos: Vec2,
+    radius: f32,
+    contour: Option<(crate::hero::HeroFrame, bool, f32)>,
+}
+
+impl Enemy {
+    fn radius(&self) -> f32 {
+        match self.kind {
+            EnemyKind::Skitter => 7.0,
+            EnemyKind::Sentinel => 9.0,
+        }
+    }
+}
+
+pub struct Bolt {
+    pub pos: Vec2,
+    pub velocity: Vec2,
+    life: f32,
+}
+
+pub struct FlyingWeapon {
+    pub kind: WeaponKind,
+    pub tip: Vec2,
+    pub direction: Vec2,
+    pub height: f32,
+    release_distance: f32,
+    remaining: f32,
+    speed: f32,
+    damage: u8,
+    push: f32,
+}
+
+pub struct LandedWeapon {
+    pub kind: WeaponKind,
+    pub grip: Vec2,
+    pub direction: Vec2,
+    pub height: f32,
+}
+
+pub fn thrown_tip(kind: WeaponKind) -> f32 {
+    if kind == WeaponKind::Dagger {
+        DAGGER_TIP_FROM_GRIP
+    } else {
+        TIP_FROM_GRIP
+    }
+}
+
+impl LandedWeapon {
+    fn can_pick_up(&self, player: &Player) -> bool {
+        self.height == 0.0
+            && player.height < 6.0
+            && player.pos.distance_squared(self.grip) <= SPEAR_PICKUP_RADIUS.powi(2)
+    }
+}
+
+#[derive(Default)]
+pub enum ThrowLocation {
+    #[default]
+    Carried,
+    Flying(FlyingWeapon),
+    Dropped(LandedWeapon),
+}
+
+#[derive(Clone, Copy)]
+pub enum SparkKind {
+    Player,
+    Enemy,
+    Dust,
+}
+
+pub struct Spark {
+    pub pos: Vec2,
+    pub life: f32,
+    pub kind: SparkKind,
+    velocity: Vec2,
+}
+
+pub struct DamagePopup {
+    pub origin: Vec2,
+    pub amount: u16,
+    pub age: f32,
+    pub velocity: Vec2,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct HitMarker {
+    pub age: f32,
+    pub ttl: f32,
+    pub kill: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KillVictim {
+    Fighter(usize),
+    Enemy(EnemyKind),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct KillBanner {
+    pub victim: KillVictim,
+    pub total_kills: u32,
+    pub streak: u32,
+    pub age: f32,
+    pub ttl: f32,
+}
+
+struct Pellet {
+    origin: Vec2,
+    direction: Vec2,
+    distance: f32,
+    visible_after: f32,
+    height: f32,
+    gun: Gun,
+    settings: GunSettings,
+}
+
+pub struct CrossbowBolt {
+    pub pos: Vec2,
+    pub vel: Vec2,
+    pub height: f32,
+    pub distance: f32,
+}
+
+pub struct Tracer {
+    pub from: Vec2,
+    pub to: Vec2,
+    pub age: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum SoundCue {
+    Footstep {
+        running: bool,
+    },
+    Jump,
+    Land,
+    Equip(WeaponKind),
+    DaggerSwing,
+    SpearThrust,
+    SpearBrace,
+    SpearChargeStart,
+    SpearChargeFull,
+    SpearThrow {
+        power: f32,
+    },
+    SpearWallHit {
+        pos: Vec2,
+    },
+    SpearDrop {
+        pos: Vec2,
+    },
+    SpearPickup,
+    ModeSelector,
+    CarbineDryFire,
+    CarbineAim,
+    ShotgunBlast,
+    ShotgunPump,
+    ShotgunShellLoad,
+    SniperRoundLoad,
+    ShotgunDryFire,
+    CrossbowFire,
+    CrossbowDraw,
+    CrossbowLatch,
+    BulletWallHit {
+        pos: Vec2,
+    },
+    HitTrainingTarget {
+        pos: Vec2,
+        moving: bool,
+        heavy: bool,
+    },
+    HitEnemy {
+        pos: Vec2,
+        heavy: bool,
+    },
+    EnemyDeath {
+        pos: Vec2,
+    },
+    HitConfirm,
+    KillConfirm,
+    EnemySpawn,
+    SentinelWindup {
+        pos: Vec2,
+    },
+    SentinelFire {
+        pos: Vec2,
+    },
+    BoltImpact {
+        pos: Vec2,
+    },
+    PlayerHurt,
+    WaveIncoming,
+    WaveClear,
+    Victory,
+    Defeat,
+    GrenadePinPull,
+    GrenadeThrow,
+    GrenadeBounce {
+        pos: Vec2,
+    },
+    FragExplode {
+        pos: Vec2,
+    },
+    SmokeDeploy {
+        pos: Vec2,
+    },
+    FireIgnite {
+        pos: Vec2,
+    },
+}
+
+pub struct Game {
+    pub map: Map,
+    pub player: Player,
+    pub enemies: Vec<Enemy>,
+    pub training: Option<TrainingRange>,
+    pub battle: Option<Box<crate::editor::combat::Battle>>,
+    pub fog: Option<crate::editor::fog::FogOfWar>,
+    pub scene_vision: Option<crate::editor::fog::SceneVision>,
+    pub bolts: Vec<Bolt>,
+    pub crossbow_bolts: Vec<CrossbowBolt>,
+    pub spear_location: ThrowLocation,
+    pub dagger_location: ThrowLocation,
+    pub training_throws: Vec<ThrowLocation>,
+    pub carbine_effects: CarbineEffects,
+    pub grenades: GrenadeWorld,
+    pub grenade_preview: Option<(GrenadeKind, Vec2)>,
+    pub sounds: Vec<SoundCue>,
+    pub sound_prints: Vec<SoundPrint>,
+    pub sound_waves: Vec<SoundWaveVis>,
+    pub dev_overlay: crate::gun_menu::DevOverlayOptions,
+    pub smoke_veil: f32,
+    pub sparks: Vec<Spark>,
+    pub damage_popups: Vec<DamagePopup>,
+    pub hit_marker: Option<HitMarker>,
+    pub kill_banner: Option<KillBanner>,
+    kill_streak: u32,
+    last_kill_time: f32,
+    pellets: Vec<Pellet>,
+    pub tracers: Vec<Tracer>,
+    pub phase: Phase,
+    pub wave: u8,
+    pub defeated: usize,
+    pub countdown: f32,
+    pub time: f32,
+    pub health_trail: f32,
+    health_trail_hold: f32,
+    wave_announced: bool,
+}
+
+impl Game {
+    #[cfg(test)]
+    pub fn new() -> Self {
+        Self::for_map(Map::Combat)
+    }
+
+    #[cfg(test)]
+    pub fn for_map(map: Map) -> Self {
+        Self::with_tuning(
+            map,
+            Tuning::default(),
+            TargetSettings::default(),
+            WeaponProfiles::default(),
+        )
+    }
+
+    pub fn with_tuning(
+        map: Map,
+        tuning: Tuning,
+        targets: TargetSettings,
+        profiles: WeaponProfiles,
+    ) -> Self {
+        let battle = if let Map::Skirmish(setup) = map {
+            Some(Box::new(crate::editor::combat::Battle::new_with_rules(
+                setup.board,
+                setup.slots,
+                setup.config,
+                setup.rules,
+                setup.seed,
+                &tuning,
+                &profiles,
+            )))
+        } else {
+            None
+        };
+        let mut player = Player::new(map, tuning, profiles);
+        if let Some(hf) = battle.as_ref().and_then(|b| b.human()) {
+            player.armor = hf.armor;
+            if hf.hp <= 0.0 {
+                player.health = 0;
+            }
+        }
+        let fog = if let Map::Skirmish(setup) = map {
+            if let Some(_i) = setup.human() {
+                if let Some(b) = &battle
+                    && let Some(hf) = b.human()
+                {
+                    let start_weapon = hf.slot.weapon;
+                    player.loadout = hf.loadout;
+                    player.equip_fresh(start_weapon);
+                    player.save_active_ammo();
+                    if b.rules.play_mode != crate::editor::combat::PlayMode::Legacy {
+                        player.inventory.equip_backpack(BackpackKind::Lv1);
+                    }
+                    if let Some(cal) = AmmoCaliber::for_weapon(start_weapon) {
+                        let _ = player.inventory.add_item(InvItemKind::Ammo {
+                            caliber: cal,
+                            count: cal.starting_count(),
+                        });
+                    }
+                }
+                let inward = (Vec2::splat(setup.board.size() * 0.5) - player.pos)
+                    .normalize_or_zero();
+                if inward != Vec2::ZERO {
+                    player.aim = inward;
+                    player.facing_left = player.aim.x < 0.0;
+                }
+            }
+            Some(crate::editor::fog::FogOfWar::new(setup.fog_of_war))
+        } else {
+            player.save_active_ammo();
+            None
+        };
+        let scene_vision = match map {
+            Map::Combat => Some(crate::editor::fog::SceneVision::new(Rect::new(
+                0.0,
+                0.0,
+                crate::arena::WIDTH,
+                crate::arena::HEIGHT,
+            ))),
+            Map::Training => Some(crate::editor::fog::SceneVision::new(Rect::new(
+                0.0,
+                -104.0,
+                crate::arena::WIDTH,
+                476.0,
+            ))),
+            _ => None,
+        };
+        let mut game = Self {
+            map,
+            player,
+            battle,
+            fog,
+            scene_vision,
+            enemies: Vec::new(),
+            training: (map == Map::Training).then(|| TrainingRange::new(targets)),
+            bolts: Vec::new(),
+            crossbow_bolts: Vec::new(),
+            spear_location: ThrowLocation::default(),
+            dagger_location: ThrowLocation::default(),
+            training_throws: Vec::new(),
+            carbine_effects: CarbineEffects::default(),
+            grenades: GrenadeWorld::default(),
+            grenade_preview: None,
+            sounds: Vec::new(),
+            sound_prints: Vec::new(),
+            sound_waves: Vec::new(),
+            dev_overlay: crate::gun_menu::DevOverlayOptions::default(),
+            smoke_veil: 0.0,
+            sparks: Vec::new(),
+            damage_popups: Vec::new(),
+            hit_marker: None,
+            kill_banner: None,
+            kill_streak: 0,
+            last_kill_time: -10.0,
+            pellets: Vec::new(),
+            tracers: Vec::new(),
+            phase: if map != Map::Combat {
+                Phase::Fighting
+            } else {
+                Phase::Incoming
+            },
+            wave: 1,
+            defeated: 0,
+            countdown: 1.5,
+            time: 0.0,
+            health_trail: 1.0,
+            health_trail_hold: 0.0,
+            wave_announced: false,
+        };
+        game.refresh_fog();
+        game
+    }
+
+    pub fn live_map(&self) -> Map {
+        if let (Map::Skirmish(setup), Some(b)) = (self.map, &self.battle) {
+            Map::Skirmish(crate::editor::Setup {
+                board: b.board,
+                ..setup
+            })
+        } else {
+            self.map
+        }
+    }
+
+    pub fn active_grenades(&self) -> &GrenadeWorld {
+        self.battle.as_ref().map_or(&self.grenades, |b| &b.grenades)
+    }
+
+    pub fn is_player_burning(&self) -> bool {
+        if let Some(b) = &self.battle {
+            b.human().is_some_and(|f| f.burn.is_burning())
+        } else {
+            self.player.burn.is_burning()
+        }
+    }
+
+    pub fn observer_smoke_blind_fraction(&self) -> f32 {
+        let (in_smoke, remaining) = if self.has_live_player() {
+            (self.player.in_smoke, self.player.smoke_blind)
+        } else if let Some((_, f)) = self.battle.as_ref().and_then(|b| b.observed()) {
+            (f.in_smoke, f.smoke_blind)
+        } else {
+            return 0.0;
+        };
+        if in_smoke {
+            return 1.0;
+        }
+        let dur = crate::balance::combat_balance().smoke_blind_duration;
+        if dur <= 0.0 || remaining <= 0.0 {
+            0.0
+        } else {
+            (remaining / dur).clamp(0.0, 1.0)
+        }
+    }
+
+    pub fn refresh_fog(&mut self) {
+        let mut smokes = self.active_grenades().smoke_occluders();
+        let blinded = self.observer_smoke_blind_fraction() > 0.0;
+        if let Map::Skirmish(setup) = self.map {
+            if self.fog.is_none() {
+                return;
+            }
+            let live_board = self
+                .battle
+                .as_ref()
+                .map_or(&setup.board, |b| &b.board);
+            let (slot, eye, facing, jumping) = if self.has_live_player() {
+                (
+                    setup.human().unwrap_or(0),
+                    self.player.pos,
+                    self.player.aim,
+                    self.player.height > 0.0,
+                )
+            } else if let Some((i, f)) = self.battle.as_ref().and_then(|b| b.observed()) {
+                (i, f.pos, f.facing, f.jumping())
+            } else {
+                return;
+            };
+            if blinded {
+                smokes.push(crate::editor::fog::SmokeOccluder {
+                    center: eye,
+                    radius: 18.0,
+                });
+            }
+            if let Some(fog) = &mut self.fog {
+                fog.update_with_smoke(live_board, slot, eye, facing, jumping, &smokes);
+            }
+        } else if matches!(self.map, Map::Combat | Map::Training)
+            && let Some(vision) = &mut self.scene_vision
+        {
+            if blinded {
+                smokes.push(crate::editor::fog::SmokeOccluder {
+                    center: self.player.pos,
+                    radius: 18.0,
+                });
+            }
+            vision.update_with_smoke(
+                self.map.obstacles(),
+                self.player.pos,
+                self.player.aim,
+                self.player.height > 0.0,
+                &smokes,
+            );
+        }
+    }
+
+    pub fn has_live_player(&self) -> bool {
+        self.battle
+            .as_ref()
+            .is_none_or(|b| b.human().is_some_and(|f| f.hp > 0.))
+    }
+
+    pub fn is_player_regenerating(&self) -> bool {
+        if let Some(b) = &self.battle {
+            b.human().is_some_and(|f| f.is_regenerating(b.time))
+        } else {
+            self.player.health > 0
+                && self.player.health < MAX_HEALTH
+                && self.time - self.player.last_hurt_time >= crate::editor::combat::REGEN_DELAY
+        }
+    }
+
+    pub fn player_health_ratio(&self) -> f32 {
+        if let Some(b) = &self.battle {
+            b.human()
+                .map_or(0.0, |f| (f.hp / crate::editor::combat::HP).clamp(0.0, 1.0))
+        } else {
+            (f32::from(self.player.health) / f32::from(MAX_HEALTH)).clamp(0.0, 1.0)
+        }
+    }
+    pub fn camera_subject(&self) -> Vec2 {
+        if !self.has_live_player()
+            && let Some((_, f)) = self.battle.as_ref().and_then(|b| b.observed())
+        {
+            return f.pos;
+        }
+        self.player.pos
+    }
+
+    pub fn apply_tuning(&mut self, tuning: Tuning) {
+        if let Some(b) = &mut self.battle {
+            b.apply_tuning(&tuning);
+        }
+        for (slot, settings) in tuning
+            .catalog
+            .into_iter()
+            .chain([tuning.carbine])
+            .enumerate()
+        {
+            if slot == self.player.magazine_slot {
+                self.player.carbine.apply_settings(settings);
+            } else {
+                self.player.holstered[slot].apply_settings(settings);
+            }
+        }
+        self.player.shotgun.apply_settings(tuning.shotgun);
+        self.player.crossbow.apply_settings(tuning.crossbow);
+    }
+
+    pub fn apply_profiles(&mut self, profiles: WeaponProfiles) {
+        if let Some(b) = &mut self.battle {
+            b.apply_profiles(&profiles);
+        }
+        self.player.profiles = profiles;
+        self.player.dagger = Dagger::default();
+        self.player.dagger_throw = Spear::default();
+        self.player.spear = Spear::default();
+    }
+
+    pub fn can_use_target_console(&self) -> bool {
+        self.map == Map::Training
+            && self.player.height < 6.0
+            && self.player.pos.distance_squared(TARGET_CONSOLE_POS) <= 24.0 * 24.0
+    }
+
+    #[allow(dead_code)]
+    pub fn update(&mut self, dt: f32, controls: Controls) {
+        self.update_step(dt, controls, true, true);
+    }
+
+    pub fn update_step(
+        &mut self,
+        dt: f32,
+        controls: Controls,
+        allow_ai_think: bool,
+        refresh_fog_now: bool,
+    ) {
+        self.carbine_effects.sounds.clear();
+        self.sounds.clear();
+        if matches!(self.phase, Phase::Won | Phase::Lost) {
+            if let Some(b) = &mut self.battle {
+                b.cues.clear();
+            }
+            return;
+        }
+
+        self.time += dt;
+        advance_sound_prints(&mut self.sound_prints, dt);
+        if self.dev_overlay.show_sound_waves {
+            advance_sound_waves(&mut self.sound_waves, dt);
+        } else {
+            self.sound_waves.clear();
+        }
+        self.carbine_effects.advance(self.map, dt);
+        if let Some(range) = &mut self.training {
+            range.advance(self.time, dt);
+        }
+        for popup in &mut self.damage_popups {
+            popup.age += dt;
+        }
+        self.damage_popups
+            .retain(|popup| popup.age < DAMAGE_POPUP_TIME);
+        if let Some(marker) = &mut self.hit_marker {
+            marker.age += dt;
+            if marker.age >= marker.ttl {
+                self.hit_marker = None;
+            }
+        }
+        if let Some(banner) = &mut self.kill_banner {
+            banner.age += dt;
+            if banner.age >= banner.ttl {
+                self.kill_banner = None;
+            }
+        }
+        for trace in &mut self.tracers {
+            trace.age += dt;
+        }
+        self.tracers.retain(|trace| trace.age < carbine::TRACE_TIME);
+        let previous_tip = self.player.pos
+            + self.player.aim * self.player.profiles.spear.value(MeleeField::BraceReach);
+        let active = self.has_live_player();
+        let live_map = self.live_map();
+        self.player.switch_timer = (self.player.switch_timer - dt).max(0.0);
+        self.player.scroll_cooldown = (self.player.scroll_cooldown - dt).max(0.0);
+
+        let target_slot = if active {
+            if let Some(idx) = controls.switch_slot {
+                let idx = idx.min(COMBAT_SLOTS - 1);
+                let elapsed_since_start = self.player.switch_duration - self.player.switch_timer;
+                let allow = !self.player.is_switching() || elapsed_since_start >= 0.06;
+                (allow
+                    && idx != self.player.loadout.active
+                    && self.player.loadout.slot(idx).is_some())
+                .then_some(idx)
+            } else if controls.scroll_slot != 0 && self.player.scroll_cooldown <= 0.0 {
+                self.player.loadout.next_slot_in_dir(controls.scroll_slot)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some(next_idx) = target_slot
+            && self.select_combat_slot(next_idx)
+            && controls.scroll_slot != 0
+        {
+            self.player.scroll_cooldown = 0.24;
+        }
+        let throw_target = match controls.aim_at {
+            Some(AimTarget::Screen(pointer, view)) => view.world_at(pointer),
+            Some(AimTarget::World(world)) => world,
+            None => self.player.pos + self.player.aim * 115.0,
+        };
+        let mut hand_frag_detonations: Vec<grenade::GrenadeDetonation> = Vec::new();
+        if active && !self.player.is_switching() && let Some((gkind, _)) = self.player.active_throwable() {
+            let hand_ev = self.player.grenade_hand.update(
+                Some(gkind),
+                controls.attack,
+                controls.attack_released,
+                controls.aim_pressed,
+                dt,
+            );
+            self.grenade_preview = self
+                .player
+                .grenade_hand
+                .aiming
+                .then_some((gkind, throw_target));
+            if hand_ev.pin_pull_started {
+                self.sounds.push(SoundCue::GrenadePinPull);
+            }
+            if hand_ev.hand_detonated {
+                self.player.loadout.consume_active_throwable();
+                self.player.apply_active_slot(false);
+                if let Some(b) = &mut self.battle {
+                    b.sync_human_loadout(self.player.loadout);
+                    b.detonate_human_grenade_in_hand(gkind, self.player.pos);
+                } else {
+                    let det = self.grenades.detonate_immediate(
+                        gkind,
+                        self.player.pos,
+                        None,
+                        live_map,
+                    );
+                    hand_frag_detonations.push(det);
+                }
+                self.grenade_preview = None;
+            } else if hand_ev.threw {
+                let fuse = self.player.grenade_hand.take_throw_fuse(gkind);
+                self.player.loadout.consume_active_throwable();
+                self.player.apply_active_slot(false);
+                if let Some(b) = &mut self.battle {
+                    b.sync_human_loadout(self.player.loadout);
+                    b.mark_human_attacked();
+                    b.throw_human_grenade(
+                        gkind,
+                        self.player.pos,
+                        throw_target,
+                        Vec2::ZERO,
+                        Some(fuse),
+                    );
+                } else {
+                    self.grenades.spawn_throw_with_fuse(
+                        None,
+                        gkind,
+                        self.player.pos,
+                        throw_target,
+                        Vec2::ZERO,
+                        Some(fuse),
+                    );
+                }
+                self.sounds.push(SoundCue::GrenadeThrow);
+                self.grenade_preview = None;
+            }
+        } else {
+            self.player.grenade_hand.reset();
+            self.grenade_preview = None;
+        }
+
+        let pick_up = active && controls.pick_up;
+        if pick_up {
+            if let Map::Skirmish(setup) = self.map
+                && setup.human().is_some()
+                && let Some(b) = &mut self.battle
+            {
+                if let Some((at, picked_opt, opened_crate)) = b.take_nearest_human_interact() {
+                    if let Some(picked) = picked_opt {
+                        match picked {
+                            crate::editor::combat::DropItem::Slot(entry)
+                                if matches!(entry.item, SlotItem::Weapon(_)) =>
+                            {
+                                self.player.save_active_ammo();
+                                let res = self.player.loadout.pickup(entry);
+                                if res.picked_up {
+                                    self.player.grenade_hand.reset();
+                                    self.player.apply_active_slot(true);
+                                    b.sync_human_loadout(self.player.loadout);
+                                    if let Some(old) = res.displaced {
+                                        b.restore_human_drop(
+                                            self.player.pos,
+                                            crate::editor::combat::DropItem::Slot(old),
+                                        );
+                                    }
+                                    self.spear_location = ThrowLocation::Carried;
+                                    self.dagger_location = ThrowLocation::Carried;
+                                    if let SlotItem::Weapon(w) = entry.item {
+                                        self.sounds.push(SoundCue::Equip(w));
+                                    }
+                                } else {
+                                    b.restore_human_drop(
+                                        at,
+                                        crate::editor::combat::DropItem::Slot(entry),
+                                    );
+                                }
+                            }
+                            crate::editor::combat::DropItem::Backpack(kind)
+                                if self.player.inventory.backpack.is_none() =>
+                            {
+                                self.inv_equip_backpack(kind);
+                                self.sounds.push(SoundCue::SpearPickup);
+                            }
+                            other => {
+                                if let Some(rem) = self
+                                    .player
+                                    .inventory
+                                    .add_item(InvItemKind::from_drop_item(other))
+                                {
+                                    b.restore_human_drop(at, rem.to_drop_item());
+                                } else {
+                                    self.sounds.push(SoundCue::SpearPickup);
+                                }
+                            }
+                        }
+                    } else if opened_crate {
+                        self.sounds.push(SoundCue::SpearPickup);
+                    }
+                }
+            } else {
+                self.pick_up_training_item();
+            }
+        }
+        let combat_controls = if self.player.is_switching() {
+            Controls {
+                attack: false,
+                attack_pressed: false,
+                attack_released: false,
+                charge: false,
+                aim_pressed: false,
+                reload: false,
+                cycle_fire_mode: false,
+                ..controls
+            }
+        } else {
+            controls
+        };
+        let attack = if active {
+            self.update_player(dt, combat_controls)
+        } else {
+            None
+        };
+        let mut skirmish_hit_feedback = false;
+        let mut skirmish_kill_feedback: Option<(KillVictim, u32)> = None;
+        if let Map::Skirmish(_) = self.map
+            && let Some(b) = &mut self.battle
+        {
+            if attack.is_some() || self.player.spear.is_braced() {
+                b.cancel_human_invuln();
+            }
+            b.update_step(
+                active.then_some((self.player.pos, self.player.height, self.player.aim)),
+                dt,
+                allow_ai_think,
+            );
+            if let Some((pos, facing, weapon)) = b.human_respawned.take() {
+                let extra_packs = std::mem::take(&mut b.human_respawn_ammo_packs);
+                self.player.pos = pos;
+                self.player.last_clear_pos = pos;
+                self.player.height = 0.0;
+                self.player.vertical_speed = 0.0;
+                self.player.health = MAX_HEALTH;
+                self.player.invulnerable = 0.0;
+                self.player.aim = facing;
+                self.player.facing_left = facing.x < 0.0;
+                self.player.loadout = b
+                    .human()
+                    .map_or_else(|| Loadout::single_weapon(weapon), |f| f.loadout);
+                self.player.equip_fresh(weapon);
+                self.player.save_active_ammo();
+                self.player.grenade_hand.reset();
+                self.player.switch_timer = 0.0;
+                self.player.switch_duration = 0.0;
+                self.player.scroll_cooldown = 0.0;
+                self.player.inventory.clear();
+                if b.rules.play_mode != crate::editor::combat::PlayMode::Legacy {
+                    self.player.inventory.equip_backpack(BackpackKind::Lv1);
+                }
+                if let Some(cal) = AmmoCaliber::for_weapon(weapon) {
+                    let _ = self.player.inventory.add_item(InvItemKind::Ammo {
+                        caliber: cal,
+                        count: cal.starting_count(),
+                    });
+                    for _ in 0..extra_packs {
+                        let _ = self.player.inventory.add_item(InvItemKind::Ammo {
+                            caliber: cal,
+                            count: cal.pickup_box_count(),
+                        });
+                    }
+                }
+                self.crossbow_bolts.clear();
+                self.player.burn.clear();
+                self.player.armor = b.human().map_or(ArmorState::NONE, |f| f.armor);
+                self.spear_location = ThrowLocation::Carried;
+                self.dagger_location = ThrowLocation::Carried;
+                self.sounds.push(SoundCue::Equip(weapon));
+            }
+            self.player.armor = b.human().map_or(ArmorState::NONE, |f| f.armor);
+            for &cue in &b.world_cues {
+                self.sounds.push(cue);
+                if let SoundCue::FragExplode { pos } = cue {
+                    burst(&mut self.sparks, pos, SparkKind::Dust, 18);
+                    burst(&mut self.sparks, pos - Vec2::Y * 4.0, SparkKind::Enemy, 10);
+                }
+            }
+            for &tile in &b.destroyed_tiles {
+                let pos = crate::editor::board::center(tile);
+                burst(&mut self.sparks, pos, SparkKind::Dust, 12);
+                self.sounds.push(SoundCue::BulletWallHit { pos });
+            }
+            use crate::editor::combat::WeaponCue;
+            for &(id, cue) in &b.cues {
+                let f = b.fighters[id].as_ref().unwrap();
+                let shot_height = GRIP_HEIGHT + f.lift();
+                let grip = (f.pos - Vec2::Y * shot_height).round();
+                let origin = || {
+                    ShotOrigin::for_weapon(
+                        f.slot.weapon,
+                        grip,
+                        f.pose(),
+                        f.facing.x < 0.,
+                        shot_height,
+                    )
+                };
+                match cue {
+                    WeaponCue::Gun(CarbineSound::Shot) => {
+                        self.carbine_effects.spawn_shot_visuals(origin())
+                    }
+                    WeaponCue::Action(SoundCue::ShotgunBlast) => {
+                        self.carbine_effects.spawn_muzzle(&origin())
+                    }
+                    WeaponCue::Gun(CarbineSound::MagazineRelease) => {
+                        self.carbine_effects.drop_magazine_visuals(
+                            f.slot.weapon,
+                            grip,
+                            f.pose(),
+                            f.facing.x < 0.,
+                            shot_height,
+                        )
+                    }
+                    _ => {}
+                }
+            }
+            let human_slot = if let Map::Skirmish(setup) = self.map {
+                setup.human()
+            } else {
+                None
+            };
+            let mut hurt_player = false;
+            for &(attacker, i, units) in &b.impacts {
+                if units == 0 {
+                    continue;
+                }
+                let f = b.fighters[i].as_ref().unwrap();
+                self.damage_popups
+                    .push(make_damage_popup(f.pos, units as u16));
+                burst(&mut self.sparks, f.pos - Vec2::Y * 8., SparkKind::Enemy, 3);
+                if f.slot.role == crate::editor::combat::Role::Human {
+                    hurt_player = true;
+                } else if Some(attacker) == human_slot
+                    && attacker != i
+                    && !b.same_team(attacker, i)
+                {
+                    if f.hp <= 0.0 {
+                        self.sounds.push(SoundCue::EnemyDeath { pos: f.pos });
+                        self.sounds.push(SoundCue::KillConfirm);
+                        skirmish_kill_feedback = Some((
+                            KillVictim::Fighter(i),
+                            u32::from(b.stats[attacker].eliminations),
+                        ));
+                    } else {
+                        skirmish_hit_feedback = true;
+                        self.sounds.push(SoundCue::HitEnemy {
+                            pos: f.pos,
+                            heavy: false,
+                        });
+                        self.sounds.push(SoundCue::HitConfirm);
+                    }
+                }
+            }
+            if hurt_player {
+                if self.player.invulnerable <= 0. {
+                    self.sounds.push(SoundCue::PlayerHurt);
+                }
+                self.player.invulnerable = 0.12;
+            }
+            if let Some(f) = b.human() {
+                self.player.health =
+                    (f.hp * f32::from(MAX_HEALTH) / crate::editor::combat::HP).ceil() as u8;
+            }
+        } else if self.player.health > 0
+            && self.player.health < MAX_HEALTH
+            && self.time - self.player.last_hurt_time >= crate::editor::combat::REGEN_DELAY
+        {
+            self.player.regen_accum += dt;
+            while self.player.regen_accum >= 3.0 && self.player.health < MAX_HEALTH {
+                self.player.regen_accum -= 3.0;
+                self.player.health += 1;
+            }
+        } else {
+            self.player.regen_accum = 0.0;
+        }
+        if let Some((victim, total_kills)) = skirmish_kill_feedback {
+            self.trigger_hit_marker(true);
+            self.trigger_kill_banner(victim, total_kills);
+        } else if skirmish_hit_feedback {
+            self.trigger_hit_marker(false);
+        }
+        if self.phase == Phase::Incoming {
+            if !self.wave_announced && (self.wave == 1 || self.countdown <= 1.25) {
+                self.wave_announced = true;
+                self.sounds.push(SoundCue::WaveIncoming);
+            }
+            self.countdown -= dt;
+            if self.countdown <= 0.0 {
+                self.spawn_wave();
+            }
+        }
+        let attack_sound = match &attack {
+            Some(Attack::FireCarbine(_)) => Some(SoundKind::from_weapon(
+                self.player.weapon.unwrap_or(WeaponKind::Carbine),
+            )),
+            Some(Attack::FireShotgun(_)) => Some(SoundKind::HeavyShot),
+            Some(Attack::Throw(_) | Attack::Thrust(_)) => Some(SoundKind::Melee),
+            Some(Attack::FireCrossbow(_)) => Some(SoundKind::Melee),
+            None => None,
+        };
+        match attack {
+            Some(Attack::Thrust(hit)) => self.thrust(hit, self.player.aim),
+            Some(Attack::Throw(power)) => {
+                self.launch_throw(self.player.weapon.expect("throwing a held weapon"), power)
+            }
+            Some(Attack::FireCarbine(direction)) => self.fire_carbine(direction),
+            Some(Attack::FireShotgun(direction)) => self.fire_shotgun(direction),
+            Some(Attack::FireCrossbow(direction)) => self.fire_crossbow(direction),
+            None => {}
+        }
+        if let Map::Skirmish(setup) = self.map
+            && let Some(b) = &mut self.battle
+        {
+            if active && let Some(human_slot) = setup.human() {
+                if attack_sound.is_some() {
+                    b.mark_human_attacked();
+                }
+                let active_weapon = self.player.weapon.unwrap_or(WeaponKind::Carbine);
+                let mut push_human = |kind, loudness: f32| {
+                    b.notify_sound_event(SoundEvent::with_loudness(
+                        Some(human_slot),
+                        self.player.pos,
+                        kind,
+                        loudness,
+                    ));
+                };
+                if let Some(kind) = attack_sound {
+                    push_human(kind, self.player.profiles.attack_sound(active_weapon));
+                }
+                if self
+                    .carbine_effects
+                    .sounds
+                    .iter()
+                    .any(|c| matches!(c, CarbineSound::ReloadStart))
+                    || self.sounds.iter().any(|c| {
+                        matches!(
+                            c,
+                            SoundCue::ShotgunShellLoad
+                                | SoundCue::SniperRoundLoad
+                                | SoundCue::CrossbowDraw
+                        )
+                    })
+                {
+                    push_human(
+                        SoundKind::Reload,
+                        self.player.profiles.reload_sound(active_weapon),
+                    );
+                }
+                if self
+                    .sounds
+                    .iter()
+                    .any(|c| matches!(c, SoundCue::SpearBrace))
+                {
+                    push_human(SoundKind::Melee, self.player.profiles.attack_sound(active_weapon));
+                }
+                if self
+                    .sounds
+                    .iter()
+                    .any(|c| matches!(c, SoundCue::Jump | SoundCue::Land))
+                {
+                    push_human(SoundKind::JumpLand, SoundKind::JumpLand.max_dist());
+                }
+                if self
+                    .sounds
+                    .iter()
+                    .any(|c| matches!(c, SoundCue::Footstep { running: true }))
+                {
+                    push_human(SoundKind::RunStep, SoundKind::RunStep.max_dist());
+                } else if self
+                    .sounds
+                    .iter()
+                    .any(|c| matches!(c, SoundCue::Footstep { running: false }))
+                {
+                    push_human(SoundKind::WalkStep, SoundKind::WalkStep.max_dist());
+                }
+            }
+
+            if self.dev_overlay.show_sound_waves {
+                for &ev in &b.sound_events {
+                    spawn_sound_wave(&mut self.sound_waves, Some(&b.board), ev);
+                }
+            }
+            let obs = if active {
+                Some((setup.human(), self.player.pos))
+            } else {
+                b.observed().map(|(i, f)| (Some(i), f.pos))
+            };
+            if let Some((obs_slot, obs_pos)) = obs {
+                for &ev in &b.sound_events {
+                    push_sound_print_on_board(
+                        &b.board,
+                        &mut self.sound_prints,
+                        obs_slot,
+                        obs_pos,
+                        ev,
+                    );
+                }
+            }
+        } else if active && self.dev_overlay.show_sound_waves {
+            let active_weapon = self.player.weapon.unwrap_or(WeaponKind::Carbine);
+            let mut spawn_player_wave = |kind, loudness: f32| {
+                spawn_sound_wave(
+                    &mut self.sound_waves,
+                    None,
+                    SoundEvent::with_loudness(None, self.player.pos, kind, loudness),
+                );
+            };
+            if let Some(kind) = attack_sound {
+                spawn_player_wave(kind, self.player.profiles.attack_sound(active_weapon));
+            }
+            if self
+                .carbine_effects
+                .sounds
+                .iter()
+                .any(|c| matches!(c, CarbineSound::ReloadStart))
+                || self.sounds.iter().any(|c| {
+                    matches!(
+                        c,
+                        SoundCue::ShotgunShellLoad
+                            | SoundCue::SniperRoundLoad
+                            | SoundCue::CrossbowDraw
+                    )
+                })
+            {
+                spawn_player_wave(
+                    SoundKind::Reload,
+                    self.player.profiles.reload_sound(active_weapon),
+                );
+            }
+            if self
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::SpearBrace))
+            {
+                spawn_player_wave(
+                    SoundKind::Melee,
+                    self.player.profiles.attack_sound(active_weapon),
+                );
+            }
+            if self
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::Jump | SoundCue::Land))
+            {
+                spawn_player_wave(SoundKind::JumpLand, SoundKind::JumpLand.max_dist());
+            }
+            if self
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::Footstep { running: true }))
+            {
+                spawn_player_wave(SoundKind::RunStep, SoundKind::RunStep.max_dist());
+            } else if self
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::Footstep { running: false }))
+            {
+                spawn_player_wave(SoundKind::WalkStep, SoundKind::WalkStep.max_dist());
+            }
+        }
+        self.update_enemies(dt);
+        self.advance_pellets(dt);
+        self.advance_crossbow_bolts(dt);
+        if active {
+            self.update_braced_spear(previous_tip, dt);
+        }
+        let pick_dagger = pick_up
+            && self
+                .combat_pickup()
+                .is_some_and(|(kind, _)| kind == WeaponKind::Dagger);
+        self.update_spear_location(dt, pick_up && !pick_dagger);
+        let dagger = std::mem::take(&mut self.dagger_location);
+        self.dagger_location = self.advance_throw_location(dagger, dt, pick_dagger);
+        self.update_training_throws(dt);
+        self.update_bolts(dt);
+        if self.battle.is_none() {
+            let live_map = self.live_map();
+            let grenade_events = self.grenades.step(live_map, dt);
+            let mut grenade_hits: Vec<(TargetId, u32, Vec2, bool)> = Vec::new();
+            let mut push_hit = |id: TargetId, units: u32, recoil: Vec2, heavy: bool| {
+                if units == 0 {
+                    return;
+                }
+                if let Some(existing) = grenade_hits.iter_mut().find(|h| h.0 == id) {
+                    existing.1 += units;
+                    if recoil.length_squared() > existing.2.length_squared() {
+                        existing.2 = recoil;
+                    }
+                    existing.3 |= heavy;
+                } else {
+                    grenade_hits.push((id, units, recoil, heavy));
+                }
+            };
+            for (pos, _) in grenade_events.bounces {
+                self.sounds.push(SoundCue::GrenadeBounce { pos });
+                if self.dev_overlay.show_sound_waves {
+                    spawn_sound_wave(
+                        &mut self.sound_waves,
+                        None,
+                        SoundEvent::new(None, pos, SoundKind::GrenadeBounce),
+                    );
+                }
+            }
+            for det in hand_frag_detonations.into_iter().chain(grenade_events.detonations) {
+                match det.kind {
+                    GrenadeKind::Frag => {
+                        self.sounds.push(SoundCue::FragExplode { pos: det.pos });
+                        if self.dev_overlay.show_sound_waves {
+                            spawn_sound_wave(
+                                &mut self.sound_waves,
+                                None,
+                                SoundEvent::new(None, det.pos, SoundKind::Explosion),
+                            );
+                        }
+                        burst(&mut self.sparks, det.pos, SparkKind::Dust, 18);
+                        burst(&mut self.sparks, det.pos - Vec2::Y * 4.0, SparkKind::Enemy, 10);
+                        let targets: Vec<_> = self.targets().map(|t| (t.id, t.pos, t.radius)).collect();
+                        for (id, tpos, tradius) in targets {
+                            let d = tpos.distance(det.pos);
+                            if d <= grenade::FRAG_RADIUS + tradius {
+                                let frac = (1.0 - d / grenade::FRAG_RADIUS).clamp(0.0, 1.0);
+                                let dmg = grenade::FRAG_MIN_DAMAGE
+                                    + (grenade::FRAG_MAX_DAMAGE - grenade::FRAG_MIN_DAMAGE) * frac;
+                                let units = (dmg
+                                    * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT))
+                                .round() as u32;
+                                let recoil = (tpos - det.pos).normalize_or_zero() * 8.0;
+                                push_hit(id, units, recoil, true);
+                            }
+                        }
+                        if active
+                            && self.map == Map::Combat
+                            && self.player.pos.distance(det.pos) <= grenade::FRAG_RADIUS + PLAYER_RADIUS
+                            && damage_player(&mut self.player, &mut self.sparks, self.time)
+                        {
+                            self.sounds.push(SoundCue::PlayerHurt);
+                        }
+                    }
+                    GrenadeKind::Smoke => {
+                        self.sounds.push(SoundCue::SmokeDeploy { pos: det.pos });
+                        if self.dev_overlay.show_sound_waves {
+                            spawn_sound_wave(
+                                &mut self.sound_waves,
+                                None,
+                                SoundEvent::new(None, det.pos, SoundKind::Grenade),
+                            );
+                        }
+                    }
+                    GrenadeKind::Incendiary => {
+                        self.sounds.push(SoundCue::FireIgnite { pos: det.pos });
+                        if self.dev_overlay.show_sound_waves {
+                            spawn_sound_wave(
+                                &mut self.sound_waves,
+                                None,
+                                SoundEvent::new(None, det.pos, SoundKind::Grenade),
+                            );
+                        }
+                    }
+                }
+            }
+
+            // Active floor fire contact & lingering burn on discrete intervals.
+            for (idx, enemy) in self.enemies.iter_mut().enumerate() {
+                if enemy.age < ENEMY_SPAWN_TIME {
+                    continue;
+                }
+                let in_fire = self.grenades.point_in_fire(enemy.pos, enemy.radius()).is_some();
+                let (units, _) = enemy.burn.step_fire_damage(dt, in_fire, None);
+                if units > 0 {
+                    push_hit(TargetId::Enemy(idx), units, Vec2::ZERO, false);
+                }
+            }
+            if let Some(range) = &mut self.training {
+                for (idx, target) in range.targets.iter_mut().enumerate() {
+                    if target.knocked_at.is_none() {
+                        let in_fire = self.grenades.point_in_fire(target.pos, TARGET_RADIUS).is_some();
+                        let (units, _) = target.burn.step_fire_damage(dt, in_fire, None);
+                        if units > 0 {
+                            push_hit(TargetId::Training(idx), units, Vec2::ZERO, false);
+                        }
+                    }
+                }
+            }
+            if active && self.map == Map::Combat {
+                let in_fire = self.player.height <= 8.0
+                    && self.grenades.point_in_fire(self.player.pos, PLAYER_RADIUS).is_some();
+                let (punits, _) = self.player.burn.step_fire_damage(dt, in_fire, None);
+                if punits > 0 && damage_player(&mut self.player, &mut self.sparks, self.time) {
+                    self.sounds.push(SoundCue::PlayerHurt);
+                }
+            }
+
+            grenade_hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+            for (id, units, recoil, heavy) in grenade_hits {
+                let (pos, dealt) =
+                    self.apply_target_damage(id, units, recoil, heavy, DamageSource::Throwable);
+                if dealt > 0 {
+                    self.push_damage_popup(pos, dealt as u16);
+                }
+            }
+        }
+
+        for spark in &mut self.sparks {
+            spark.life -= dt;
+            spark.pos += spark.velocity * dt;
+            spark.velocity *= 1.0 - dt * 3.0;
+        }
+        self.sparks.retain(|spark| spark.life > 0.0);
+
+        if active {
+            let now_in_smoke = self.active_grenades().point_in_smoke(self.player.pos);
+            let blind_dur = crate::balance::combat_balance().smoke_blind_duration;
+            self.player.in_smoke = now_in_smoke;
+            if now_in_smoke {
+                self.player.smoke_blind = blind_dur;
+            } else if self.player.smoke_blind > 0.0 {
+                self.player.smoke_blind = (self.player.smoke_blind - dt).max(0.0);
+            }
+        } else {
+            self.player.in_smoke = false;
+            self.player.smoke_blind = 0.0;
+        }
+        if refresh_fog_now {
+            self.refresh_fog();
+        }
+        let target_veil = (self.observer_smoke_blind_fraction() / 0.45).clamp(0.0, 1.0);
+        let max_step = dt / 0.28;
+        if target_veil > self.smoke_veil {
+            self.smoke_veil = (self.smoke_veil + max_step).min(target_veil);
+        } else {
+            self.smoke_veil = (self.smoke_veil - max_step).max(target_veil);
+        }
+
+        if let (Map::Skirmish(setup), Some(b)) = (self.map, &self.battle) {
+            if b.is_finished() {
+                let won = match b.winning_team() {
+                    Some(wt) => setup.human().is_none_or(|h| b.team_of(h) == wt),
+                    None => setup.human().is_none(),
+                };
+                self.phase = if won { Phase::Won } else { Phase::Lost };
+            }
+        } else if self.player.health == 0 {
+            self.phase = Phase::Lost;
+            self.sounds.push(SoundCue::Defeat);
+        } else if self.map == Map::Combat
+            && self.phase == Phase::Fighting
+            && self.enemies.is_empty()
+        {
+            self.bolts.clear();
+            if self.wave == WAVES {
+                self.phase = Phase::Won;
+                self.sounds.push(SoundCue::Victory);
+            } else {
+                self.wave += 1;
+                self.countdown = 2.3;
+                self.phase = Phase::Incoming;
+                self.wave_announced = false;
+                self.player.health = (self.player.health + 1).min(MAX_HEALTH);
+                let prev_active = self.player.loadout.active;
+                if self.player.loadout.slots.iter().any(|s| s.is_none())
+                    || self.player.loadout.has_throwable(GrenadeKind::Frag)
+                {
+                    let _ = self
+                        .player
+                        .loadout
+                        .pickup(SlotEntry::throwable(GrenadeKind::Frag, 1));
+                    self.player.loadout.active = prev_active.min(COMBAT_SLOTS - 1);
+                    if self.player.loadout.slot(self.player.loadout.active).is_none() {
+                        self.player.loadout.toggle_slot();
+                    }
+                    self.player.apply_active_slot(false);
+                }
+                self.sounds.push(SoundCue::WaveClear);
+            }
+        }
+        let ratio = self.player_health_ratio();
+        if ratio < self.health_trail {
+            if self.health_trail_hold > 0.0 {
+                self.health_trail_hold = (self.health_trail_hold - dt).max(0.0);
+            } else {
+                self.health_trail = (self.health_trail - dt * 0.65).max(ratio);
+            }
+        } else {
+            self.health_trail = ratio;
+            self.health_trail_hold = 0.22;
+        }
+    }
+
+    fn update_player(&mut self, dt: f32, controls: Controls) -> Option<Attack> {
+        let map = self.live_map();
+        let Self {
+            player,
+            spear_location,
+            dagger_location,
+            carbine_effects,
+            sounds,
+            sparks,
+            ..
+        } = self;
+        if let Some(kind) = controls
+            .equip
+            .filter(|&kind| map == Map::Combat && Some(kind) != player.weapon)
+        {
+            player.save_active_ammo();
+            let target_slot = if crate::grenade::is_sidearm_weapon(kind) {
+                SLOT_SIDEARM
+            } else if player.loadout.active <= SLOT_PRIMARY_2 {
+                player.loadout.active
+            } else {
+                SLOT_PRIMARY_1
+            };
+            player.loadout.slots[target_slot] = Some(SlotEntry::weapon(kind));
+            player.loadout.active = target_slot;
+            player.equip(kind);
+            player.save_active_ammo();
+            sounds.push(SoundCue::Equip(kind));
+        }
+        player.invulnerable = (player.invulnerable - dt).max(0.0);
+
+        let bal = crate::balance::combat_balance();
+        let was_airborne = player.height > 0.0;
+        if controls.jump && !was_airborne {
+            player.vertical_speed = bal.jump_speed;
+            sounds.push(SoundCue::Jump);
+        }
+        if was_airborne || player.vertical_speed > 0.0 {
+            player.height = (player.height + player.vertical_speed * dt).max(0.0);
+            player.vertical_speed -= bal.gravity * dt;
+        }
+        if map.blocked(player.pos, PLAYER_RADIUS, player.height) {
+            // Return to the last open spot if the jump falls short of clearing the rubble.
+            player.pos = player.last_clear_pos;
+        }
+
+        let agility = f32::from(player.agility.min(MAX_AGILITY)) / f32::from(MAX_AGILITY);
+        let airborne = player.height > 0.0;
+        let carbine_request = player.weapon.is_some_and(WeaponKind::magazine_fed)
+            && controls.charge
+            && player.carbine.reload_progress().is_none();
+        let shotgun_request = player.weapon == Some(WeaponKind::Shotgun)
+            && controls.charge
+            && !player.shotgun.loading();
+        let crossbow_request = player.weapon == Some(WeaponKind::Crossbow)
+            && controls.charge
+            && player.crossbow.reload_progress().is_none();
+        let carbine_time = player.carbine.settings[Field::AimTime];
+        let shotgun_time = player.shotgun.settings[Field::AimTime];
+        let crossbow_time = player.crossbow.settings[Field::AimTime];
+        let was_aiming = player.carbine.is_aiming();
+        player
+            .carbine
+            .aim
+            .advance(dt, carbine_request, airborne, carbine_time);
+        player
+            .shotgun
+            .aim
+            .advance(dt, shotgun_request, airborne, shotgun_time);
+        player
+            .crossbow
+            .aim
+            .advance(dt, crossbow_request, airborne, crossbow_time);
+        let aiming = player.carbine.aim.ready()
+            || player.shotgun.aim.ready()
+            || player.crossbow.aim.ready();
+        let weight_scale = match player.weapon {
+            Some(kind) if kind.magazine_fed() => player.carbine.settings.move_scale(),
+            Some(WeaponKind::Shotgun) => player.shotgun.settings.move_scale(),
+            Some(WeaponKind::Crossbow) => player.crossbow.settings.move_scale(),
+            _ => 1.0,
+        };
+        let movement_scale = (0.75 + agility * 0.5) * weight_scale;
+        let running = controls.run && controls.movement != Vec2::ZERO && !aiming;
+        let speed = if running {
+            if player.spear.is_braced() {
+                bal.run_speed * player.profiles.spear.value(MeleeField::ChargeSpeed) / 100.0
+            } else {
+                bal.run_speed
+            }
+        } else if aiming {
+            bal.walk_speed * bal.aim_walk_scale
+        } else {
+            bal.walk_speed
+        } * movement_scale;
+        let before_move = player.pos;
+        player.pos = map.move_body(
+            player.pos,
+            controls.movement * speed * dt,
+            PLAYER_RADIUS,
+            player.height,
+        );
+        let step = player.pos - before_move;
+        let moving = step.length_squared() > 0.0001;
+        let kit = player.loadout.active_attachments();
+        let recoil_mult = kit.recoil_multiplier();
+        let spread_mult = kit.spread_multiplier();
+        player.carbine.recoil_mult = recoil_mult;
+        player.carbine.spread_mult = spread_mult;
+        player.shotgun.recoil_mult = recoil_mult;
+        player.shotgun.spread_mult = spread_mult;
+        player.crossbow.recoil_mult = recoil_mult;
+        player.crossbow.spread_mult = spread_mult;
+
+        let active_cal = (self.map != Map::Combat)
+            .then(|| player.weapon.and_then(AmmoCaliber::for_weapon))
+            .flatten();
+        let inv_before = if let Some(cal) = active_cal {
+            let cnt = player.inventory.ammo_count(cal);
+            if player.weapon.is_some_and(WeaponKind::magazine_fed) {
+                player.carbine.reserve = Some(cnt);
+            } else if player.weapon == Some(WeaponKind::Shotgun) {
+                player.shotgun.reserve = Some(cnt);
+            } else if player.weapon == Some(WeaponKind::Crossbow) {
+                player.crossbow.reserve = Some(cnt);
+            }
+            Some((cal, cnt))
+        } else {
+            None
+        };
+
+        player.carbine.aim.set_movement(moving, running);
+        let carbine_step = player.carbine.advance(dt);
+        player.shotgun.aim.set_movement(moving, running);
+        let shotgun_cue = player.shotgun.advance(dt);
+
+        if let Some((cal, before)) = inv_before {
+            let after = if player.weapon.is_some_and(WeaponKind::magazine_fed) {
+                player.carbine.reserve.unwrap_or(before)
+            } else if player.weapon == Some(WeaponKind::Shotgun) {
+                player.shotgun.reserve.unwrap_or(before)
+            } else {
+                before
+            };
+            let consumed = before.saturating_sub(after);
+            if consumed > 0 {
+                player.inventory.consume_ammo(cal, consumed);
+            }
+        }
+        if player.weapon.is_some_and(WeaponKind::magazine_fed)
+            && !was_aiming
+            && player.carbine.is_aiming()
+            && player.carbine.reload_progress().is_none()
+        {
+            sounds.push(SoundCue::CarbineAim);
+        }
+        if carbine_step.recoil != Vec2::ZERO {
+            player.pos = map.move_body(
+                player.pos,
+                carbine_step.recoil,
+                PLAYER_RADIUS,
+                player.height,
+            );
+        }
+        if !map.blocked(player.pos, PLAYER_RADIUS, 0.0) {
+            player.last_clear_pos = player.pos;
+        }
+        if was_airborne && player.height == 0.0 {
+            player.vertical_speed = 0.0;
+            burst(sparks, player.pos, SparkKind::Dust, 9);
+            sounds.push(SoundCue::Land);
+        }
+        match player
+            .animation
+            .advance(dt, moving, running, player.height > 0.0)
+        {
+            Some(Footstep::Run) => {
+                burst(
+                    sparks,
+                    player.pos - step.normalize_or_zero() * 5.0,
+                    SparkKind::Dust,
+                    2,
+                );
+                sounds.push(SoundCue::Footstep { running: true });
+            }
+            Some(Footstep::Walk) => {
+                sounds.push(SoundCue::Footstep { running: false });
+            }
+            None => {}
+        }
+
+        let attack = match player.weapon {
+            Some(WeaponKind::Dagger) if matches!(*dagger_location, ThrowLocation::Carried) => {
+                let profile = player.profiles.dagger;
+                let previous = player.dagger_throw.charge_fraction();
+                if let Some(attack) = player.dagger_throw.advance_throw(
+                    dt,
+                    controls.attack_pressed,
+                    controls.charge,
+                    profile,
+                    DAGGER_TIP_FROM_GRIP,
+                ) {
+                    player.dagger = Dagger::default();
+                    charge_sounds(sounds, previous, player.dagger_throw.charge_fraction());
+                    attack
+                } else if profile.enabled(Module::Thrust) {
+                    let was_thrusting = player.dagger.is_thrusting();
+                    let hit = player.dagger.advance(
+                        dt * 100.0 / profile.value(MeleeField::ThrustTime),
+                        controls.attack,
+                    );
+                    if !was_thrusting && (hit || player.dagger.is_thrusting()) {
+                        sounds.push(SoundCue::DaggerSwing);
+                    }
+                    hit.then(|| Attack::Thrust(profile.thrust()))
+                } else {
+                    None
+                }
+            }
+            Some(WeaponKind::Spear) if matches!(*spear_location, ThrowLocation::Carried) => {
+                let was_braced = player.spear.is_braced();
+                let prev_charge = player.spear.charge_fraction();
+                let was_thrusting = player.spear.is_thrusting();
+                let atk = player.spear.advance_configured(
+                    dt,
+                    controls.attack,
+                    controls.attack_pressed,
+                    controls.charge,
+                    player.profiles.spear,
+                );
+                if !was_thrusting && player.spear.is_thrusting() {
+                    sounds.push(SoundCue::SpearThrust);
+                }
+                if !was_braced && player.spear.is_braced() {
+                    sounds.push(SoundCue::SpearBrace);
+                }
+                charge_sounds(sounds, prev_charge, player.spear.charge_fraction());
+                atk
+            }
+            Some(WeaponKind::Crossbow) => {
+                if controls.cycle_fire_mode
+                    && player.crossbow.fire_control.cycle(player.crossbow.settings)
+                {
+                    sounds.push(SoundCue::ModeSelector);
+                }
+                player.crossbow.aim.set_movement(moving, running);
+                let cb_before = player.crossbow.reserve;
+                let (fired_dir, cb_sounds) = player.crossbow.advance(
+                    dt,
+                    player.aim,
+                    controls.attack,
+                    controls.attack_pressed,
+                    controls.reload,
+                );
+                if self.map != Map::Combat
+                    && let (Some(b), Some(a)) = (cb_before, player.crossbow.reserve)
+                    && b > a
+                {
+                    player.inventory.consume_ammo(AmmoCaliber::Bolt, b - a);
+                }
+                for cs in cb_sounds {
+                    sounds.push(match cs {
+                        CrossbowSound::Fire => SoundCue::CrossbowFire,
+                        CrossbowSound::Draw => SoundCue::CrossbowDraw,
+                        CrossbowSound::Latch => SoundCue::CrossbowLatch,
+                        CrossbowSound::DryFire => SoundCue::CarbineDryFire,
+                    });
+                }
+                fired_dir.map(Attack::FireCrossbow)
+            }
+            _ => None,
+        };
+
+        let (aim, dead_zone) = match controls.aim_at {
+            Some(AimTarget::Screen(pointer, view)) => (
+                view.world_at(pointer) - player.render_grip_origin(),
+                POINTER_DEAD_ZONE,
+            ),
+            Some(AimTarget::World(target)) => (target - player.grip_origin(), 0.1),
+            None => (controls.movement, 0.1),
+        };
+        if aim.length_squared() > dead_zone * dead_zone {
+            let turn_scale = if running && player.spear.is_braced() {
+                player.profiles.spear.value(MeleeField::Turn) / 100.0
+            } else {
+                1.0
+            };
+            let turn_rate = (300.0 + agility * 480.0).to_radians() * turn_scale;
+            player.aim = turn_toward(player.aim, aim.normalize(), turn_rate * dt);
+        }
+        if player.aim.x.abs() > 0.12 {
+            player.facing_left = player.aim.x < 0.0;
+        }
+        if player.weapon.is_some_and(WeaponKind::magazine_fed) {
+            if controls.cycle_fire_mode
+                && player.carbine.fire_control.cycle(player.carbine.settings)
+            {
+                sounds.push(SoundCue::ModeSelector);
+            }
+            for _ in 0..carbine_step.rounds_inserted {
+                sounds.push(SoundCue::SniperRoundLoad);
+            }
+            if carbine_step.bolt_open {
+                carbine_effects.sounds.push(CarbineSound::BoltOpen);
+            }
+            if carbine_step.bolt_close {
+                carbine_effects.sounds.push(CarbineSound::BoltClose);
+            }
+            if carbine_step.magazine_released {
+                carbine_effects.drop_magazine(
+                    player.weapon.unwrap(),
+                    player.render_grip_origin(),
+                    player.weapon_pose(player.weapon.unwrap()),
+                    player.facing_left,
+                    GRIP_HEIGHT + player.height,
+                );
+            }
+            if carbine_step.magazine_inserting {
+                carbine_effects.sounds.push(CarbineSound::MagazineInsert);
+            }
+            if carbine_step.magazine_seated {
+                carbine_effects.sounds.push(CarbineSound::MagazineSeat);
+            }
+            if carbine_step.queued_reload_started
+                || (controls.reload && player.carbine.start_reload())
+            {
+                carbine_effects.sounds.push(CarbineSound::ReloadStart);
+            }
+            if controls.attack_pressed
+                && player.carbine.fire_control.mode().is_some()
+                && player.carbine.rounds() == 0
+                && player.carbine.reload_progress().is_none()
+            {
+                sounds.push(SoundCue::CarbineDryFire);
+            }
+            if player
+                .carbine
+                .fire_control
+                .wants_shot(controls.attack, controls.attack_pressed)
+            {
+                return player.carbine.fire(player.aim).map(Attack::FireCarbine);
+            }
+        }
+        if player.weapon == Some(WeaponKind::Shotgun) {
+            if controls.cycle_fire_mode
+                && player.shotgun.fire_control.cycle(player.shotgun.settings)
+            {
+                sounds.push(SoundCue::ModeSelector);
+            }
+            if let Some(cue) = shotgun_cue {
+                sounds.push(match cue {
+                    shotgun::Cue::Pump => SoundCue::ShotgunPump,
+                    shotgun::Cue::ShellLoaded => SoundCue::ShotgunShellLoad,
+                });
+            }
+            if controls.reload {
+                player.shotgun.start_reload();
+            }
+            if player
+                .shotgun
+                .fire_control
+                .wants_shot(controls.attack, controls.attack_pressed)
+            {
+                if let Some(baseline) = player.shotgun.fire(player.aim) {
+                    return Some(Attack::FireShotgun(baseline));
+                }
+                if controls.attack_pressed
+                    && player.shotgun.rounds == 0
+                    && !player.shotgun.cycling()
+                    && !player.shotgun.loading()
+                {
+                    sounds.push(SoundCue::ShotgunDryFire);
+                }
+            }
+        }
+        attack
+    }
+
+    fn targets(&self) -> impl Iterator<Item = Damageable> + '_ {
+        self.targets_filtered(false)
+    }
+
+    fn targets_filtered(&self, include_allies: bool) -> impl Iterator<Item = Damageable> + '_ {
+        let enemies = self
+            .enemies
+            .iter()
+            .enumerate()
+            .filter(|(_, enemy)| enemy.age >= ENEMY_SPAWN_TIME)
+            .map(|(index, enemy)| Damageable {
+                id: TargetId::Enemy(index),
+                pos: enemy.pos,
+                previous_pos: enemy.previous_pos,
+                radius: enemy.radius(),
+                contour: None,
+            });
+        enemies
+            .chain(
+                self.training
+                    .iter()
+                    .flat_map(|range| range.targets.iter().enumerate())
+                    .filter(|(_, target)| target.knocked_at.is_none())
+                    .map(|(index, target)| Damageable {
+                        id: TargetId::Training(index),
+                        pos: target.pos,
+                        previous_pos: target.previous_pos,
+                        radius: TARGET_RADIUS,
+                        contour: None,
+                    }),
+            )
+            .chain({
+                let human_slot = if let Map::Skirmish(setup) = self.map {
+                    setup.human()
+                } else {
+                    None
+                };
+                self.battle.iter().flat_map(move |b| {
+                    b.fighters.iter().enumerate().filter_map(move |(index, f)| {
+                        let f = f.as_ref()?;
+                        let is_enemy = human_slot.is_none_or(|h| !b.same_team(h, index));
+                        (f.slot.role.is_bot() && f.hp > 0. && (include_allies || is_enemy))
+                            .then_some(Damageable {
+                                id: TargetId::Fighter(index),
+                                pos: f.pos,
+                                previous_pos: f.previous,
+                                radius: crate::editor::board::RADIUS,
+                                contour: Some((
+                                    f.animation.frame(),
+                                    f.facing.x < 0.,
+                                    f.lift(),
+                                )),
+                            })
+                    })
+                })
+            })
+    }
+
+    fn fire_crossbow(&mut self, direction: Vec2) {
+        let dir = direction.normalize_or_zero();
+        if dir == Vec2::ZERO {
+            return;
+        }
+        let settings = self.player.crossbow.settings;
+        let speed = settings[Field::Speed];
+        let pellets = (settings[Field::Pellets] as usize).max(1);
+        let height = GRIP_HEIGHT + self.player.height;
+        let spread_mult = self.player.crossbow.spread_mult;
+        for idx in 0..pellets {
+            let shot_dir = if idx == 0 {
+                dir
+            } else {
+                settings.muzzle_direction_scaled(dir, spread_mult)
+            };
+            let muzzle_world = self.player.render_grip_origin()
+                + Vec2::Y * height
+                + shot_dir * crate::crossbow::MUZZLE_OFFSET;
+            self.crossbow_bolts.push(CrossbowBolt {
+                pos: muzzle_world,
+                vel: shot_dir * speed,
+                height,
+                distance: 0.0,
+            });
+        }
+        self.player.pos = self.map.move_body(
+            self.player.pos,
+            -dir * (settings[Field::Recoil] * 0.45 * self.player.crossbow.recoil_mult),
+            PLAYER_RADIUS,
+            self.player.height,
+        );
+    }
+
+    fn advance_crossbow_bolts(&mut self, dt: f32) {
+        if dt <= 0.0 || self.crossbow_bolts.is_empty() {
+            return;
+        }
+        let settings = self.player.crossbow.settings;
+        let max_range = settings[Field::Range].max(8.0);
+        let base_damage = settings[Field::Damage];
+        let live_map = self.live_map();
+        let targets: Vec<_> = self.targets_filtered(true).collect();
+        let mut bolts = std::mem::take(&mut self.crossbow_bolts);
+        let mut hits: Vec<(TargetId, Vec2, Vec2, u32)> = Vec::new();
+        let mut wood_hits: Vec<(IVec2, u32)> = Vec::new();
+        let mut wall_hits: Vec<Vec2> = Vec::new();
+
+        bolts.retain_mut(|bolt| {
+            let remaining = (max_range - bolt.distance).max(0.0);
+            let step = bolt.vel * dt;
+            let step_len = step.length().min(remaining);
+            if step_len <= 0.001 {
+                return false;
+            }
+            let dir = step.normalize_or_zero();
+            let from = bolt.pos;
+            let samples = ((step_len / 4.0).ceil() as usize).max(1);
+            let sub = step_len / samples as f32;
+            let mut open = step_len;
+            let mut blocked_tile = None;
+
+            for i in 1..=samples {
+                let sample = from + dir * (sub * i as f32);
+                if !live_map.contains_world(sample) {
+                    open = sub * i as f32;
+                    blocked_tile = Some(None);
+                    break;
+                }
+                if let Some(tile) = live_map.blocked_projectile(sample, 1.0, bolt.height) {
+                    open = sub * i as f32;
+                    blocked_tile = Some(Some(tile));
+                    break;
+                }
+            }
+            let to = from + dir * open;
+            let hit_dist = bolt.distance + open;
+            let curve_factor = settings.curve.sample((hit_dist / max_range).clamp(0.0, 1.0));
+            let hit_dmg = (base_damage
+                * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT)
+                * curve_factor)
+                .round() as u32;
+            let target_hit = targets
+                .iter()
+                .filter_map(|target| {
+                    contact_fraction(from - target.previous_pos, to - target.pos, target.radius)
+                        .map(|f| (target.id, f))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+
+            if let Some((id, frac)) = target_hit {
+                let hit_pos = from + dir * (open * frac);
+                if hit_dmg > 0 {
+                    hits.push((id, hit_pos, dir, hit_dmg));
+                }
+                return false;
+            }
+            if let Some(tile_opt) = blocked_tile {
+                if let Some(tile) = tile_opt
+                    && let Map::Skirmish(setup) = live_map
+                    && setup.board.cell_kind(tile).destructible()
+                    && hit_dmg > 0
+                {
+                    wood_hits.push((tile, hit_dmg));
+                }
+                wall_hits.push(to);
+                return false;
+            }
+            bolt.pos = to;
+            bolt.distance += open;
+            bolt.distance + f32::EPSILON < max_range
+        });
+        self.crossbow_bolts = bolts;
+
+        for (id, hit_pos, dir, dmg) in hits {
+            let (pos, dealt) =
+                self.apply_target_damage(id, dmg, dir * 3.5, true, DamageSource::Bullet);
+            self.sounds.push(SoundCue::BoltImpact { pos: hit_pos });
+            if dealt > 0 {
+                self.push_damage_popup(pos, dealt as u16);
+            }
+        }
+        for (tile, dmg) in wood_hits {
+            self.damage_skirmish_obstacle(tile, dmg);
+        }
+        for pos in wall_hits {
+            burst(&mut self.sparks, pos - Vec2::Y * 4.0, SparkKind::Dust, 4);
+            self.sounds.push(SoundCue::BoltImpact { pos });
+        }
+    }
+
+    fn fire_carbine(&mut self, baseline: Vec2) {
+        let player = &self.player;
+        let kind = player.weapon.unwrap();
+        let height = GRIP_HEIGHT + player.height;
+        let shot = ShotOrigin::for_weapon(
+            kind,
+            player.render_grip_origin(),
+            player.weapon_pose(kind),
+            player.facing_left,
+            height,
+        );
+        let muzzle_on_floor = shot.muzzle + Vec2::Y * height;
+        let direction = player
+            .carbine
+            .settings
+            .muzzle_direction_scaled(baseline, player.carbine.spread_mult);
+        let barrel_distance = (muzzle_on_floor - player.pos).dot(direction).max(0.0);
+        self.pellets.push(Pellet {
+            origin: muzzle_on_floor - direction * barrel_distance,
+            direction,
+            distance: 0.0,
+            visible_after: barrel_distance,
+            height,
+            gun: player
+                .weapon
+                .and_then(WeaponKind::asset_index)
+                .map_or(Gun::Carbine, Gun::Catalog),
+            settings: player.carbine.settings,
+        });
+        self.carbine_effects.spawn(shot);
+    }
+
+    fn fire_shotgun(&mut self, baseline: Vec2) {
+        let live_map = self.live_map();
+        let height = GRIP_HEIGHT + self.player.height;
+        let grip = self.player.render_grip_origin();
+        let pose = self.player.weapon_pose(WeaponKind::Shotgun);
+        let shot = ShotOrigin::for_weapon(
+            WeaponKind::Shotgun,
+            grip,
+            pose,
+            self.player.facing_left,
+            height,
+        );
+        let settings = self.player.shotgun.settings;
+        let muzzle_on_floor = shot.muzzle + Vec2::Y * height;
+        let barrel = muzzle_on_floor - self.player.pos;
+        let barrel_len = barrel.length();
+
+        let mut blocked_point = None;
+        let mut blocked_tile = None;
+        if barrel_len > 0.01 {
+            let dir = barrel / barrel_len;
+            let steps = (barrel_len / 2.0).ceil().max(1.0) as usize;
+            let step = barrel_len / steps as f32;
+            for idx in 0..=steps {
+                let pt = self.player.pos + dir * (idx as f32 * step);
+                if !live_map.contains_world(pt) {
+                    blocked_point = Some(pt);
+                    break;
+                }
+                if let Some(tile) = live_map.blocked_projectile(pt, 0.75, height) {
+                    blocked_point = Some(pt);
+                    blocked_tile = Some(tile);
+                    break;
+                }
+            }
+        }
+
+        if let Some(hit_pt) = blocked_point {
+            if let Some(tile) = blocked_tile
+                && let Map::Skirmish(setup) = live_map
+                && setup.board.cell_kind(tile).destructible()
+            {
+                let dmg = (settings[Field::Pellets]
+                    * settings[Field::Damage]
+                    * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT))
+                .round() as u32;
+                if dmg > 0 {
+                    self.damage_skirmish_obstacle(tile, dmg);
+                }
+            }
+            self.sounds.push(SoundCue::ShotgunBlast);
+            self.sounds.push(SoundCue::BulletWallHit { pos: hit_pt });
+            self.carbine_effects.spawn_muzzle(&shot);
+            self.player.pos = self.map.move_body(
+                self.player.pos,
+                -self.player.aim * settings[Field::Recoil],
+                PLAYER_RADIUS,
+                self.player.height,
+            );
+            return;
+        }
+
+        let point_blank_t = if barrel_len > 0.01 {
+            self.targets_filtered(true)
+                .filter_map(|target| {
+                    if let Some((frame, facing_left, lift)) = target.contour {
+                        if lift > 0.0 {
+                            if height <= crate::editor::board::LOW_OBSTACLE_HEIGHT && lift > 9.0 {
+                                None
+                            } else {
+                                contact_fraction(
+                                    self.player.pos - target.previous_pos,
+                                    muzzle_on_floor - target.pos,
+                                    target.radius,
+                                )
+                            }
+                        } else {
+                            crate::hero::frame_contour_hit_fraction(
+                                frame,
+                                facing_left,
+                                target.previous_pos,
+                                target.pos,
+                                self.player.pos - Vec2::Y * height,
+                                muzzle_on_floor - Vec2::Y * height,
+                                0.75,
+                            )
+                        }
+                    } else {
+                        contact_fraction(
+                            self.player.pos - target.previous_pos,
+                            muzzle_on_floor - target.pos,
+                            target.radius,
+                        )
+                    }
+                })
+                .min_by(f32::total_cmp)
+        } else {
+            None
+        };
+
+        let spread_origin = point_blank_t.map_or(muzzle_on_floor, |t| {
+            self.player
+                .pos
+                .lerp(muzzle_on_floor, (t - 0.05).max(0.0))
+        });
+
+        for _ in 0..settings[Field::Pellets] as usize {
+            let direction = settings.muzzle_direction_scaled(baseline, self.player.shotgun.spread_mult);
+            let visible_after = if point_blank_t.is_some() {
+                (muzzle_on_floor - spread_origin).dot(direction).max(0.0)
+            } else {
+                0.0
+            };
+            self.pellets.push(Pellet {
+                origin: spread_origin,
+                direction,
+                distance: 0.0,
+                visible_after,
+                height,
+                gun: Gun::Shotgun,
+                settings,
+            });
+        }
+        self.sounds.push(SoundCue::ShotgunBlast);
+        self.carbine_effects.spawn_muzzle(&shot);
+        self.player.pos = self.map.move_body(
+            self.player.pos,
+            -self.player.aim * (settings[Field::Recoil] * self.player.shotgun.recoil_mult),
+            PLAYER_RADIUS,
+            self.player.height,
+        );
+    }
+
+    fn advance_pellets(&mut self, dt: f32) {
+        if dt <= 0.0 || self.pellets.is_empty() {
+            return;
+        }
+        let live_map = self.live_map();
+        let mut pellets = std::mem::take(&mut self.pellets);
+        let mut hits = Vec::new();
+        let mut wood_hits: Vec<(IVec2, u32)> = Vec::new();
+        let mut wall_hit = None;
+        pellets.retain_mut(|pellet| {
+            let speed = pellet.settings[Field::Speed];
+            let range = pellet.settings[Field::Range];
+            let travel = (speed * dt).min(range - pellet.distance);
+            let from = pellet.origin + pellet.direction * pellet.distance;
+            let steps = (travel / 2.0).ceil().max(1.0) as usize;
+            let step = travel / steps as f32;
+            let mut hit_tile = None;
+            let blocked = (0..=steps).find(|index| {
+                let point = from + pellet.direction * (*index as f32 * step);
+                if !live_map.contains_world(point) {
+                    hit_tile = None;
+                    return true;
+                }
+                if let Some(tile) = live_map.blocked_projectile(point, 0.75, pellet.height) {
+                    hit_tile = Some(tile);
+                    return true;
+                }
+                false
+            });
+            let open = blocked.map_or(travel, |index| index.saturating_sub(1) as f32 * step);
+            let to = from + pellet.direction * open;
+            let time_fraction = (open / (speed * dt)).clamp(0.0, 1.0);
+            let target = self
+                .targets_filtered(true)
+                .filter_map(|target| {
+                    let end = target.previous_pos.lerp(target.pos, time_fraction);
+                    let fraction = match target.contour {
+                        Some((frame, facing_left, lift)) => {
+                            if lift > 0.0 {
+                                if pellet.height <= crate::editor::board::LOW_OBSTACLE_HEIGHT
+                                    && lift > 9.0
+                                {
+                                    None
+                                } else {
+                                    contact_fraction(
+                                        from - target.previous_pos,
+                                        to - end,
+                                        target.radius,
+                                    )
+                                }
+                            } else {
+                                crate::hero::frame_contour_hit_fraction(
+                                    frame,
+                                    facing_left,
+                                    target.previous_pos,
+                                    end,
+                                    from - Vec2::Y * pellet.height,
+                                    to - Vec2::Y * pellet.height,
+                                    0.75,
+                                )
+                            }
+                        }
+                        None => contact_fraction(
+                            from - target.previous_pos,
+                            to - end,
+                            target.radius,
+                        ),
+                    };
+                    fraction.map(|fraction| (target.id, fraction))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            let visible_from = pellet.visible_after.max(pellet.distance);
+            let advance = target.map_or(open, |(_, fraction)| open * fraction);
+            pellet.distance += advance;
+            let end = pellet.origin + pellet.direction * pellet.distance;
+            if pellet.distance > visible_from {
+                let lift = Vec2::Y * pellet.height;
+                self.tracers.push(Tracer {
+                    from: pellet.origin + pellet.direction * visible_from - lift,
+                    to: end - lift,
+                    age: 0.0,
+                });
+            }
+            if let Some((id, _)) = target {
+                let factor = pellet.settings.curve.sample(pellet.distance / range);
+                let damage = (pellet.settings[Field::Damage]
+                    * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT)
+                    * factor)
+                    .round() as u16;
+                if damage > 0 {
+                    hits.push((id, damage, pellet.direction, pellet.gun));
+                }
+                false
+            } else if blocked.is_some() {
+                if let Some(tile) = hit_tile
+                    && let Map::Skirmish(setup) = live_map
+                    && setup.board.cell_kind(tile).destructible()
+                {
+                    let factor = pellet.settings.curve.sample(pellet.distance / range);
+                    let damage = (pellet.settings[Field::Damage]
+                        * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT)
+                        * factor)
+                        .round() as u32;
+                    if damage > 0 {
+                        if let Some(entry) = wood_hits.iter_mut().find(|(t, _)| *t == tile) {
+                            entry.1 += damage;
+                        } else {
+                            wood_hits.push((tile, damage));
+                        }
+                    }
+                }
+                wall_hit = Some(end);
+                false
+            } else {
+                pellet.distance + f32::EPSILON < range
+            }
+        });
+        self.pellets = pellets;
+        hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+        for group in hits.chunk_by(|a, b| a.0 == b.0) {
+            let (id, _, direction, _) = group[0];
+            let shotgun = group.iter().any(|hit| hit.3 == Gun::Shotgun);
+            let mut remaining = self.apply_target_damage(
+                id,
+                group.iter().map(|hit| u32::from(hit.1)).sum(),
+                direction * if shotgun { 4.0 } else { 2.0 },
+                shotgun && group.len() >= 3,
+                DamageSource::Bullet,
+            );
+            for &(_, damage, _, _) in group {
+                let amount = remaining.1.min(u32::from(damage));
+                if amount == 0 {
+                    break;
+                }
+                remaining.1 -= amount;
+                self.push_damage_popup(remaining.0, amount as u16);
+            }
+        }
+        for (tile, damage) in wood_hits {
+            self.damage_skirmish_obstacle(tile, damage);
+        }
+        if let Some(pos) = wall_hit {
+            self.sounds.push(SoundCue::BulletWallHit { pos });
+        }
+    }
+
+    fn damage_skirmish_obstacle(&mut self, tile: IVec2, damage: u32) {
+        let Some(b) = &mut self.battle else {
+            return;
+        };
+        let (hit, destroyed) = b.damage_obstacle(tile, damage);
+        if !hit {
+            return;
+        }
+        let pos = crate::editor::board::center(tile);
+        self.push_damage_popup(pos, damage.min(u32::from(u16::MAX)) as u16);
+        burst(
+            &mut self.sparks,
+            pos - Vec2::Y * 6.0,
+            SparkKind::Dust,
+            if destroyed { 14 } else { 5 },
+        );
+    }
+
+    fn thrust(&mut self, hit: MeleeHit, aim: Vec2) {
+        let live_map = self.live_map();
+        let origin = self.player.pos;
+        let height = GRIP_HEIGHT + self.player.height;
+        let target = self
+            .targets()
+            .filter_map(|target| {
+                thrust_hit_distance(
+                    live_map,
+                    hit,
+                    origin,
+                    aim,
+                    height,
+                    target.pos,
+                    target.radius,
+                )
+                .map(|distance| (target.id, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((id, _)) = target {
+            self.hit_target(
+                id,
+                health_units(hit.damage),
+                aim * hit.recoil,
+                false,
+                DamageSource::Melee,
+            );
+            return;
+        }
+        let steps = (hit.reach / 2.0).ceil().max(1.0) as usize;
+        for step in 1..=steps {
+            let point = origin + aim * (hit.reach * step as f32 / steps as f32);
+            if let Some(tile) = live_map.blocked_projectile(point, hit.width, height) {
+                if let Map::Skirmish(setup) = live_map
+                    && setup.board.cell_kind(tile).destructible()
+                {
+                    self.damage_skirmish_obstacle(tile, u32::from(health_units(hit.damage)));
+                    self.sounds.push(SoundCue::BulletWallHit {
+                        pos: crate::editor::board::center(tile),
+                    });
+                }
+                break;
+            }
+        }
+    }
+
+    fn hit_target(
+        &mut self,
+        id: TargetId,
+        damage: u16,
+        recoil: Vec2,
+        heavy: bool,
+        source: DamageSource,
+    ) {
+        let (position, dealt) =
+            self.apply_target_damage(id, u32::from(damage), recoil, heavy, source);
+        if dealt > 0 {
+            self.push_damage_popup(position, dealt as u16);
+        }
+    }
+
+    fn push_damage_popup(&mut self, position: Vec2, amount: u16) {
+        self.damage_popups.push(make_damage_popup(position, amount));
+    }
+
+    fn trigger_hit_marker(&mut self, kill: bool) {
+        if !kill && self.hit_marker.is_some_and(|m| m.kill && m.age < 0.14) {
+            return;
+        }
+        self.hit_marker = Some(HitMarker {
+            age: 0.0,
+            ttl: if kill { 0.28 } else { 0.16 },
+            kill,
+        });
+    }
+
+    fn trigger_kill_banner(&mut self, victim: KillVictim, total_kills: u32) {
+        if self.time - self.last_kill_time <= 6.0 {
+            self.kill_streak += 1;
+        } else {
+            self.kill_streak = 1;
+        }
+        self.last_kill_time = self.time;
+        self.kill_banner = Some(KillBanner {
+            victim,
+            total_kills,
+            streak: self.kill_streak,
+            age: 0.0,
+            ttl: 2.6,
+        });
+    }
+
+    fn apply_target_damage(
+        &mut self,
+        id: TargetId,
+        damage: u32,
+        recoil: Vec2,
+        heavy: bool,
+        source: DamageSource,
+    ) -> (Vec2, u32) {
+        let (position, dealt, killed, kill_info) = match id {
+            TargetId::Enemy(index) => {
+                let enemy = &mut self.enemies[index];
+                let enemy_kind = enemy.kind;
+                let position = enemy.pos;
+                let dealt = damage.min(u32::from(enemy.health)) as u16;
+                enemy.health -= dealt;
+                let killed = enemy.health == 0;
+                if killed {
+                    self.enemies.remove(index);
+                    self.defeated += 1;
+                    self.sounds.push(SoundCue::EnemyDeath { pos: position });
+                } else {
+                    enemy.hit = 0.1;
+                    enemy.pos = self.map.move_body(enemy.pos, recoil, enemy.radius(), 0.0);
+                    self.sounds.push(SoundCue::HitEnemy {
+                        pos: position,
+                        heavy,
+                    });
+                }
+                (
+                    position,
+                    u32::from(dealt),
+                    killed,
+                    killed.then_some((KillVictim::Enemy(enemy_kind), self.defeated as u32)),
+                )
+            }
+            TargetId::Fighter(index) => {
+                let battle = self.battle.as_mut().unwrap();
+                let dealt = battle.player_hit(index, damage, source);
+                let pos = battle.fighters[index].as_ref().unwrap().pos;
+                let killed = battle.fighters[index].as_ref().unwrap().hp == 0.;
+                let total_kills = battle
+                    .fighters
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, slot)| {
+                        slot.as_ref()
+                            .filter(|hf| hf.slot.role == crate::editor::combat::Role::Human)
+                            .map(|_| u32::from(battle.stats[i].eliminations))
+                    })
+                    .unwrap_or(1);
+                if dealt > 0 {
+                    self.sounds.push(if killed {
+                        SoundCue::EnemyDeath { pos }
+                    } else {
+                        SoundCue::HitEnemy { pos, heavy }
+                    });
+                }
+                (
+                    pos,
+                    dealt,
+                    killed,
+                    killed.then_some((KillVictim::Fighter(index), total_kills)),
+                )
+            }
+            TargetId::Training(index) => {
+                let range = self.training.as_mut().expect("training range exists");
+                let dealt = range.hit(index, self.time, damage, recoil, source);
+                let pos = range.targets[index].pos;
+                let moving = range.targets[index].track().is_some();
+                self.sounds
+                    .push(SoundCue::HitTrainingTarget { pos, moving, heavy });
+                (pos, dealt, false, None)
+            }
+        };
+        let impact = position - Vec2::Y * 8.0;
+        if dealt > 0 {
+            if let Some((victim, total_kills)) = kill_info {
+                self.sounds.push(SoundCue::KillConfirm);
+                self.trigger_hit_marker(true);
+                self.trigger_kill_banner(victim, total_kills);
+            } else {
+                if !matches!(id, TargetId::Training(_)) {
+                    self.sounds.push(SoundCue::HitConfirm);
+                }
+                self.trigger_hit_marker(false);
+            }
+            if killed {
+                burst(&mut self.sparks, impact, SparkKind::Enemy, 15);
+            } else {
+                burst(&mut self.sparks, impact, SparkKind::Player, 7);
+            }
+        }
+        (position, dealt)
+    }
+
+    fn update_braced_spear(&mut self, previous_tip: Vec2, dt: f32) {
+        if !self.player.spear.is_braced() {
+            return;
+        }
+        let profile = self.player.profiles.spear;
+        let radius = profile.value(MeleeField::BraceWidth);
+        let tip = self.player.pos + self.player.aim * profile.value(MeleeField::BraceReach);
+        let height = GRIP_HEIGHT + self.player.height;
+        let live_map = self.live_map();
+        let hits: Vec<_> = self
+            .targets()
+            .filter_map(|target| {
+                let (fraction, damage) = brace_contact_tuned(
+                    previous_tip - target.previous_pos,
+                    tip - target.pos,
+                    target.radius + radius,
+                    dt,
+                    profile.value(MeleeField::MinContact),
+                )?;
+                let contact = previous_tip.lerp(tip, fraction);
+                (live_map.contains_world(contact)
+                    && weapon_path_clear(live_map, self.player.pos, contact, height, radius))
+                .then_some((target.id, damage))
+            })
+            .collect();
+        for (id, damage) in hits.into_iter().rev() {
+            let recoil = self.player.aim * (7.0 + 2.0 * f32::from(damage));
+            let damage = (f32::from(health_units(damage)) * profile.value(MeleeField::BraceDamage)
+                / 100.0)
+                .round() as u16;
+            self.hit_target(id, damage, recoil, damage >= 300, DamageSource::Melee);
+        }
+    }
+
+    #[cfg(test)]
+    fn launch_spear(&mut self, power: ThrowPower) {
+        self.launch_throw(WeaponKind::Spear, power);
+    }
+
+    fn launch_throw(&mut self, kind: WeaponKind, power: ThrowPower) {
+        let profile = self.player.profiles.melee(kind);
+        let min_speed = profile.value(MeleeField::MinSpeed);
+        let speed_span = profile.value(MeleeField::MaxSpeed) - min_speed;
+        self.sounds.push(SoundCue::SpearThrow {
+            power: if speed_span > 0.0 {
+                ((power.speed - min_speed) / speed_span).clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+        });
+        let spear = ThrowLocation::Flying(FlyingWeapon {
+            kind,
+            tip: self.player.pos + self.player.aim * (PLAYER_RADIUS + 1.0),
+            direction: self.player.aim,
+            height: GRIP_HEIGHT + self.player.height,
+            release_distance: (power.tip_distance - (PLAYER_RADIUS + 1.0)).max(0.0),
+            remaining: power.range,
+            speed: power.speed,
+            damage: power.damage,
+            push: profile.value(MeleeField::ThrowPush),
+        });
+        if self.map == Map::Training {
+            self.player.loadout.drop_active();
+            self.player.apply_active_slot(false);
+            self.training_throws.push(spear);
+        } else if kind == WeaponKind::Dagger {
+            self.dagger_location = spear;
+        } else {
+            self.spear_location = spear;
+        }
+    }
+
+    fn pick_up_training_item(&mut self) {
+        if let Some(idx) = self
+            .training
+            .as_ref()
+            .and_then(|r| r.dropped_backpack_near(self.player.pos, self.player.height, self.time))
+        {
+            let dropped = self
+                .training
+                .as_mut()
+                .unwrap()
+                .dropped_backpacks
+                .swap_remove(idx);
+            if self.player.inventory.backpack.is_none() {
+                self.inv_equip_backpack(dropped.kind);
+                self.sounds.push(SoundCue::SpearPickup);
+            } else if let Some(rem) = self
+                .player
+                .inventory
+                .add_item(InvItemKind::Backpack(dropped.kind))
+            {
+                if let InvItemKind::Backpack(k) = rem {
+                    self.training
+                        .as_mut()
+                        .unwrap()
+                        .drop_backpack(k, dropped.pos, self.time);
+                }
+            } else {
+                self.sounds.push(SoundCue::SpearPickup);
+            }
+            return;
+        }
+        if let Some(idx) = self
+            .training
+            .as_ref()
+            .and_then(|r| r.dropped_armor_near(self.player.pos, self.player.height, self.time))
+        {
+            let dropped = self
+                .training
+                .as_mut()
+                .unwrap()
+                .dropped_armor
+                .swap_remove(idx);
+            if let Some(InvItemKind::Armor(vest)) = self
+                .player
+                .inventory
+                .add_item(InvItemKind::Armor(dropped.armor))
+            {
+                self.training
+                    .as_mut()
+                    .unwrap()
+                    .drop_armor(vest, dropped.pos, self.time);
+            } else {
+                self.sounds.push(SoundCue::SpearPickup);
+            }
+            return;
+        }
+        if let Some(idx) = self
+            .training
+            .as_ref()
+            .and_then(|r| r.dropped_ammo_near(self.player.pos, self.player.height, self.time))
+        {
+            let dropped = self.training.as_mut().unwrap().dropped_ammo.swap_remove(idx);
+            if let Some(InvItemKind::Ammo { caliber, count }) = self
+                .player
+                .inventory
+                .add_item(InvItemKind::Ammo {
+                    caliber: dropped.caliber,
+                    count: dropped.count,
+                })
+            {
+                self.training
+                    .as_mut()
+                    .unwrap()
+                    .drop_ammo(caliber, count, dropped.pos, self.time);
+            } else {
+                self.sounds.push(SoundCue::SpearPickup);
+            }
+            return;
+        }
+        if let Some(idx) = self
+            .training
+            .as_ref()
+            .and_then(|r| r.dropped_attachment_near(self.player.pos, self.player.height, self.time))
+        {
+            let dropped = self
+                .training
+                .as_mut()
+                .unwrap()
+                .dropped_attachments
+                .swap_remove(idx);
+            if let Some(InvItemKind::Attachment(kind)) = self
+                .player
+                .inventory
+                .add_item(InvItemKind::Attachment(dropped.kind))
+            {
+                self.training
+                    .as_mut()
+                    .unwrap()
+                    .drop_attachment(kind, dropped.pos, self.time);
+            } else {
+                self.sounds.push(SoundCue::SpearPickup);
+            }
+            return;
+        }
+        if let Some((_, cal)) = self
+            .training
+            .as_ref()
+            .and_then(|r| r.ammo_rack_near(self.player.pos, self.player.height))
+        {
+            let _ = self.player.inventory.add_item(InvItemKind::Ammo {
+                caliber: cal,
+                count: cal.pickup_box_count(),
+            });
+            self.sounds.push(SoundCue::SpearPickup);
+            return;
+        }
+        if let Some((_, kind)) = self
+            .training
+            .as_ref()
+            .and_then(|r| r.attachment_stand_near(self.player.pos, self.player.height))
+        {
+            let _ = self.player.inventory.add_item(InvItemKind::Attachment(kind));
+            self.sounds.push(SoundCue::SpearPickup);
+            return;
+        }
+        if let Some((_, kind)) = self
+            .training
+            .as_ref()
+            .and_then(|r| r.backpack_stand_near(self.player.pos, self.player.height))
+        {
+            if self.player.inventory.backpack == Some(kind) {
+                let _ = self.inv_take_backpack();
+            } else {
+                let _ = self.inv_equip_backpack(kind);
+            }
+            self.sounds.push(SoundCue::SpearPickup);
+            return;
+        }
+        if let Some((_, lv)) = self
+            .training
+            .as_ref()
+            .and_then(|r| r.armor_stand_near(self.player.pos, self.player.height))
+        {
+            let full = ArmorState::from_level(lv);
+            if self
+                .player
+                .inventory
+                .add_item(InvItemKind::Armor(full))
+                .is_some()
+            {
+                self.player.armor = if self.player.armor == full {
+                    ArmorState::NONE
+                } else {
+                    full
+                };
+            }
+            self.sounds.push(SoundCue::SpearPickup);
+            return;
+        }
+        let Some(range) = &mut self.training else {
+            return;
+        };
+        let player = &mut self.player;
+        let Some((at, pickup)) = range.pickup_near(player.pos, player.height, self.time) else {
+            return;
+        };
+        let incoming = range.take_item(pickup, self.time);
+        if let SlotItem::Throwable(gkind) = incoming.item {
+            if let Some(rem) = player.inventory.add_item(InvItemKind::Throwable {
+                kind: gkind,
+                count: incoming.count.max(1),
+            }) {
+                if matches!(pickup, Pickup::Ground(_))
+                    && let Some(entry) = rem.to_slot_entry()
+                {
+                    range.dropped.push(GroundWeapon {
+                        entry,
+                        pos: at,
+                        direction: Vec2::X,
+                        expires_at: self.time + WEAPON_RESET_TIME,
+                    });
+                }
+            } else {
+                self.sounds.push(SoundCue::SpearPickup);
+            }
+            return;
+        }
+        player.save_active_ammo();
+        let res = player.loadout.pickup(incoming);
+        if !res.picked_up {
+            if matches!(pickup, Pickup::Ground(_)) {
+                range.dropped.push(GroundWeapon {
+                    entry: incoming,
+                    pos: at,
+                    direction: Vec2::X,
+                    expires_at: self.time + WEAPON_RESET_TIME,
+                });
+            }
+            return;
+        }
+        if let Some(displaced) = res.displaced {
+            let away = (player.pos - at).try_normalize().unwrap_or(Vec2::X);
+            let pos = self
+                .map
+                .clamp_to_floor(player.pos + away * 11.0, PLAYER_RADIUS);
+            let pos = if self.map.blocked(pos, 2.0, 0.0) {
+                player.pos
+            } else {
+                pos
+            };
+            range.dropped.push(GroundWeapon {
+                entry: displaced,
+                pos,
+                direction: Vec2::X,
+                expires_at: self.time + WEAPON_RESET_TIME,
+            });
+        }
+        player.grenade_hand.reset();
+        player.apply_active_slot(true);
+        let cue = match incoming.item {
+            SlotItem::Weapon(kind) => {
+                if matches!(pickup, Pickup::Ground(_)) && kind == WeaponKind::Spear {
+                    SoundCue::SpearPickup
+                } else {
+                    SoundCue::Equip(kind)
+                }
+            }
+            SlotItem::Throwable(_) => SoundCue::SpearPickup,
+        };
+        self.sounds.push(cue);
+    }
+
+    pub fn select_combat_slot(&mut self, next_idx: usize) -> bool {
+        let next_idx = next_idx.min(COMBAT_SLOTS - 1);
+        if next_idx == self.player.loadout.active || self.player.loadout.slot(next_idx).is_none() {
+            return false;
+        }
+        if let Some((live_kind, _)) = self.player.active_throwable()
+            && let Some(live_fuse) = self.player.grenade_hand.cancel_or_live_fuse()
+        {
+            let drop_target = self.player.pos + self.player.aim * 20.0;
+            self.player.loadout.consume_active_throwable();
+            self.player.apply_active_slot(false);
+            if let Some(b) = &mut self.battle {
+                b.sync_human_loadout(self.player.loadout);
+                b.throw_human_grenade(
+                    live_kind,
+                    self.player.pos,
+                    drop_target,
+                    Vec2::ZERO,
+                    Some(live_fuse),
+                );
+            } else {
+                self.grenades.spawn_throw_with_fuse(
+                    None,
+                    live_kind,
+                    self.player.pos,
+                    drop_target,
+                    Vec2::ZERO,
+                    Some(live_fuse),
+                );
+            }
+            self.sounds.push(SoundCue::GrenadeThrow);
+        } else {
+            self.player.grenade_hand.reset();
+        }
+        self.player.save_active_ammo();
+        if self.player.loadout.select_slot(next_idx) {
+            self.player.apply_active_slot(false);
+            self.player.start_switch();
+            if let Some(w) = self.player.weapon {
+                self.sounds.push(SoundCue::Equip(w));
+            }
+            if let Some(b) = &mut self.battle {
+                b.sync_human_loadout(self.player.loadout);
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn vicinity_items(&self) -> Vec<VicinityEntry> {
+        let mut out = Vec::new();
+        if let Some(b) = &self.battle
+            && let Some(hf) = b.human()
+        {
+            let max_sq = (crate::editor::combat::INTERACT_RADIUS * 1.45).powi(2);
+            let mut entries: Vec<(f32, VicinityEntry)> = Vec::new();
+            for cr in &b.crates {
+                let d = hf.pos.distance_squared(cr.pos);
+                if d <= max_sq {
+                    entries.push((
+                        d,
+                        VicinityEntry {
+                            reference: VicinityRef::SkirmishCrate(cr.id),
+                            display: VicinityDisplay::Crate,
+                        },
+                    ));
+                }
+            }
+            for dr in &b.drops {
+                let d = hf.pos.distance_squared(dr.pos);
+                if d <= max_sq {
+                    entries.push((
+                        d,
+                        VicinityEntry {
+                            reference: VicinityRef::SkirmishDrop(dr.id),
+                            display: VicinityDisplay::Item(InvItemKind::from_drop_item(dr.item)),
+                        },
+                    ));
+                }
+            }
+            entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+            out.extend(entries.into_iter().map(|(_, e)| e));
+        } else if let Some(range) = &self.training {
+            for v in range.nearby_vicinity(self.player.pos, self.player.height, self.time) {
+                let entry = match v {
+                    TrainingVicinity::GroundItem(i) => VicinityEntry {
+                        reference: VicinityRef::TrainingGroundItem(i),
+                        display: VicinityDisplay::Item(InvItemKind::from_slot_entry(
+                            range.dropped[i].entry,
+                        )),
+                    },
+                    TrainingVicinity::GroundArmor(i) => VicinityEntry {
+                        reference: VicinityRef::TrainingGroundArmor(i),
+                        display: VicinityDisplay::Item(InvItemKind::Armor(
+                            range.dropped_armor[i].armor,
+                        )),
+                    },
+                    TrainingVicinity::GroundBackpack(i) => VicinityEntry {
+                        reference: VicinityRef::TrainingGroundBackpack(i),
+                        display: VicinityDisplay::Item(InvItemKind::Backpack(
+                            range.dropped_backpacks[i].kind,
+                        )),
+                    },
+                    TrainingVicinity::GroundAmmo(i) => VicinityEntry {
+                        reference: VicinityRef::TrainingGroundAmmo(i),
+                        display: VicinityDisplay::Item(InvItemKind::Ammo {
+                            caliber: range.dropped_ammo[i].caliber,
+                            count: range.dropped_ammo[i].count,
+                        }),
+                    },
+                    TrainingVicinity::GroundAttachment(i) => VicinityEntry {
+                        reference: VicinityRef::TrainingGroundAttachment(i),
+                        display: VicinityDisplay::Item(InvItemKind::Attachment(
+                            range.dropped_attachments[i].kind,
+                        )),
+                    },
+                    TrainingVicinity::Bench(i) => VicinityEntry {
+                        reference: VicinityRef::TrainingBench(i),
+                        display: VicinityDisplay::Item(InvItemKind::Weapon {
+                            kind: range.benches[i].kind,
+                            ammo: None,
+                            attachments: crate::attachments::WeaponAttachments::new(),
+                        }),
+                    },
+                    TrainingVicinity::Rack(i) => VicinityEntry {
+                        reference: VicinityRef::TrainingRack(i),
+                        display: VicinityDisplay::Item(InvItemKind::Throwable {
+                            kind: range.grenade_racks[i].kind,
+                            count: 1,
+                        }),
+                    },
+                    TrainingVicinity::ArmorStand(i) => VicinityEntry {
+                        reference: VicinityRef::TrainingArmorStand(i),
+                        display: VicinityDisplay::Item(InvItemKind::Armor(
+                            ArmorState::from_level(range.armor_stands[i].level),
+                        )),
+                    },
+                    TrainingVicinity::BackpackStand(i) => VicinityEntry {
+                        reference: VicinityRef::TrainingBackpackStand(i),
+                        display: VicinityDisplay::Item(InvItemKind::Backpack(
+                            range.backpack_stands[i].kind,
+                        )),
+                    },
+                    TrainingVicinity::AmmoRack(i) => {
+                        let cal = range.ammo_racks[i].caliber;
+                        VicinityEntry {
+                            reference: VicinityRef::TrainingAmmoRack(i),
+                            display: VicinityDisplay::Item(InvItemKind::Ammo {
+                                caliber: cal,
+                                count: cal.pickup_box_count(),
+                            }),
+                        }
+                    }
+                    TrainingVicinity::AttachmentStand(i) => VicinityEntry {
+                        reference: VicinityRef::TrainingAttachmentStand(i),
+                        display: VicinityDisplay::Item(InvItemKind::Attachment(
+                            range.attachment_stands[i].kind,
+                        )),
+                    },
+                };
+                out.push(entry);
+            }
+        }
+        out
+    }
+
+    pub fn inv_drop_to_ground(&mut self, item: InvItemKind) {
+        if let Some(b) = &mut self.battle {
+            b.drop_human_item(item.to_drop_item());
+        } else if let Some(range) = &mut self.training {
+            let pos = self
+                .map
+                .clamp_to_floor(self.player.pos + self.player.aim * 10.0, PLAYER_RADIUS);
+            match item {
+                InvItemKind::Armor(vest) => range.drop_armor(vest, pos, self.time),
+                InvItemKind::Backpack(kind) => range.drop_backpack(kind, pos, self.time),
+                InvItemKind::Ammo { caliber, count } => {
+                    range.drop_ammo(caliber, count, pos, self.time)
+                }
+                InvItemKind::Attachment(kind) => range.drop_attachment(kind, pos, self.time),
+                other => {
+                    if let Some(entry) = other.to_slot_entry() {
+                        range.dropped.push(GroundWeapon {
+                            entry,
+                            pos,
+                            direction: Vec2::X,
+                            expires_at: self.time + WEAPON_RESET_TIME,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn inv_take_from_vicinity(&mut self, vref: VicinityRef) -> Option<InvItemKind> {
+        if let Some(b) = &mut self.battle {
+            match vref {
+                VicinityRef::SkirmishDrop(id) => {
+                    b.take_ground_drop(id).map(InvItemKind::from_drop_item)
+                }
+                VicinityRef::SkirmishCrate(id) => {
+                    b.open_crate_by_id(id).map(InvItemKind::from_drop_item)
+                }
+                _ => None,
+            }
+        } else if let Some(range) = &mut self.training {
+            match vref {
+                VicinityRef::TrainingGroundItem(i) if i < range.dropped.len() => {
+                    if let SlotItem::Throwable(gkind) = range.dropped[i].entry.item
+                        && range.dropped[i].entry.count > 1
+                    {
+                        range.dropped[i].entry.count -= 1;
+                        return Some(InvItemKind::Throwable {
+                            kind: gkind,
+                            count: 1,
+                        });
+                    }
+                    Some(InvItemKind::from_slot_entry(range.dropped.remove(i).entry))
+                }
+                VicinityRef::TrainingGroundArmor(i) if i < range.dropped_armor.len() => {
+                    Some(InvItemKind::Armor(range.dropped_armor.remove(i).armor))
+                }
+                VicinityRef::TrainingGroundBackpack(i) if i < range.dropped_backpacks.len() => {
+                    Some(InvItemKind::Backpack(range.dropped_backpacks.remove(i).kind))
+                }
+                VicinityRef::TrainingGroundAmmo(i) if i < range.dropped_ammo.len() => {
+                    let g = range.dropped_ammo.remove(i);
+                    Some(InvItemKind::Ammo {
+                        caliber: g.caliber,
+                        count: g.count,
+                    })
+                }
+                VicinityRef::TrainingGroundAttachment(i)
+                    if i < range.dropped_attachments.len() =>
+                {
+                    Some(InvItemKind::Attachment(
+                        range.dropped_attachments.remove(i).kind,
+                    ))
+                }
+                VicinityRef::TrainingBench(i) if i < range.benches.len() => {
+                    let bench = &mut range.benches[i];
+                    if self.time < bench.ready_at {
+                        return None;
+                    }
+                    bench.ready_at = self.time + WEAPON_RESET_TIME;
+                    Some(InvItemKind::Weapon {
+                        kind: bench.kind,
+                        ammo: None,
+                        attachments: crate::attachments::WeaponAttachments::new(),
+                    })
+                }
+                VicinityRef::TrainingRack(i) if i < range.grenade_racks.len() => {
+                    Some(InvItemKind::Throwable {
+                        kind: range.grenade_racks[i].kind,
+                        count: 1,
+                    })
+                }
+                VicinityRef::TrainingArmorStand(i) if i < range.armor_stands.len() => Some(
+                    InvItemKind::Armor(ArmorState::from_level(range.armor_stands[i].level)),
+                ),
+                VicinityRef::TrainingBackpackStand(i) if i < range.backpack_stands.len() => {
+                    Some(InvItemKind::Backpack(range.backpack_stands[i].kind))
+                }
+                VicinityRef::TrainingAmmoRack(i) if i < range.ammo_racks.len() => {
+                    let cal = range.ammo_racks[i].caliber;
+                    Some(InvItemKind::Ammo {
+                        caliber: cal,
+                        count: cal.pickup_box_count(),
+                    })
+                }
+                VicinityRef::TrainingAttachmentStand(i)
+                    if i < range.attachment_stands.len() =>
+                {
+                    Some(InvItemKind::Attachment(range.attachment_stands[i].kind))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn inv_equip_to_slot(
+        &mut self,
+        slot_idx: usize,
+        item: InvItemKind,
+    ) -> Result<Option<InvItemKind>, InvItemKind> {
+        let Some(entry) = item.to_slot_entry() else {
+            return Err(item);
+        };
+        if !crate::grenade::slot_accepts(slot_idx, entry.item) {
+            return Err(item);
+        }
+        self.player.save_active_ammo();
+
+        if slot_idx == SLOT_THROWABLE
+            && let InvItemKind::Throwable { kind, count } = item
+            && let Some(existing) = &mut self.player.loadout.slots[SLOT_THROWABLE]
+            && existing.item == SlotItem::Throwable(kind)
+        {
+            let space = MAX_THROWABLE_STACK.saturating_sub(existing.count);
+            if space == 0 {
+                return Err(item);
+            }
+            let take = count.min(space);
+            existing.count += take;
+            let left = count - take;
+            if let Some(b) = &mut self.battle {
+                b.sync_human_loadout(self.player.loadout);
+            }
+            self.sounds.push(SoundCue::SpearPickup);
+            return Ok((left > 0).then_some(InvItemKind::Throwable { kind, count: left }));
+        }
+
+        let was_empty_hand = self.player.loadout.active_entry().is_none();
+        let prev = self.player.loadout.slots[slot_idx].replace(entry);
+        if was_empty_hand {
+            self.player.loadout.active = slot_idx;
+        }
+        if self.player.loadout.active == slot_idx {
+            self.player.grenade_hand.reset();
+            self.player.apply_active_slot(true);
+            self.player.start_switch();
+        }
+        if let Some(b) = &mut self.battle {
+            b.sync_human_loadout(self.player.loadout);
+        }
+        match entry.item {
+            SlotItem::Weapon(w) => self.sounds.push(SoundCue::Equip(w)),
+            SlotItem::Throwable(_) => self.sounds.push(SoundCue::SpearPickup),
+        }
+        Ok(prev.map(InvItemKind::from_slot_entry))
+    }
+
+    pub fn inv_take_from_slot(&mut self, slot_idx: usize) -> Option<InvItemKind> {
+        if slot_idx >= COMBAT_SLOTS {
+            return None;
+        }
+        self.player.save_active_ammo();
+        let prev = self.player.loadout.slots[slot_idx].take()?;
+        if self.player.loadout.active == slot_idx {
+            self.player.grenade_hand.reset();
+            if let Some(next) = self.player.loadout.slots.iter().position(|s| s.is_some()) {
+                self.player.loadout.active = next;
+            }
+            self.player.apply_active_slot(false);
+        }
+        if let Some(b) = &mut self.battle {
+            b.sync_human_loadout(self.player.loadout);
+        }
+        Some(InvItemKind::from_slot_entry(prev))
+    }
+
+    pub fn inv_equip_armor(&mut self, vest: ArmorState) -> Option<ArmorState> {
+        if !vest.is_intact() {
+            return None;
+        }
+        let prev = self.player.armor;
+        self.player.armor = vest;
+        if let Some(b) = &mut self.battle {
+            b.sync_human_armor(self.player.armor);
+        }
+        self.sounds.push(SoundCue::SpearPickup);
+        prev.is_intact().then_some(prev)
+    }
+
+    pub fn inv_take_armor(&mut self) -> Option<ArmorState> {
+        if !self.player.armor.is_intact() {
+            return None;
+        }
+        let prev = self.player.armor;
+        self.player.armor = ArmorState::NONE;
+        if let Some(b) = &mut self.battle {
+            b.sync_human_armor(ArmorState::NONE);
+        }
+        Some(prev)
+    }
+
+    pub fn inv_store_or_drop(&mut self, item: InvItemKind) {
+        if let Some(leftover) = self.player.inventory.add_item(item) {
+            self.inv_drop_to_ground(leftover);
+        }
+    }
+
+    pub fn inv_equip_backpack(&mut self, kind: BackpackKind) -> Option<BackpackKind> {
+        let (prev, spilled) = self.player.inventory.equip_backpack(kind);
+        for item in spilled {
+            self.inv_drop_to_ground(item);
+        }
+        self.sounds.push(SoundCue::SpearPickup);
+        prev
+    }
+
+    pub fn inv_take_backpack(&mut self) -> Option<BackpackKind> {
+        let (old, spilled) = self.player.inventory.unequip_backpack()?;
+        for item in spilled {
+            self.inv_drop_to_ground(item);
+        }
+        Some(old)
+    }
+
+    pub fn inv_install_attachment(
+        &mut self,
+        slot_idx: usize,
+        att: AttachmentKind,
+    ) -> Result<Option<AttachmentKind>, AttachmentKind> {
+        let Some(SlotEntry {
+            item: SlotItem::Weapon(kind),
+            ..
+        }) = self.player.loadout.slot(slot_idx)
+        else {
+            return Err(att);
+        };
+        let enabled = self.player.profiles.attachment_slots(kind);
+        let Some(kit) = self.player.loadout.slot_attachments_mut(slot_idx) else {
+            return Err(att);
+        };
+        let prev = kit.install(att, enabled)?;
+        if let Some(b) = &mut self.battle {
+            b.sync_human_loadout(self.player.loadout);
+        }
+        self.sounds.push(SoundCue::SpearPickup);
+        Ok(prev)
+    }
+
+    pub fn inv_remove_attachment(
+        &mut self,
+        slot_idx: usize,
+        slot: AttachmentSlot,
+    ) -> Option<AttachmentKind> {
+        let kit = self.player.loadout.slot_attachments_mut(slot_idx)?;
+        let removed = kit.remove(slot)?;
+        if let Some(b) = &mut self.battle {
+            b.sync_human_loadout(self.player.loadout);
+        }
+        self.sounds.push(SoundCue::SpearPickup);
+        Some(removed)
+    }
+
+    pub fn inv_quick_move_vicinity(&mut self, vref: VicinityRef) -> bool {
+        let Some(item) = self.inv_take_from_vicinity(vref) else {
+            return false;
+        };
+        match item {
+            InvItemKind::Weapon { kind, .. } => {
+                let candidate = if crate::grenade::is_sidearm_weapon(kind) {
+                    self.player
+                        .loadout
+                        .slot(SLOT_SIDEARM)
+                        .is_none()
+                        .then_some(SLOT_SIDEARM)
+                } else if self.player.loadout.slot(SLOT_PRIMARY_1).is_none() {
+                    Some(SLOT_PRIMARY_1)
+                } else if self.player.loadout.slot(SLOT_PRIMARY_2).is_none() {
+                    Some(SLOT_PRIMARY_2)
+                } else {
+                    None
+                };
+                if let Some(slot_idx) = candidate {
+                    let _ = self.inv_equip_to_slot(slot_idx, item);
+                    return true;
+                }
+            }
+            InvItemKind::Backpack(kind) if self.player.inventory.backpack.is_none() => {
+                self.inv_equip_backpack(kind);
+                return true;
+            }
+            InvItemKind::Armor(_)
+            | InvItemKind::Throwable { .. }
+            | InvItemKind::Backpack(_)
+            | InvItemKind::Ammo { .. }
+            | InvItemKind::Attachment(_) => {}
+        }
+        self.inv_store_or_drop(item);
+        true
+    }
+
+    pub fn inv_quick_move_container(&mut self, item_id: u32) -> bool {
+        let Some(entry) = self.player.inventory.take_item(item_id) else {
+            return false;
+        };
+        match entry.kind {
+            InvItemKind::Armor(vest) => {
+                if let Some(old) = self.inv_equip_armor(vest) {
+                    self.inv_store_or_drop(InvItemKind::Armor(old));
+                }
+                true
+            }
+            InvItemKind::Backpack(kind) => {
+                if let Some(old) = self.inv_equip_backpack(kind) {
+                    self.inv_store_or_drop(InvItemKind::Backpack(old));
+                }
+                true
+            }
+            InvItemKind::Weapon { kind, .. } => {
+                let target_slot = if crate::grenade::is_sidearm_weapon(kind) {
+                    SLOT_SIDEARM
+                } else if self.player.loadout.slot(SLOT_PRIMARY_1).is_none() {
+                    SLOT_PRIMARY_1
+                } else if self.player.loadout.slot(SLOT_PRIMARY_2).is_none() {
+                    SLOT_PRIMARY_2
+                } else if self.player.loadout.active <= SLOT_PRIMARY_2 {
+                    self.player.loadout.active
+                } else {
+                    SLOT_PRIMARY_1
+                };
+                match self.inv_equip_to_slot(target_slot, entry.kind) {
+                    Ok(Some(displaced)) => {
+                        self.inv_store_or_drop(displaced);
+                        true
+                    }
+                    Ok(None) => true,
+                    Err(orig) => {
+                        self.inv_store_or_drop(orig);
+                        false
+                    }
+                }
+            }
+            InvItemKind::Throwable { .. } => match self.inv_equip_to_slot(SLOT_THROWABLE, entry.kind)
+            {
+                Ok(Some(rem)) => {
+                    self.inv_store_or_drop(rem);
+                    true
+                }
+                Ok(None) => true,
+                Err(_) => {
+                    let prev = self.inv_take_from_slot(SLOT_THROWABLE);
+                    let _ = self.inv_equip_to_slot(SLOT_THROWABLE, entry.kind);
+                    if let Some(old) = prev {
+                        self.inv_store_or_drop(old);
+                    }
+                    true
+                }
+            },
+            InvItemKind::Ammo { .. } => {
+                self.inv_store_or_drop(entry.kind);
+                false
+            }
+            InvItemKind::Attachment(att) => {
+                let mut candidates = Vec::new();
+                if self.player.loadout.active <= SLOT_SIDEARM {
+                    candidates.push(self.player.loadout.active);
+                }
+                for idx in [SLOT_PRIMARY_1, SLOT_PRIMARY_2, SLOT_SIDEARM] {
+                    if !candidates.contains(&idx) {
+                        candidates.push(idx);
+                    }
+                }
+                for slot_idx in candidates {
+                    match self.inv_install_attachment(slot_idx, att) {
+                        Ok(Some(prev)) => {
+                            self.inv_store_or_drop(InvItemKind::Attachment(prev));
+                            return true;
+                        }
+                        Ok(None) => return true,
+                        Err(_) => continue,
+                    }
+                }
+                self.inv_store_or_drop(InvItemKind::Attachment(att));
+                false
+            }
+        }
+    }
+
+    pub fn inv_quick_move_equipped(&mut self, source: EquippedSlotRef) -> bool {
+        match source {
+            EquippedSlotRef::Armor => {
+                let Some(vest) = self.inv_take_armor() else {
+                    return false;
+                };
+                if let Some(rem) = self.player.inventory.add_item(InvItemKind::Armor(vest))
+                    && let InvItemKind::Armor(back) = rem
+                {
+                    self.inv_equip_armor(back);
+                    return false;
+                }
+                true
+            }
+            EquippedSlotRef::Backpack => {
+                let Some(kind) = self.player.inventory.backpack else {
+                    return false;
+                };
+                if self.player.inventory.used_capacity() + kind.weight()
+                    > crate::inventory::BASE_CAPACITY
+                {
+                    return false;
+                }
+                let Some((removed, _)) = self.player.inventory.unequip_backpack() else {
+                    return false;
+                };
+                let _ = self.player.inventory.add_item(InvItemKind::Backpack(removed));
+                true
+            }
+            EquippedSlotRef::Combat(idx) => {
+                let Some(item) = self.inv_take_from_slot(idx) else {
+                    return false;
+                };
+                if let Some(rem) = self.player.inventory.add_item(item) {
+                    if let InvItemKind::Throwable { kind, count } = rem
+                        && let InvItemKind::Throwable { count: orig, .. } = item
+                        && count < orig
+                    {
+                        let _ = self
+                            .inv_equip_to_slot(idx, InvItemKind::Throwable { kind, count });
+                        return true;
+                    }
+                    let _ = self.inv_equip_to_slot(idx, rem);
+                    return false;
+                }
+                true
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn can_pick_up_spear(&self) -> bool {
+        matches!(&self.spear_location, ThrowLocation::Dropped(spear) if spear.can_pick_up(&self.player))
+    }
+
+    pub fn combat_pickup(&self) -> Option<(WeaponKind, Vec2)> {
+        [&self.spear_location, &self.dagger_location]
+            .into_iter()
+            .filter_map(|location| match location {
+                ThrowLocation::Dropped(item) if item.can_pick_up(&self.player) => {
+                    Some((item.kind, item.grip))
+                }
+                _ => None,
+            })
+            .min_by(|a, b| {
+                self.player
+                    .pos
+                    .distance_squared(a.1)
+                    .total_cmp(&self.player.pos.distance_squared(b.1))
+            })
+    }
+
+    fn update_spear_location(&mut self, dt: f32, pick_up: bool) {
+        let location = std::mem::take(&mut self.spear_location);
+        self.spear_location = self.advance_throw_location(location, dt, pick_up);
+    }
+
+    fn update_training_throws(&mut self, dt: f32) {
+        if self.training_throws.is_empty() {
+            return;
+        }
+        let mut spears = std::mem::take(&mut self.training_throws);
+        spears.retain_mut(|location| {
+            *location = self.advance_throw_location(std::mem::take(location), dt, false);
+            if let ThrowLocation::Dropped(spear) = location
+                && spear.height == 0.0
+            {
+                self.training.as_mut().unwrap().dropped.push(GroundWeapon {
+                    entry: SlotEntry::weapon(spear.kind),
+                    pos: spear.grip,
+                    direction: spear.direction,
+                    expires_at: self.time + WEAPON_RESET_TIME,
+                });
+                return false;
+            }
+            true
+        });
+        self.training_throws = spears;
+    }
+
+    fn advance_throw_location(
+        &mut self,
+        location: ThrowLocation,
+        dt: f32,
+        pick_up: bool,
+    ) -> ThrowLocation {
+        match location {
+            ThrowLocation::Flying(mut spear) => {
+                if self.advance_thrown_weapon(&mut spear, dt) {
+                    ThrowLocation::Dropped(LandedWeapon {
+                        kind: spear.kind,
+                        grip: self.map.clamp_to_floor(
+                            spear.tip - spear.direction * thrown_tip(spear.kind),
+                            PLAYER_RADIUS,
+                        ),
+                        direction: spear.direction,
+                        height: spear.height,
+                    })
+                } else {
+                    ThrowLocation::Flying(spear)
+                }
+            }
+            ThrowLocation::Dropped(mut spear) => {
+                let was_falling = spear.height > 0.0;
+                spear.height = (spear.height - SPEAR_FALL_SPEED * dt).max(0.0);
+                if was_falling && spear.height == 0.0 {
+                    burst(&mut self.sparks, spear.grip, SparkKind::Dust, 4);
+                    self.sounds.push(SoundCue::SpearDrop { pos: spear.grip });
+                }
+                if pick_up && spear.can_pick_up(&self.player) {
+                    self.sounds.push(SoundCue::SpearPickup);
+                    ThrowLocation::Carried
+                } else {
+                    ThrowLocation::Dropped(spear)
+                }
+            }
+            ThrowLocation::Carried => ThrowLocation::Carried,
+        }
+    }
+
+    fn advance_thrown_weapon(&mut self, spear: &mut FlyingWeapon, dt: f32) -> bool {
+        let live_map = self.live_map();
+        let radius = if spear.kind == WeaponKind::Dagger {
+            1.5
+        } else {
+            TIP_RADIUS
+        };
+        let travel =
+            (spear.speed * dt + std::mem::take(&mut spear.release_distance)).min(spear.remaining);
+        let steps = (travel / 2.0).ceil().max(1.0) as usize;
+        let step = travel / steps as f32;
+        for segment in 0..steps {
+            let from = spear.tip;
+            let to = from + spear.direction * step;
+            let hit_tile = live_map.blocked_projectile(to, radius, spear.height);
+            if !live_map.contains_world(to) || hit_tile.is_some() {
+                if let Some(tile) = hit_tile
+                    && let Map::Skirmish(setup) = live_map
+                    && setup.board.cell_kind(tile).destructible()
+                {
+                    self.damage_skirmish_obstacle(tile, u32::from(health_units(spear.damage)));
+                }
+                burst(
+                    &mut self.sparks,
+                    from - Vec2::Y * spear.height,
+                    SparkKind::Dust,
+                    5,
+                );
+                self.sounds.push(SoundCue::SpearWallHit { pos: from });
+                return true;
+            }
+
+            let before = segment as f32 / steps as f32;
+            let after = (segment + 1) as f32 / steps as f32;
+            let target = self
+                .targets_filtered(true)
+                .filter_map(|target| {
+                    contact_fraction(
+                        from - target.previous_pos.lerp(target.pos, before),
+                        to - target.previous_pos.lerp(target.pos, after),
+                        target.radius + radius,
+                    )
+                    .map(|fraction| (target.id, fraction))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((id, fraction)) = target {
+                spear.tip = from.lerp(to, fraction);
+                self.hit_target(
+                    id,
+                    health_units(spear.damage),
+                    spear.direction * spear.push,
+                    spear.damage >= 4,
+                    DamageSource::Melee,
+                );
+                return true;
+            }
+            spear.tip = to;
+        }
+        spear.remaining -= travel;
+        spear.remaining <= f32::EPSILON
+    }
+
+    fn spawn_wave(&mut self) {
+        let count = 2 + self.wave as usize * 2;
+        for (index, &pos) in SPAWN_POINTS.iter().take(count).enumerate() {
+            let kind = if self.wave > 1 && index % 3 == 1 {
+                EnemyKind::Sentinel
+            } else {
+                EnemyKind::Skitter
+            };
+            self.enemies.push(Enemy {
+                kind,
+                pos,
+                previous_pos: pos,
+                hit: 0.0,
+                age: 0.0,
+                health: health_units(if kind == EnemyKind::Sentinel { 4 } else { 2 }),
+                windup: 0.0,
+                cooldown: 0.75 + index as f32 * 0.18,
+                sidestep: if index % 2 == 0 { 1.0 } else { -1.0 },
+                burn: BurnState::default(),
+            });
+            burst(&mut self.sparks, pos, SparkKind::Enemy, 10);
+        }
+        self.sounds.push(SoundCue::EnemySpawn);
+        self.phase = Phase::Fighting;
+    }
+
+    fn update_enemies(&mut self, dt: f32) {
+        for index in 0..self.enemies.len() {
+            let pos = self.enemies[index].pos;
+            let separation: Vec2 = self
+                .enemies
+                .iter()
+                .enumerate()
+                .filter(|(other_index, _)| *other_index != index)
+                .map(|(_, other)| pos - other.pos)
+                .filter(|offset| offset.length_squared() < 17.0 * 17.0)
+                .map(|offset| offset.normalize_or_zero() * ((17.0 - offset.length()) / 17.0))
+                .sum();
+            let enemy = &mut self.enemies[index];
+            enemy.previous_pos = pos;
+            enemy.age += dt;
+            enemy.hit = (enemy.hit - dt).max(0.0);
+            if enemy.age < ENEMY_SPAWN_TIME {
+                continue;
+            }
+            let prev_age = enemy.age - dt;
+            if ((prev_age * 2.2) as u32) < ((enemy.age * 2.2) as u32) {
+                let ev = SoundEvent::new(None, pos, SoundKind::WalkStep);
+                push_sound_print(&mut self.sound_prints, None, self.player.pos, ev);
+                if self.dev_overlay.show_sound_waves {
+                    spawn_sound_wave(&mut self.sound_waves, None, ev);
+                }
+            }
+
+            let to_player = self.player.pos - pos;
+            let distance = to_player.length();
+            let direction = to_player.normalize_or_zero();
+            let mut advance = 1.0;
+            let mut speed = 33.0 + f32::from(self.wave) * 4.0;
+            if enemy.kind == EnemyKind::Sentinel {
+                speed = 31.0;
+                advance = ((distance - 79.0) / 23.0).clamp(-0.8, 1.0);
+                enemy.cooldown -= dt;
+                if enemy.windup > 0.0 {
+                    enemy.windup -= dt;
+                    advance = 0.0;
+                    if enemy.windup <= 0.0 {
+                        self.bolts.push(Bolt {
+                            pos: pos + direction * 9.0,
+                            velocity: direction * 101.0,
+                            life: 3.2,
+                        });
+                        self.sounds.push(SoundCue::SentinelFire { pos });
+                        let ev = SoundEvent::new(None, pos, SoundKind::Gunshot);
+                        push_sound_print(&mut self.sound_prints, None, self.player.pos, ev);
+                        if self.dev_overlay.show_sound_waves {
+                            spawn_sound_wave(&mut self.sound_waves, None, ev);
+                        }
+                        enemy.cooldown = 1.35;
+                    }
+                } else if enemy.cooldown <= 0.0 && distance < 145.0 {
+                    enemy.windup = 0.43;
+                    self.sounds.push(SoundCue::SentinelWindup { pos });
+                }
+            }
+
+            let motion = (direction * advance + separation).clamp_length_max(1.0) * speed * dt;
+            let radius = enemy.radius();
+            enemy.pos = self.map.move_body(pos, motion, radius, 0.0);
+            if enemy.pos.distance_squared(pos) < motion.length_squared() * 0.16 {
+                let side = vec2(-motion.y, motion.x) * enemy.sidestep;
+                enemy.pos = self.map.move_body(pos, side, radius, 0.0);
+                if enemy.pos == pos {
+                    enemy.sidestep *= -1.0;
+                }
+            }
+            if enemy.pos.distance_squared(self.player.pos) < (radius + PLAYER_RADIUS).powi(2)
+                && damage_player(&mut self.player, &mut self.sparks, self.time)
+            {
+                self.sounds.push(SoundCue::PlayerHurt);
+            }
+        }
+    }
+
+    fn update_bolts(&mut self, dt: f32) {
+        let map = self.map;
+        let time = self.time;
+        let Self {
+            bolts,
+            player,
+            sparks,
+            sounds,
+            ..
+        } = self;
+        bolts.retain_mut(|bolt| {
+            bolt.life -= dt;
+            if bolt.life <= 0.0 {
+                return false;
+            }
+
+            // Substeps keep fast bolts from crossing a target between two frames.
+            let delta = bolt.velocity * dt;
+            let steps = (delta.length() / 3.0).ceil().max(1.0) as usize;
+            for _ in 0..steps {
+                bolt.pos += delta / steps as f32;
+                if !map.contains_world(bolt.pos) || map.blocked(bolt.pos, 2.0, ENEMY_BOLT_HEIGHT) {
+                    burst(
+                        sparks,
+                        bolt.pos - Vec2::Y * ENEMY_BOLT_HEIGHT,
+                        SparkKind::Dust,
+                        3,
+                    );
+                    sounds.push(SoundCue::BoltImpact { pos: bolt.pos });
+                    return false;
+                }
+                if player.height < 9.0 && bolt.pos.distance_squared(player.pos) < 64.0 {
+                    if damage_player(player, sparks, time) {
+                        sounds.push(SoundCue::PlayerHurt);
+                    }
+                    return false;
+                }
+            }
+            true
+        });
+    }
+}
+
+fn make_damage_popup(position: Vec2, amount: u16) -> DamagePopup {
+    let side = if rand::gen_range(0, 2) == 0 {
+        -1.0
+    } else {
+        1.0
+    };
+    DamagePopup {
+        origin: position - Vec2::Y * 10.0,
+        amount,
+        age: 0.0,
+        velocity: vec2(
+            side * rand::gen_range(16.0, 53.0),
+            -rand::gen_range(68.0, 98.0),
+        ),
+    }
+}
+
+fn charge_sounds(sounds: &mut Vec<SoundCue>, previous: Option<f32>, current: Option<f32>) {
+    if previous.is_none() && current.is_some() {
+        sounds.push(SoundCue::SpearChargeStart);
+    }
+    if previous.is_some_and(|charge| charge < 1.0) && current == Some(1.0) {
+        sounds.push(SoundCue::SpearChargeFull);
+    }
+}
+
+fn turn_toward(current: Vec2, desired: Vec2, max_turn: f32) -> Vec2 {
+    let angle = current.perp_dot(desired).atan2(current.dot(desired));
+    if angle.abs() <= max_turn {
+        desired
+    } else {
+        current.rotate(Vec2::from_angle(angle.clamp(-max_turn, max_turn)))
+    }
+}
+
+fn damage_player(player: &mut Player, sparks: &mut Vec<Spark>, time: f32) -> bool {
+    if player.height >= 9.0 || player.invulnerable > 0.0 || player.health == 0 {
+        return false;
+    }
+    player.health -= 1;
+    player.invulnerable = 0.95;
+    player.last_hurt_time = time;
+    player.regen_accum = 0.0;
+    burst(
+        sparks,
+        player.pos - Vec2::Y * (10.0 + player.height),
+        SparkKind::Enemy,
+        13,
+    );
+    true
+}
+
+fn burst(sparks: &mut Vec<Spark>, pos: Vec2, kind: SparkKind, count: usize) {
+    for _ in 0..count {
+        let angle = rand::gen_range(0.0, std::f32::consts::TAU);
+        let speed = rand::gen_range(9.0, 48.0);
+        sparks.push(Spark {
+            pos,
+            life: rand::gen_range(0.12, 0.43),
+            kind,
+            velocity: vec2(angle.cos(), angle.sin()) * speed,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arena::{ENTRY, bench_position};
+
+    fn approach_bench(game: &mut Game, kind: WeaponKind) {
+        game.player.pos = bench_position(kind as usize) - Vec2::Y * 15.0;
+    }
+
+    fn training_with_weapon(kind: WeaponKind) -> Game {
+        let mut game = Game::for_map(Map::Training);
+        approach_bench(&mut game, kind);
+        game.update(
+            0.0,
+            Controls {
+                pick_up: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.weapon, Some(kind));
+        game
+    }
+
+    #[test]
+    fn training_weapon_swaps_and_bench_refills_have_separate_timers() {
+        let mut game = Game::for_map(Map::Training);
+        let interact = || Controls {
+            pick_up: true,
+            ..Controls::default()
+        };
+        game.update(
+            0.0,
+            Controls {
+                pick_up: true,
+                equip: Some(WeaponKind::Carbine),
+                attack: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.weapon, None);
+        assert!(game.carbine_effects.shots.is_empty());
+
+        approach_bench(&mut game, WeaponKind::Carbine);
+        game.update(0.0, interact());
+        assert_eq!(game.player.weapon, Some(WeaponKind::Carbine));
+        // Second primary goes into empty primary slot 2 without dropping slot 1.
+        approach_bench(&mut game, WeaponKind::Shotgun);
+        game.update(1.0, interact());
+        assert_eq!(game.player.weapon, Some(WeaponKind::Shotgun));
+        assert!(game.training.as_ref().unwrap().dropped.is_empty());
+
+        // Third primary with both primary slots full drops active Shotgun onto ground and equips Rifle.
+        approach_bench(&mut game, WeaponKind::Rifle);
+        game.update(1.0, interact());
+        assert_eq!(game.player.weapon, Some(WeaponKind::Rifle));
+
+        let range = game.training.as_ref().unwrap();
+        assert_eq!(range.benches[WeaponKind::Carbine as usize].ready_at, 10.0);
+        assert_eq!(range.benches[WeaponKind::Shotgun as usize].ready_at, 11.0);
+        assert_eq!(range.dropped.len(), 1);
+        assert_eq!(
+            range.dropped[0].entry.item,
+            SlotItem::Weapon(WeaponKind::Shotgun)
+        );
+        assert_eq!(range.dropped[0].expires_at, 12.0);
+
+        approach_bench(&mut game, WeaponKind::Carbine);
+        game.update(7.99, interact());
+        assert_eq!(game.player.weapon, Some(WeaponKind::Rifle));
+        game.update(10.0 - game.time, interact());
+        assert_eq!(game.player.weapon, Some(WeaponKind::Carbine));
+        assert_eq!(game.training.as_ref().unwrap().dropped.len(), 2);
+
+        game.update(2.05, Controls::default());
+        let range = game.training.as_ref().unwrap();
+        assert_eq!(range.dropped.len(), 1);
+        assert_eq!(
+            range.dropped[0].entry.item,
+            SlotItem::Weapon(WeaponKind::Rifle)
+        );
+    }
+
+    #[test]
+    fn a_ground_carbine_can_be_recovered_with_its_remaining_ammo() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        game.update(
+            1.0 / 60.0,
+            Controls {
+                attack: true,
+                ..Controls::default()
+            },
+        );
+        let rounds = game.player.carbine.rounds();
+        assert_eq!(rounds, carbine::MAGAZINE_CAPACITY - 1);
+
+        // Fill primary slot 2 with Shotgun, switch back to slot 0 (Carbine), then replace slot 0 with Rifle so Carbine drops.
+        approach_bench(&mut game, WeaponKind::Shotgun);
+        game.update(
+            0.0,
+            Controls {
+                pick_up: true,
+                ..Controls::default()
+            },
+        );
+        game.update(
+            0.0,
+            Controls {
+                switch_slot: Some(0),
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.weapon, Some(WeaponKind::Carbine));
+
+        approach_bench(&mut game, WeaponKind::Rifle);
+        game.update(
+            0.0,
+            Controls {
+                pick_up: true,
+                ..Controls::default()
+            },
+        );
+        let dropped = &game.training.as_ref().unwrap().dropped[0];
+        assert_eq!(dropped.entry.item, SlotItem::Weapon(WeaponKind::Carbine));
+        game.player.pos = dropped.pos;
+        game.update(
+            0.0,
+            Controls {
+                pick_up: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.weapon, Some(WeaponKind::Carbine));
+        assert_eq!(game.player.carbine.rounds(), rounds);
+        assert_eq!(
+            game.training.as_ref().unwrap().dropped[0].entry.item,
+            SlotItem::Weapon(WeaponKind::Rifle)
+        );
+    }
+
+    #[test]
+    fn training_spear_throw_empties_hands_and_lands_as_a_timed_pickup() {
+        let mut game = training_with_weapon(WeaponKind::Spear);
+        game.player.pos = vec2(176.0, 240.0);
+        let dt = 1.0 / 60.0;
+        game.update(
+            dt,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                charge: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.weapon, None);
+        assert!(matches!(
+            game.training_throws.as_slice(),
+            [ThrowLocation::Flying(_)]
+        ));
+
+        // Fill both slots before picking dropped Spear so swapping drops Dagger.
+        approach_bench(&mut game, WeaponKind::Dagger);
+        game.update(
+            dt,
+            Controls {
+                pick_up: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.weapon, Some(WeaponKind::Dagger));
+        approach_bench(&mut game, WeaponKind::Carbine);
+        game.update(
+            dt,
+            Controls {
+                pick_up: true,
+                ..Controls::default()
+            },
+        );
+        for _ in 0..60 {
+            game.update(dt, Controls::default());
+        }
+        assert!(game.training_throws.is_empty());
+        let dropped = &game.training.as_ref().unwrap().dropped[0];
+        assert_eq!(dropped.entry.item, SlotItem::Weapon(WeaponKind::Spear));
+        assert!(dropped.expires_at > game.time + 9.0);
+
+        game.player.pos = dropped.pos;
+        game.update(
+            dt,
+            Controls {
+                pick_up: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.weapon, Some(WeaponKind::Spear));
+        assert_eq!(
+            game.training.as_ref().unwrap().dropped[0].entry.item,
+            SlotItem::Weapon(WeaponKind::Dagger)
+        );
+    }
+
+    #[test]
+    fn two_slot_loadout_preserves_ammo_and_supports_grenade_racks_and_cook_throw() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        game.update(
+            1.0 / 60.0,
+            Controls {
+                attack: true,
+                ..Controls::default()
+            },
+        );
+        let carbine_rounds = game.player.carbine.rounds();
+
+        // Pick 3 single Frags from Training grenade rack -> goes to pockets by default, then move to throwable slot.
+        let rack_pos = game.training.as_ref().unwrap().grenade_racks[0].pos;
+        game.player.pos = rack_pos - Vec2::Y * 12.0;
+        for _ in 0..3 {
+            game.update(
+                0.0,
+                Controls {
+                    pick_up: true,
+                    ..Controls::default()
+                },
+            );
+        }
+        assert_eq!(game.player.weapon, Some(WeaponKind::Carbine));
+        assert_eq!(game.player.loadout.slot(SLOT_THROWABLE), None);
+        assert_eq!(
+            game.player.inventory.items[0].kind,
+            InvItemKind::Throwable {
+                kind: GrenadeKind::Frag,
+                count: 3
+            }
+        );
+        let bag_id = game.player.inventory.items[0].id;
+        assert!(game.inv_quick_move_container(bag_id));
+        assert!(game.select_combat_slot(SLOT_THROWABLE));
+        assert_eq!(
+            game.player.active_throwable(),
+            Some((GrenadeKind::Frag, 3))
+        );
+        assert_eq!(game.player.weapon, None);
+        for _ in 0..20 {
+            game.update(0.016, Controls::default());
+        }
+
+        // RMB pulls pin, wait 0.5s, aim LMB and release LMB to throw cooked Frag.
+        let target = game.player.pos + Vec2::X * 90.0;
+        game.update(
+            0.016,
+            Controls {
+                aim_pressed: true,
+                aim_at: Some(AimTarget::World(target)),
+                ..Controls::default()
+            },
+        );
+        for _ in 0..32 {
+            game.update(
+                0.016,
+                Controls {
+                    attack: true,
+                    aim_at: Some(AimTarget::World(target)),
+                    ..Controls::default()
+                },
+            );
+        }
+        assert!(game.player.grenade_hand.is_cooking());
+        game.update(
+            0.016,
+            Controls {
+                attack_released: true,
+                aim_at: Some(AimTarget::World(target)),
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.grenades.active.len(), 1);
+        assert_eq!(
+            game.player.active_throwable(),
+            Some((GrenadeKind::Frag, 2))
+        );
+
+        // Scroll back to Carbine in slot 0 and verify remaining ammo stayed intact.
+        game.update(
+            0.0,
+            Controls {
+                scroll_slot: 1,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.weapon, Some(WeaponKind::Carbine));
+        assert_eq!(game.player.carbine.rounds(), carbine_rounds);
+    }
+
+    fn enemy_at(pos: Vec2, health: u8) -> Enemy {
+        Enemy {
+            kind: EnemyKind::Skitter,
+            pos,
+            previous_pos: pos,
+            health: health_units(health),
+            hit: 0.0,
+            age: 1.0,
+            windup: 0.0,
+            cooldown: 0.0,
+            sidestep: 1.0,
+            burn: BurnState::default(),
+        }
+    }
+
+    #[test]
+    fn rifle_aim_stays_stable_during_movement_recoil_and_reload() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        let _ = game.player.inventory.add_item(InvItemKind::Ammo {
+            caliber: AmmoCaliber::Mm556,
+            count: 30,
+        });
+        game.player.pos = vec2(240.3, 100.6);
+        game.player.aim = Vec2::X;
+        let origin = game.player.render_grip_origin();
+        let aim_time = game.player.carbine.settings[Field::AimTime];
+        game.player
+            .carbine
+            .aim
+            .advance(aim_time, true, false, aim_time);
+        let dt = 1.0 / 60.0;
+
+        for frame in 0..100 {
+            let after_move = game.player.pos + Vec2::Y * (WALK_SPEED * AIM_WALK_SCALE * dt);
+            let grip = (after_move - Vec2::Y * GRIP_HEIGHT).round();
+            let view = MapView::follow(game.map, after_move).pixel_aligned();
+            let pointer = view.screen_at(grip + Vec2::X * 150.0);
+            game.update(
+                dt,
+                Controls {
+                    movement: Vec2::Y,
+                    aim_at: Some(AimTarget::Screen(pointer, view)),
+                    charge: true,
+                    attack: frame < 12,
+                    reload: frame == 12,
+                    ..Controls::default()
+                },
+            );
+            assert!(game.player.aim.distance(Vec2::X) < 0.02, "frame {frame}");
+            if frame == 12 {
+                assert!(game.player.carbine.reload_progress().is_some());
+            }
+        }
+
+        assert!(game.player.pos.x < origin.x);
+        assert!(game.player.pos.y > 140.0);
+        assert_eq!(game.player.carbine.rounds(), carbine::MAGAZINE_CAPACITY);
+        assert_eq!(game.carbine_effects.magazines.len(), 1);
+    }
+
+    #[test]
+    fn dagger_hits_only_the_first_enemy_on_the_thrust_line() {
+        let mut game = Game::new();
+        game.phase = Phase::Fighting;
+        game.player.aim = Vec2::X;
+        let pos = game.player.pos;
+        game.enemies = vec![
+            enemy_at(pos + vec2(32.0, 0.0), 2),
+            enemy_at(pos + vec2(19.0, 0.0), 4),
+            enemy_at(pos + vec2(16.0, 17.0), 2),
+            enemy_at(pos + vec2(-24.0, 0.0), 2),
+            enemy_at(pos + vec2(70.0, 0.0), 2),
+        ];
+
+        for _ in 0..16 {
+            game.update(
+                1.0 / 60.0,
+                Controls {
+                    attack: true,
+                    aim_at: Some(AimTarget::World(game.player.grip_origin() + Vec2::X * 30.0)),
+                    ..Controls::default()
+                },
+            );
+        }
+
+        assert_eq!(
+            game.enemies
+                .iter()
+                .map(|enemy| enemy.health)
+                .collect::<Vec<_>>(),
+            [health_units(2); 5]
+        );
+        assert_eq!(game.defeated, 0);
+        assert!(game.bolts.is_empty());
+    }
+
+    #[test]
+    fn agility_increases_walking_running_and_turn_rate() {
+        for run in [false, true] {
+            let dt = 0.1;
+            let speed = if run { RUN_SPEED } else { WALK_SPEED };
+            let mut slow = Game::new();
+            slow.player.agility = 0;
+            let mut fast = Game::new();
+            fast.player.agility = MAX_AGILITY;
+
+            for game in [&mut slow, &mut fast] {
+                game.update_player(
+                    dt,
+                    Controls {
+                        movement: Vec2::X,
+                        run,
+                        ..Controls::default()
+                    },
+                );
+            }
+
+            assert!((slow.player.pos.x - ENTRY.x - speed * dt * 0.75).abs() < 0.001);
+            assert!((fast.player.pos.x - ENTRY.x - speed * dt * 1.25).abs() < 0.001);
+            assert!(fast.player.aim.dot(Vec2::X) > slow.player.aim.dot(Vec2::X));
+        }
+    }
+
+    #[test]
+    fn turns_take_the_shortest_path_without_overshooting() {
+        let current = Vec2::from_angle(170_f32.to_radians());
+        let target = Vec2::from_angle((-170_f32).to_radians());
+        let first = turn_toward(current, target, 5_f32.to_radians());
+        assert!(first.distance(Vec2::from_angle(175_f32.to_radians())) < 0.0001);
+        assert_eq!(turn_toward(first, target, 20_f32.to_radians()), target);
+    }
+
+    #[test]
+    fn stab_uses_the_actual_heading_while_it_turns_toward_the_mouse() {
+        let mut game = Game::new();
+        game.player.agility = 0;
+        game.player.aim = Vec2::X;
+        let target = game.player.grip_origin() + Vec2::Y * 40.0;
+        let mut strike = None;
+        for _ in 0..10 {
+            if let Some(Attack::Thrust(_)) = game.update_player(
+                1.0 / 60.0,
+                Controls {
+                    attack: true,
+                    aim_at: Some(AimTarget::World(target)),
+                    ..Controls::default()
+                },
+            ) {
+                assert!(strike.replace(game.player.aim).is_none());
+            }
+        }
+
+        let strike_heading = strike.expect("the dagger has reached the impact frame");
+        assert!(strike_heading.y > 0.0 && strike_heading.y < game.player.aim.y);
+        assert!(game.player.aim.y < 1.0);
+    }
+
+    #[test]
+    fn an_enemy_off_the_thrust_line_is_untouched() {
+        let mut game = Game::new();
+        game.enemies = vec![enemy_at(game.player.pos + vec2(19.0, 13.0), 2)];
+
+        game.thrust(DAGGER_THRUST, Vec2::X);
+
+        assert_eq!(game.enemies[0].health, health_units(2));
+    }
+
+    #[test]
+    fn carbine_hits_immediately_before_the_player_moves_backward() {
+        let mut game = Game::new();
+        let position = vec2(160.0, 139.0);
+        game.player.pos = position;
+        game.player.aim = Vec2::X;
+        let ready_offset = game.player.weapon_pose(WeaponKind::Carbine).offset.x;
+        game.enemies = vec![
+            enemy_at(vec2(261.0, 135.0), 4),
+            enemy_at(vec2(302.0, 139.0), 4),
+        ];
+
+        game.update(
+            1.0 / 60.0,
+            Controls {
+                equip: Some(WeaponKind::Carbine),
+                attack: true,
+                ..Controls::default()
+            },
+        );
+
+        let damage = health_units(4) - game.enemies[0].health;
+        assert!((1..=carbine::BASE_DAMAGE).contains(&damage));
+        assert_eq!(game.enemies[1].health, health_units(4));
+        assert_eq!(game.player.pos, position);
+        assert!(game.player.weapon_pose(WeaponKind::Carbine).offset.x < ready_offset - 4.0);
+        let shot = &game.carbine_effects.shots[0];
+        let impact = game.tracers[0].to;
+        assert!(impact.x > shot.muzzle.x && impact.x < game.enemies[0].pos.x);
+        assert_eq!(game.carbine_effects.smoke.len(), 3);
+        assert_eq!(game.carbine_effects.casings.len(), 1);
+        assert_eq!(game.damage_popups[0].amount, damage);
+
+        for _ in 0..2 {
+            game.update(1.0 / 60.0, Controls::default());
+        }
+        assert_eq!(game.player.pos, position);
+        game.update(1.0 / 60.0, Controls::default());
+        assert!(game.player.pos.x < position.x);
+    }
+
+    #[test]
+    fn aiming_reduces_walk_speed_by_sixty_percent_and_uses_the_aimed_spread() {
+        let mut game = Game::new();
+        let start = game.player.pos;
+        let dt = 1.0 / 60.0;
+        let aim_time = game.player.carbine.settings[Field::AimTime];
+        game.update_player(
+            aim_time,
+            Controls {
+                equip: Some(WeaponKind::Carbine),
+                run: true,
+                charge: true,
+                ..Controls::default()
+            },
+        );
+        assert!((game.player.carbine.spread_angle().to_degrees() - 1.2).abs() < 0.001);
+        assert_eq!(game.player.pos, start);
+
+        game.update_player(
+            dt,
+            Controls {
+                movement: Vec2::X,
+                run: true,
+                charge: true,
+                ..Controls::default()
+            },
+        );
+        assert!((game.player.carbine.spread_angle().to_degrees() - 4.2).abs() < 0.001);
+        assert!((game.player.pos.x - start.x - WALK_SPEED * 0.4 * dt).abs() < 0.001);
+
+        let before_run = game.player.pos;
+        game.update_player(
+            dt,
+            Controls {
+                movement: Vec2::X,
+                run: true,
+                ..Controls::default()
+            },
+        );
+        assert!((4.2..9.0).contains(&game.player.carbine.spread_angle().to_degrees()));
+        assert!((game.player.pos.x - before_run.x - RUN_SPEED * dt).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_lethal_hit_still_shows_the_health_removed() {
+        let mut game = Game::new();
+        game.enemies = vec![enemy_at(game.player.pos + Vec2::X * 20.0, 1)];
+        game.thrust(DAGGER_THRUST, Vec2::X);
+
+        assert!(game.enemies.is_empty());
+        assert_eq!(game.damage_popups.len(), 1);
+        assert_eq!(game.damage_popups[0].amount, health_units(1));
+        for _ in 0..60 {
+            game.update(1.0 / 60.0, Controls::default());
+        }
+        assert!(game.damage_popups.is_empty());
+    }
+
+    #[test]
+    fn a_pillar_blocks_the_rifle_even_if_the_muzzle_extends_over_it() {
+        let mut game = Game::new();
+        game.player.pos = vec2(82.0, 104.0);
+        game.player.aim = Vec2::X;
+        game.enemies = vec![enemy_at(vec2(139.0, 104.0), 4)];
+
+        game.update(
+            1.0 / 60.0,
+            Controls {
+                equip: Some(WeaponKind::Carbine),
+                attack: true,
+                ..Controls::default()
+            },
+        );
+
+        assert_eq!(game.enemies[0].health, health_units(4));
+        let shot = &game.carbine_effects.shots[0];
+        assert!(shot.muzzle.x > 99.0);
+        assert!(game.tracers.is_empty());
+    }
+
+    #[test]
+    fn ordinary_dagger_and_spear_thrusts_reach_thirty_percent_farther() {
+        let mut spear = Spear::default();
+        spear.advance(0.02, true, true, false);
+        spear.advance(0.02, false, false, false);
+        let Some(Attack::Thrust(spear_hit)) = spear.advance(0.12, false, false, false) else {
+            panic!("a spear tap produces an ordinary thrust");
+        };
+        let origin = vec2(240.0, 139.0);
+        let dagger_previous_reach = 19.0 + 10.5 * crate::weapon::WEAPON_SCALE;
+        let spear_previous_reach = 21.0 + TIP_FROM_GRIP;
+        for (hit, previous) in [
+            (DAGGER_THRUST, dagger_previous_reach),
+            (spear_hit, spear_previous_reach),
+        ] {
+            assert!((hit.reach - previous * 1.30).abs() < 0.001);
+            assert!(
+                thrust_hit_distance(
+                    Map::Combat,
+                    hit,
+                    origin,
+                    Vec2::X,
+                    GRIP_HEIGHT,
+                    origin + Vec2::X * (previous * 1.20),
+                    0.0
+                )
+                .is_some()
+            );
+            assert!(
+                thrust_hit_distance(
+                    Map::Combat,
+                    hit,
+                    origin,
+                    Vec2::X,
+                    GRIP_HEIGHT,
+                    origin + Vec2::X * (hit.reach + hit.width + 1.0),
+                    0.0
+                )
+                .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn preview_equipment_cancels_a_pending_dagger_attack() {
+        let mut game = Game::new();
+        game.phase = Phase::Fighting;
+        game.enemies = vec![enemy_at(game.player.pos + Vec2::X * 23.0, 2)];
+        let aim = game.player.grip_origin() + Vec2::X * 40.0;
+        game.update(
+            1.0 / 60.0,
+            Controls {
+                attack: true,
+                aim_at: Some(AimTarget::World(aim)),
+                ..Controls::default()
+            },
+        );
+        for _ in 0..11 {
+            game.update(
+                1.0 / 60.0,
+                Controls {
+                    attack: true,
+                    aim_at: Some(AimTarget::World(aim)),
+                    equip: Some(WeaponKind::Crossbow),
+                    ..Controls::default()
+                },
+            );
+        }
+        assert_eq!(game.player.weapon, Some(WeaponKind::Crossbow));
+        assert!(game.player.dagger.trail().is_none());
+        assert_eq!(game.enemies[0].health, health_units(2));
+    }
+
+    #[test]
+    fn vertical_grip_and_muzzle_brake_reduce_live_weapon_recoil_and_spread() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        let dt = 1.0 / 60.0;
+        game.update(dt, Controls::default());
+        assert!((game.player.carbine.recoil_mult - 1.0).abs() < 1e-5);
+        assert!((game.player.carbine.spread_mult - 1.0).abs() < 1e-5);
+
+        let open = [true; crate::attachments::ATTACHMENT_SLOTS];
+        let kit = game.player.loadout.slot_attachments_mut(0).unwrap();
+        assert_eq!(kit.install(AttachmentKind::VerticalGrip, open), Ok(None));
+        assert_eq!(kit.install(AttachmentKind::MuzzleBrake, open), Ok(None));
+        game.update(dt, Controls::default());
+        assert!((game.player.carbine.recoil_mult - 0.68).abs() < 1e-5);
+        assert!((game.player.carbine.spread_mult - 0.90).abs() < 1e-5);
+    }
+
+    #[test]
+    fn training_ammo_racks_attachment_stands_crossbow_and_dev_slot_locks() {
+        let mut game = training_with_weapon(WeaponKind::Crossbow);
+        assert_eq!(game.player.weapon, Some(WeaponKind::Crossbow));
+
+        // Walk to Carbon Bolt ammo rack and loot via F interact.
+        let bolt_rack_pos = game.training.as_ref().unwrap().ammo_racks[AmmoCaliber::Bolt.index()].pos;
+        game.player.pos = bolt_rack_pos;
+        game.update(
+            0.0,
+            Controls {
+                pick_up: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(
+            game.player.inventory.ammo_count(AmmoCaliber::Bolt),
+            AmmoCaliber::Bolt.pickup_box_count()
+        );
+
+        // Fire crossbow toward stationary target -> spawns CrossbowBolt, then hits target cleanly.
+        let fixed = game.training.as_ref().unwrap().targets[0].pos;
+        game.player.pos = fixed + Vec2::Y * 50.0;
+        game.player.aim = -Vec2::Y;
+        game.update(
+            1.0 / 60.0,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.crossbow_bolts.len(), 1);
+        for _ in 0..15 {
+            game.update(1.0 / 60.0, Controls::default());
+        }
+        assert!(game.crossbow_bolts.is_empty());
+        assert!(game.training.as_ref().unwrap().total > 0);
+
+        // Dev Mode locking Muzzle slot prevents installing MuzzleBrake, while Foregrip stays open.
+        game.player
+            .profiles
+            .toggle_attachment_slot(WeaponKind::Crossbow, AttachmentSlot::Muzzle);
+        assert_eq!(
+            game.inv_install_attachment(0, AttachmentKind::MuzzleBrake),
+            Err(AttachmentKind::MuzzleBrake)
+        );
+        assert_eq!(
+            game.inv_install_attachment(0, AttachmentKind::VerticalGrip),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn held_attack_repeats_and_last_kill_advances_the_wave() {
+        let mut game = Game::new();
+        game.phase = Phase::Fighting;
+        game.player.aim = Vec2::X;
+        game.enemies = vec![enemy_at(game.player.pos + Vec2::X * 23.0, 4)];
+        let aim = game.player.grip_origin() + Vec2::X * 40.0;
+
+        for _ in 0..30 {
+            game.update(
+                1.0 / 60.0,
+                Controls {
+                    attack: true,
+                    aim_at: Some(AimTarget::World(aim)),
+                    ..Controls::default()
+                },
+            );
+        }
+
+        assert!(game.phase == Phase::Incoming);
+        assert_eq!(game.wave, 2);
+        assert_eq!(game.defeated, 1);
+    }
+
+    #[test]
+    fn stone_pillar_blocks_the_blade() {
+        let mut game = Game::new();
+        game.player.pos = vec2(94.0, 104.0);
+        game.enemies = vec![enemy_at(vec2(126.0, 104.0), 2)];
+
+        game.thrust(DAGGER_THRUST, Vec2::X);
+        assert_eq!(game.enemies[0].health, health_units(2));
+        assert_eq!(game.defeated, 0);
+
+        game.player.pos.y = 120.0;
+        game.enemies[0].pos.y = 120.0;
+        game.thrust(DAGGER_THRUST, Vec2::X);
+        assert!(game.enemies.is_empty());
+        assert_eq!(game.defeated, 1);
+    }
+
+    #[test]
+    fn a_moving_enemy_can_run_onto_a_stationary_braced_tip() {
+        let mut game = Game::new();
+        game.player.pos = vec2(110.0, 139.0);
+        game.player.aim = Vec2::X;
+        game.player.weapon = Some(WeaponKind::Spear);
+        for frame in 0..14 {
+            game.player.spear.advance(0.02, true, frame == 0, false);
+        }
+
+        let tip = game
+            .player
+            .spear
+            .braced_tip(game.player.pos, game.player.aim)
+            .unwrap();
+        let mut enemy = enemy_at(tip + Vec2::X * 8.5, 5);
+        enemy.previous_pos = tip + Vec2::X * 11.0;
+        game.enemies.push(enemy);
+        game.update_braced_spear(tip, 0.02);
+        assert_eq!(game.enemies[0].health, health_units(3));
+
+        game.enemies[0].previous_pos = tip + Vec2::X * 8.5;
+        game.enemies[0].pos = tip + Vec2::X * 7.0;
+        game.update_braced_spear(tip, 0.02);
+        assert_eq!(game.enemies[0].health, health_units(3));
+    }
+
+    #[test]
+    fn a_thrown_spear_hits_the_first_enemy_and_requires_a_nearby_pickup() {
+        let mut game = Game::new();
+        game.player.pos = vec2(110.0, 139.0);
+        game.player.aim = Vec2::X;
+        game.enemies = vec![
+            enemy_at(vec2(170.0, 139.0), 5),
+            enemy_at(vec2(188.0, 139.0), 5),
+            enemy_at(vec2(142.0, 154.0), 5),
+        ];
+        game.launch_spear(ThrowPower {
+            speed: 360.0,
+            range: 250.0,
+            damage: 3,
+            tip_distance: 25.0,
+        });
+
+        for _ in 0..40 {
+            game.update_spear_location(1.0 / 60.0, false);
+        }
+
+        assert_eq!(
+            game.enemies
+                .iter()
+                .map(|enemy| enemy.health)
+                .collect::<Vec<_>>(),
+            [2, 5, 5].map(health_units)
+        );
+        game.update_spear_location(1.0 / 60.0, true);
+        let ThrowLocation::Dropped(spear) = &game.spear_location else {
+            panic!("spear stays on the ground from far away");
+        };
+        assert_eq!(spear.height, 0.0);
+        game.player.pos = spear.grip;
+        game.update_spear_location(1.0 / 60.0, false);
+        assert!(game.can_pick_up_spear());
+        game.update_spear_location(1.0 / 60.0, true);
+        assert!(matches!(game.spear_location, ThrowLocation::Carried));
+    }
+
+    #[test]
+    fn training_range_tracks_near_and_far_hits_without_enemy_waves() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        let dt = 1.0 / 60.0;
+        game.player.carbine.settings.set(Field::Offset, 0.0);
+        let far_target = game.training.as_ref().unwrap().targets[10].pos;
+        game.player.pos = vec2(far_target.x, 268.0);
+        let shoot = || Controls {
+            attack: true,
+            charge: true,
+            ..Controls::default()
+        };
+
+        game.update(dt, shoot());
+        game.update(dt, Controls::default());
+        let target = game.training.as_ref().unwrap();
+        let far_damage = game.damage_popups[0].amount;
+        assert!((carbine::MIN_DAMAGE..carbine::BASE_DAMAGE).contains(&far_damage));
+        let far_damage = u64::from(far_damage);
+        assert_eq!((target.total, target.dps), (far_damage, far_damage));
+
+        for _ in 0..110 {
+            game.update(dt, Controls::default());
+        }
+        assert!(game.enemies.is_empty());
+        assert!(game.phase == Phase::Fighting);
+        let target = game.training.as_ref().unwrap();
+        assert_eq!((target.total, target.dps), (far_damage, 0));
+
+        game.player.pos = far_target + Vec2::Y * 52.0;
+        game.update(dt, shoot());
+        let target = game.training.as_ref().unwrap();
+        let near_damage = u64::from(carbine::BASE_DAMAGE);
+        assert_eq!(
+            (target.total, target.dps),
+            (far_damage + near_damage, near_damage)
+        );
+        assert_eq!(target.targets[10].pos, far_target);
+        assert!(game.enemies.is_empty());
+    }
+
+    #[test]
+    fn a_moving_training_target_reports_damage_at_its_current_position() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        let dt = 1.0 / 60.0;
+        for _ in 0..30 {
+            game.update(dt, Controls::default());
+        }
+        let moving = game.training.as_ref().unwrap().targets[3].pos;
+        game.player.pos = moving + Vec2::Y * 56.0;
+        game.update(
+            dt,
+            Controls {
+                attack: true,
+                charge: true,
+                ..Controls::default()
+            },
+        );
+
+        let range = game.training.as_ref().unwrap();
+        assert!(range.targets[3].flash > 0.0);
+        assert!(range.targets[3].pos.x > moving.x);
+        assert_eq!(range.total, u64::from(carbine::BASE_DAMAGE));
+        assert_eq!(range.targets[0].flash, 0.0);
+    }
+
+    #[test]
+    fn carbine_reload_tilts_the_rifle_and_drops_one_magazine() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        let _ = game.player.inventory.add_item(InvItemKind::Ammo {
+            caliber: AmmoCaliber::Mm556,
+            count: 30,
+        });
+        game.player.pos = vec2(240.0, 221.0);
+        game.player.aim = Vec2::X;
+        let dt = 1.0 / 60.0;
+        game.update(
+            dt,
+            Controls {
+                attack: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.carbine.rounds(), carbine::MAGAZINE_CAPACITY - 1);
+        game.update(
+            dt,
+            Controls {
+                reload: true,
+                ..Controls::default()
+            },
+        );
+        assert!(
+            game.carbine_effects
+                .sounds
+                .iter()
+                .any(|cue| matches!(cue, CarbineSound::ReloadStart))
+        );
+        let mut reload_cues = Vec::new();
+        for _ in 0..18 {
+            game.update(
+                dt,
+                Controls {
+                    reload: true,
+                    ..Controls::default()
+                },
+            );
+            reload_cues.extend(game.carbine_effects.sounds.iter().copied());
+        }
+        assert!(game.player.weapon_pose(WeaponKind::Carbine).direction.y < -0.4);
+        assert!(game.player.carbine.magazine_detached());
+        assert_eq!(game.carbine_effects.magazines.len(), 1);
+        assert!(game.carbine_effects.magazines[0].height > 0.0);
+
+        for _ in 0..65 {
+            game.update(dt, Controls::default());
+            reload_cues.extend(game.carbine_effects.sounds.iter().copied());
+        }
+        assert_eq!(game.player.carbine.rounds(), carbine::MAGAZINE_CAPACITY);
+        assert_eq!(
+            game.player.weapon_pose(WeaponKind::Carbine).direction,
+            Vec2::X
+        );
+        assert!(!game.player.carbine.magazine_detached());
+        assert_eq!(game.carbine_effects.magazines.len(), 1);
+        assert_eq!(game.carbine_effects.magazines[0].height, 0.0);
+        assert!(
+            reload_cues
+                .iter()
+                .any(|cue| matches!(cue, CarbineSound::MagazineImpact { .. }))
+        );
+        reload_cues.retain(|cue| {
+            !matches!(
+                cue,
+                CarbineSound::CasingImpact { .. } | CarbineSound::MagazineImpact { .. }
+            )
+        });
+        assert!(matches!(
+            reload_cues.as_slice(),
+            [
+                CarbineSound::MagazineRelease,
+                CarbineSound::MagazineInsert,
+                CarbineSound::MagazineSeat
+            ]
+        ));
+    }
+
+    #[test]
+    fn spear_stops_at_its_range_or_a_pillar() {
+        for (start, range, expected) in [
+            (vec2(76.0, 135.0), 27.0, 109.0),
+            (vec2(76.0, 104.0), 200.0, 97.0),
+        ] {
+            let mut game = Game::new();
+            game.player.pos = start;
+            game.player.aim = Vec2::X;
+            game.launch_spear(ThrowPower {
+                speed: 290.0,
+                range,
+                damage: 4,
+                tip_distance: 24.0,
+            });
+            for _ in 0..40 {
+                game.update_spear_location(1.0 / 60.0, false);
+                if matches!(game.spear_location, ThrowLocation::Dropped(_)) {
+                    break;
+                }
+            }
+            let ThrowLocation::Dropped(spear) = game.spear_location else {
+                panic!("spear drops when the flight ends");
+            };
+            assert!((spear.grip.x + TIP_FROM_GRIP - expected).abs() < 2.1);
+        }
+    }
+
+    #[test]
+    fn a_left_press_with_charge_launches_through_the_normal_game_update() {
+        let mut game = Game::new();
+        game.player.aim = Vec2::X;
+        for _ in 0..12 {
+            game.update(
+                1.0 / 60.0,
+                Controls {
+                    equip: Some(WeaponKind::Spear),
+                    charge: true,
+                    ..Controls::default()
+                },
+            );
+        }
+        assert!(
+            game.player
+                .spear
+                .charge_fraction()
+                .is_some_and(|charge| charge > 0.0)
+        );
+        game.update(
+            1.0 / 60.0,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                charge: true,
+                ..Controls::default()
+            },
+        );
+        assert!(matches!(game.spear_location, ThrowLocation::Flying(_)));
+        for _ in 0..70 {
+            game.update(
+                1.0 / 60.0,
+                Controls {
+                    attack: true,
+                    attack_pressed: true,
+                    charge: true,
+                    ..Controls::default()
+                },
+            );
+        }
+        assert!(matches!(game.spear_location, ThrowLocation::Dropped(_)));
+        assert!(game.player.spear.charge_fraction().is_none());
+    }
+
+    #[test]
+    fn only_a_braced_spear_charge_reduces_turn_rate_by_ninety_eight_percent() {
+        let mut walk = Game::new();
+        let mut run = Game::new();
+        let mut braced_walk = Game::new();
+        let mut braced_charge = Game::new();
+        let mut braced_stationary = Game::new();
+        for game in [&mut braced_walk, &mut braced_charge, &mut braced_stationary] {
+            game.player.weapon = Some(WeaponKind::Spear);
+            for frame in 0..14 {
+                game.player.spear.advance(0.02, true, frame == 0, false);
+            }
+        }
+        let start = walk.player.aim;
+        let target = walk.player.grip_origin() + Vec2::X * 100.0;
+        for (game, run, movement, attack) in [
+            (&mut walk, false, Vec2::X, false),
+            (&mut run, true, Vec2::X, false),
+            (&mut braced_walk, false, Vec2::X, true),
+            (&mut braced_charge, true, Vec2::X, true),
+            (&mut braced_stationary, true, Vec2::ZERO, true),
+        ] {
+            game.update_player(
+                1.0 / 60.0,
+                Controls {
+                    run,
+                    movement,
+                    attack,
+                    aim_at: Some(AimTarget::World(target)),
+                    ..Controls::default()
+                },
+            );
+        }
+        let turned = |game: &Game| {
+            start
+                .perp_dot(game.player.aim)
+                .atan2(start.dot(game.player.aim))
+        };
+        assert!((turned(&braced_charge) - turned(&walk) * 0.02).abs() < 0.0001);
+        for game in [&run, &braced_walk, &braced_stationary] {
+            assert!((turned(game) - turned(&walk)).abs() < 0.0001);
+        }
+        assert!(braced_charge.player.pos.x > walk.player.pos.x);
+    }
+
+    #[test]
+    fn locomotion_jump_land_and_weapon_equip_emit_sound_cues() {
+        let mut game = Game::for_map(Map::Training);
+        approach_bench(&mut game, WeaponKind::Carbine);
+        let dt = 1.0 / 60.0;
+        let mut cues = Vec::new();
+
+        game.update(
+            dt,
+            Controls {
+                pick_up: true,
+                jump: true,
+                ..Controls::default()
+            },
+        );
+        cues.extend(game.sounds.iter().copied());
+        assert!(
+            cues.iter()
+                .any(|c| matches!(c, SoundCue::Equip(WeaponKind::Carbine)))
+        );
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::Jump)));
+
+        for _ in 0..60 {
+            game.update(dt, Controls::default());
+            cues.extend(game.sounds.iter().copied());
+        }
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::Land)));
+
+        game.player.pos = vec2(80.0, 248.0);
+        cues.clear();
+        for _ in 0..70 {
+            game.update(
+                dt,
+                Controls {
+                    movement: Vec2::X,
+                    ..Controls::default()
+                },
+            );
+            cues.extend(game.sounds.iter().copied());
+        }
+        assert!(
+            cues.iter()
+                .any(|c| matches!(c, SoundCue::Footstep { running: false }))
+        );
+
+        cues.clear();
+        for _ in 0..45 {
+            game.update(
+                dt,
+                Controls {
+                    movement: Vec2::X,
+                    run: true,
+                    ..Controls::default()
+                },
+            );
+            cues.extend(game.sounds.iter().copied());
+        }
+        assert!(
+            cues.iter()
+                .any(|c| matches!(c, SoundCue::Footstep { running: true }))
+        );
+    }
+
+    #[test]
+    fn dagger_and_spear_actions_emit_distinct_sound_cues() {
+        let mut game = training_with_weapon(WeaponKind::Dagger);
+        let dt = 1.0 / 60.0;
+        let mut cues = Vec::new();
+
+        // Dagger swing
+        game.update(
+            dt,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                ..Controls::default()
+            },
+        );
+        cues.extend(game.sounds.iter().copied());
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::DaggerSwing)));
+
+        // Spear tap -> thrust
+        cues.clear();
+        approach_bench(&mut game, WeaponKind::Spear);
+        game.update(
+            dt,
+            Controls {
+                pick_up: true,
+                attack: true,
+                attack_pressed: true,
+                ..Controls::default()
+            },
+        );
+        cues.extend(game.sounds.iter().copied());
+        game.update(dt, Controls::default());
+        cues.extend(game.sounds.iter().copied());
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::SpearThrust)));
+        for _ in 0..30 {
+            game.update(dt, Controls::default());
+        }
+
+        // Spear hold -> brace
+        cues.clear();
+        for frame in 0..20 {
+            game.update(
+                dt,
+                Controls {
+                    attack: true,
+                    attack_pressed: frame == 0,
+                    ..Controls::default()
+                },
+            );
+            cues.extend(game.sounds.iter().copied());
+        }
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::SpearBrace)));
+        game.update(dt, Controls::default());
+
+        // Spear charge start, full charge, throw, wall hit, drop & pickup
+        let mut combat = Game::new();
+        combat.player.pos = vec2(76.0, 104.0);
+        combat.player.aim = Vec2::X;
+        cues.clear();
+        for frame in 0..80 {
+            combat.update(
+                dt,
+                Controls {
+                    equip: (frame == 0).then_some(WeaponKind::Spear),
+                    charge: true,
+                    ..Controls::default()
+                },
+            );
+            cues.extend(combat.sounds.iter().copied());
+        }
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::SpearChargeStart)));
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::SpearChargeFull)));
+
+        cues.clear();
+        combat.update(
+            dt,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                charge: true,
+                ..Controls::default()
+            },
+        );
+        cues.extend(combat.sounds.iter().copied());
+        assert!(
+            cues.iter()
+                .any(|c| matches!(c, SoundCue::SpearThrow { power } if *power > 0.9))
+        );
+
+        for _ in 0..80 {
+            combat.update(dt, Controls::default());
+            cues.extend(combat.sounds.iter().copied());
+        }
+        assert!(
+            cues.iter()
+                .any(|c| matches!(c, SoundCue::SpearWallHit { .. }))
+        );
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::SpearDrop { .. })));
+
+        let ThrowLocation::Dropped(spear) = &combat.spear_location else {
+            panic!("expected dropped spear");
+        };
+        combat.player.pos = spear.grip;
+        combat.update(
+            dt,
+            Controls {
+                pick_up: true,
+                ..Controls::default()
+            },
+        );
+        assert!(
+            combat
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::SpearPickup))
+        );
+    }
+
+    #[test]
+    fn carbine_dry_fire_aim_wall_hit_and_training_targets_emit_sound_cues() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        game.player.carbine.settings.set(Field::Offset, 0.0);
+        let aim_time = game.player.carbine.settings[Field::AimTime];
+        let dt = 1.0 / 60.0;
+
+        // ADS aim sound
+        game.update(
+            aim_time,
+            Controls {
+                charge: true,
+                ..Controls::default()
+            },
+        );
+        assert!(
+            game.sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::CarbineAim))
+        );
+
+        // Hit stationary target
+        let fixed = game.training.as_ref().unwrap().targets[0].pos;
+        game.player.pos = fixed + Vec2::Y * 60.0;
+        game.update(
+            dt,
+            Controls {
+                attack: true,
+                charge: true,
+                ..Controls::default()
+            },
+        );
+        assert!(game.sounds.iter().any(|c| matches!(
+            c,
+            SoundCue::HitTrainingTarget {
+                moving: false,
+                heavy: false,
+                ..
+            }
+        )));
+
+        // Hit moving target
+        for _ in 0..10 {
+            game.update(dt, Controls::default());
+        }
+        let moving = game.training.as_ref().unwrap().targets[3].pos;
+        game.player.pos = moving + Vec2::Y * 60.0;
+        game.update(
+            dt,
+            Controls {
+                attack: true,
+                charge: true,
+                ..Controls::default()
+            },
+        );
+        assert!(game.sounds.iter().any(|c| matches!(
+            c,
+            SoundCue::HitTrainingTarget {
+                moving: true,
+                heavy: false,
+                ..
+            }
+        )));
+
+        // Empty mag -> dry fire
+        for _ in 0..carbine::MAGAZINE_CAPACITY {
+            game.update(
+                dt,
+                Controls {
+                    attack: true,
+                    ..Controls::default()
+                },
+            );
+            for _ in 0..10 {
+                game.update(dt, Controls::default());
+            }
+        }
+        assert_eq!(game.player.carbine.rounds(), 0);
+        game.update(
+            dt,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                ..Controls::default()
+            },
+        );
+        assert!(
+            game.sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::CarbineDryFire))
+        );
+
+        // Pillar wall hit in combat map
+        let mut combat = Game::new();
+        combat.player.pos = vec2(82.0, 104.0);
+        combat.player.aim = Vec2::X;
+        combat.update(
+            dt,
+            Controls {
+                equip: Some(WeaponKind::Carbine),
+                attack: true,
+                ..Controls::default()
+            },
+        );
+        assert!(
+            combat
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::BulletWallHit { .. }))
+        );
+    }
+
+    #[test]
+    fn combat_waves_sentinels_player_hurt_victory_and_defeat_emit_sound_cues() {
+        let mut game = Game::new();
+        let dt = 1.0 / 60.0;
+        let mut cues = Vec::new();
+
+        // Wave 1 incoming + spawn
+        for _ in 0..100 {
+            game.update(dt, Controls::default());
+            cues.extend(game.sounds.iter().copied());
+        }
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::WaveIncoming)));
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::EnemySpawn)));
+        assert_eq!(game.phase, Phase::Fighting);
+
+        // Enemy hit & death + wave clear
+        cues.clear();
+        let mut sentinel = enemy_at(game.player.pos + Vec2::X * 85.0, 4);
+        sentinel.kind = EnemyKind::Sentinel;
+        game.enemies = vec![sentinel];
+        game.player.aim = Vec2::X;
+        game.update(
+            dt,
+            Controls {
+                equip: Some(WeaponKind::Carbine),
+                attack: true,
+                ..Controls::default()
+            },
+        );
+        cues.extend(game.sounds.iter().copied());
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::HitEnemy { .. })));
+
+        // Sentinel windup -> fire -> player hurt / bolt impact
+        game.enemies[0].cooldown = 0.0;
+        game.player.pos = game.enemies[0].pos - Vec2::X * 90.0;
+        for _ in 0..85 {
+            game.update(dt, Controls::default());
+            cues.extend(game.sounds.iter().copied());
+        }
+        assert!(
+            cues.iter()
+                .any(|c| matches!(c, SoundCue::SentinelWindup { .. }))
+        );
+        assert!(
+            cues.iter()
+                .any(|c| matches!(c, SoundCue::SentinelFire { .. }))
+        );
+        assert!(cues.iter().any(|c| matches!(c, SoundCue::PlayerHurt)));
+
+        // Bolt wall impact
+        let mut wall_bolt = Game::new();
+        wall_bolt.phase = Phase::Fighting;
+        let mut s = enemy_at(vec2(82.0, 104.0), 4);
+        s.kind = EnemyKind::Sentinel;
+        s.windup = 0.01;
+        wall_bolt.enemies = vec![s];
+        wall_bolt.player.pos = vec2(150.0, 104.0);
+        let mut bolt_cues = Vec::new();
+        for _ in 0..30 {
+            wall_bolt.update(dt, Controls::default());
+            bolt_cues.extend(wall_bolt.sounds.iter().copied());
+        }
+        assert!(
+            bolt_cues
+                .iter()
+                .any(|c| matches!(c, SoundCue::BoltImpact { .. }))
+        );
+
+        // Kill last enemy -> WaveClear, and on wave 3 -> Victory
+        let mut clear_game = Game::new();
+        clear_game.phase = Phase::Fighting;
+        clear_game.player.aim = Vec2::X;
+        clear_game.enemies = vec![enemy_at(clear_game.player.pos + Vec2::X * 20.0, 1)];
+        clear_game.update(
+            dt,
+            Controls {
+                equip: Some(WeaponKind::Carbine),
+                attack: true,
+                ..Controls::default()
+            },
+        );
+        assert!(
+            clear_game
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::EnemyDeath { .. }))
+        );
+        assert!(
+            clear_game
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::WaveClear))
+        );
+
+        clear_game.phase = Phase::Fighting;
+        clear_game.wave = WAVES;
+        clear_game.enemies = vec![enemy_at(clear_game.player.pos + Vec2::X * 20.0, 1)];
+        clear_game.player.carbine.advance(0.2);
+        clear_game.update(
+            dt,
+            Controls {
+                attack: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(clear_game.phase, Phase::Won);
+        assert!(
+            clear_game
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::Victory))
+        );
+
+        // Defeat
+        let mut loss_game = Game::new();
+        loss_game.phase = Phase::Fighting;
+        loss_game.player.health = 1;
+        loss_game.enemies = vec![enemy_at(loss_game.player.pos, 2)];
+        loss_game.update(dt, Controls::default());
+        assert_eq!(loss_game.phase, Phase::Lost);
+        assert!(
+            loss_game
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::PlayerHurt))
+        );
+        assert!(
+            loss_game
+                .sounds
+                .iter()
+                .any(|c| matches!(c, SoundCue::Defeat))
+        );
+    }
+
+    #[test]
+    fn jumping_shots_clear_low_cover_and_wood_breaks_while_stone_holds() {
+        use crate::editor::Setup;
+        use crate::editor::board::{Board, CellKind, MAX_SLOTS, center};
+        use crate::editor::combat::{Level, Role, Slot};
+
+        let cover_board = |cover: CellKind| {
+            let mut board = Board::blank();
+            board.set_cell(ivec2(7, 10), cover);
+            board.set_cell(ivec2(8, 9), CellKind::Boundary);
+            board.set_cell(ivec2(8, 11), CellKind::Boundary);
+            board.set_cell(ivec2(9, 10), CellKind::Boundary);
+            board
+        };
+        let mut slots: [Slot; MAX_SLOTS] =
+            std::array::from_fn(|_| Slot::empty(ivec2(1, 1)));
+        slots[0] = Slot {
+            role: Role::Human,
+            weapon: WeaponKind::Carbine,
+            tile: ivec2(5, 10),
+            armor: ArmorLevel::None,
+        };
+        slots[1] = Slot {
+            role: Role::Bot(Level::Easy),
+            weapon: WeaponKind::Carbine,
+            tile: ivec2(8, 10),
+            armor: ArmorLevel::None,
+        };
+        let make_setup = |board: Board| Setup {
+            seed: 9,
+            board,
+            slots,
+            fog_of_war: false,
+            config: crate::editor::MatchConfig::default(),
+            rules: crate::editor::combat::MatchRules::legacy(
+                &slots,
+                crate::editor::MatchConfig::default(),
+            ),
+        };
+        let zero_spread = |gun: &mut Carbine| {
+            gun.settings.set(Field::Offset, 0.0);
+            gun.settings.set(Field::MuzzleSpread, 0.0);
+            gun.settings.set(Field::AirSpread, 0.0);
+            gun.settings.set(Field::IdleMax, 0.0);
+            gun.settings.set(Field::IdleMin, 0.0);
+        };
+        let align_shooter = |g: &mut Game| {
+            zero_spread(&mut g.player.carbine);
+            // Offset +4 px in Y so the Carbine's elevated horizontal muzzle line aligns with bot center.
+            g.player.pos = center(ivec2(5, 10)) + Vec2::Y * 4.0;
+            g.player.aim = Vec2::X;
+        };
+        let low_setup = make_setup(cover_board(CellKind::StoneLow));
+        let mut game = Game::for_map(Map::Skirmish(low_setup));
+        align_shooter(&mut game);
+        let rival_pos = center(ivec2(8, 10));
+
+        // Standing shot is blocked by StoneLow cover
+        let initial_hp = game.battle.as_ref().unwrap().fighters[1]
+            .as_ref()
+            .unwrap()
+            .hp;
+        for f in 0..10 {
+            game.update(
+                1. / 60.,
+                Controls {
+                    attack: f == 0,
+                    attack_pressed: f == 0,
+                    ..Default::default()
+                },
+            );
+        }
+        assert!(game.player.carbine.rounds() < 30);
+        assert_eq!(
+            game.battle.as_ref().unwrap().fighters[1]
+                .as_ref()
+                .unwrap()
+                .hp,
+            initial_hp
+        );
+        assert_eq!(
+            game.battle.as_ref().unwrap().board.cell_kind(ivec2(7, 10)),
+            CellKind::StoneLow
+        );
+
+        // Jumping shot clears StoneLow cover and hits rival behind it
+        let mut jump_shot = Game::for_map(Map::Skirmish(low_setup));
+        align_shooter(&mut jump_shot);
+        for f in 0..12 {
+            jump_shot.update(
+                1. / 60.,
+                Controls {
+                    jump: f == 0,
+                    attack: f == 1,
+                    attack_pressed: f == 1,
+                    ..Default::default()
+                },
+            );
+        }
+        assert!(jump_shot.player.carbine.rounds() < 30);
+        assert!(
+            jump_shot.battle.as_ref().unwrap().fighters[1]
+                .as_ref()
+                .unwrap()
+                .hp
+                < initial_hp
+        );
+
+        // Tall obstacle (StoneHigh) still blocks bullets even when jumping
+        let high_setup = make_setup(cover_board(CellKind::StoneHigh));
+        let mut high_game = Game::for_map(Map::Skirmish(high_setup));
+        align_shooter(&mut high_game);
+        for f in 0..12 {
+            high_game.update(
+                1. / 60.,
+                Controls {
+                    jump: f == 0,
+                    attack: f == 1,
+                    attack_pressed: f == 1,
+                    ..Default::default()
+                },
+            );
+        }
+        assert!(high_game.player.carbine.rounds() < 30);
+        assert_eq!(
+            high_game.battle.as_ref().unwrap().fighters[1]
+                .as_ref()
+                .unwrap()
+                .hp,
+            initial_hp
+        );
+
+        // Destructible WoodLow breaks from sustained gunfire and opens path/vision
+        let mut wood_board = Board::blank();
+        let wood_tile = ivec2(7, 10);
+        wood_board.set_cell(wood_tile, CellKind::WoodLow);
+        let wood_setup = make_setup(wood_board);
+        let mut wood_game = Game::for_map(Map::Skirmish(wood_setup));
+        zero_spread(&mut wood_game.player.carbine);
+        wood_game.player.aim = Vec2::X;
+        for f in 0..90 {
+            wood_game.update(
+                1. / 60.,
+                Controls {
+                    attack: true,
+                    attack_pressed: f == 0,
+                    ..Default::default()
+                },
+            );
+            if wood_game.battle.as_ref().unwrap().board.cell_kind(wood_tile) == CellKind::Floor {
+                break;
+            }
+        }
+        assert_eq!(
+            wood_game.battle.as_ref().unwrap().board.cell_kind(wood_tile),
+            CellKind::Floor
+        );
+        assert!(wood_game.fog.as_ref().unwrap().can_see_point(
+            &wood_game.battle.as_ref().unwrap().board,
+            rival_pos
+        ));
+    }
+
+    #[test]
+    fn all_modes_enable_120_degree_vision() {
+        let mut training = Game::for_map(Map::Training);
+        assert!(training.scene_vision.is_some());
+        training.player.aim = -Vec2::Y;
+        training.refresh_fog();
+        let vision = training.scene_vision.as_ref().unwrap();
+        assert!(vision.can_see_point(training.map.obstacles(), training.player.pos - Vec2::Y * 40.0));
+        assert!(!vision.can_see_point(training.map.obstacles(), training.player.pos + Vec2::Y * 40.0));
+
+        let combat = Game::for_map(Map::Combat);
+        assert!(combat.scene_vision.is_some());
+    }
+
+    #[test]
+    fn combat_player_regenerates_health_after_five_seconds_out_of_combat() {
+        let mut game = Game::for_map(Map::Combat);
+        game.phase = Phase::Incoming;
+        game.countdown = 30.0;
+        assert!(damage_player(&mut game.player, &mut game.sparks, game.time));
+        assert_eq!(game.player.health, MAX_HEALTH - 1);
+
+        // Inside 5 seconds out of combat: still missing a heart.
+        for _ in 0..4 * 60 + 50 {
+            game.update(1.0 / 60.0, Controls::default());
+        }
+        assert_eq!(game.player.health, MAX_HEALTH - 1);
+        assert!(!game.is_player_regenerating());
+
+        // Past 5s + 3s heal interval: restores 1 heart cleanly.
+        for _ in 0..3 * 60 + 20 {
+            game.update(1.0 / 60.0, Controls::default());
+        }
+        assert_eq!(game.player.health, MAX_HEALTH);
+    }
+
+    #[test]
+    fn slot_switch_takes_draw_time_and_scroll_wheel_debounces() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        let bench_pos = game.training.as_ref().unwrap().benches[WeaponKind::Shotgun as usize].pos;
+        game.player.pos = bench_pos - Vec2::Y * 12.0;
+        game.update(
+            0.0,
+            Controls {
+                pick_up: true,
+                ..Controls::default()
+            },
+        );
+        // Picked up Shotgun into slot 1; Carbine is in slot 0.
+        assert_eq!(game.player.loadout.active, 1);
+        assert_eq!(game.player.weapon, Some(WeaponKind::Shotgun));
+
+        // Rapid scroll bursts across 3 consecutive frames should switch only ONCE (1 -> 0).
+        for _ in 0..3 {
+            game.update(
+                0.016,
+                Controls {
+                    scroll_slot: 1,
+                    ..Controls::default()
+                },
+            );
+        }
+        assert_eq!(game.player.loadout.active, 0);
+        assert_eq!(game.player.weapon, Some(WeaponKind::Carbine));
+        assert!(game.player.is_switching());
+
+        // Attempting to fire before draw completes consumes 0 rounds.
+        let before = game.player.carbine.rounds();
+        game.update(
+            0.016,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.carbine.rounds(), before);
+        assert!(game.player.is_switching());
+
+        // Advance past switch duration and verify firing works again.
+        for _ in 0..25 {
+            game.update(0.016, Controls::default());
+        }
+        assert!(!game.player.is_switching());
+        game.update(
+            0.016,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(game.player.carbine.rounds(), before - 1);
+    }
+
+    #[test]
+    fn shotgun_pellets_spread_directly_from_muzzle_and_respect_barrel_cover() {
+        // 1. Unobstructed shot: every pellet & tracer spreads cleanly outward from exact shotgun muzzle flash.
+        let mut game = training_with_weapon(WeaponKind::Shotgun);
+        game.player.pos = vec2(240.0, 200.0);
+        game.player.aim = Vec2::X;
+        game.player.facing_left = false;
+        let aim_world = game.player.render_grip_origin() + Vec2::X * 120.0;
+        game.update(
+            1.0 / 60.0,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                aim_at: Some(AimTarget::World(aim_world)),
+                ..Controls::default()
+            },
+        );
+        let muzzle = game.carbine_effects.shots[0].muzzle;
+        assert!(game.tracers.len() >= 4);
+        for trace in &game.tracers {
+            assert!(
+                trace.from.distance(muzzle) < 0.75,
+                "shotgun tracer {:?} must originate from muzzle {:?}",
+                trace.from,
+                muzzle
+            );
+        }
+        let angles: Vec<f32> = game
+            .tracers
+            .iter()
+            .map(|t| (t.to - t.from).angle_between(Vec2::X))
+            .collect();
+        let min_a = angles.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_a = angles.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_a - min_a > 0.05, "shotgun pellets should fan into a cone");
+
+        // 2. Pillar right in front of shooter blocks shotgun even if barrel muzzle extends past it.
+        let mut blocked = Game::new();
+        blocked.player.pos = vec2(82.0, 104.0);
+        blocked.player.aim = Vec2::X;
+        blocked.enemies = vec![enemy_at(vec2(139.0, 104.0), 4)];
+        blocked.update(
+            1.0 / 60.0,
+            Controls {
+                equip: Some(WeaponKind::Shotgun),
+                attack: true,
+                attack_pressed: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(blocked.enemies[0].health, health_units(4));
+        assert!(blocked.tracers.is_empty());
+    }
+
+    #[test]
+    fn pubg_inventory_capacity_store_equip_and_drop_to_ground() {
+        let mut game = Game::for_map(Map::Training);
+        assert_eq!(game.player.inventory.backpack, None);
+        assert_eq!(
+            game.player.inventory.max_capacity(),
+            crate::inventory::BASE_CAPACITY
+        );
+
+        // Equip Lv.3 Backpack from Training stand via vicinity -> 300 capacity.
+        let pack_stand = game.training.as_ref().unwrap().backpack_stands[2].pos;
+        game.player.pos = pack_stand - Vec2::Y * 12.0;
+        let pack_ref = game
+            .vicinity_items()
+            .into_iter()
+            .find(|v| matches!(v.reference, VicinityRef::TrainingBackpackStand(_)))
+            .expect("nearby backpack stand should appear in vicinity")
+            .reference;
+        assert!(game.inv_quick_move_vicinity(pack_ref));
+        assert_eq!(game.player.inventory.backpack, Some(BackpackKind::Lv3));
+        assert_eq!(game.player.inventory.max_capacity(), 300);
+
+        // Stand beside Lv2 armor stand: quick-looting stores Lv2 armor (45 weight) into flat list by default,
+        // and RMB from inventory equips it onto the body armor slot.
+        let stand_pos = game.training.as_ref().unwrap().armor_stands[1].pos;
+        game.player.pos = stand_pos - Vec2::Y * 12.0;
+        let armor_entry = game
+            .vicinity_items()
+            .into_iter()
+            .find(|v| matches!(v.display, VicinityDisplay::Item(InvItemKind::Armor(_))))
+            .expect("nearby armor stand should appear in vicinity");
+        assert!(game.inv_quick_move_vicinity(armor_entry.reference));
+        assert_eq!(game.player.armor.level, ArmorLevel::None);
+        let bag_armor_id = game.player.inventory.items[0].id;
+        assert!(game.inv_quick_move_container(bag_armor_id));
+        assert_eq!(game.player.armor.level, ArmorLevel::Lv2);
+
+        // Quick-take Carbine into primary slot 1, Shotgun into primary slot 2, then Rifle goes into bag list.
+        approach_bench(&mut game, WeaponKind::Carbine);
+        let carbine_ref = game
+            .vicinity_items()
+            .into_iter()
+            .find(|v| {
+                matches!(
+                    v.display,
+                    VicinityDisplay::Item(InvItemKind::Weapon {
+                        kind: WeaponKind::Carbine,
+                        ..
+                    })
+                )
+            })
+            .unwrap()
+            .reference;
+        assert!(game.inv_quick_move_vicinity(carbine_ref));
+        assert_eq!(
+            game.player.loadout.slot(crate::grenade::SLOT_PRIMARY_1).map(|s| s.item),
+            Some(SlotItem::Weapon(WeaponKind::Carbine))
+        );
+
+        approach_bench(&mut game, WeaponKind::Shotgun);
+        let shotgun_ref = game
+            .vicinity_items()
+            .into_iter()
+            .find(|v| {
+                matches!(
+                    v.display,
+                    VicinityDisplay::Item(InvItemKind::Weapon {
+                        kind: WeaponKind::Shotgun,
+                        ..
+                    })
+                )
+            })
+            .unwrap()
+            .reference;
+        assert!(game.inv_quick_move_vicinity(shotgun_ref));
+        assert_eq!(
+            game.player.loadout.slot(crate::grenade::SLOT_PRIMARY_2).map(|s| s.item),
+            Some(SlotItem::Weapon(WeaponKind::Shotgun))
+        );
+
+        approach_bench(&mut game, WeaponKind::Rifle);
+        let rifle_ref = game
+            .vicinity_items()
+            .into_iter()
+            .find(|v| {
+                matches!(
+                    v.display,
+                    VicinityDisplay::Item(InvItemKind::Weapon {
+                        kind: WeaponKind::Rifle,
+                        ..
+                    })
+                )
+            })
+            .unwrap()
+            .reference;
+        assert!(game.inv_quick_move_vicinity(rifle_ref));
+        assert_eq!(game.player.inventory.items.len(), 1);
+        assert_eq!(game.player.inventory.used_capacity(), 55);
+
+        // Sidearm slot enforces melee/pistol only and accepts Dagger/Pistol.
+        assert!(
+            game.inv_equip_to_slot(
+                crate::grenade::SLOT_SIDEARM,
+                InvItemKind::Weapon {
+                    kind: WeaponKind::Carbine,
+                    ammo: None,
+                    attachments: crate::attachments::WeaponAttachments::new(),
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            game.inv_equip_to_slot(
+                crate::grenade::SLOT_SIDEARM,
+                InvItemKind::Weapon {
+                    kind: WeaponKind::Dagger,
+                    ammo: None,
+                    attachments: crate::attachments::WeaponAttachments::new(),
+                },
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            game.player.loadout.slot(crate::grenade::SLOT_SIDEARM).map(|s| s.item),
+            Some(SlotItem::Weapon(WeaponKind::Dagger))
+        );
+
+        // Quick-take Frag from rack gives 1 Frag into bag list by default, then RMB moves it into throwable slot.
+        let rack_pos = game.training.as_ref().unwrap().grenade_racks[0].pos;
+        game.player.pos = rack_pos - Vec2::Y * 12.0;
+        let frag_ref = game
+            .vicinity_items()
+            .into_iter()
+            .find(|v| {
+                matches!(
+                    v.display,
+                    VicinityDisplay::Item(InvItemKind::Throwable {
+                        kind: GrenadeKind::Frag,
+                        ..
+                    })
+                )
+            })
+            .unwrap()
+            .reference;
+        assert!(game.inv_quick_move_vicinity(frag_ref));
+        assert_eq!(game.player.loadout.slot(crate::grenade::SLOT_THROWABLE), None);
+        let frag_id = game.player.inventory.items[1].id;
+        assert!(game.inv_quick_move_container(frag_id));
+        assert_eq!(
+            game.player.loadout.slot(crate::grenade::SLOT_THROWABLE),
+            Some(SlotEntry::throwable(GrenadeKind::Frag, 1))
+        );
+
+        // Dropping weapon, armor, and backpack spawns Training ground drops & recovers cleanly via vicinity.
+        let taken_armor = game.inv_take_armor().expect("vest should come off cleanly");
+        game.inv_drop_to_ground(InvItemKind::Armor(taken_armor));
+        let taken_pack = game.inv_take_backpack().expect("pack should come off cleanly");
+        game.inv_drop_to_ground(InvItemKind::Backpack(taken_pack));
+        // Rifle (55 weight) exceeded BASE_CAPACITY (50) when backpack came off, so it also dropped cleanly.
+        let range = game.training.as_ref().unwrap();
+        assert_eq!(range.dropped_armor.len(), 1);
+        assert_eq!(range.dropped_backpacks.len(), 1);
+        assert_eq!(range.dropped.len(), 1);
+
+        let drop_armor_ref = game
+            .vicinity_items()
+            .into_iter()
+            .find(|v| matches!(v.reference, VicinityRef::TrainingGroundArmor(_)))
+            .unwrap()
+            .reference;
+        assert!(matches!(
+            game.inv_take_from_vicinity(drop_armor_ref),
+            Some(InvItemKind::Armor(a)) if a.level == ArmorLevel::Lv2
+        ));
+    }
+}

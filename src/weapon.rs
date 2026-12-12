@@ -1,0 +1,216 @@
+use crate::arena::Map;
+use macroquad::prelude::*;
+
+pub const GRIP_HEIGHT: f32 = 10.0;
+pub const WEAPON_SCALE: f32 = 1.25;
+pub const HEALTH_UNITS_PER_POINT: u16 = 100;
+pub const THRUST_RANGE_SCALE: f32 = 1.30;
+#[cfg(test)]
+pub const DAGGER_DAMAGE: u8 = 2;
+pub const DAGGER_TIP_FROM_GRIP: f32 = 10.5 * WEAPON_SCALE;
+pub const DAGGER_REACH: f32 = (19.0 + DAGGER_TIP_FROM_GRIP) * THRUST_RANGE_SCALE;
+#[cfg(test)]
+pub const DAGGER_THRUST: MeleeHit = MeleeHit {
+    reach: DAGGER_REACH,
+    width: 2.0,
+    damage: DAGGER_DAMAGE,
+    recoil: 8.0,
+};
+const WINDUP: f32 = 0.06;
+const THRUST_END: f32 = 0.13;
+const RECOVERY_END: f32 = 0.27;
+
+pub struct FirearmAsset {
+    pub kind: WeaponKind,
+    pub id: &'static str,
+    pub group: &'static str,
+    pub image: &'static [u8],
+    pub shots: &'static [&'static [u8]],
+}
+impl FirearmAsset {
+    pub fn size(&self) -> Vec2 {
+        vec2(
+            u32::from_be_bytes(self.image[16..20].try_into().unwrap()) as f32,
+            u32::from_be_bytes(self.image[20..24].try_into().unwrap()) as f32,
+        )
+    }
+    pub fn grip(&self) -> Vec2 {
+        if self.group == "smgs" && self.id == "v9" {
+            return vec2(6.5, 5.5);
+        }
+        self.size() * vec2(if self.group == "pistols" { 0.22 } else { 0.32 }, 0.65)
+    }
+}
+include!(concat!(env!("OUT_DIR"), "/weapons.rs"));
+
+impl WeaponKind {
+    pub fn asset_index(self) -> Option<usize> {
+        FIREARMS.iter().position(|entry| entry.kind == self)
+    }
+    pub fn magazine_art(self) -> Option<(Rect, Vec2)> {
+        if self == Self::Carbine {
+            return Some((crate::carbine::MAGAZINE_SOURCE, crate::carbine::GRIP));
+        }
+        let asset = &FIREARMS[self.asset_index()?];
+        (asset.group == "smgs" && asset.id == "v9")
+            .then(|| (Rect::new(10., 7., 4., 4.), asset.grip()))
+    }
+
+    pub fn magazine_fed(self) -> bool {
+        self == Self::Carbine || self.asset_index().is_some()
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dagger => "IRON DAGGER",
+            Self::Saber => "SABER",
+            Self::Spear => "SPEAR",
+            Self::Crossbow => "CROSSBOW",
+            Self::Carbine => "ASSAULT RIFLE",
+            Self::Rifle => "SNIPER",
+            Self::Shotgun => "PUMP SHOTGUN",
+            _ => FIREARMS[self.asset_index().unwrap()].id,
+        }
+    }
+
+    pub fn pose(
+        self,
+        aim: Vec2,
+        facing_left: bool,
+        dagger: &Dagger,
+        dagger_reach: f32,
+    ) -> HeldPose {
+        let side = if facing_left { -1.0 } else { 1.0 };
+        let (offset, direction) = match self {
+            Self::Dagger => (vec2(11.0, 2.0), aim.rotate(Vec2::from_angle(side * 0.36))),
+            Self::Saber => (vec2(10.0, 1.0), vec2(side, -0.85)),
+            Self::Spear => (vec2(8.0, 0.0), vec2(side * 0.24, -1.0)),
+            Self::Crossbow => (vec2(9.0, 0.5), aim),
+            Self::Pistol => (vec2(11.0, 1.0), aim),
+            _ if self.magazine_fed() => (vec2(8.0, 0.0), aim),
+            Self::Rifle => (vec2(9.0, -3.0), aim),
+            Self::Shotgun => (vec2(8.0, 1.0), aim),
+            _ => (vec2(8.0, 0.0), aim),
+        };
+        let idle = HeldPose {
+            offset: vec2(offset.x * side, offset.y),
+            direction,
+        };
+        if self == Self::Dagger {
+            dagger.thrust_pose(idle, aim, dagger_reach)
+        } else {
+            idle
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Dagger {
+    thrust_elapsed: Option<f32>,
+}
+
+#[derive(Clone, Copy)]
+pub struct HeldPose {
+    pub offset: Vec2,
+    pub direction: Vec2,
+}
+
+#[derive(Clone, Copy)]
+pub struct MeleeHit {
+    pub reach: f32,
+    pub width: f32,
+    pub damage: u8,
+    pub recoil: f32,
+}
+
+pub enum Attack {
+    Thrust(MeleeHit),
+    Throw(ThrowPower),
+    FireCarbine(Vec2),
+    FireShotgun(Vec2),
+    FireCrossbow(Vec2),
+}
+
+pub const fn health_units(points: u8) -> u16 {
+    points as u16 * HEALTH_UNITS_PER_POINT
+}
+
+pub struct ThrowPower {
+    pub speed: f32,
+    pub range: f32,
+    pub damage: u8,
+    pub tip_distance: f32,
+}
+
+impl Dagger {
+    pub fn advance(&mut self, dt: f32, attack: bool) -> bool {
+        if attack && self.thrust_elapsed.is_none() {
+            self.thrust_elapsed = Some(0.0);
+        }
+
+        let Some(before) = self.thrust_elapsed else {
+            return false;
+        };
+        let elapsed = before + dt;
+        let strike = before < THRUST_END && elapsed >= THRUST_END;
+        self.thrust_elapsed = (elapsed < RECOVERY_END).then_some(elapsed);
+        strike
+    }
+
+    pub fn is_thrusting(&self) -> bool {
+        self.thrust_elapsed.is_some()
+    }
+
+    fn thrust_pose(&self, idle: HeldPose, aim: Vec2, reach: f32) -> HeldPose {
+        let Some(elapsed) = self.thrust_elapsed else {
+            return idle;
+        };
+
+        let align = (elapsed / WINDUP).min(1.0);
+        let extend = ((elapsed - WINDUP) / (THRUST_END - WINDUP)).clamp(0.0, 1.0);
+        let recover = ((elapsed - THRUST_END) / (RECOVERY_END - THRUST_END)).max(0.0);
+        let forward = aim * (6.0 + (reach - DAGGER_TIP_FROM_GRIP - 6.0) * extend);
+        HeldPose {
+            offset: idle.offset.lerp(forward, align * (1.0 - recover)),
+            direction: aim,
+        }
+    }
+
+    pub fn trail(&self) -> Option<f32> {
+        let elapsed = self.thrust_elapsed?;
+        let appear = ((elapsed - WINDUP) / (THRUST_END - WINDUP)).clamp(0.0, 1.0);
+        let fade = (1.0 - (elapsed - THRUST_END) / 0.055).clamp(0.0, 1.0);
+        let opacity = appear * fade;
+        (opacity > 0.0).then_some(opacity)
+    }
+}
+
+pub fn thrust_hit_distance(
+    map: Map,
+    hit: MeleeHit,
+    origin: Vec2,
+    aim: Vec2,
+    height: f32,
+    target: Vec2,
+    radius: f32,
+) -> Option<f32> {
+    let offset = target - origin;
+    let along = offset.dot(aim);
+    let across = offset.perp_dot(aim);
+    let overlap = (radius + hit.width).powi(2) - across * across;
+    if along < 0.0 || overlap < 0.0 {
+        return None;
+    }
+    let distance = (along - overlap.sqrt()).max(0.0);
+    if distance > hit.reach {
+        return None;
+    }
+    weapon_path_clear(map, origin, origin + aim * distance, height, hit.width).then_some(distance)
+}
+
+pub fn weapon_path_clear(map: Map, from: Vec2, to: Vec2, height: f32, width: f32) -> bool {
+    let steps = (from.distance(to) / 2.0).ceil().max(1.0) as usize;
+    (1..=steps).all(|step| {
+        map.blocked_projectile(from.lerp(to, step as f32 / steps as f32), width, height)
+            .is_none()
+    })
+}
