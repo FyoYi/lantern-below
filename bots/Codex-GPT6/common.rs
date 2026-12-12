@@ -265,6 +265,11 @@ impl CodexBot {
                 })
             }
             GrenadeKind::Frag => {
+                if obs.team_state.play_mode == PlayMode::TeamDeathmatch
+                    && obs.team_state.team_size >= 2
+                {
+                    return None;
+                }
                 let candidate = enemy.map(|e| (e.pos, e.velocity, e.invuln)).or_else(|| {
                     (obs.time - self.last_enemy_seen <= 2.0)
                         .then_some(self.last_enemy_pos)
@@ -844,6 +849,12 @@ mod tests {
             let mut codex_explosive_deaths = 0u32;
             let mut codex_friendly_kills = 0u32;
             let mut codex_self_kills = 0u32;
+            let mut codex_friendly_damage = 0u32;
+            let mut codex_self_damage = 0u32;
+            let mut codex_melee_deaths = 0u32;
+            let mut codex_weapon_deaths = Vec::<(WeaponKind, u32)>::new();
+            let mut codex_crate_opens = 0u32;
+            let mut neon_crate_opens = 0u32;
             let mut updates = 0u64;
             let mut elapsed_us = 0u64;
             for seed_idx in 0..seeds as u64 {
@@ -875,6 +886,25 @@ mod tests {
                     battle.update(None, 1.0 / 60.0);
                     elapsed_us += start.elapsed().as_micros() as u64;
                     updates += 1;
+                    for &(owner, target, amount) in &battle.impacts {
+                        let victim_on_codex = (target < team_size) == (codex_team == 0);
+                        if victim_on_codex && owner == target {
+                            codex_self_damage += amount;
+                        } else if victim_on_codex && battle.team_of(owner) == codex_team as u8 {
+                            codex_friendly_damage += amount;
+                        }
+                    }
+                    for event in &battle.sound_events {
+                        if event.kind == SoundKind::Crate
+                            && let Some(owner) = event.source
+                        {
+                            if battle.team_of(owner) == codex_team as u8 {
+                                codex_crate_opens += 1;
+                            } else {
+                                neon_crate_opens += 1;
+                            }
+                        }
+                    }
                     for &event in &battle.kill_feed {
                         if !processed_events.insert((
                             event.killer,
@@ -892,6 +922,24 @@ mod tests {
                             )
                         {
                             codex_explosive_deaths += 1;
+                        }
+                        if victim_on_codex {
+                            match event.cause {
+                                crate::editor::combat::KillCause::Weapon(kind) => {
+                                    if let Some((_, count)) = codex_weapon_deaths
+                                        .iter_mut()
+                                        .find(|(weapon, _)| *weapon == kind)
+                                    {
+                                        *count += 1;
+                                    } else {
+                                        codex_weapon_deaths.push((kind, 1));
+                                    }
+                                }
+                                crate::editor::combat::KillCause::Melee => {
+                                    codex_melee_deaths += 1;
+                                }
+                                _ => {}
+                            }
                         }
                         if victim_on_codex && event.killer == event.victim {
                             codex_self_kills += 1;
@@ -918,7 +966,7 @@ mod tests {
                 codex_wins += usize::from(battle.winning_team() == Some(codex_team as u8));
             }
             println!(
-                "[TDM {}v{}] Codex wins={}/{} kills/deaths={}/{} dmg={} | Neon kills/deaths={}/{} dmg={} | Codex K/D={:.2} explosive_deaths={} self_kills={} friendly_kills={} avg_update_us={:.1}",
+                "[TDM {}v{}] Codex wins={}/{} kills/deaths={}/{} dmg={} | Neon kills/deaths={}/{} dmg={} | Codex K/D={:.2} explosive_deaths={} self_kills={} friendly_kills={} self_damage={} friendly_damage={} weapon_deaths={:?} melee_deaths={} crates_codex/neon={}/{} avg_update_us={:.1}",
                 team_size,
                 team_size,
                 codex_wins,
@@ -933,6 +981,12 @@ mod tests {
                 codex_explosive_deaths,
                 codex_self_kills,
                 codex_friendly_kills,
+                codex_self_damage,
+                codex_friendly_damage,
+                codex_weapon_deaths,
+                codex_melee_deaths,
+                codex_crate_opens,
+                neon_crate_opens,
                 elapsed_us as f64 / updates.max(1) as f64
             );
         }
