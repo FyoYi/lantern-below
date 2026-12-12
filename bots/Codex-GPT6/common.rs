@@ -832,6 +832,7 @@ mod tests {
     #[test]
     #[ignore = "release-mode real TDM benchmark"]
     fn codex_true_tdm_vs_neon() {
+        let seeds = 16usize;
         for team_size in [1usize, 2, 4] {
             let mut codex_wins = 0usize;
             let mut codex_kills = 0u32;
@@ -845,7 +846,7 @@ mod tests {
             let mut codex_self_kills = 0u32;
             let mut updates = 0u64;
             let mut elapsed_us = 0u64;
-            for seed_idx in 0..8u64 {
+            for seed_idx in 0..seeds as u64 {
                 let codex_first = seed_idx.is_multiple_of(2);
                 let (mut battle, codex_team) = team_match(team_size, 8700 + seed_idx, codex_first);
                 if seed_idx == 0 {
@@ -917,10 +918,11 @@ mod tests {
                 codex_wins += usize::from(battle.winning_team() == Some(codex_team as u8));
             }
             println!(
-                "[TDM {}v{}] Codex wins={}/8 kills/deaths={}/{} dmg={} | Neon kills/deaths={}/{} dmg={} | Codex K/D={:.2} explosive_deaths={} self_kills={} friendly_kills={} avg_update_us={:.1}",
+                "[TDM {}v{}] Codex wins={}/{} kills/deaths={}/{} dmg={} | Neon kills/deaths={}/{} dmg={} | Codex K/D={:.2} explosive_deaths={} self_kills={} friendly_kills={} avg_update_us={:.1}",
                 team_size,
                 team_size,
                 codex_wins,
+                seeds,
                 codex_kills,
                 codex_deaths,
                 codex_damage,
@@ -977,6 +979,7 @@ mod tests {
     #[test]
     #[ignore = "release-mode registered-bot FFA tournament"]
     fn codex_ffa_tournament() {
+        let seeds = 16usize;
         let roster = crate::bots::list_bots_for_mode(MatchMode::LoadoutDeathmatch, false);
         assert!(
             roster.len() >= 2,
@@ -1000,7 +1003,7 @@ mod tests {
         let (tuning, profiles) = crate::bots::sdk::active_tuning_and_profiles();
         println!("[FFA roster] {:?}", &roster[..competitors]);
 
-        for seed_idx in 0..8u64 {
+        for seed_idx in 0..seeds as u64 {
             let seed = 10_800 + seed_idx;
             let (board, spawns) = Board::generate_level(seed, competitors);
             let mut slots = [Slot::empty(spawns[0]); MAX_SLOTS];
@@ -1058,22 +1061,25 @@ mod tests {
         }
 
         println!(
-            "[FFA summary] Codex avg_rank={:.2}/{} wins={}/8 top3={}/8 K/D={:.2} kills/deaths={}/{} avg_damage={:.0}",
-            codex_rank_sum as f32 / 8.0,
+            "[FFA summary] Codex avg_rank={:.2}/{} wins={}/{} top3={}/{} K/D={:.2} kills/deaths={}/{} avg_damage={:.0}",
+            codex_rank_sum as f32 / seeds as f32,
             competitors,
             codex_wins,
+            seeds,
             codex_top3,
+            seeds,
             codex_kills as f32 / codex_deaths.max(1) as f32,
             codex_kills,
             codex_deaths,
-            codex_damage as f32 / 8.0,
+            codex_damage as f32 / seeds as f32,
         );
         for (slot, name) in roster[..competitors].iter().enumerate() {
             println!(
-                "[FFA bot {name}] avg_rank={:.2}/{} wins={}/8 K/D={:.2} ({}/{})",
-                rank_sums[slot] as f32 / 8.0,
+                "[FFA bot {name}] avg_rank={:.2}/{} wins={}/{} K/D={:.2} ({}/{})",
+                rank_sums[slot] as f32 / seeds as f32,
                 competitors,
                 wins[slot],
+                seeds,
                 kills[slot] as f32 / deaths[slot].max(1) as f32,
                 kills[slot],
                 deaths[slot],
