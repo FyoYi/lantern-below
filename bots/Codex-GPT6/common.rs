@@ -301,10 +301,9 @@ impl CodexBot {
                 })
             }
             GrenadeKind::Incendiary => {
-                // A long lived fire patch is too easy for a teammate to enter later.
-                if obs.team_state.play_mode == PlayMode::TeamDeathmatch
-                    && obs.team_state.team_size >= 2
-                {
+                // A long lived fire patch can be re-entered after any later
+                // movement decision, including in Solo. Do not create one in TDM.
+                if obs.team_state.play_mode == PlayMode::TeamDeathmatch {
                     return None;
                 }
                 let candidate = enemy.map(|e| (e.pos, e.invuln)).or_else(|| {
@@ -700,6 +699,125 @@ fn clamp_throw_point(from: Vec2, target: Vec2, min_dist: f32) -> Vec2 {
         from + delta / dist * MAX_THROW_RANGE
     } else {
         target
+    }
+}
+
+/// Applies a final movement safety layer after all tactical, loot, and pursuit
+/// overrides. It uses only hazards currently exposed by the Bot SDK view.
+fn avoid_visible_explosive_hazards(obs: &BotView<'_>, input: &mut BotInput) {
+    if obs.team_state.play_mode != PlayMode::TeamDeathmatch {
+        return;
+    }
+    let dangerous_grenade = |t: &GrenadeThreat| {
+        t.fuse > 0.0
+            && t.fuse <= 1.75
+            && matches!(t.kind, GrenadeKind::Frag | GrenadeKind::Incendiary)
+    };
+    let has_fire = obs.fire_hazards.iter().any(|h| h.remaining > 0.0);
+    let has_grenade = obs.grenade_threats.iter().any(|t| dangerous_grenade(t));
+    if !has_fire && !has_grenade {
+        return;
+    }
+
+    let intended = input.movement.normalize_or_zero();
+    let probe = obs.board.move_body(obs.pos, intended * 42.0);
+    let unsafe_here = |p: Vec2| {
+        obs.fire_hazards
+            .iter()
+            .filter(|h| h.remaining > 0.0)
+            .any(|h| p.distance(h.pos) < h.radius + 15.0)
+            || obs
+                .grenade_threats
+                .iter()
+                .filter(|t| dangerous_grenade(t))
+                .any(|t| {
+                    let center = t.pos + t.velocity * t.fuse.min(0.45);
+                    p.distance(center) < t.radius + 20.0
+                })
+    };
+    if !unsafe_here(obs.pos) && !unsafe_here(probe) {
+        return;
+    }
+
+    let away = obs
+        .fire_hazards
+        .iter()
+        .filter(|h| h.remaining > 0.0)
+        .map(|h| (obs.pos - h.pos).normalize_or_zero())
+        .fold(Vec2::ZERO, |sum, dir| sum + dir)
+        .normalize_or_zero()
+        + obs
+            .grenade_threats
+            .iter()
+            .filter(|t| dangerous_grenade(t))
+            .map(|t| {
+                let center = t.pos + t.velocity * t.fuse.min(0.45);
+                (obs.pos - center).normalize_or_zero()
+            })
+            .fold(Vec2::ZERO, |sum, dir| sum + dir);
+    let away = away.normalize_or_zero();
+    let side = if intended != Vec2::ZERO {
+        intended.perp()
+    } else if away != Vec2::ZERO {
+        away.perp()
+    } else {
+        Vec2::Y
+    };
+    let diagonal = (Vec2::X + Vec2::Y).normalize_or_zero();
+    let candidates = [
+        intended,
+        away,
+        side,
+        -side,
+        -intended,
+        Vec2::X,
+        -Vec2::X,
+        Vec2::Y,
+        -Vec2::Y,
+        diagonal,
+        Vec2::new(diagonal.x, -diagonal.y),
+        Vec2::new(-diagonal.x, diagonal.y),
+        -diagonal,
+    ];
+    let mut best = intended;
+    let mut best_score = f32::INFINITY;
+    for dir in candidates {
+        if dir == Vec2::ZERO {
+            continue;
+        }
+        let dir = dir.normalize_or_zero();
+        let mid = obs.board.move_body(obs.pos, dir * 22.0);
+        let end = obs.board.move_body(obs.pos, dir * 46.0);
+        let fire_cost = |p: Vec2| {
+            obs.fire_hazards
+                .iter()
+                .filter(|h| h.remaining > 0.0)
+                .map(|h| (h.radius + 15.0 - p.distance(h.pos)).max(0.0).powi(2))
+                .sum::<f32>()
+                + obs
+                    .grenade_threats
+                    .iter()
+                    .filter(|t| dangerous_grenade(t))
+                    .map(|t| {
+                        let center = t.pos + t.velocity * t.fuse.min(0.45);
+                        (t.radius + 20.0 - p.distance(center)).max(0.0).powi(2)
+                    })
+                    .sum::<f32>()
+        };
+        let progress_penalty = if intended == Vec2::ZERO {
+            0.0
+        } else {
+            (1.0 - dir.dot(intended)).max(0.0) * 24.0
+        };
+        let score = fire_cost(mid) * 0.65 + fire_cost(end) + progress_penalty;
+        if score < best_score {
+            best_score = score;
+            best = dir;
+        }
+    }
+    if best != Vec2::ZERO {
+        input.movement = best;
+        input.run = true;
     }
 }
 
@@ -2207,6 +2325,9 @@ impl BotController for CodexBot {
             }
         }
 
+        // This must stay last: pursuit, pickups, or automatic brain choices
+        // above can all replace movement after the SDK's first decision.
+        avoid_visible_explosive_hazards(obs, &mut input);
         input
     }
 }
