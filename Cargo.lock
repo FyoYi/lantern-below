@@ -196,6 +196,7 @@ dependencies = [
  "glam",
  "macroquad",
  "png",
+ "quad-rand",
  "serde",
 ]
 

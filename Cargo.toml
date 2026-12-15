@@ -20,6 +20,7 @@ path = "src/bin/lantern_server.rs"
 required-features = ["server"]
 
 [dependencies]
+quad-rand = "0.2.3"
 macroquad = { version = "0.4.16", features = ["audio"], optional = true }
 glam = { version = "0.27", optional = true }
 png = "0.17"

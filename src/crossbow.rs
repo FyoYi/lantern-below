@@ -337,6 +337,7 @@ mod tests {
         assert_eq!(cb.reserve, Some(1));
     }
 
+    #[cfg(feature = "client")]
     #[test]
     fn crossbow_pixel_sprite_has_clean_silhouette() {
         let img = build_crossbow_sprite_image();

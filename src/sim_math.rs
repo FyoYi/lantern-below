@@ -2,7 +2,7 @@
 //! (`feature = "client"`) and the headless authoritative server (`feature = "server"`).
 
 #[cfg(feature = "client")]
-pub use macroquad::prelude::{Color, IVec2, Rect, Vec2, color_u8, ivec2, rand, vec2};
+pub use macroquad::prelude::{Color, IVec2, Rect, Vec2, color_u8, ivec2, vec2};
 
 #[cfg(not(feature = "client"))]
 pub use glam::{IVec2, Vec2, ivec2, vec2};
@@ -104,81 +104,6 @@ macro_rules! color_u8 {
 #[allow(unused_imports)]
 pub use crate::color_u8;
 
-#[cfg(not(feature = "client"))]
-pub mod rand {
-    use std::cell::Cell;
-
-    thread_local! {
-        static STATE: Cell<u64> = const { Cell::new(0x9E37_79B9_7F4A_7C15) };
-    }
-
-    pub fn srand(seed: u64) {
-        STATE.with(|s| {
-            s.set(if seed == 0 {
-                0x9E37_79B9_7F4A_7C15
-            } else {
-                seed
-            });
-        });
-    }
-
-    fn next_u64() -> u64 {
-        STATE.with(|s| {
-            let mut x = s.get();
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            s.set(x);
-            x
-        })
-    }
-
-    fn next_f32() -> f32 {
-        // 24 bits of mantissa precision in [0, 1)
-        ((next_u64() >> 40) as f32) / ((1u32 << 24) as f32)
-    }
-
-    pub trait RandomRange: Sized {
-        fn gen_range(low: Self, high: Self) -> Self;
-    }
-
-    impl RandomRange for f32 {
-        fn gen_range(low: Self, high: Self) -> Self {
-            if high <= low {
-                return low;
-            }
-            low + (high - low) * next_f32()
-        }
-    }
-
-    impl RandomRange for usize {
-        fn gen_range(low: Self, high: Self) -> Self {
-            if high <= low {
-                return low;
-            }
-            low + (next_u64() as usize) % (high - low)
-        }
-    }
-
-    impl RandomRange for i32 {
-        fn gen_range(low: Self, high: Self) -> Self {
-            if high <= low {
-                return low;
-            }
-            low + (next_u64() as u64 % (high - low) as u64) as i32
-        }
-    }
-
-    impl RandomRange for u32 {
-        fn gen_range(low: Self, high: Self) -> Self {
-            if high <= low {
-                return low;
-            }
-            low + (next_u64() % (high - low) as u64) as u32
-        }
-    }
-
-    pub fn gen_range<T: RandomRange>(low: T, high: T) -> T {
-        T::gen_range(low, high)
-    }
-}
+// Macroquad re-exports this generator. Use it directly in the headless build too,
+// so that the same seed and draws produce the same simulation samples.
+pub use quad_rand as rand;

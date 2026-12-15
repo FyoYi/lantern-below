@@ -628,13 +628,13 @@ pub struct Enemy {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum TargetId {
+pub(crate) enum TargetId {
     Enemy(usize),
     Training(usize),
     Fighter(usize),
 }
 
-struct Damageable {
+pub(crate) struct Damageable {
     id: TargetId,
     pos: Vec2,
     previous_pos: Vec2,
@@ -662,11 +662,68 @@ pub struct FlyingWeapon {
     pub tip: Vec2,
     pub direction: Vec2,
     pub height: f32,
-    release_distance: f32,
-    remaining: f32,
-    speed: f32,
-    damage: u8,
-    push: f32,
+    pub(crate) release_distance: f32,
+    pub(crate) remaining: f32,
+    pub(crate) speed: f32,
+    pub(crate) damage: u8,
+    pub(crate) push: f32,
+}
+
+pub(crate) enum ThrowContact {
+    Flying,
+    Ground,
+    Wall(Option<IVec2>),
+    Body(TargetId),
+}
+
+impl FlyingWeapon {
+    pub(crate) fn advance<I: Iterator<Item = Damageable>>(
+        &mut self,
+        live_map: Map,
+        dt: f32,
+        targets: impl Fn() -> I,
+    ) -> ThrowContact {
+        let radius = if self.kind == WeaponKind::Dagger {
+            1.5
+        } else {
+            TIP_RADIUS
+        };
+        let travel =
+            (self.speed * dt + std::mem::take(&mut self.release_distance)).min(self.remaining);
+        let steps = (travel / 2.0).ceil().max(1.0) as usize;
+        let step = travel / steps as f32;
+        for segment in 0..steps {
+            let from = self.tip;
+            let to = from + self.direction * step;
+            let hit_tile = live_map.blocked_projectile(to, radius, self.height);
+            if !live_map.contains_world(to) || hit_tile.is_some() {
+                return ThrowContact::Wall(hit_tile);
+            }
+            let before = segment as f32 / steps as f32;
+            let after = (segment + 1) as f32 / steps as f32;
+            let target = targets()
+                .filter_map(|target| {
+                    contact_fraction(
+                        from - target.previous_pos.lerp(target.pos, before),
+                        to - target.previous_pos.lerp(target.pos, after),
+                        target.radius + radius,
+                    )
+                    .map(|fraction| (target.id, fraction))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((id, fraction)) = target {
+                self.tip = from.lerp(to, fraction);
+                return ThrowContact::Body(id);
+            }
+            self.tip = to;
+        }
+        self.remaining -= travel;
+        if self.remaining <= f32::EPSILON {
+            ThrowContact::Ground
+        } else {
+            ThrowContact::Flying
+        }
+    }
 }
 
 impl ThrowLocation {
@@ -765,14 +822,206 @@ pub struct KillBanner {
     pub ttl: f32,
 }
 
-struct Pellet {
-    origin: Vec2,
-    direction: Vec2,
-    distance: f32,
-    visible_after: f32,
-    height: f32,
-    gun: Gun,
-    settings: GunSettings,
+pub(crate) struct Pellet {
+    pub(crate) origin: Vec2,
+    pub(crate) direction: Vec2,
+    pub(crate) distance: f32,
+    pub(crate) visible_after: f32,
+    pub(crate) height: f32,
+    pub(crate) gun: Gun,
+    pub(crate) settings: GunSettings,
+}
+
+#[derive(Default)]
+pub(crate) struct RoundVolley {
+    hits: Vec<(TargetId, u16, Vec2, Gun)>,
+    pub(crate) wood_hits: Vec<(IVec2, u32)>,
+    pub(crate) wall_hit: Option<Vec2>,
+}
+
+impl RoundVolley {
+    pub(crate) fn advance(
+        &mut self,
+        pellet: &mut Pellet,
+        live_map: Map,
+        dt: f32,
+        targets: impl Iterator<Item = Damageable>,
+        mut trace: impl FnMut(Tracer),
+    ) -> bool {
+        let speed = pellet.settings[Field::Speed];
+        let range = pellet.settings[Field::Range];
+        let travel = (speed * dt).min(range - pellet.distance);
+        let from = pellet.origin + pellet.direction * pellet.distance;
+        let (open, hit_tile) =
+            round_clearance(live_map, from, pellet.direction, travel, pellet.height);
+        let to = from + pellet.direction * open;
+        let time_fraction = (open / (speed * dt)).clamp(0.0, 1.0);
+        let target = targets
+            .filter_map(|target| {
+                let end = target.previous_pos.lerp(target.pos, time_fraction);
+                let fraction = round_contact(
+                    from,
+                    to,
+                    pellet.height,
+                    target.previous_pos,
+                    end,
+                    target.radius,
+                    target.contour,
+                );
+                fraction.map(|fraction| (target.id, fraction))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let visible_from = pellet.visible_after.max(pellet.distance);
+        let advance = target.map_or(open, |(_, fraction)| open * fraction);
+        pellet.distance += advance;
+        let end = pellet.origin + pellet.direction * pellet.distance;
+        if pellet.distance > visible_from {
+            let lift = Vec2::Y * pellet.height;
+            trace(Tracer {
+                from: pellet.origin + pellet.direction * visible_from - lift,
+                to: end - lift,
+                age: 0.0,
+            });
+        }
+        if let Some((id, _)) = target {
+            let factor = pellet.settings.curve.sample(pellet.distance / range);
+            let damage = (pellet.settings[Field::Damage]
+                * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT)
+                * factor)
+                .round() as u16;
+            if damage > 0 {
+                self.hits.push((id, damage, pellet.direction, pellet.gun));
+            }
+            false
+        } else if open < travel {
+            if let Some(tile) = hit_tile
+                && let Map::Skirmish(setup) = live_map
+                && setup.board.cell_kind(tile).destructible()
+            {
+                let factor = pellet.settings.curve.sample(pellet.distance / range);
+                let damage = (pellet.settings[Field::Damage]
+                    * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT)
+                    * factor)
+                    .round() as u32;
+                if damage > 0 {
+                    if let Some(entry) = self.wood_hits.iter_mut().find(|(t, _)| *t == tile) {
+                        entry.1 += damage;
+                    } else {
+                        self.wood_hits.push((tile, damage));
+                    }
+                }
+            }
+            self.wall_hit = Some(end);
+            false
+        } else {
+            pellet.distance + f32::EPSILON < range
+        }
+    }
+
+    pub(crate) fn groups(&mut self) -> impl Iterator<Item = &[(TargetId, u16, Vec2, Gun)]> {
+        self.hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+        self.hits.chunk_by(|a, b| a.0 == b.0)
+    }
+}
+
+impl crate::editor::combat::Battle {
+    pub(crate) fn human_targets(
+        &self,
+        owner: Option<usize>,
+        include_allies: bool,
+    ) -> impl Iterator<Item = Damageable> {
+        self.fighters
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, f)| {
+                let f = f.as_ref()?;
+                if Some(index) == owner
+                    || f.hp <= 0.
+                    || (!self.server_authoritative && !f.slot.role.is_bot())
+                    || (!include_allies && owner.is_some_and(|h| self.same_team(h, index)))
+                {
+                    return None;
+                }
+                let skin = if f.slot.role.is_bot() {
+                    crate::hero::HeroSkin::for_role(f.slot.role)
+                } else {
+                    self.skin_of(index)
+                };
+                Some(Damageable {
+                    id: TargetId::Fighter(index),
+                    pos: f.pos,
+                    previous_pos: f.previous,
+                    radius: crate::editor::board::RADIUS,
+                    contour: Some((f.animation.frame(), skin, f.facing.x < 0., f.lift())),
+                })
+            })
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct BoltVolley {
+    pub(crate) hits: Vec<(TargetId, Vec2, Vec2, u32)>,
+    pub(crate) wood_hits: Vec<(IVec2, u32)>,
+    pub(crate) wall_hits: Vec<Vec2>,
+}
+
+impl BoltVolley {
+    pub(crate) fn advance(
+        &mut self,
+        bolt: &mut CrossbowBolt,
+        settings: GunSettings,
+        live_map: Map,
+        dt: f32,
+        targets: impl Iterator<Item = Damageable>,
+    ) -> bool {
+        let max_range = settings[Field::Range].max(8.0);
+        let base_damage = settings[Field::Damage];
+        let remaining = (max_range - bolt.distance).max(0.0);
+        let step = bolt.vel * dt;
+        let step_len = step.length().min(remaining);
+        if step_len <= 0.001 {
+            return false;
+        }
+        let dir = step.normalize_or_zero();
+        let from = bolt.pos;
+        let (open, blocked_tile) = bolt_clearance(live_map, from, dir, step_len, bolt.height);
+        let to = from + dir * open;
+        let hit_dist = bolt.distance + open;
+        let curve_factor = settings
+            .curve
+            .sample((hit_dist / max_range).clamp(0.0, 1.0));
+        let hit_dmg =
+            (base_damage * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT) * curve_factor).round()
+                as u32;
+        let target_hit = targets
+            .filter_map(|target| {
+                contact_fraction(from - target.previous_pos, to - target.pos, target.radius)
+                    .map(|f| (target.id, f))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+
+        if let Some((id, frac)) = target_hit {
+            let hit_pos = from + dir * (open * frac);
+            if hit_dmg > 0 {
+                self.hits.push((id, hit_pos, dir, hit_dmg));
+            }
+            return false;
+        }
+        if let Some(tile_opt) = blocked_tile {
+            if let Some(tile) = tile_opt
+                && let Map::Skirmish(setup) = live_map
+                && setup.board.cell_kind(tile).destructible()
+                && hit_dmg > 0
+            {
+                self.wood_hits.push((tile, hit_dmg));
+            }
+            self.wall_hits.push(to);
+            return false;
+        }
+        bolt.pos = to;
+        bolt.distance += open;
+        bolt.distance + f32::EPSILON < max_range
+    }
 }
 
 pub struct CrossbowBolt {
@@ -2369,25 +2618,7 @@ impl Game {
                 } else {
                     None
                 };
-                self.battle.iter().flat_map(move |b| {
-                    b.fighters.iter().enumerate().filter_map(move |(index, f)| {
-                        let f = f.as_ref()?;
-                        let is_enemy = human_slot.is_none_or(|h| !b.same_team(h, index));
-                        (f.slot.role.is_bot() && f.hp > 0. && (include_allies || is_enemy))
-                            .then_some(Damageable {
-                                id: TargetId::Fighter(index),
-                                pos: f.pos,
-                                previous_pos: f.previous,
-                                radius: crate::editor::board::RADIUS,
-                                contour: Some((
-                                    f.animation.frame(),
-                                    crate::hero::HeroSkin::for_role(f.slot.role),
-                                    f.facing.x < 0.,
-                                    f.lift(),
-                                )),
-                            })
-                    })
-                })
+                self.battle.iter().flat_map(move |b| b.human_targets(human_slot, include_allies))
             })
     }
 
@@ -2401,65 +2632,15 @@ impl Game {
             return;
         }
         let settings = self.player.crossbow.settings;
-        let max_range = settings[Field::Range].max(8.0);
-        let base_damage = settings[Field::Damage];
         let live_map = self.live_map();
-        let targets: Vec<_> = self.targets_filtered(true).collect();
         let mut bolts = std::mem::take(&mut self.crossbow_bolts);
-        let mut hits: Vec<(TargetId, Vec2, Vec2, u32)> = Vec::new();
-        let mut wood_hits: Vec<(IVec2, u32)> = Vec::new();
-        let mut wall_hits: Vec<Vec2> = Vec::new();
-
+        let mut volley = BoltVolley::default();
         bolts.retain_mut(|bolt| {
-            let remaining = (max_range - bolt.distance).max(0.0);
-            let step = bolt.vel * dt;
-            let step_len = step.length().min(remaining);
-            if step_len <= 0.001 {
-                return false;
-            }
-            let dir = step.normalize_or_zero();
-            let from = bolt.pos;
-            let (open, blocked_tile) = bolt_clearance(live_map, from, dir, step_len, bolt.height);
-            let to = from + dir * open;
-            let hit_dist = bolt.distance + open;
-            let curve_factor = settings.curve.sample((hit_dist / max_range).clamp(0.0, 1.0));
-            let hit_dmg = (base_damage
-                * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT)
-                * curve_factor)
-                .round() as u32;
-            let target_hit = targets
-                .iter()
-                .filter_map(|target| {
-                    contact_fraction(from - target.previous_pos, to - target.pos, target.radius)
-                        .map(|f| (target.id, f))
-                })
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-
-            if let Some((id, frac)) = target_hit {
-                let hit_pos = from + dir * (open * frac);
-                if hit_dmg > 0 {
-                    hits.push((id, hit_pos, dir, hit_dmg));
-                }
-                return false;
-            }
-            if let Some(tile_opt) = blocked_tile {
-                if let Some(tile) = tile_opt
-                    && let Map::Skirmish(setup) = live_map
-                    && setup.board.cell_kind(tile).destructible()
-                    && hit_dmg > 0
-                {
-                    wood_hits.push((tile, hit_dmg));
-                }
-                wall_hits.push(to);
-                return false;
-            }
-            bolt.pos = to;
-            bolt.distance += open;
-            bolt.distance + f32::EPSILON < max_range
+            volley.advance(bolt, settings, live_map, dt, self.targets_filtered(true))
         });
         self.crossbow_bolts = bolts;
 
-        for (id, hit_pos, dir, dmg) in hits {
+        for (id, hit_pos, dir, dmg) in volley.hits {
             let (pos, dealt) =
                 self.apply_target_damage(id, dmg, dir * 3.5, true, DamageSource::Bullet);
             self.sounds.push(SoundCue::BoltImpact { pos: hit_pos });
@@ -2467,10 +2648,10 @@ impl Game {
                 self.push_damage_popup(pos, dealt as u16);
             }
         }
-        for (tile, dmg) in wood_hits {
+        for (tile, dmg) in volley.wood_hits {
             self.damage_skirmish_obstacle(tile, dmg);
         }
-        for pos in wall_hits {
+        for pos in volley.wall_hits {
             burst(&mut self.sparks, pos - Vec2::Y * 4.0, SparkKind::Dust, 4);
             self.sounds.push(SoundCue::BoltImpact { pos });
         }
@@ -2576,83 +2757,14 @@ impl Game {
         }
         let live_map = self.live_map();
         let mut pellets = std::mem::take(&mut self.pellets);
-        let mut hits = Vec::new();
-        let mut wood_hits: Vec<(IVec2, u32)> = Vec::new();
-        let mut wall_hit = None;
+        let mut volley = RoundVolley::default();
+        let mut tracers = std::mem::take(&mut self.tracers);
         pellets.retain_mut(|pellet| {
-            let speed = pellet.settings[Field::Speed];
-            let range = pellet.settings[Field::Range];
-            let travel = (speed * dt).min(range - pellet.distance);
-            let from = pellet.origin + pellet.direction * pellet.distance;
-            let (open, hit_tile) =
-                round_clearance(live_map, from, pellet.direction, travel, pellet.height);
-            let to = from + pellet.direction * open;
-            let time_fraction = (open / (speed * dt)).clamp(0.0, 1.0);
-            let target = self
-                .targets_filtered(true)
-                .filter_map(|target| {
-                    let end = target.previous_pos.lerp(target.pos, time_fraction);
-                    let fraction = round_contact(
-                        from,
-                        to,
-                        pellet.height,
-                        target.previous_pos,
-                        end,
-                        target.radius,
-                        target.contour,
-                    );
-                    fraction.map(|fraction| (target.id, fraction))
-                })
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            let visible_from = pellet.visible_after.max(pellet.distance);
-            let advance = target.map_or(open, |(_, fraction)| open * fraction);
-            pellet.distance += advance;
-            let end = pellet.origin + pellet.direction * pellet.distance;
-            if pellet.distance > visible_from {
-                let lift = Vec2::Y * pellet.height;
-                self.tracers.push(Tracer {
-                    from: pellet.origin + pellet.direction * visible_from - lift,
-                    to: end - lift,
-                    age: 0.0,
-                });
-            }
-            if let Some((id, _)) = target {
-                let factor = pellet.settings.curve.sample(pellet.distance / range);
-                let damage = (pellet.settings[Field::Damage]
-                    * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT)
-                    * factor)
-                    .round() as u16;
-                if damage > 0 {
-                    hits.push((id, damage, pellet.direction, pellet.gun));
-                }
-                false
-            } else if open < travel {
-                if let Some(tile) = hit_tile
-                    && let Map::Skirmish(setup) = live_map
-                    && setup.board.cell_kind(tile).destructible()
-                {
-                    let factor = pellet.settings.curve.sample(pellet.distance / range);
-                    let damage = (pellet.settings[Field::Damage]
-                        * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT)
-                        * factor)
-                        .round() as u32;
-                    if damage > 0 {
-                        if let Some(entry) = wood_hits.iter_mut().find(|(t, _)| *t == tile) {
-                            entry.1 += damage;
-                        } else {
-                            wood_hits.push((tile, damage));
-                        }
-                    }
-                }
-                wall_hit = Some(end);
-                false
-            } else {
-                pellet.distance + f32::EPSILON < range
-            }
+            volley.advance(pellet, live_map, dt, self.targets_filtered(true), |line| tracers.push(line))
         });
+        self.tracers = tracers;
         self.pellets = pellets;
-        hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
-        for group in hits.chunk_by(|a, b| a.0 == b.0) {
+        for group in volley.groups() {
             let (id, _, direction, _) = group[0];
             let shotgun = group.iter().any(|hit| hit.3 == Gun::Shotgun);
             let mut remaining = self.apply_target_damage(
@@ -2671,10 +2783,10 @@ impl Game {
                 self.push_damage_popup(remaining.0, amount as u16);
             }
         }
-        for (tile, damage) in wood_hits {
+        for (tile, damage) in volley.wood_hits {
             self.damage_skirmish_obstacle(tile, damage);
         }
-        if let Some(pos) = wall_hit {
+        if let Some(pos) = volley.wall_hit {
             self.sounds.push(SoundCue::BulletWallHit { pos });
         }
     }
@@ -2760,6 +2872,21 @@ impl Game {
 
     fn push_damage_popup(&mut self, position: Vec2, amount: u16) {
         self.damage_popups.push(make_damage_popup(position, amount));
+    }
+
+    pub(crate) fn confirm_hit(&mut self, kill: Option<(KillVictim, u32)>) -> SoundCue {
+        self.trigger_hit_marker(kill.is_some());
+        if let Some((victim, total)) = kill {
+            self.trigger_kill_banner(victim, total);
+            SoundCue::KillConfirm
+        } else {
+            SoundCue::HitConfirm
+        }
+    }
+
+    #[cfg(feature = "client")]
+    pub(crate) fn reset_kill_streak(&mut self) {
+        self.kill_streak = 0;
     }
 
     fn trigger_hit_marker(&mut self, kill: bool) {
@@ -2865,15 +2992,9 @@ impl Game {
         };
         let impact = position - Vec2::Y * 8.0;
         if dealt > 0 {
-            if let Some((victim, total_kills)) = kill_info {
-                self.sounds.push(SoundCue::KillConfirm);
-                self.trigger_hit_marker(true);
-                self.trigger_kill_banner(victim, total_kills);
-            } else {
-                if !matches!(id, TargetId::Training(_)) {
-                    self.sounds.push(SoundCue::HitConfirm);
-                }
-                self.trigger_hit_marker(false);
+            let cue = self.confirm_hit(kill_info);
+            if !matches!(id, TargetId::Training(_)) {
+                self.sounds.push(cue);
             }
             if killed {
                 burst(&mut self.sparks, impact, SparkKind::Enemy, 15);
@@ -3953,20 +4074,9 @@ impl Game {
 
     fn advance_thrown_weapon(&mut self, spear: &mut FlyingWeapon, dt: f32) -> bool {
         let live_map = self.live_map();
-        let radius = if spear.kind == WeaponKind::Dagger {
-            1.5
-        } else {
-            TIP_RADIUS
-        };
-        let travel =
-            (spear.speed * dt + std::mem::take(&mut spear.release_distance)).min(spear.remaining);
-        let steps = (travel / 2.0).ceil().max(1.0) as usize;
-        let step = travel / steps as f32;
-        for segment in 0..steps {
-            let from = spear.tip;
-            let to = from + spear.direction * step;
-            let hit_tile = live_map.blocked_projectile(to, radius, spear.height);
-            if !live_map.contains_world(to) || hit_tile.is_some() {
+        match spear.advance(live_map, dt, || self.targets_filtered(true)) {
+            ThrowContact::Wall(hit_tile) => {
+                let from = spear.tip;
                 if let Some(tile) = hit_tile
                     && let Map::Skirmish(setup) = live_map
                     && setup.board.cell_kind(tile).destructible()
@@ -3980,24 +4090,8 @@ impl Game {
                     5,
                 );
                 self.sounds.push(SoundCue::SpearWallHit { pos: from });
-                return true;
             }
-
-            let before = segment as f32 / steps as f32;
-            let after = (segment + 1) as f32 / steps as f32;
-            let target = self
-                .targets_filtered(true)
-                .filter_map(|target| {
-                    contact_fraction(
-                        from - target.previous_pos.lerp(target.pos, before),
-                        to - target.previous_pos.lerp(target.pos, after),
-                        target.radius + radius,
-                    )
-                    .map(|fraction| (target.id, fraction))
-                })
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            if let Some((id, fraction)) = target {
-                spear.tip = from.lerp(to, fraction);
+            ThrowContact::Body(id) => {
                 self.hit_target(
                     id,
                     health_units(spear.damage),
@@ -4005,12 +4099,11 @@ impl Game {
                     spear.damage >= 4,
                     DamageSource::Melee,
                 );
-                return true;
             }
-            spear.tip = to;
+            ThrowContact::Ground => {}
+            ThrowContact::Flying => return false,
         }
-        spear.remaining -= travel;
-        spear.remaining <= f32::EPSILON
+        true
     }
 
     fn spawn_wave(&mut self) {

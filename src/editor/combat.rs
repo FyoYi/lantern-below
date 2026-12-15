@@ -950,6 +950,8 @@ impl Fighter {
 }
 
 pub struct Projectile {
+    // Immutable launch point for human rounds. Snapshot position is updated separately.
+    human_launch: Option<(Vec2, crate::gun_settings::Gun)>,
     pub release_distance: f32,
     pub special: Option<WeaponKind>,
     pub owner: usize,
@@ -3792,12 +3794,17 @@ impl Battle {
         else {
             return 0;
         };
+        self.human_hit(owner, target, damage, source)
+    }
+
+    fn human_hit(&mut self, owner: usize, target: usize, damage: u32, source: DamageSource) -> u32 {
         let from_dir = match (self.fighters[owner].as_ref(), self.fighters[target].as_ref()) {
             (Some(a), Some(b)) => (a.pos - b.pos).normalize_or_zero(),
             _ => Vec2::ZERO,
         };
         let credited = self.score_hit(owner, target, damage, from_dir, source);
         if credited > 0 {
+            self.impacts.push((owner, target, credited));
             self.last_damage = self.time;
         }
         credited
@@ -5550,6 +5557,11 @@ impl Battle {
                         }
                         for (pos, dir, visible_after) in seat.rounds.drain(..) {
                             self.bullets.push(Projectile {
+                                human_launch: Some((pos, match f.slot.weapon {
+                                    WeaponKind::Crossbow => crate::gun_settings::Gun::Crossbow,
+                                    WeaponKind::Shotgun => crate::gun_settings::Gun::Shotgun,
+                                    kind => kind.asset_index().map_or(crate::gun_settings::Gun::Carbine, crate::gun_settings::Gun::Catalog),
+                                })),
                                 release_distance: 0.,
                                 special: (f.slot.weapon == WeaponKind::Crossbow)
                                     .then_some(f.slot.weapon),
@@ -5664,6 +5676,7 @@ impl Battle {
                                         cand_pos
                                     };
                                     self.bullets.push(Projectile {
+                                        human_launch: None,
                                         release_distance: 0.,
                                         special: (f.slot.weapon == WeaponKind::Crossbow)
                                             .then_some(WeaponKind::Crossbow),
@@ -5683,6 +5696,7 @@ impl Battle {
                                     });
                                 } else {
                                     self.bullets.push(Projectile {
+                                        human_launch: None,
                                         release_distance: 0.,
                                         special: (f.slot.weapon == WeaponKind::Crossbow)
                                             .then_some(WeaponKind::Crossbow),
@@ -5783,6 +5797,7 @@ impl Battle {
                                 (safe_origin, base_barrel)
                             };
                             self.bullets.push(Projectile {
+                                human_launch: None,
                                 release_distance: 0.,
                                 special: (f.slot.weapon == WeaponKind::Crossbow)
                                     .then_some(WeaponKind::Crossbow),
@@ -5821,6 +5836,7 @@ impl Battle {
                         self.cues.push((i, cue));
                         push_sound(i, f.pos, SoundKind::Melee, SoundKind::Melee.max_dist());
                         self.bullets.push(Projectile {
+                            human_launch: None,
                             release_distance: 0.,
                             special: None,
                             owner: i,
@@ -5849,6 +5865,7 @@ impl Battle {
                     f.next_trigger = 0.22;
                     push_sound(i, f.pos, SoundKind::Melee, SoundKind::Melee.max_dist());
                     self.bullets.push(Projectile {
+                        human_launch: None,
                         release_distance,
                         special: Some(f.slot.weapon),
                         owner: i,
@@ -5958,38 +5975,13 @@ impl Battle {
         let same_team_lut: [[bool; MAX_SLOTS]; MAX_SLOTS] =
             std::array::from_fn(|a| std::array::from_fn(|b| self.same_team(a, b)));
         let mut wood_hits = Vec::new();
-        let mut landed = Vec::new();
-        let throw_map = self.map_view();
         self.bullets.retain_mut(|b| {
+            if b.human_launch.is_some() || b.is_human_throw() {
+                // Human rounds run after world effects, as in Game::update_step.
+                return true;
+            }
             let step = (b.range - b.traveled).min(b.speed * dt + std::mem::take(&mut b.release_distance));
-            let thrown = self.server_authoritative && b.owner_is_human
-                && matches!(b.special, Some(WeaponKind::Spear | WeaponKind::Dagger));
-            let bolt = b.owner_is_human && b.special == Some(WeaponKind::Crossbow);
-            let mut bolt_blocked = false;
-            let (open, wall_tile) = if bolt {
-                let (distance, hit) =
-                    crate::game::bolt_clearance(throw_map, b.pos, b.dir, step, b.height);
-                bolt_blocked = hit.is_some();
-                (distance, hit.flatten())
-            } else if thrown {
-                // Same tip radius and two-pixel collision steps as Game::advance_thrown_weapon.
-                let steps = (step / 2.).ceil().max(1.) as usize;
-                let stride = step / steps as f32;
-                let mut result = (step, None);
-                for i in 1..=steps {
-                    let to = b.pos + b.dir * (stride * i as f32);
-                    let tile = throw_map.blocked_projectile(to, b.width, b.height);
-                    if tile.is_some() || !throw_map.contains_world(to) {
-                        result = (stride * (i - 1) as f32, tile);
-                        break;
-                    }
-                }
-                result
-            } else if b.owner_is_human && b.special.is_none() && b.settings.is_some() {
-                crate::game::round_clearance(throw_map, b.pos, b.dir, step, b.height)
-            } else {
-                self.board.clearance_with_hit(b.pos, b.dir, step, b.height)
-            };
+            let (open, wall_tile) = self.board.clearance_with_hit(b.pos, b.dir, step, b.height);
             let end = b.pos + b.dir * open;
             let tick_fraction = (open / (b.speed * dt)).clamp(0., 1.);
             let elevated = b.height > LOW_OBSTACLE_HEIGHT;
@@ -6007,10 +5999,6 @@ impl Battle {
                     let allow_friendly_block = matches!(b.source, DamageSource::Bullet);
                     if i == b.owner || (!allow_friendly_block && friendly) || f.hp <= 0. {
                         return None;
-                    }
-                    if bolt {
-                        return contact_fraction(b.pos - f.previous, end - f.pos, RADIUS)
-                            .map(|t| (i, t));
                     }
                     let target_end = f.previous.lerp(f.pos, tick_fraction);
                     if b.width > 0. {
@@ -6084,7 +6072,7 @@ impl Battle {
                         hit_count += 1;
                     }
                 }
-            } else if (open < step || bolt_blocked)
+            } else if open < step
                 && let Some(tile) = wall_tile
                 && self.board.cell_kind(tile).destructible()
             {
@@ -6094,28 +6082,8 @@ impl Battle {
                 let units = (amount * f32::from(HEALTH_UNITS_PER_POINT)).round() as u32;
                 wood_hits.push((tile, units));
             }
-            let flying =
-                hit.is_none() && !bolt_blocked && open >= step && b.traveled + 0.001 < b.range;
-            if !flying
-                && self.server_authoritative
-                && b.owner_is_human
-                && let Some(w @ (WeaponKind::Spear | WeaponKind::Dagger)) = b.special
-            {
-                let grip = throw_map.clamp_to_floor(
-                    b.pos - b.dir * crate::game::thrown_tip(w), crate::arena::PLAYER_RADIUS);
-                if hit.is_none() && open < step {
-                    self.world_cues.push(SoundCue::SpearWallHit { pos: b.pos });
-                }
-                landed.push((grip, DropItem::Slot(SlotEntry::weapon(w)), (b.owner, b.dir, b.height)));
-            }
-            flying
+            hit.is_none() && open >= step && b.traveled + 0.001 < b.range
         });
-        for (pos, item, landing) in landed {
-            self.push_ground_drop(pos, item);
-            let drop = self.drops.last_mut().unwrap();
-            drop.pos = pos;
-            drop.landing = Some(landing);
-        }
         for (tile, units) in wood_hits {
             self.damage_obstacle(tile, units);
         }
@@ -6184,6 +6152,10 @@ impl Battle {
                     self.last_damage = self.time;
                 }
             }
+        }
+        if self.server_authoritative {
+            self.advance_human_rounds(dt);
+            self.advance_human_throws(dt);
         }
     }
 
@@ -6347,6 +6319,7 @@ mod tests {
             let mut battle = Battle::new(board, slots, &Tuning::default(), &WeaponProfiles::default());
             let start = corner(0);
             battle.bullets.push(Projectile {
+                human_launch: None,
                 release_distance: 0.,
                 special: None,
                 owner: 3,
@@ -6382,6 +6355,7 @@ mod tests {
         slots[1].role = Role::Bot(Level::Hard);
         let mut battle = Battle::new(board, slots, &Tuning::default(), &WeaponProfiles::default());
         battle.bullets.push(Projectile {
+            human_launch: None,
             release_distance: 0.,
             special: None,
             owner: 1,
@@ -6399,6 +6373,7 @@ mod tests {
             source: DamageSource::Bullet,
         });
         battle.bullets.push(Projectile {
+            human_launch: None,
             release_distance: 0.,
             special: None,
             owner: 1,
@@ -7294,6 +7269,7 @@ mod tests {
 
         // Grounded: bullet visually grazing head height (y - 26 -> world y - 16 at GRIP_HEIGHT=10) hits!
         battle.bullets.push(Projectile {
+            human_launch: None,
             release_distance: 0.,
             special: None,
             owner: 1,
@@ -7316,6 +7292,7 @@ mod tests {
         // Airborne above low dodge threshold: does NOT use ground contour and dodges low bullet.
         battle.fighters[0].as_mut().unwrap().lift = 11.0;
         battle.bullets.push(Projectile {
+            human_launch: None,
             release_distance: 0.,
             special: None,
             owner: 1,
@@ -7707,6 +7684,7 @@ mod tests {
         let enemy_hp_before = battle.fighters[2].as_ref().unwrap().hp;
         let ally_hp_block = battle.fighters[1].as_ref().unwrap().hp;
         battle.bullets.push(Projectile {
+            human_launch: None,
             release_distance: 0.,
             special: None,
             owner: 0,

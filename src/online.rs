@@ -11,7 +11,7 @@ use crate::{
             GroundDrop, HP, KillEvent, SupplyCrate, TeamPreset, Trail, default_crate_pool,
         },
     },
-    game::{DamagePopup, Game, HitMarker, KillBanner, KillVictim, MAX_HEALTH, Phase},
+    game::{DamagePopup, Game, KillVictim, MAX_HEALTH, Phase},
     gear_art::GearSprites,
     grenade::{
         ActiveGrenade, ExplosionBurst, FirePatch, FireZone, Loadout, SmokeCloud, SlotItem,
@@ -135,8 +135,6 @@ struct OnlineMatchState {
     predicted: FirePrediction,
     pause_open: bool,
     local_kills: u32,
-    local_streak: u32,
-    last_kill_time: f32,
 }
 
 fn build_fire_zones_from_patches(zones: &[crate::net::protocol::NetZone]) -> Vec<FireZone> {
@@ -292,8 +290,6 @@ impl OnlineMatchState {
             predicted: Default::default(),
             pause_open: false,
             local_kills: 0,
-            local_streak: 0,
-            last_kill_time: -10.0,
         }
     }
 
@@ -728,6 +724,7 @@ impl OnlineMatchState {
         } else {
             self.local_pred_pos
         };
+        let lethal = lethal_damage_ids(&events);
         for ev in events {
             match ev.kind {
                 NetEventKind::TileDestroyed { x, y } => {
@@ -760,28 +757,13 @@ impl OnlineMatchState {
                     }
                     if killer == ls && victim != ls {
                         self.local_kills = self.local_kills.saturating_add(1);
-                        if now_clock - self.last_kill_time <= 6.0 {
-                            self.local_streak = self.local_streak.saturating_add(1);
-                        } else {
-                            self.local_streak = 1;
-                        }
-                        self.last_kill_time = now_clock;
-                        self.game.hit_marker = Some(HitMarker {
-                            age: 0.0,
-                            ttl: 0.28,
-                            kill: true,
-                        });
-                        self.game.kill_banner = Some(KillBanner {
-                            victim: KillVictim::Fighter(usize::from(victim)),
-                            total_kills: self.local_kills,
-                            streak: self.local_streak,
-                            age: 0.0,
-                            ttl: 2.0,
-                        });
-                        audio.play_cue(SoundCue::KillConfirm, listener, now_clock);
+                        let cue = self.game.confirm_hit(Some((
+                            KillVictim::Fighter(usize::from(victim)), self.local_kills,
+                        )));
+                        audio.play_cue(cue, listener, now_clock);
                     }
                     if victim == ls {
-                        self.local_streak = 0;
+                        self.game.reset_kill_streak();
                         audio.play_cue(SoundCue::PlayerHurt, listener, now_clock);
                     }
                 }
@@ -799,13 +781,12 @@ impl OnlineMatchState {
                             velocity: vec2(0.0, -24.0),
                         });
                     }
+                    // Keep the damage popup but play only the subsequent kill confirmation.
+                    if lethal.contains(&ev.id) {
+                        continue;
+                    }
                     if attacker == ls && target != ls {
-                        self.game.hit_marker = Some(HitMarker {
-                            age: 0.0,
-                            ttl: 0.18,
-                            kill: false,
-                        });
-                        audio.play_cue(SoundCue::HitConfirm, listener, now_clock);
+                        audio.play_cue(self.game.confirm_hit(None), listener, now_clock);
                     } else if target == ls {
                         self.local_hurt_flash = 0.16;
                         audio.play_cue(SoundCue::PlayerHurt, listener, now_clock);
@@ -824,6 +805,7 @@ impl OnlineMatchState {
                         if !self.predicted.confirm(shot_id, w)
                             && self.game.player.weapon == Some(w)
                         {
+                            self.predicted.observe_unpredicted(w, snap.time);
                             self.shot_feedback(w);
                         }
                         if w == WeaponKind::Shotgun {
@@ -959,6 +941,7 @@ impl OnlineMatchState {
 struct FirePrediction {
     control: Option<(WeaponKind, crate::gun_settings::FireControl)>,
     ready_at: f32,
+    interval: f32,
     last_weapon: Option<WeaponKind>,
     interrupted_through: u32,
     confirmed: u32,
@@ -1006,9 +989,18 @@ impl FirePrediction {
             remaining -= crate::net::protocol::SIM_STEP;
             ticks += 1;
         }
-        self.ready_at = now + ticks as f32 * crate::net::protocol::SIM_STEP;
+        self.interval = ticks as f32 * crate::net::protocol::SIM_STEP;
+        self.ready_at = now + self.interval;
         self.pending.push_back((self.confirmed + self.pending.len() as u32 + 1, seq, w));
         true
+    }
+
+    fn observe_unpredicted(&mut self, w: WeaponKind, server_time: f32) {
+        // An authoritative shot filled a gap. Do not immediately speculate again
+        // while the server is still cooling down after that same shot.
+        if self.last_weapon == Some(w) {
+            self.ready_at = self.ready_at.max(server_time + self.interval);
+        }
     }
 
     fn confirm(&mut self, id: u32, w: WeaponKind) -> bool {
@@ -2482,7 +2474,9 @@ impl OnlineController {
                             WeaponKind::Crossbow => p.crossbow.settings,
                             _ => p.carbine.settings,
                         };
-                        if ms.predicted.trigger(seq, now, w, mode, settings, snap.local_ammo,
+                        // The first press is immediate. Bound repeat cadence to simulated
+                        // time even when multiple client frames share a stalled snapshot.
+                        if ms.predicted.trigger(seq, snap.time, w, mode, settings, snap.local_ammo,
                                                 fire_down, fire_pressed) {
                             ms.shot_feedback(w);
                         }
@@ -2847,6 +2841,30 @@ fn draw_text_input_box(rect: Rect, text: &str, active: bool, now: f32) {
     label(&shown, rect.x + 5.0, rect.y + (rect.h - height("A", 0.56)) * 0.5, 0.56, IVORY);
 }
 
+// A v6 snapshot carries the entire unacknowledged event suffix. Pair each kill
+// with the latest damage from that attacker, leaving earlier non-lethal hits intact.
+fn lethal_damage_ids(events: &[crate::net::protocol::NetEvent]) -> Vec<u32> {
+    let mut pending = Vec::new();
+    let mut lethal = Vec::new();
+    for ev in events.iter().rev() {
+        match ev.kind {
+            NetEventKind::Kill { killer, victim, .. } => pending.push((killer, victim)),
+            NetEventKind::Damage {
+                attacker,
+                target,
+                units,
+            } if units > 0 => {
+                if let Some(i) = pending.iter().position(|&pair| pair == (attacker, target)) {
+                    pending.swap_remove(i);
+                    lethal.push(ev.id);
+                }
+            }
+            _ => {}
+        }
+    }
+    lethal
+}
+
 // Begin with the reconciled pose. Prediction must not fire a second shot or
 // consume ammunition, so only movement, turning and animation run here.
 fn predict_local(game: &mut Game, input: crate::game::Controls, target: Vec2, dt: f32) -> bool {
@@ -2876,6 +2894,37 @@ fn predict_local(game: &mut Game, input: crate::game::Controls, target: Vec2, dt
 
 #[cfg(test)]
 mod parity_tests {
+    #[test]
+    fn unified_play_prediction_tracks_server_time_across_render_stalls() {
+        let w = WeaponKind::Carbine;
+        let mut pred = FirePrediction::default();
+        let mut settings = GunSettings::defaults(Gun::Carbine);
+        settings.set(Field::AutoEnabled, 1.);
+        settings.set(Field::AutoInterval, 0.1);
+        assert!(pred.trigger(1, 1., w, FireMode::Auto, settings, 30, true, true));
+        for seq in 2..15 {
+            assert!(!pred.trigger(seq, 1., w, FireMode::Auto, settings, 30, true, false));
+        }
+        assert!(pred.confirm(1, w));
+        pred.reconcile(1, 14);
+        assert!(!pred.confirm(2, w));
+        pred.observe_unpredicted(w, 1.2);
+        pred.reconcile(2, 15);
+        assert!(!pred.trigger(16, 1.2, w, FireMode::Auto, settings, 28, true, false));
+        assert!(pred.trigger(17, 1.32, w, FireMode::Auto, settings, 28, true, false));
+    }
+
+    #[test]
+    fn unified_play_lethal_feedback_only_replaces_the_final_hit() {
+        use crate::net::protocol::NetEvent;
+        let hit = |id| NetEvent { id, kind: NetEventKind::Damage { attacker: 0, target: 1, units: 76 } };
+        let kill = NetEvent { id: 3, kind: NetEventKind::Kill {
+            killer: 0, victim: 1, cause_tag: 0, cause_sub: 0, time: 2.,
+        }};
+        assert_eq!(lethal_damage_ids(&[hit(1), hit(2), kill, hit(4)]), [2]);
+        assert!(lethal_damage_ids(&[hit(1)]).is_empty());
+    }
+
     use super::*;
     use crate::gun_settings::{FireMode, Gun, GunSettings};
 

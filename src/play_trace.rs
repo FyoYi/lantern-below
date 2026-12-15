@@ -269,3 +269,295 @@ fn unified_play_wall_landing() {
     let end = last.unwrap();
     assert!((475.0..=480.).contains(&end.x), "{end:?}");
 }
+struct Stationary;
+impl crate::bots::sdk::BotController for Stationary {
+    fn name(&self) -> &'static str {
+        "stationary"
+    }
+    fn drive(&mut self, _: &crate::bots::sdk::BotView<'_>) -> crate::editor::ai::BotInput {
+        Default::default()
+    }
+}
+
+fn target_game() -> Game {
+    let mut s = fixture();
+    s.slots[1].role = Role::Bot(crate::editor::Level::Easy);
+    s.slots[1].tile = ivec2(14, 10);
+    s.config.mode = crate::editor::combat::MatchMode::LoadoutDeathmatch;
+    s.config.target_kills = 5;
+    s.rules = MatchRules::legacy(&s.slots, s.config);
+    crate::rand::srand(s.seed);
+    let mut g = Game::for_map(Map::Skirmish(s));
+    g.battle
+        .as_mut()
+        .unwrap()
+        .set_custom_bot(1, Box::new(Stationary));
+    g
+}
+
+fn target_input(t: usize) -> Controls {
+    let mut c = sample(t);
+    c.reload = false;
+    c.attack = t == 35 || (100..265).contains(&t);
+    c.attack_pressed = matches!(t, 35 | 100);
+    if t >= 95 {
+        c.aim_at = Some(AimTarget::Screen(
+            vec2(384., 105.),
+            MapView {
+                offset: vec2(32., 223.),
+                rotation: 0.,
+                zoom: 1.,
+            },
+        ));
+    }
+    c
+}
+
+#[test]
+fn unified_play_stationary_target() {
+    // Macroquad shares a process-wide RNG. Keep the historical seed sequence
+    // independent of the other tests, including when cargo runs them in parallel.
+    const CHILD: &str = "LANTERN_STATIONARY_REPLAY";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .args([
+                "--exact",
+                "game::play_trace::unified_play_stationary_target",
+                "--nocapture",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    // Measured in the isolated 1233553 replay, including armor and damage window.
+    let expected = [
+        (36, 76),
+        (101, 170),
+        (110, 262),
+        (119, 354),
+        (128, 444),
+        (137, 532),
+        (146, 620),
+        (155, 706),
+        (164, 792),
+        (173, 874),
+        (182, 956),
+        (191, 1037),
+        (200, 1117),
+        (209, 1195),
+        (218, 1200),
+    ];
+    let mut hits = Vec::new();
+    let mut shots = Vec::new();
+    let mut g = target_game();
+    let mut remote = target_game();
+    remote
+        .battle
+        .as_mut()
+        .unwrap()
+        .enable_server_authoritative();
+    let mut hp = 0.;
+    let mut ammo = 30;
+    for t in 0..620 {
+        crate::rand::srand(1000 + t as u64);
+        g.advance_frame(DT, target_input(t), |_| {});
+        let c = target_input(t);
+        let Some(AimTarget::Screen(mouse, view)) = c.aim_at else {
+            unreachable!()
+        };
+        let battle = remote.battle.as_mut().unwrap();
+        battle.set_slot_input(
+            0,
+            crate::editor::ai::BotInput {
+                movement: c.movement,
+                jump: c.jump,
+                held: c.attack,
+                pressed: c.attack_pressed,
+                ..Default::default()
+            },
+        );
+        battle.set_slot_pointer(0, Some(view.world_at(mouse)));
+        crate::rand::srand(1000 + t as u64);
+        remote.advance_frame(DT, Default::default(), |_| {});
+        let r = remote.battle.as_ref().unwrap();
+        let rf = r.fighters[1].as_ref().unwrap();
+        let shooter = r.fighters[0].as_ref().unwrap();
+        let b = g.battle.as_ref().unwrap();
+        let f = b.fighters[1].as_ref().unwrap();
+        let p = &g.player;
+        let rounds = p.carbine.rounds();
+        let feedback = g
+            .sounds
+            .iter()
+            .filter(|s| matches!(s, SoundCue::EnemyDeath { .. } | SoundCue::HitEnemy { .. }))
+            .count();
+        if hp != f.hp || ammo != rounds || feedback > 0 || matches!(t, 15 | 35 | 60 | 85 | 95 | 209)
+        {
+            println!(
+                "target {t} pos={:?} lift={} aim={:?} ammo={} victim={:?} facing={:?} hp={} dmg={} kills={} feedback={} respawn={}",
+                p.pos,
+                p.height,
+                p.aim,
+                rounds,
+                f.pos,
+                f.facing,
+                f.hp,
+                b.stats[0].damage,
+                b.stats[0].eliminations,
+                feedback,
+                f.respawn_timer
+            );
+        }
+        if t < 50 {
+            for l in g.tracers.iter().filter(|l| l.age == 0.) {
+                println!("segment {t} {:?} {:?}", l.from, l.to);
+            }
+        }
+        if !r.impacts.is_empty() || !r.cues.is_empty() || matches!(t, 35 | 85 | 518) {
+            println!(
+                "remote {t} pos={:?} aim={:?} ammo={} victim={:?} hp={} damage={} kills={} impacts={:?} cues={}",
+                shooter.pos,
+                shooter.facing,
+                shooter.ammo_and_cap().0,
+                rf.pos,
+                rf.hp,
+                r.stats[0].damage,
+                r.stats[0].eliminations,
+                r.impacts,
+                r.cues.len()
+            );
+        }
+        let confirms: Vec<_> = g
+            .sounds
+            .iter()
+            .filter_map(|s| match s {
+                SoundCue::HitConfirm => Some(false),
+                SoundCue::KillConfirm => Some(true),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(confirms.len(), feedback);
+        if feedback != 0 {
+            assert_eq!(confirms, [t == 218]);
+            assert_eq!(g.hit_marker.as_ref().unwrap().kill, t == 218);
+        }
+        assert_eq!(b.impacts, r.impacts, "impacts at {t}");
+        assert_eq!(b.impacts.len(), feedback, "feedback at {t}");
+        assert_eq!(f.hp, rf.hp, "health at {t}");
+        assert_eq!(f.respawn_timer, rf.respawn_timer, "timer at {t}");
+        assert_eq!(f.pos, rf.pos, "victim position at {t}");
+        assert_eq!(f.facing, rf.facing, "pose at {t}");
+        assert_eq!(f.lift(), rf.lift());
+        assert_eq!(f.slot.armor, rf.slot.armor);
+        assert_eq!(b.stats[0].damage, r.stats[0].damage);
+        assert_eq!(b.stats[0].eliminations, r.stats[0].eliminations);
+        assert_eq!(shooter.ammo_and_cap().0, u16::from(rounds));
+        assert_eq!(p.height, shooter.lift());
+        assert!(
+            p.pos.distance(shooter.pos) < 0.001 && p.aim.distance(shooter.facing) < 0.0001,
+            "shooter at {t}"
+        );
+        let local_shots = g
+            .carbine_effects
+            .sounds
+            .iter()
+            .filter(|s| matches!(s, CarbineSound::Shot))
+            .count();
+        let remote_shots = r
+            .cues
+            .iter()
+            .filter(|(i, s)| {
+                *i == 0 && matches!(s, crate::editor::combat::WeaponCue::Gun(CarbineSound::Shot))
+            })
+            .count();
+        assert_eq!(local_shots, remote_shots);
+        assert_eq!(local_shots, usize::from(ammo - rounds));
+        if local_shots > 0 {
+            shots.push(t);
+        }
+        if feedback > 0 {
+            assert_eq!(
+                b.impacts,
+                [(
+                    0,
+                    1,
+                    b.stats[0].damage - hits.last().map_or(0, |p: &(usize, u32)| p.1)
+                )]
+            );
+            hits.push((t, b.stats[0].damage));
+        }
+        assert_eq!(b.kill_feed.len(), usize::from(t >= 218));
+        assert_eq!(r.kill_feed.len(), b.kill_feed.len());
+        assert_eq!(
+            g.sounds
+                .iter()
+                .filter(|s| matches!(s, SoundCue::EnemyDeath { .. }))
+                .count(),
+            usize::from(t == 218)
+        );
+        assert_eq!(f.hp == 0., (218..518).contains(&t));
+        if t == 518 {
+            assert_eq!((f.pos, f.hp), (vec2(752., 688.), 12.));
+        }
+        if t == 35 || t == 36 {
+            let l = g.tracers.last().unwrap();
+            let line = r
+                .trails
+                .iter()
+                .find(|l| l.is_player && l.age == 0.)
+                .unwrap();
+            let lift = Vec2::Y * line.height;
+            assert!(
+                l.from.distance(line.from - lift) < 0.0001
+                    && l.to.distance(line.to - lift) < 0.0001
+            );
+            let end = if t == 35 {
+                vec2(372.10196, 308.86115)
+            } else {
+                vec2(449.25003, 318.14005)
+            };
+            assert!(l.to.distance(end) < 0.0001);
+            if t == 35 {
+                assert!(l.from.distance(vec2(299.91632, 300.17908)) < 0.0001);
+            }
+            println!(
+                "remote_segment_target {t} {:?} {:?}",
+                line.from - lift,
+                line.to - lift
+            );
+        }
+        hp = f.hp;
+        ammo = rounds;
+    }
+    assert_eq!(hits, expected);
+    assert_eq!(
+        shots,
+        std::iter::once(35)
+            .chain((100..265).step_by(9))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(ammo, 10);
+}
+
+#[test]
+fn unified_play_initial_turn() {
+    let mut g = target_game();
+    g.player.aim = vec2(-0.76094157, 0.64882046);
+    g.player.facing_left = true;
+    for tick in 0..24 {
+        let c = sample(0);
+        g.update_step(DT, c, true, false);
+        let p = &g.player;
+        let delta = vec2(416., 306.) - p.render_grip_origin();
+        let error = p.aim * delta.length() - delta;
+        if tick == 5 {
+            assert!((error.y - 164.94347).abs() < 0.0001);
+        }
+        if tick >= 16 {
+            assert!(error.length() < 0.0001);
+        }
+        println!("turn {tick} {:?} {:?}", p.aim, error);
+    }
+}

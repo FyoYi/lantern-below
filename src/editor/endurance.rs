@@ -7,7 +7,7 @@ use crate::{
     game::{AimTarget, Controls, Game, Phase},
     weapon::WeaponKind,
 };
-use macroquad::prelude::*;
+use crate::sim_math::*;
 
 fn match_setup(seed: u64, human: Option<usize>) -> Setup {
     let weapons: Vec<_> = WeaponKind::ALL
@@ -140,6 +140,7 @@ fn result_credits_effective_damage_once_and_does_not_replay_last_frame_audio() {
     assert!(game.battle.as_ref().unwrap().cues.is_empty());
 }
 
+#[cfg(feature = "client")]
 #[test]
 fn fast_brush_drag_is_continuous_and_undoes_as_one_stroke() {
     let mut board = board::Board::generate(800);

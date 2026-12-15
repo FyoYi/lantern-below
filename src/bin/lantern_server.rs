@@ -19,7 +19,7 @@ use lantern_below::{
         protocol::{
             ClientPacket, F_AIMING, F_BURNING, F_FACING_LEFT, F_IN_SMOKE, F_INVULN, F_RELOADING,
             F_RUNNING, INPUT_ADS, INPUT_CYCLE_MODE, INPUT_DROP_SPARE, INPUT_HAS_PING,
-            INPUT_HAS_THROW, INPUT_HELD, INPUT_POINTER, INPUT_INTERACT, INPUT_JUMP, INPUT_PRESSED, INPUT_RELOAD,
+            INPUT_HELD, INPUT_INTERACT, INPUT_JUMP, INPUT_PRESSED, INPUT_RELOAD,
             INPUT_RUN, LobbySlotInfo, LobbySnapshot, MAX_HUMAN_PLAYERS_PER_ROOM, MAX_PACKET_BYTES,
             MatchInit, MatchSlotMeta, NetCrate, NetDamagedTile, NetDrop, NetEvent, NetEventKind,
             NetFighter, NetGrenade, NetInput, NetPrepAction, NetSlotEntry, NetSlotStats,
@@ -422,15 +422,11 @@ fn generate_room_code(rng: &mut u64, existing: &HashMap<String, Room>) -> String
 }
 
 fn net_input_to_bot_input(ni: NetInput) -> BotInput {
-    let throw_grenade = if ni.flags & INPUT_HAS_THROW != 0 {
-        Some(GrenadeThrow {
-            kind: grenade_from_u8(ni.throw_kind),
-            target: vec2(ni.throw_tx, ni.throw_ty),
-            fuse: None, // computed by the authoritative grenade hand
-        })
-    } else {
-        None
-    };
+    let throw_grenade = ni.throw_target().map(|target| GrenadeThrow {
+        kind: grenade_from_u8(ni.throw_kind),
+        target,
+        fuse: None, // computed by the authoritative grenade hand
+    });
     let team_message = if ni.flags & INPUT_HAS_PING != 0 {
         Some(TeamPacket::quick(
             team_signal_from_u8(ni.ping_signal),
@@ -1303,9 +1299,7 @@ fn main() {
                                         input.interact = false;
                                     }
                                     rm.battle.set_slot_input(slot, input);
-                                    let pointer = (ni.flags & INPUT_POINTER != 0)
-                                        .then_some(vec2(ni.throw_tx, ni.throw_ty));
-                                    rm.battle.set_slot_pointer(slot, pointer);
+                                    rm.battle.set_slot_pointer(slot, ni.pointer());
                                 }
                             }
                         }
@@ -1407,47 +1401,6 @@ fn main() {
                     rm.recent_sounds.extend(rm.battle.sound_events.drain(..));
 
                     // Collect authoritative events into reliable ring buffer
-                    let destroyed: Vec<_> = rm.battle.destroyed_tiles.drain(..).collect();
-                    for tile in destroyed {
-                        rm.push_event(NetEventKind::TileDestroyed {
-                            x: tile.x as i16,
-                            y: tile.y as i16,
-                        });
-                    }
-
-                    let impacts: Vec<_> = rm.battle.impacts.drain(..).collect();
-                    for (att, tgt, units) in impacts {
-                        rm.push_event(NetEventKind::Damage {
-                            attacker: att as u8,
-                            target: tgt as u8,
-                            units,
-                        });
-                    }
-
-                    let world_cues: Vec<_> = rm.battle.world_cues.drain(..).collect();
-                    for wc in world_cues {
-                        match wc {
-                            SoundCue::FragExplode { pos } => {
-                                rm.push_event(NetEventKind::FragExplode { x: pos.x, y: pos.y });
-                            }
-                            SoundCue::SmokeDeploy { pos } => {
-                                rm.push_event(NetEventKind::SmokeDeploy { x: pos.x, y: pos.y });
-                            }
-                            SoundCue::FireIgnite { pos } => {
-                                rm.push_event(NetEventKind::FireIgnite { x: pos.x, y: pos.y });
-                            }
-                            SoundCue::SpearDrop { pos } | SoundCue::SpearWallHit { pos } => {
-                                rm.push_event(NetEventKind::ThrowImpact {
-                                    at: pos.to_array(), wall: matches!(wc, SoundCue::SpearWallHit { .. })
-                                });
-                            }
-                            SoundCue::GrenadeBounce { pos } => {
-                                rm.push_event(NetEventKind::GrenadeBounce { x: pos.x, y: pos.y });
-                            }
-                            _ => {}
-                        }
-                    }
-
                     cues.append(&mut rm.battle.cues);
                     for (slot, cue) in cues {
                         let Some(f) = rm.battle.fighters[slot].as_ref() else {
@@ -1490,6 +1443,47 @@ fn main() {
                         }
                     }
 
+                    // A close-range hit can resolve on the firing tick. Emit shot before damage and kill.
+                    let destroyed: Vec<_> = rm.battle.destroyed_tiles.drain(..).collect();
+                    for tile in destroyed {
+                        rm.push_event(NetEventKind::TileDestroyed {
+                            x: tile.x as i16,
+                            y: tile.y as i16,
+                        });
+                    }
+
+                    let impacts: Vec<_> = rm.battle.impacts.drain(..).collect();
+                    for (att, tgt, units) in impacts {
+                        rm.push_event(NetEventKind::Damage {
+                            attacker: att as u8,
+                            target: tgt as u8,
+                            units,
+                        });
+                    }
+
+                    let world_cues: Vec<_> = rm.battle.world_cues.drain(..).collect();
+                    for wc in world_cues {
+                        match wc {
+                            SoundCue::FragExplode { pos } => {
+                                rm.push_event(NetEventKind::FragExplode { x: pos.x, y: pos.y });
+                            }
+                            SoundCue::SmokeDeploy { pos } => {
+                                rm.push_event(NetEventKind::SmokeDeploy { x: pos.x, y: pos.y });
+                            }
+                            SoundCue::FireIgnite { pos } => {
+                                rm.push_event(NetEventKind::FireIgnite { x: pos.x, y: pos.y });
+                            }
+                            SoundCue::SpearDrop { pos } | SoundCue::SpearWallHit { pos } => {
+                                rm.push_event(NetEventKind::ThrowImpact {
+                                    at: pos.to_array(), wall: matches!(wc, SoundCue::SpearWallHit { .. })
+                                });
+                            }
+                            SoundCue::GrenadeBounce { pos } => {
+                                rm.push_event(NetEventKind::GrenadeBounce { x: pos.x, y: pos.y });
+                            }
+                            _ => {}
+                        }
+                    }
 
                     let total_kills: usize = rm
                         .battle

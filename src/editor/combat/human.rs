@@ -217,3 +217,173 @@ impl Battle {
         }
     }
 }
+
+impl Battle {
+    pub(super) fn advance_human_rounds(&mut self, dt: f32) {
+        use crate::game::{BoltVolley, CrossbowBolt, Pellet, RoundVolley, TargetId};
+        if !self.bullets.iter().any(|b| b.human_launch.is_some()) {
+            return;
+        }
+        let map = self.map_view();
+        let mut bullets = std::mem::take(&mut self.bullets);
+        let mut trails = std::mem::take(&mut self.trails);
+        let mut volleys: [RoundVolley; MAX_SLOTS] = std::array::from_fn(|_| Default::default());
+        let mut bolts: [BoltVolley; MAX_SLOTS] = std::array::from_fn(|_| Default::default());
+        bullets.retain_mut(|b| {
+            let Some((origin, gun)) = b.human_launch else {
+                return true;
+            };
+            let settings = b.settings.expect("human round settings");
+            if gun == crate::gun_settings::Gun::Crossbow {
+                let mut bolt = CrossbowBolt {
+                    pos: b.pos,
+                    vel: b.dir * b.speed,
+                    height: b.height,
+                    distance: b.traveled,
+                };
+                let flying = bolts[b.owner].advance(
+                    &mut bolt,
+                    settings,
+                    map,
+                    dt,
+                    self.human_targets(Some(b.owner), true),
+                );
+                b.traveled = bolt.distance;
+                b.pos = bolt.pos;
+                return flying;
+            }
+            let mut pellet = Pellet {
+                origin,
+                direction: b.dir,
+                distance: b.traveled,
+                visible_after: b.visible_after,
+                height: b.height,
+                gun,
+                settings,
+            };
+            let lift = Vec2::Y * b.height;
+            let flying = volleys[b.owner].advance(
+                &mut pellet,
+                map,
+                dt,
+                self.human_targets(Some(b.owner), true),
+                |line| {
+                    trails.push(Trail {
+                        from: line.from + lift,
+                        to: line.to + lift,
+                        age: line.age,
+                        height: b.height,
+                        is_player: true,
+                    })
+                },
+            );
+            b.traveled = pellet.distance;
+            b.pos = origin + b.dir * b.traveled;
+            flying
+        });
+        self.trails = trails;
+        self.bullets = bullets;
+        // Resolve all contacts against the same pre-damage poses, then commit per owner.
+        for (owner, mut volley) in volleys.into_iter().enumerate() {
+            for group in volley.groups() {
+                let TargetId::Fighter(target) = group[0].0 else {
+                    unreachable!()
+                };
+                let damage = group.iter().map(|hit| u32::from(hit.1)).sum();
+                self.human_hit(owner, target, damage, DamageSource::Bullet);
+            }
+            for (tile, units) in volley.wood_hits {
+                self.damage_obstacle(tile, units);
+            }
+            if let Some(pos) = volley.wall_hit {
+                self.world_cues.push(SoundCue::BulletWallHit { pos });
+            }
+        }
+
+        for (owner, volley) in bolts.into_iter().enumerate() {
+            for (target, pos, _, damage) in volley.hits {
+                let TargetId::Fighter(target) = target else {
+                    unreachable!()
+                };
+                self.human_hit(owner, target, damage, DamageSource::Bullet);
+                self.world_cues.push(SoundCue::BoltImpact { pos });
+            }
+            for (tile, units) in volley.wood_hits {
+                self.damage_obstacle(tile, units);
+            }
+            for pos in volley.wall_hits {
+                self.world_cues.push(SoundCue::BoltImpact { pos });
+            }
+        }
+    }
+}
+
+impl Projectile {
+    pub(super) fn is_human_throw(&self) -> bool {
+        self.owner_is_human && matches!(self.special, Some(WeaponKind::Spear | WeaponKind::Dagger))
+    }
+}
+
+impl Battle {
+    pub(super) fn advance_human_throws(&mut self, dt: f32) {
+        use crate::game::{FlyingWeapon, TargetId, ThrowContact, thrown_tip};
+        if !self.bullets.iter().any(Projectile::is_human_throw) {
+            return;
+        }
+        let map = self.map_view();
+        let mut bullets = std::mem::take(&mut self.bullets);
+        let mut landed = Vec::new();
+        bullets.retain_mut(|b| {
+            if !b.is_human_throw() {
+                return true;
+            }
+            let kind = b.special.unwrap();
+            let mut flight = FlyingWeapon {
+                kind,
+                tip: b.pos,
+                direction: b.dir,
+                height: b.height,
+                release_distance: std::mem::take(&mut b.release_distance),
+                remaining: b.range - b.traveled,
+                speed: b.speed,
+                damage: b.damage as u8,
+                push: 0.,
+            };
+            let contact = flight.advance(map, dt, || self.human_targets(Some(b.owner), true));
+            b.pos = flight.tip;
+            b.traveled = b.range - flight.remaining;
+            if matches!(contact, ThrowContact::Flying) {
+                return true;
+            }
+            let grip = map.clamp_to_floor(
+                flight.tip - b.dir * thrown_tip(kind),
+                crate::arena::PLAYER_RADIUS,
+            );
+            landed.push((b.owner, flight, contact, grip));
+            false
+        });
+        self.bullets = bullets;
+        for (owner, flight, contact, grip) in landed {
+            let damage = u32::from(crate::weapon::health_units(flight.damage));
+            match contact {
+                ThrowContact::Body(TargetId::Fighter(target)) => {
+                    self.human_hit(owner, target, damage, DamageSource::Melee);
+                }
+                ThrowContact::Wall(tile) => {
+                    if let Some(tile) = tile
+                        && self.board.cell_kind(tile).destructible()
+                    {
+                        self.damage_obstacle(tile, damage);
+                    }
+                    self.world_cues
+                        .push(SoundCue::SpearWallHit { pos: flight.tip });
+                }
+                _ => {}
+            }
+            self.push_ground_drop(grip, DropItem::Slot(SlotEntry::weapon(flight.kind)));
+            let drop = self.drops.last_mut().unwrap();
+            drop.pos = grip;
+            drop.landing = Some((owner, flight.direction, flight.height));
+        }
+    }
+}

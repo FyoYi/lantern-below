@@ -346,6 +346,16 @@ impl Default for NetInput {
 }
 
 impl NetInput {
+    // v6 uses a single projected point. The pointer and release flags are independent:
+    // aiming must never synthesize a throw, and legacy throw packets still work.
+    pub fn pointer(self) -> Option<Vec2> {
+        (self.flags & INPUT_POINTER != 0).then_some(vec2(self.throw_tx, self.throw_ty))
+    }
+
+    pub fn throw_target(self) -> Option<Vec2> {
+        (self.flags & INPUT_HAS_THROW != 0).then_some(vec2(self.throw_tx, self.throw_ty))
+    }
+
     pub fn filter_switch(&mut self, last_input: u32) {
         if self.switch_seq <= last_input || self.switch_seq > self.seq {
             self.switch_slot = 255;
@@ -1092,6 +1102,18 @@ mod attachment_mask {
 
 #[cfg(test)]
 mod parity_tests {
+    #[test]
+    fn unified_play_v6_pointer_and_throw_flags_are_independent() {
+        for flags in [0, INPUT_POINTER, INPUT_HAS_THROW, INPUT_POINTER | INPUT_HAS_THROW] {
+            let input = NetInput { flags, throw_tx: 312.5, throw_ty: 74., ..Default::default() };
+            let wire = bincode::serialize(&input).unwrap();
+            let decoded: NetInput = bincode::deserialize(&wire).unwrap();
+            let point = vec2(312.5, 74.);
+            assert_eq!(decoded.pointer(), (flags & INPUT_POINTER != 0).then_some(point));
+            assert_eq!(decoded.throw_target(), (flags & INPUT_HAS_THROW != 0).then_some(point));
+        }
+    }
+
     use super::*;
     #[test]
     fn server_authoritative_wire_preserves_every_attachment_combination() {
