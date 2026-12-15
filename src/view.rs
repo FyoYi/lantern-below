@@ -1683,6 +1683,15 @@ pub fn draw_ui(
                     );
                     if let Some(SlotItem::Weapon(w)) = f.active_item() {
                         weapons.draw_silhouette(w, vec2(WIDTH - 76., HEIGHT - 13.), IVORY);
+                        if b.server_authoritative {
+                            let mut right = WIDTH - 8.;
+                            for part in f.loadout.active_attachments().slots.into_iter().flatten() {
+                                let text = part.short_name(language);
+                                right -= width(text, 0.62);
+                                outlined_label(text, right, HEIGHT - 27., 0.62, part.accent_color());
+                                right -= 5.;
+                            }
+                        }
                     }
                     if matches!(f.active_item(), Some(SlotItem::Weapon(_))) && let Some((n, cap)) = f.ammo() {
                         outlined_label(&format!("{n}/{cap}"), WIDTH - 54., HEIGHT - 16., 1., IVORY);

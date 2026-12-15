@@ -308,6 +308,7 @@ pub(crate) fn restore_drag_with_item(game: &mut Game, origin: DragOrigin, item: 
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum InventoryAction {
+    Interact,
     Select(usize),
     Quick(PendingOrigin),
     Drag(PendingOrigin, [f32; 2]),
@@ -317,6 +318,10 @@ impl InventoryAction {
     pub fn apply(self, game: &mut Game) {
         use PendingOrigin::*;
         let src = match self {
+            Self::Interact => {
+                game.pick_up_skirmish_item();
+                return;
+            }
             Self::Select(i) => {
                 if i < 4 {
                     game.select_combat_slot(i);

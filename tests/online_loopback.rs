@@ -30,6 +30,41 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
 }
 
 #[test]
+fn udp_slot_selection_survives_overtaken_input_and_is_consumed_once() {
+    use lantern_below::net::protocol::{ClientPacket, INPUT_BLOCKED, decode_packet};
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    let mut client = NetClient::connect(&socket.local_addr().unwrap().to_string()).unwrap();
+    let receive = || {
+        let mut buf = [0u8; 1024];
+        loop {
+            let (len, _) = socket.recv_from(&mut buf).unwrap();
+            if let Some(ClientPacket::Input(input)) = decode_packet(&buf[..len]) {
+                return input;
+            }
+        }
+    };
+    client.send_input(NetInput { switch_slot: 2, ..Default::default() });
+    let mut delayed = receive();
+    client.send_input(NetInput { move_x: 100, ..Default::default() });
+    let mut first = receive();
+    first.filter_switch(0);
+    assert_eq!((first.switch_slot, first.move_x), (2, 100));
+    delayed.filter_switch(first.seq);
+    assert_eq!(delayed.switch_slot, 255);
+    client.send_input(NetInput::default());
+    let mut duplicate = receive();
+    duplicate.filter_switch(first.seq);
+    assert_eq!(duplicate.switch_slot, 255);
+    client.send_input(NetInput { switch_slot: 3, ..Default::default() });
+    assert_eq!(receive().switch_slot, 3);
+    client.send_input(NetInput { flags: INPUT_BLOCKED, ..Default::default() });
+    assert_eq!(receive().switch_slot, 255);
+    client.send_input(NetInput::default());
+    assert_eq!(receive().switch_slot, 255);
+}
+
+#[test]
 fn udp_two_clients_plus_bot_full_match_loop() {
     let exe = std::path::Path::new("target/release/lantern-server.exe");
     assert!(
@@ -527,6 +562,32 @@ fn udp_custom_control_and_spectator() {
                 && s.fighters.iter().all(|f| f.hp > 0.)
         })
     }));
+    host.host_return_lobby();
+    assert!(wait_until(timeout, || {
+        host.poll();
+        guest.poll();
+        host.pending_return_lobby && guest.pending_return_lobby
+    }));
+    for client in [&host, &guest] {
+        let lobby = client.lobby.as_ref().unwrap();
+        let restored = lobby.custom_map.as_ref().unwrap();
+        assert_eq!(lobby.config.seed, 2468);
+        assert_eq!(restored.cells, map.cells);
+        assert_eq!(restored.spawns, map.spawns);
+        assert_eq!(restored.deployment.as_ref().unwrap().zone_count, 2);
+    }
+    guest.pending_return_lobby = false;
+    host.host_start_match();
+    assert!(wait_until(timeout, || {
+        host.poll();
+        guest.poll();
+        guest.pending_match_start.is_some()
+    }));
+    let next = guest.pending_match_start.as_ref().unwrap();
+    assert_eq!(next.seed, init.seed);
+    assert_eq!(next.board_rle, init.board_rle);
+    assert_eq!(next.spawn_points, init.spawn_points);
+    assert!(next.config.control_point);
 }
 
 #[test]

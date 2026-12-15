@@ -25,6 +25,7 @@ pub struct NetClient {
     pub latest_snapshot: Option<WorldSnapshot>,
     pub pending_return_lobby: bool,
     pub input_seq: u32,
+    pending_switch: Option<(u32, u8)>,
     pub last_event_id: u32,
     pub new_events: Vec<NetEvent>,
     recv_buf: Vec<u8>,
@@ -61,6 +62,7 @@ impl NetClient {
             latest_snapshot: None,
             pending_return_lobby: false,
             input_seq: 0,
+            pending_switch: None,
             last_event_id: 0,
             new_events: Vec::new(),
             recv_buf: vec![0u8; MAX_PACKET_BYTES],
@@ -145,6 +147,18 @@ impl NetClient {
     pub fn send_input(&mut self, mut input: NetInput) -> u32 {
         self.input_seq = self.input_seq.wrapping_add(1);
         input.seq = self.input_seq;
+        // A newer movement sample can overtake the selection packet. Carry
+        // the newest selection until a snapshot acknowledges that sequence.
+        if input.flags & crate::net::protocol::INPUT_BLOCKED != 0 {
+            self.pending_switch = None;
+            input.switch_slot = 255;
+        } else if input.switch_slot < 4 {
+            self.pending_switch = Some((input.seq, input.switch_slot));
+        }
+        if let Some((seq, slot)) = self.pending_switch {
+            input.switch_seq = seq;
+            input.switch_slot = slot;
+        }
         input.ack_event_id = self.last_event_id;
         self.send(&ClientPacket::Input(input));
         self.input_seq
@@ -190,6 +204,7 @@ impl NetClient {
                                 continue;
                             }
                             self.in_match = true;
+                            self.pending_switch = None;
                             self.recover_at = Instant::now() + std::time::Duration::from_secs(2);
                             self.last_event_id = 0;
                             self.new_events.clear();
@@ -218,6 +233,9 @@ impl NetClient {
                                         self.last_event_id = ev.id;
                                         self.new_events.push(*ev);
                                     }
+                                }
+                                if self.pending_switch.is_some_and(|(seq, _)| seq <= snap.ack_input_seq) {
+                                    self.pending_switch = None;
                                 }
                                 self.latest_snapshot = Some(snap);
                             }

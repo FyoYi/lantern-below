@@ -19,7 +19,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
+pub const SIM_STEP: f32 = 1. / 60.;
 pub const MAX_PACKET_BYTES: usize = 60_000;
 pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 8;
 
@@ -310,6 +311,8 @@ pub struct NetInput {
     pub aim_y: f32,
     pub flags: u16,
     pub switch_slot: u8, // 255 = none
+    /// Sequence of the original selection, also on piggybacked retries.
+    pub switch_seq: u32,
     pub throw_kind: u8,
     pub throw_tx: f32,
     pub throw_ty: f32,
@@ -329,6 +332,7 @@ impl Default for NetInput {
             aim_y: 0.,
             flags: 0,
             switch_slot: 255,
+            switch_seq: 0,
             throw_kind: 0,
             throw_tx: 0.,
             throw_ty: 0.,
@@ -340,6 +344,12 @@ impl Default for NetInput {
 }
 
 impl NetInput {
+    pub fn filter_switch(&mut self, last_input: u32) {
+        if self.switch_seq <= last_input || self.switch_seq > self.seq {
+            self.switch_slot = 255;
+        }
+    }
+
     pub fn movement_vec(self) -> Vec2 {
         vec2(f32::from(self.move_x) / 100.0, f32::from(self.move_y) / 100.0).clamp_length_max(1.0)
     }
@@ -465,6 +475,8 @@ pub struct NetFighter {
     pub single_load: bool,
     pub bow_anim: f32,
     pub held: Option<SlotItem>,
+    #[serde(with = "attachment_mask")]
+    pub held_attachments: WeaponAttachments,
     pub pose: [f32; 4],
     pub melee: crate::spear::Spear,
     pub dagger: crate::weapon::Dagger,

@@ -35,7 +35,7 @@ use crate::{
         client::NetClient,
         protocol::{
             F_BURNING, F_IN_SMOKE, F_INVULN, F_RELOADING, F_RUNNING, INPUT_ADS, INPUT_CYCLE_MODE,
-            INPUT_DROP_SPARE, INPUT_HAS_PING, INPUT_HAS_THROW, INPUT_HELD, INPUT_INTERACT,
+            INPUT_DROP_SPARE, INPUT_HAS_PING, INPUT_HAS_THROW, INPUT_HELD,
             INPUT_JUMP, INPUT_PRESSED, INPUT_RELOAD, INPUT_RUN, MatchInit, MatchSlotMeta,
             NetEventKind, NetFighter, NetInput, NetPrepAction, NetSpawnChoice, RoomConfig,
             WorldSnapshot, armor_from_u8, bot_preset_count, bot_preset_name, bot_preset_role,
@@ -697,13 +697,6 @@ impl OnlineMatchState {
                     cb.reserve = reserve;
                     cb.sync_reload(lf.reload);
                 }
-                let kit = loadout.active_attachments();
-                self.game.player.carbine.recoil_mult = kit.recoil_multiplier();
-                self.game.player.carbine.spread_mult = kit.spread_multiplier();
-                self.game.player.shotgun.recoil_mult = kit.recoil_multiplier();
-                self.game.player.shotgun.spread_mult = kit.spread_multiplier();
-                self.game.player.crossbow.recoil_mult = kit.recoil_multiplier();
-                self.game.player.crossbow.spread_mult = kit.spread_multiplier();
                 if let Some(fm) = fire_mode_from_u8(snap.local_fire_mode) {
                     let p = &mut self.game.player;
                     if wk == WeaponKind::Shotgun {
@@ -724,6 +717,14 @@ impl OnlineMatchState {
             } else {
                 self.game.player.weapon = None;
             }
+            // Clear the previous weapon modifiers on empty and throwable slots too.
+            let kit = loadout.active_attachments();
+            self.game.player.carbine.recoil_mult = kit.recoil_multiplier();
+            self.game.player.carbine.spread_mult = kit.spread_multiplier();
+            self.game.player.shotgun.recoil_mult = kit.recoil_multiplier();
+            self.game.player.shotgun.spread_mult = kit.spread_multiplier();
+            self.game.player.crossbow.recoil_mult = kit.recoil_multiplier();
+            self.game.player.crossbow.spread_mult = kit.spread_multiplier();
         }
 
         // Process reliable events (audio + muzzle flash + casings + recoil + kill feed + popups + wall destruction)
@@ -963,6 +964,8 @@ impl OnlineMatchState {
 struct FirePrediction {
     control: Option<(WeaponKind, crate::gun_settings::FireControl)>,
     ready_at: f32,
+    last_weapon: Option<WeaponKind>,
+    interrupted_through: u32,
     confirmed: u32,
     wait_for_ack: u32,
     pending: std::collections::VecDeque<(u32, u32, WeaponKind)>,
@@ -971,7 +974,11 @@ struct FirePrediction {
 impl FirePrediction {
     fn interrupt(&mut self) {
         self.control = None;
-        // Keep outstanding IDs until acknowledged, including across menu transitions.
+        // A delayed accepted shot must still consume its prediction. Once the
+        // server has processed the interrupted input, retire only that prefix.
+        if let Some(p) = self.pending.back() {
+            self.interrupted_through = p.1;
+        }
     }
 
     fn trigger(&mut self, seq: u32, now: f32, w: WeaponKind,
@@ -979,8 +986,9 @@ impl FirePrediction {
                ammo: u16, held: bool, pressed: bool) -> bool {
         use crate::gun_settings::FireControl;
         if self.control.as_ref().is_none_or(|(weapon, fc)| *weapon != w || fc.mode() != Some(mode)) {
-            if self.control.as_ref().is_some_and(|(weapon, _)| *weapon != w) {
+            if self.last_weapon != Some(w) {
                 self.ready_at = now;
+                self.last_weapon = Some(w);
             }
             self.control = Some((w, FireControl::new(mode, settings)));
         }
@@ -990,16 +998,43 @@ impl FirePrediction {
             fc.cancel_burst();
             return false;
         }
-        if now < self.ready_at || fc.mode() != Some(mode) || !fc.wants_shot(held, pressed) {
+        // Only speculate a bounded number of shots during a network stall.
+        // Further authoritative events still play through confirm().
+        if self.pending.len() >= 2 || now + 0.00001 < self.ready_at || fc.mode() != Some(mode) || !fc.wants_shot(held, pressed) {
             return false;
         }
-        self.ready_at = now + fc.after_shot(mode, settings, (rounds - 1).min(255) as u8);
+        // Match Carbine::advance and the other authoritative arms exactly.
+        // e.g. 0.1f32 still has a positive remainder after six 60 Hz steps.
+        let mut remaining = fc.after_shot(mode, settings, (rounds - 1).min(255) as u8);
+        let mut ticks = 0;
+        while remaining > 0. && ticks < 60 * 60 {
+            remaining -= crate::net::protocol::SIM_STEP;
+            ticks += 1;
+        }
+        self.ready_at = now + ticks as f32 * crate::net::protocol::SIM_STEP;
         self.pending.push_back((self.confirmed + self.pending.len() as u32 + 1, seq, w));
         true
     }
 
-    fn confirm(&self, id: u32, w: WeaponKind) -> bool {
-        id <= self.confirmed || self.pending.iter().any(|p| p.0 == id && p.2 == w)
+    fn confirm(&mut self, id: u32, w: WeaponKind) -> bool {
+        if id <= self.confirmed {
+            return true;
+        }
+        // Rejected old weapon and accepted new weapon may be acknowledged in
+        // one snapshot. The old speculative ID then belongs to the new weapon.
+        if let Some(index) = self.pending.iter().position(|p| p.0 == id) {
+            if self.pending[index].2 == w {
+                return true;
+            }
+            if self.pending[index].1 <= self.interrupted_through
+                && self.pending.get(index + 1).is_some_and(|p| p.2 == w)
+            {
+                self.pending.remove(index);
+                self.pending[index].0 = id;
+                return true;
+            }
+        }
+        false
     }
 
     fn reconcile(&mut self, count: u32, ack: u32) {
@@ -1008,10 +1043,17 @@ impl FirePrediction {
         if ack >= self.wait_for_ack { self.wait_for_ack = 0; }
         self.pending.retain(|p| p.0 > count);
         // Allow a few server ticks for fire cadence rounding and reordered inputs.
-        if self.pending.front().is_some_and(|p| ack.saturating_sub(p.1) > 5) {
-            self.pending.clear();
-            self.interrupt();
-            self.ready_at = 0.;
+        let rejected = |seq| (seq <= self.interrupted_through && seq <= ack)
+            || ack.saturating_sub(seq) > 5;
+        while self.pending.front().is_some_and(|p| rejected(p.1)) {
+            self.pending.pop_front();
+            if self.pending.is_empty() {
+                self.control = None;
+                self.ready_at = 0.;
+            }
+        }
+        for (index, p) in self.pending.iter_mut().enumerate() {
+            p.0 = count + index as u32 + 1;
         }
     }
 }
@@ -2350,7 +2392,16 @@ impl OnlineController {
             if reload { flags |= INPUT_RELOAD; }
             if run { flags |= INPUT_RUN; }
             if jump { flags |= INPUT_JUMP; }
-            if interact { flags |= INPUT_INTERACT; }
+            // Use the sequenced inventory channel. A one-frame F/E press must
+            // survive a dropped input or a newer movement packet overtaking it.
+            if interact {
+                ms.inventory_seq += 1;
+                ms.pending_inventory.push_back((
+                    ms.inventory_seq,
+                    crate::inventory_action::InventoryAction::Interact,
+                ));
+                ms.resend_at = 0.;
+            }
             if cycle_mode { flags |= INPUT_CYCLE_MODE; }
             if drop_spare { flags |= INPUT_DROP_SPARE; }
             if throw_now { flags |= INPUT_HAS_THROW; }
@@ -2385,6 +2436,7 @@ impl OnlineController {
                         aim_y: ms.aim_dir.y,
                         flags,
                         switch_slot,
+                        switch_seq: 0,
                         throw_kind,
                         throw_tx: world_pointer.x,
                         throw_ty: world_pointer.y,
@@ -2471,7 +2523,13 @@ impl OnlineController {
                         direction: vec2(nf.pose[2], nf.pose[3]),
                     });
                     bf.loadout = match nf.held {
-                        Some(SlotItem::Weapon(w)) => Loadout::single_weapon(w),
+                        Some(SlotItem::Weapon(w)) => {
+                            let mut loadout = Loadout::single_weapon(w);
+                            if let Some(entry) = &mut loadout.slots[loadout.active] {
+                                entry.attachments = nf.held_attachments;
+                            }
+                            loadout
+                        }
                         Some(SlotItem::Throwable(g)) => {
                             let mut loadout = Loadout::empty();
                             loadout.active = crate::grenade::SLOT_THROWABLE;
@@ -2889,6 +2947,102 @@ fn draw_text_input_box(rect: Rect, text: &str, active: bool, now: f32) {
 mod parity_tests {
     use super::*;
     use crate::gun_settings::{FireMode, Gun, GunSettings};
+
+    #[test]
+    fn server_authoritative_prediction_tracks_real_fixed_step_under_stalls() {
+        use crate::carbine::Carbine;
+        let w = WeaponKind::Carbine;
+        let mut settings = GunSettings::defaults(Gun::Carbine);
+        settings.set(Field::AutoEnabled, 1.);
+        settings.set(Field::AutoInterval, 0.1);
+        let mut gun = Carbine::new(settings, None, Some(30));
+        gun.set_fire_mode(FireMode::Auto);
+        let mut pred = FirePrediction::default();
+        let mut shots = Vec::new();
+        let mut feedback = Vec::new();
+        let mut confirmed = 0;
+        let mut ack = 0;
+        let mut held = false;
+        let mut frames = Vec::new();
+        for tick in 0..80u32 {
+            // Three ticks upstream. Miss a held sample and two render frames.
+            if tick >= 3 && !matches!(tick - 3, 12 | 13 | 32) {
+                ack = tick - 3 + 1;
+                held = tick - 3 < 55;
+            }
+            gun.advance(1. / 60.);
+            if held && gun.fire(Vec2::X).is_some() {
+                shots.push(tick - 3);
+            }
+            frames.push((shots.len() as u32, ack, gun.rounds()));
+            if matches!(tick, 12 | 13) { continue; }
+            // 30 Hz snapshots, three ticks downstream and periodic loss.
+            if tick >= 3 && tick % 2 == 1 && tick % 10 != 7 {
+                let (count, seq, _) = frames[(tick - 3) as usize];
+                for id in confirmed + 1..=count {
+                    if !pred.confirm(id, w) { feedback.push(tick); }
+                }
+                confirmed = count;
+                pred.reconcile(count, seq);
+                pred.reconcile(count.saturating_sub(1), seq.saturating_sub(6));
+            }
+            if pred.trigger(tick + 1, tick as f32 / 60., w, FireMode::Auto, settings,
+                            30 - confirmed as u16, tick < 55, tick == 0) {
+                feedback.push(tick);
+            }
+        }
+        println!("server={shots:?} feedback={feedback:?} rounds={}", gun.rounds());
+        assert_eq!(shots, [0, 7, 14, 21, 28, 35, 42, 49]);
+        assert_eq!(gun.rounds(), 22);
+        assert_eq!(feedback.first(), Some(&0));
+        assert_eq!(feedback.len(), shots.len());
+        assert!(pred.pending.is_empty());
+        assert_eq!(confirmed, 8);
+        pred.interrupt();
+        assert!(pred.trigger(81, 1.4, w, FireMode::Auto, settings, 22, true, true));
+        assert!(pred.confirm(9, w));
+        pred.reconcile(9, 81);
+        assert!(pred.pending.is_empty());
+    }
+
+    #[test]
+    fn server_authoritative_prediction_bounds_stalls_and_retires_only_rejected_prefix() {
+        let mut pred = FirePrediction::default();
+        let mut settings = GunSettings::defaults(Gun::Carbine);
+        settings.set(Field::AutoEnabled, 1.);
+        settings.set(Field::AutoInterval, 0.1);
+        let w = WeaponKind::Carbine;
+        let mut played = 0;
+        for seq in 1..=60 {
+            if pred.trigger(seq, seq as f32 / 60., w, FireMode::Auto, settings, 30, true, seq == 1) {
+                played += 1;
+            }
+        }
+        assert_eq!(played, 2);
+        assert_eq!(pred.pending.len(), 2);
+        pred.interrupt();
+        assert!(pred.confirm(1, w));
+        pred.reconcile(1, 5);
+        assert_eq!(pred.pending.len(), 1);
+        pred.reconcile(1, 60);
+        assert!(pred.pending.is_empty());
+        assert!(!pred.confirm(2, w));
+        assert!(pred.trigger(61, 1.02, w, FireMode::Auto, settings, 29, true, true));
+        assert!(pred.confirm(2, w));
+        pred.reconcile(2, 61);
+        assert!(pred.pending.is_empty());
+        // A delayed acknowledgement for an interrupted press must not
+        // discard a prediction made with the newly selected weapon.
+        assert!(pred.trigger(75, 1.25, w, FireMode::Auto, settings, 28, true, true));
+        pred.interrupt();
+        let other = WeaponKind::Pistol;
+        let mut pistol = GunSettings::defaults(Gun::Carbine);
+        pistol.set(Field::SingleEnabled, 1.);
+        assert!(pred.trigger(76, 1.27, other, FireMode::Single, pistol, 11, true, true));
+        assert!(pred.confirm(3, other), "coalesced ack must not replay the new weapon");
+        pred.reconcile(3, 76);
+        assert!(pred.pending.is_empty());
+    }
 
     #[test]
     fn server_authoritative_fire_prediction_100ms_loss_and_reordering() {

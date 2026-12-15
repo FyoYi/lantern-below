@@ -8348,6 +8348,48 @@ mod tests {
     }
 
     #[test]
+    fn server_authoritative_repeated_input_one_shot_one_impact_and_kit_effects() {
+        use crate::attachments::{AttachmentKind, WeaponAttachments};
+        let mut battle = network_duel();
+        for i in 0..2 {
+            let f = battle.fighters[i].as_mut().unwrap();
+            f.pos = center(ivec2(10 + i as i32, 10));
+            f.previous = f.pos;
+            f.invuln_timer = 0.;
+            f.armor = ArmorState::NONE;
+        }
+        let f = battle.fighters[0].as_mut().unwrap();
+        let mut kit = WeaponAttachments::new();
+        for a in AttachmentKind::ALL {
+            kit.slots[a.slot().index()] = Some(a);
+        }
+        *f.loadout.slot_attachments_mut(0).unwrap() = kit;
+        let before = f.arm.rounds().unwrap();
+        let hp = battle.fighters[1].as_ref().unwrap().hp;
+        for _ in 0..3 {
+            battle.set_slot_input(0, BotInput {
+                aim: Vec2::X, pressed: true, ..Default::default()
+            });
+        }
+        let mut impacts = Vec::new();
+        for _ in 0..30 {
+            battle.update(None, 1. / 60.);
+            impacts.extend_from_slice(&battle.impacts);
+        }
+        let f = battle.fighters[0].as_ref().unwrap();
+        assert_eq!(f.arm.rounds(), Some(before - 1));
+        let Arm::Magazine(g) = &f.arm else { panic!("expected magazine") };
+        assert!((g.recoil_mult - 0.68).abs() < 0.0001);
+        assert!((g.spread_mult - 0.90).abs() < 0.0001);
+        assert_eq!(impacts.len(), 1);
+        let (attacker, victim, damage) = impacts[0];
+        assert_eq!((attacker, victim), (0, 1));
+        assert!(damage > 0);
+        assert_eq!(battle.stats[0].damage, damage);
+        assert!(battle.fighters[1].as_ref().unwrap().hp < hp);
+    }
+
+    #[test]
     fn server_authoritative_weapon_catalog_switch_and_ammo() {
         use crate::{
             attachments::WeaponAttachments,

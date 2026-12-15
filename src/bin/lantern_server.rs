@@ -43,8 +43,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const TICK_HZ: f32 = 60.0;
-const TICK_DT: f32 = 1.0 / TICK_HZ;
+const TICK_DT: f32 = lantern_below::net::protocol::SIM_STEP;
 const SNAPSHOT_EVERY_TICKS: u32 = 2; // 30 Hz snapshots
 const CLIENT_TIMEOUT_SECS: f32 = 12.0;
 const MAX_RETAINED_EVENTS: usize = 64;
@@ -667,6 +666,11 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
             single_load: f.gun().is_some_and(|g| g.loading_singly),
             bow_anim: f.bow().map_or(0., |cb| cb.fire_anim),
             held: f.active_item(),
+            held_attachments: if matches!(f.active_item(), Some(SlotItem::Weapon(_))) {
+                f.loadout.active_attachments()
+            } else {
+                Default::default()
+            },
             melee: f.melee,
             dagger: f.dagger,
             pose: [
@@ -1274,8 +1278,11 @@ fn main() {
                                 && room.running.is_some()
                             {
                                 room.running = None;
-                                // Refresh seed slightly for next round
-                                room.config.seed = room.config.seed.wrapping_add(137);
+                                // Rotate generated arenas only. A custom deployment's seed
+                                // also determines its objectives and must survive a rematch.
+                                if room.custom_map.is_none() {
+                                    room.config.seed = room.config.seed.wrapping_add(137);
+                                }
                                 for h in &room.humans {
                                     let snap = room.lobby_snapshot_for(h.addr);
                                     send_pkt(&socket, h.addr, &ServerPacket::ReturnedToLobby(snap));
@@ -1295,7 +1302,7 @@ fn main() {
                                 rm.battle.inventory(h.slot, Some(action));
                             }
                         }
-                        ClientPacket::Input(ni) => {
+                        ClientPacket::Input(mut ni) => {
                             if ![
                                 ni.aim_x,
                                 ni.aim_y,
@@ -1315,6 +1322,7 @@ fn main() {
                                 let mut human_slot = None;
                                 if let Some(h) = room.humans.iter_mut().find(|h| h.addr == src) {
                                     if !h.spectator && ni.seq > h.last_input_seq {
+                                        ni.filter_switch(h.last_input_seq);
                                         h.last_input_seq = ni.seq;
                                         h.input_time = now;
                                         human_slot = Some(h.slot);
