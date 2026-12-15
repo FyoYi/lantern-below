@@ -350,6 +350,7 @@ enum FiredShot {
     Gun(Vec2),
     BladeThrust(Vec2),
     BladeThrow {
+        release_distance: f32,
         dir: Vec2,
         speed: f32,
         range: f32,
@@ -498,6 +499,7 @@ impl Arm {
                         };
                         emit(WeaponCue::Action(SoundCue::SpearThrow { power: frac }));
                         return Some(FiredShot::BladeThrow {
+                            release_distance: 0.,
                             dir,
                             speed: lerp(MeleeField::MinSpeed, MeleeField::MaxSpeed),
                             range: lerp(MeleeField::MinRange, MeleeField::MaxRange),
@@ -641,6 +643,17 @@ impl Fighter {
             g.set_fire_mode(mode);
         }
     }
+    pub fn cancel_trigger(&mut self) {
+        if let Some(cb) = self.crossbow.as_mut() {
+            cb.fire_control.cancel_burst();
+        }
+        match &mut self.arm {
+            Arm::Magazine(g) => g.fire_control.cancel_burst(),
+            Arm::Shells(g) => g.fire_control.cancel_burst(),
+            Arm::Blade { .. } => {}
+        }
+    }
+
     pub fn reset_special(&mut self) {
         self.melee = Default::default();
         self.dagger = Default::default();
@@ -731,6 +744,7 @@ impl Fighter {
                     power: charge.unwrap_or(0.),
                 });
                 Some(FiredShot::BladeThrow {
+                    release_distance: (p.tip_distance - (crate::arena::PLAYER_RADIUS + 1.)).max(0.),
                     dir: self.facing,
                     speed: p.speed,
                     range: p.range,
@@ -903,6 +917,42 @@ impl Fighter {
         self.brain.opponent_profile(slot)
     }
 
+    pub fn bow(&self) -> Option<&crate::crossbow::Crossbow> {
+        self.crossbow.as_ref()
+    }
+
+    pub fn reload_phase(&self) -> Option<f32> {
+        if let Some(cb) = &self.crossbow { return cb.reload_progress(); }
+        match &self.arm {
+            Arm::Magazine(g) => g.reload_progress(),
+            Arm::Shells(g) => g.reload_progress(),
+            Arm::Blade { .. } => None,
+        }
+    }
+
+    #[cfg(feature = "client")]
+    pub(crate) fn sync_remote_arm(&mut self, state: &crate::net::protocol::NetFighter) {
+        self.crossbow = None;
+        match &mut self.arm {
+            Arm::Magazine(g) => {
+                g.set_rounds(state.rounds);
+                if self.slot.weapon == WeaponKind::Crossbow {
+                    let mut cb = crate::crossbow::Crossbow::from_saved(g.settings, Some(state.rounds), None);
+                    cb.sync_reload(state.reload);
+                    cb.fire_anim = state.bow_anim;
+                    self.crossbow = Some(cb);
+                } else {
+                    g.sync_action(state.reload, state.single_load, state.bolt);
+                }
+            }
+            Arm::Shells(g) => {
+                g.set_rounds(state.rounds);
+                g.sync_reload(state.reload);
+            }
+            Arm::Blade { .. } => {}
+        }
+    }
+
     pub fn gun(&self) -> Option<&Carbine> {
         if let Arm::Magazine(g) = &self.arm {
             Some(g)
@@ -993,6 +1043,7 @@ impl Fighter {
 }
 
 pub struct Projectile {
+    pub release_distance: f32,
     pub special: Option<WeaponKind>,
     pub owner: usize,
     pub pos: Vec2,
@@ -1050,6 +1101,8 @@ pub enum DropItem {
 
 #[derive(Clone, Copy)]
 pub struct GroundDrop {
+    // A combat throw remains reserved to its owner, outside ordinary loot and backpacks.
+    pub landing: Option<(usize, Vec2, f32)>,
     pub id: u32,
     pub origin: Vec2,
     pub pos: Vec2,
@@ -2701,7 +2754,7 @@ impl Battle {
         }
         self.drops
             .iter()
-            .filter(|d| d.pos.distance_squared(pos) <= max_sq)
+            .filter(|d| d.landing.is_none() && d.pos.distance_squared(pos) <= max_sq)
             .min_by(|a, b| {
                 a.pos
                     .distance_squared(pos)
@@ -2826,13 +2879,14 @@ impl Battle {
     }
 
     pub(crate) fn push_popped_drop(&mut self, origin: Vec2, target: Vec2, item: DropItem) {
-        if self.drops.len() >= 64 {
-            self.drops.remove(0);
+        if self.drops.len() >= 64 && let Some(i) = self.drops.iter().position(|d| d.landing.is_none()) {
+            self.drops.remove(i);
         }
         let id = self.next_entity_id;
         self.next_entity_id += 1;
         let drop_pos = self.board.move_body(origin, target - origin);
         self.drops.push(GroundDrop {
+            landing: None,
             id,
             origin,
             pos: drop_pos,
@@ -3044,7 +3098,7 @@ impl Battle {
                 .iter()
                 .enumerate()
                 .filter(|(_, d)| {
-                    d.pos.distance_squared(f_pos) <= max_sq
+                    d.landing.is_none() && d.pos.distance_squared(f_pos) <= max_sq
                         && match d.item {
                             DropItem::Slot(entry) => {
                                 is_human
@@ -3179,7 +3233,7 @@ impl Battle {
     }
 
     pub fn take_ground_drop(&mut self, drop_id: u32) -> Option<DropItem> {
-        let idx = self.drops.iter().position(|d| d.id == drop_id)?;
+        let idx = self.drops.iter().position(|d| d.id == drop_id && d.landing.is_none())?;
         if let DropItem::Slot(SlotEntry {
             item: SlotItem::Throwable(g),
             count,
@@ -3195,6 +3249,18 @@ impl Battle {
 
     pub fn take_nearest_human_interact(&mut self) -> Option<(Vec2, Option<DropItem>, bool)> {
         let human_slot = self.inventory_owner()?;
+        let actor = self.fighters[human_slot].as_ref()?;
+        if actor.hp > 0. && actor.lift < 6.
+            && let Some((idx, _)) = self.drops.iter().enumerate().filter(|(_, d)| {
+                d.landing.is_some_and(|(owner, _, height)| owner == human_slot && height == 0.)
+                    && d.pos.distance_squared(actor.pos) <= crate::game::SPEAR_PICKUP_RADIUS.powi(2)
+            }).min_by(|(_, a), (_, b)| a.pos.distance_squared(actor.pos)
+                .total_cmp(&b.pos.distance_squared(actor.pos)))
+        {
+            let d = self.drops.swap_remove(idx);
+            self.cues.push((human_slot, WeaponCue::Action(SoundCue::SpearPickup)));
+            return Some((d.pos, Some(d.item), false));
+        }
         let f_pos = self.fighters[human_slot]
             .as_ref()
             .filter(|f| f.hp > 0.)?
@@ -3232,7 +3298,7 @@ impl Battle {
             .drops
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.pos.distance_squared(f_pos) <= max_sq)
+            .filter(|(_, d)| d.landing.is_none() && d.pos.distance_squared(f_pos) <= max_sq)
             .min_by(|(_, a), (_, b)| {
                 a.pos
                     .distance_squared(f_pos)
@@ -4153,6 +4219,18 @@ impl Battle {
         });
         self.drops.retain_mut(|d| {
             d.age += dt;
+            if let Some((owner, _, height)) = &mut d.landing {
+                if self.fighters[*owner].as_ref().is_none_or(|f| f.hp <= 0.) {
+                    return false;
+                }
+                if *height > 0. {
+                    *height = (*height - crate::game::SPEAR_FALL_SPEED * dt).max(0.);
+                    if *height == 0. {
+                        self.world_cues.push(SoundCue::SpearDrop { pos: d.pos });
+                    }
+                }
+                return true;
+            }
             d.ttl -= dt;
             d.ttl > 0.0
         });
@@ -4934,7 +5012,7 @@ impl Battle {
             }; 16];
             let mut drop_len = 0usize;
             if !smoke_blinded {
-                for dr in &self.drops {
+                for dr in self.drops.iter().filter(|d| d.landing.is_none()) {
                     if drop_len >= drop_buf.len() {
                         break;
                     }
@@ -5604,6 +5682,7 @@ impl Battle {
                                         cand_pos
                                     };
                                     self.bullets.push(Projectile {
+                                        release_distance: 0.,
                                         special: (f.slot.weapon == WeaponKind::Crossbow)
                                             .then_some(WeaponKind::Crossbow),
                                         owner: i,
@@ -5622,6 +5701,7 @@ impl Battle {
                                     });
                                 } else {
                                     self.bullets.push(Projectile {
+                                        release_distance: 0.,
                                         special: (f.slot.weapon == WeaponKind::Crossbow)
                                             .then_some(WeaponKind::Crossbow),
                                         owner: i,
@@ -5721,6 +5801,7 @@ impl Battle {
                                 (safe_origin, base_barrel)
                             };
                             self.bullets.push(Projectile {
+                                release_distance: 0.,
                                 special: (f.slot.weapon == WeaponKind::Crossbow)
                                     .then_some(WeaponKind::Crossbow),
                                 owner: i,
@@ -5758,6 +5839,7 @@ impl Battle {
                         self.cues.push((i, cue));
                         push_sound(i, f.pos, SoundKind::Melee, SoundKind::Melee.max_dist());
                         self.bullets.push(Projectile {
+                            release_distance: 0.,
                             special: None,
                             owner: i,
                             pos: f.pos,
@@ -5776,6 +5858,7 @@ impl Battle {
                     }
                 }
                 FiredShot::BladeThrow {
+                    release_distance,
                     dir,
                     speed,
                     range,
@@ -5784,9 +5867,10 @@ impl Battle {
                     f.next_trigger = 0.22;
                     push_sound(i, f.pos, SoundKind::Melee, SoundKind::Melee.max_dist());
                     self.bullets.push(Projectile {
+                        release_distance,
                         special: Some(f.slot.weapon),
                         owner: i,
-                        pos: f.pos,
+                        pos: if is_server_human { f.pos + dir * (crate::arena::PLAYER_RADIUS + 1.) } else { f.pos },
                         dir,
                         traveled: 0.,
                         visible_after: 0.,
@@ -5794,7 +5878,9 @@ impl Battle {
                         range,
                         speed,
                         damage,
-                        width: crate::spear::TIP_RADIUS,
+                        width: if is_server_human && f.slot.weapon == WeaponKind::Dagger {
+                            1.5
+                        } else { crate::spear::TIP_RADIUS },
                         height: shot_height,
                         settings: None,
                         source: DamageSource::Melee,
@@ -5897,9 +5983,28 @@ impl Battle {
             std::array::from_fn(|a| std::array::from_fn(|b| self.same_team(a, b)));
         let mut wood_hits = Vec::new();
         let mut landed = Vec::new();
+        let throw_map = self.map_view();
         self.bullets.retain_mut(|b| {
-            let step = (b.range - b.traveled).min(b.speed * dt);
-            let (open, wall_tile) = self.board.clearance_with_hit(b.pos, b.dir, step, b.height);
+            let step = (b.range - b.traveled).min(b.speed * dt + std::mem::take(&mut b.release_distance));
+            let thrown = self.server_authoritative && b.owner_is_human
+                && matches!(b.special, Some(WeaponKind::Spear | WeaponKind::Dagger));
+            let (open, wall_tile) = if thrown {
+                // Same tip radius and two-pixel collision steps as Game::advance_thrown_weapon.
+                let steps = (step / 2.).ceil().max(1.) as usize;
+                let stride = step / steps as f32;
+                let mut result = (step, None);
+                for i in 1..=steps {
+                    let to = b.pos + b.dir * (stride * i as f32);
+                    let tile = throw_map.blocked_projectile(to, b.width, b.height);
+                    if tile.is_some() || !throw_map.contains_world(to) {
+                        result = (stride * (i - 1) as f32, tile);
+                        break;
+                    }
+                }
+                result
+            } else {
+                self.board.clearance_with_hit(b.pos, b.dir, step, b.height)
+            };
             let end = b.pos + b.dir * open;
             let tick_fraction = (open / (b.speed * dt)).clamp(0., 1.);
             let elevated = b.height > LOW_OBSTACLE_HEIGHT;
@@ -5963,7 +6068,7 @@ impl Battle {
             b.pos += b.dir * distance;
             b.traveled += distance;
             let vis_from = b.visible_after.max(prev_traveled);
-            if b.traveled > vis_from {
+            if b.traveled > vis_from && !(self.server_authoritative && b.owner_is_human && b.special.is_some()) {
                 let trail_from = from + b.dir * (vis_from - prev_traveled);
                 self.trails.push(Trail {
                     from: trail_from,
@@ -6013,15 +6118,20 @@ impl Battle {
                 && b.owner_is_human
                 && let Some(w @ (WeaponKind::Spear | WeaponKind::Dagger)) = b.special
             {
-                let grip = self
-                    .board
-                    .move_body(b.pos, -b.dir * crate::game::thrown_tip(w));
-                landed.push((grip, DropItem::Slot(SlotEntry::weapon(w))));
+                let grip = throw_map.clamp_to_floor(
+                    b.pos - b.dir * crate::game::thrown_tip(w), crate::arena::PLAYER_RADIUS);
+                if hit.is_none() && open < step {
+                    self.world_cues.push(SoundCue::SpearWallHit { pos: b.pos });
+                }
+                landed.push((grip, DropItem::Slot(SlotEntry::weapon(w)), (b.owner, b.dir, b.height)));
             }
             flying
         });
-        for (pos, item) in landed {
+        for (pos, item, landing) in landed {
             self.push_ground_drop(pos, item);
+            let drop = self.drops.last_mut().unwrap();
+            drop.pos = pos;
+            drop.landing = Some(landing);
         }
         for (tile, units) in wood_hits {
             self.damage_obstacle(tile, units);
@@ -6254,6 +6364,7 @@ mod tests {
             let mut battle = Battle::new(board, slots, &Tuning::default(), &WeaponProfiles::default());
             let start = corner(0);
             battle.bullets.push(Projectile {
+                release_distance: 0.,
                 special: None,
                 owner: 3,
                 pos: start + vec2(-28., 8.),
@@ -6288,6 +6399,7 @@ mod tests {
         slots[1].role = Role::Bot(Level::Hard);
         let mut battle = Battle::new(board, slots, &Tuning::default(), &WeaponProfiles::default());
         battle.bullets.push(Projectile {
+            release_distance: 0.,
             special: None,
             owner: 1,
             pos: center(ivec2(3, 5)),
@@ -6304,6 +6416,7 @@ mod tests {
             source: DamageSource::Bullet,
         });
         battle.bullets.push(Projectile {
+            release_distance: 0.,
             special: None,
             owner: 1,
             pos: center(ivec2(3, 7)),
@@ -7198,6 +7311,7 @@ mod tests {
 
         // Grounded: bullet visually grazing head height (y - 26 -> world y - 16 at GRIP_HEIGHT=10) hits!
         battle.bullets.push(Projectile {
+            release_distance: 0.,
             special: None,
             owner: 1,
             pos: vec2(p0.x - 40., p0.y - 16.),
@@ -7219,6 +7333,7 @@ mod tests {
         // Airborne above low dodge threshold: does NOT use ground contour and dodges low bullet.
         battle.fighters[0].as_mut().unwrap().lift = 11.0;
         battle.bullets.push(Projectile {
+            release_distance: 0.,
             special: None,
             owner: 1,
             pos: vec2(p0.x - 40., p0.y),
@@ -7609,6 +7724,7 @@ mod tests {
         let enemy_hp_before = battle.fighters[2].as_ref().unwrap().hp;
         let ally_hp_block = battle.fighters[1].as_ref().unwrap().hp;
         battle.bullets.push(Projectile {
+            release_distance: 0.,
             special: None,
             owner: 0,
             pos: battle.fighters[0].as_ref().unwrap().pos,
@@ -8061,12 +8177,7 @@ mod tests {
 
     #[test]
     fn server_authoritative_magazines_shells_and_bolts_spend_only_their_caliber() {
-        for w in [
-            WeaponKind::Carbine,
-            WeaponKind::Rifle,
-            WeaponKind::Shotgun,
-            WeaponKind::Crossbow,
-        ] {
+        for w in skirmish_weapons().into_iter().filter(|w| AmmoCaliber::for_weapon(*w).is_some()) {
             let mut battle = network_duel();
             let cal = AmmoCaliber::for_weapon(w).unwrap();
             let f = battle.fighters[0].as_mut().unwrap();
@@ -8166,6 +8277,35 @@ mod tests {
         assert_eq!(f.loadout.active, main);
         assert_eq!(battle.grenades.active.len(), 1);
         assert!(battle.grenades.active[0].fuse < GrenadeKind::Frag.cook_duration());
+    }
+
+    #[test]
+    fn server_authoritative_control_death_respawn_and_finish() {
+        let mut battle = network_duel();
+        battle.rules.play_mode = PlayMode::ControlPoint;
+        battle.rules.teams[0] = 0;
+        battle.rules.teams[1] = 1;
+        battle.spawn_control_zone(None);
+        battle.fighters[0].as_mut().unwrap().invuln_timer = 0.;
+        assert!(battle.score_hit(1, 0, 5000, Vec2::X, DamageSource::Bullet) > 0);
+        assert!(!battle.request_slot_respawn(0));
+        for _ in 0..320 {
+            battle.update(None, 1./60.);
+        }
+        assert!(battle.request_slot_respawn(0));
+        battle.update(None, 1./60.);
+        assert!(battle.fighters[0].as_ref().unwrap().hp > 0.);
+        let pos = battle.zones[0].pos;
+        battle.fighters[0].as_mut().unwrap().pos = pos;
+        let other = if pos.x > battle.board.size()/2. { 2 } else { 17 };
+        battle.fighters[1].as_mut().unwrap().pos = center(ivec2(other, 3));
+        battle.team_scores[0] = crate::balance::combat_balance().cp_target_score - 0.01;
+        for _ in 0..60 {
+            battle.update(None, 1./60.);
+            if battle.is_finished() { break; }
+        }
+        assert!(battle.is_finished());
+        assert_eq!(battle.winning_team(), Some(0));
     }
 
     fn network_duel() -> Battle {
@@ -8293,6 +8433,18 @@ mod tests {
                     .count(),
                 1
             );
+            let d = *battle.drops.iter().find(|d| d.landing.is_some()).unwrap();
+            assert_eq!(d.landing.unwrap().2, 0.);
+            for slot in [1, 0] {
+                battle.fighters[slot].as_mut().unwrap().pos = d.pos;
+            }
+            battle.set_inventory_slot(Some(1));
+            assert!(battle.take_ground_drop(d.id).is_none());
+            assert!(battle.take_nearest_human_interact().is_none());
+            battle.set_inventory_slot(Some(0));
+            assert!(matches!(battle.take_nearest_human_interact(),
+                Some((_, Some(DropItem::Slot(e)), false)) if e.item == SlotItem::Weapon(w)));
+            assert!(battle.take_nearest_human_interact().is_none());
         }
     }
 

@@ -19,7 +19,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 pub const MAX_PACKET_BYTES: usize = 60_000;
 pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 8;
 
@@ -298,6 +298,7 @@ pub const INPUT_HAS_THROW: u16 = 1 << 7;
 pub const INPUT_CYCLE_MODE: u16 = 1 << 8;
 pub const INPUT_DROP_SPARE: u16 = 1 << 9;
 pub const INPUT_HAS_PING: u16 = 1 << 10;
+pub const INPUT_BLOCKED: u16 = 1 << 11;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetInput {
@@ -458,6 +459,11 @@ pub const F_FACING_LEFT: u8 = 1 << 6;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetFighter {
+    pub rounds: u8,
+    pub reload: Option<f32>,
+    pub bolt: Option<f32>,
+    pub single_load: bool,
+    pub bow_anim: f32,
     pub held: Option<SlotItem>,
     pub pose: [f32; 4],
     pub melee: crate::spear::Spear,
@@ -550,7 +556,7 @@ pub enum NetEventKind {
         units: u32,
     },
     Shot {
-        pressed_seq: u32,
+        shot_id: u32,
         slot: u8,
         weapon: u8,
         x: f32,
@@ -559,6 +565,7 @@ pub enum NetEventKind {
     FragExplode { x: f32, y: f32 },
     SmokeDeploy { x: f32, y: f32 },
     FireIgnite { x: f32, y: f32 },
+    ThrowImpact { at: [f32; 2], wall: bool },
     GrenadeBounce { x: f32, y: f32 },
     GrenadeThrow { slot: u8, x: f32, y: f32 },
 }
@@ -807,6 +814,7 @@ pub fn team_signal_from_u8(v: u8) -> TeamSignal {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorldSnapshot {
+    pub landed: Vec<(u8, WeaponKind, [f32; 2], [f32; 2], f32)>,
     pub projectiles: Vec<(WeaponKind, [f32; 2], [f32; 2], f32)>,
     pub control_zones: Vec<NetControlZone>,
     pub team_scores: [f32; MAX_SLOTS],
@@ -817,6 +825,7 @@ pub struct WorldSnapshot {
     pub ammo_packs: u8,
     pub inventory: crate::inventory::PlayerInventory,
     pub tick: u32,
+    pub local_shots: u32,
     pub ack_input_seq: u32,
     pub inventory_ack: u32,
     pub time: f32,
@@ -891,7 +900,17 @@ pub fn _ivec2_check(v: IVec2) -> (i16, i16) {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Deployment {
+    pub config: RoomConfig,
+    pub zone_count: u8,
+    pub throwable: GrenadeKind,
+    pub crate_pool: u64,
+    pub positions: Vec<(WeaponKind, ArmorLevel, u8)>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CustomMap {
+    pub deployment: Option<Deployment>,
     pub side: u8,
     pub cells: Vec<(u16, u8)>,
     pub spawns: Vec<(i16, i16)>,
@@ -903,6 +922,13 @@ impl CustomMap {
             || self.cells.iter().any(|&(n, v)| n == 0 || v > 6)
             || self.cells.iter().map(|r| usize::from(r.0)).sum::<usize>()
                 != usize::from(self.side).pow(2)
+        {
+            return None;
+        }
+        if let Some(d) = &self.deployment
+            && (d.positions.len() != self.spawns.len()
+                || !(1..=3).contains(&d.zone_count)
+                || d.positions.iter().any(|(w, _, t)| *w == WeaponKind::Saber || *t as usize >= MAX_SLOTS))
         {
             return None;
         }
@@ -944,6 +970,7 @@ pub enum MechanicalCue {
     SniperRoundLoad,
     CrossbowDraw,
     CrossbowLatch,
+    SpearPickup,
     SpearThrust,
     DaggerSwing,
     SpearChargeStart,
@@ -972,6 +999,7 @@ impl MechanicalCue {
             WeaponCue::Action(SoundCue::SniperRoundLoad) => Self::SniperRoundLoad,
             WeaponCue::Action(SoundCue::CrossbowDraw) => Self::CrossbowDraw,
             WeaponCue::Action(SoundCue::CrossbowLatch) => Self::CrossbowLatch,
+            WeaponCue::Action(SoundCue::SpearPickup) => Self::SpearPickup,
             WeaponCue::Action(SoundCue::SpearThrust) => Self::SpearThrust,
             WeaponCue::Action(SoundCue::DaggerSwing) => Self::DaggerSwing,
             WeaponCue::Action(SoundCue::SpearChargeStart) => Self::SpearChargeStart,
@@ -1001,6 +1029,7 @@ impl MechanicalCue {
             Self::SniperRoundLoad => WeaponCue::Action(SoundCue::SniperRoundLoad),
             Self::CrossbowDraw => WeaponCue::Action(SoundCue::CrossbowDraw),
             Self::CrossbowLatch => WeaponCue::Action(SoundCue::CrossbowLatch),
+            Self::SpearPickup => WeaponCue::Action(SoundCue::SpearPickup),
             Self::SpearThrust => WeaponCue::Action(SoundCue::SpearThrust),
             Self::DaggerSwing => WeaponCue::Action(SoundCue::DaggerSwing),
             Self::SpearChargeStart => WeaponCue::Action(SoundCue::SpearChargeStart),
@@ -1070,6 +1099,7 @@ mod parity_tests {
     #[test]
     fn server_authoritative_map_requires_consistent_runs_and_spawns() {
         let mut map = CustomMap {
+            deployment: None,
             side: 14,
             cells: vec![(196, 1)],
             spawns: vec![(1, 1), (12, 12)],

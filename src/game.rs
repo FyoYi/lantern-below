@@ -46,8 +46,8 @@ const RUN_SPEED: f32 = 128.0;
 pub const ENEMY_SPAWN_TIME: f32 = 0.42;
 pub const ENEMY_BOLT_HEIGHT: f32 = 5.0;
 pub const DAMAGE_POPUP_TIME: f32 = 0.85;
-const SPEAR_FALL_SPEED: f32 = 80.0;
-const SPEAR_PICKUP_RADIUS: f32 = 20.0;
+pub(crate) const SPEAR_FALL_SPEED: f32 = 80.0;
+pub(crate) const SPEAR_PICKUP_RADIUS: f32 = 20.0;
 const POINTER_DEAD_ZONE: f32 = 4.0;
 
 #[derive(Clone, Copy)]
@@ -3225,7 +3225,7 @@ impl Game {
                     ));
                 }
             }
-            for dr in &b.drops {
+            for dr in b.drops.iter().filter(|d| d.landing.is_none()) {
                 let d = hf.pos.distance_squared(dr.pos);
                 if d <= max_sq {
                     entries.push((
@@ -4142,6 +4142,31 @@ mod tests {
 
     fn approach_bench(game: &mut Game, kind: WeaponKind) {
         game.player.pos = bench_position(kind as usize) - Vec2::Y * 15.0;
+    }
+
+    #[test]
+    fn server_authoritative_attachment_drag_roundtrip_and_remove() {
+        use crate::inventory_action::{InventoryAction, PendingOrigin, mod_cell_rect};
+        use crate::net::protocol::{NetSlotEntry, encode_packet, decode_packet};
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        let idx = game.player.loadout.active;
+        for att in AttachmentKind::ALL {
+            let item = InvItemKind::Attachment(att);
+            assert!(game.player.inventory.add_item(item).is_none());
+            let id = game.player.inventory.items.iter().find(|e| e.kind == item).unwrap().id;
+            let cell = mod_cell_rect(idx, att.slot()).unwrap();
+            let drag = InventoryAction::Drag(PendingOrigin::BagItem(id), [cell.x + 1., cell.y + 1.]);
+            let bytes = encode_packet(&drag).unwrap();
+            decode_packet::<InventoryAction>(&bytes).unwrap().apply(&mut game);
+            let slot = NetSlotEntry::from_engine(game.player.loadout.active_entry().unwrap());
+            let wire = encode_packet(&slot).unwrap();
+            let replica = decode_packet::<NetSlotEntry>(&wire).unwrap().to_engine();
+            assert_eq!(replica.attachments.get(att.slot()), Some(att));
+            assert!(!game.player.inventory.items.iter().any(|e| e.id == id));
+            InventoryAction::Quick(PendingOrigin::ModSlot {slot_idx: idx, mod_slot: att.slot()}).apply(&mut game);
+            assert_eq!(game.player.loadout.active_attachments().get(att.slot()), None);
+            assert_eq!(game.player.inventory.items.iter().filter(|e| e.kind == item).count(), 1);
+        }
     }
 
     fn training_with_weapon(kind: WeaponKind) -> Game {

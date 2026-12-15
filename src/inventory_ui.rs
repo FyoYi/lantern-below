@@ -65,6 +65,21 @@ pub struct InventoryUi {
     drag: Option<DragState>,
 }
 
+impl PendingPress {
+    fn release_online(self, pointer: Vec2) -> Option<InventoryAction> {
+        // A slow frame can contain the entire movement between press and release.
+        if pointer.distance(self.pressed_at) >= DRAG_THRESHOLD {
+            Some(InventoryAction::Drag(self.origin, pointer.to_array()))
+        } else if let PendingOrigin::CombatSlot(i) = self.origin
+            && combat_slot_hit_rect(i).contains(pointer)
+        {
+            Some(InventoryAction::Select(i))
+        } else {
+            None
+        }
+    }
+}
+
 impl InventoryUi {
     pub fn toggle(&mut self, game: &mut Game) {
         if self.open {
@@ -172,14 +187,12 @@ impl InventoryUi {
         if let Some(pending) = self.pending {
             if !is_mouse_button_down(MouseButton::Left) {
                 self.pending = None;
-                if let PendingOrigin::CombatSlot(idx) = pending.origin
+                if self.online {
+                    self.outgoing = pending.release_online(pointer);
+                } else if let PendingOrigin::CombatSlot(idx) = pending.origin
                     && combat_slot_hit_rect(idx).contains(pointer)
                 {
-                    if self.online {
-                        self.outgoing = Some(InventoryAction::Select(idx))
-                    } else {
-                        game.select_combat_slot(idx);
-                    }
+                    game.select_combat_slot(idx);
                 }
                 return;
             }
@@ -1434,4 +1447,21 @@ fn describe_item(game: &Game, language: Language, item: InvItemKind) -> (&str, S
 fn draw_box(rect: Rect, fill: Color, border: Color) {
     draw_rectangle(rect.x, rect.y, rect.w, rect.h, fill);
     draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, border);
+}
+
+#[cfg(test)]
+mod online_input_tests {
+    use super::*;
+
+    #[test]
+    fn server_authoritative_drag_release_without_motion_frame() {
+        let pending = PendingPress {
+            origin: PendingOrigin::CombatSlot(3),
+            pressed_at: vec2(350., 235.),
+            item: InvItemKind::Throwable { kind: GrenadeKind::Frag, count: 1 },
+        };
+        assert!(matches!(pending.release_online(vec2(351., 235.)), Some(InventoryAction::Select(3))));
+        assert!(matches!(pending.release_online(vec2(40., 60.)),
+            Some(InventoryAction::Drag(PendingOrigin::CombatSlot(3), [40., 60.]))));
+    }
 }

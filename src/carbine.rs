@@ -259,6 +259,15 @@ impl Carbine {
         false
     }
 
+    #[cfg(feature = "client")]
+    pub(crate) fn sync_action(&mut self, phase: Option<f32>, singly: bool, bolt: Option<f32>) {
+        self.loading_singly = singly;
+        self.reload_duration = self.settings[if singly { Field::RoundLoadTime } else { Field::ReloadTime }];
+        self.reload_remaining = (1. - phase.unwrap_or(1.)) * self.reload_duration;
+        self.bolt_shot_interval = if bolt.is_some() { self.settings[Field::SingleInterval] } else { 0. };
+        self.cooldown = (1. - bolt.unwrap_or(1.)) * self.bolt_shot_interval;
+    }
+
     pub fn cancel_reload(&mut self) {
         self.loading_singly = false;
         self.reload_remaining = 0.;

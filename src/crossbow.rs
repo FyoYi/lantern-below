@@ -126,6 +126,11 @@ impl Crossbow {
         self.reserve.is_none_or(|r| r > 0)
     }
 
+    #[cfg(feature = "client")]
+    pub(crate) fn sync_reload(&mut self, phase: Option<f32>) {
+        self.reload_elapsed = phase.map(|p| p * self.settings[Field::ReloadTime].max(0.05));
+    }
+
     pub fn begin_reload(&mut self) -> bool {
         let cap = self.settings.capacity().max(1);
         if self.rounds >= cap || self.reload_elapsed.is_some() || !self.has_reserve() {

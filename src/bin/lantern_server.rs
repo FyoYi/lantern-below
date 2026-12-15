@@ -135,7 +135,7 @@ impl MatchWorld {
 struct RunningMatch {
     battle: MatchWorld,
     starts: Vec<(SocketAddr, MatchInit)>,
-    pressed_seq: [u32; MAX_SLOTS],
+    shot_count: [u32; MAX_SLOTS],
     tick: u32,
     next_event_id: u32,
     event_ring: VecDeque<NetEvent>,
@@ -270,6 +270,7 @@ impl Room {
             .and_then(CustomMap::decode)
             .unwrap_or_else(|| Board::generate_level(self.config.seed, desired_players));
 
+        let deployment = self.custom_map.as_ref().and_then(|m| m.deployment.as_ref());
         let mut slots = [Slot::empty(ivec2(0, 0)); MAX_SLOTS];
         let mut teams = [0u8; MAX_SLOTS];
         let mut meta_slots = Vec::new();
@@ -323,6 +324,15 @@ impl Room {
                 bot_preset: b.bot_preset,
             });
         }
+        if let Some(d) = deployment {
+            for (m, &(weapon, armor, team)) in meta_slots.iter_mut().zip(&d.positions) {
+                let i = m.slot as usize;
+                slots[i].weapon = weapon;
+                slots[i].armor = armor;
+                teams[i] = team;
+                m.team = team;
+            }
+        }
         meta_slots.sort_by_key(|m| m.slot);
 
         let mut rules = MatchRules::default();
@@ -333,6 +343,10 @@ impl Room {
         };
         rules.team_preset = team_preset_from_u8(self.config.team_preset);
         rules.teams = teams;
+        if let Some(d) = deployment {
+            rules.zone_count = d.zone_count;
+            rules.human_throwable = d.throwable;
+        }
         rules.spawn_point_count = (desired_players as u8).clamp(4, 16);
         if self.config.control_point
             || rules.team_preset != lantern_below::editor::combat::TeamPreset::Custom
@@ -355,7 +369,7 @@ impl Room {
             target_kills: self.config.target_kills.max(5),
             crate_interval: self.config.crate_interval.clamp(8, 90),
             crate_count: self.config.crate_count.clamp(1, 6),
-            crate_pool: default_crate_pool(),
+            crate_pool: deployment.map_or_else(default_crate_pool, |d| d.crate_pool),
         };
 
         let mut battle = Battle::new_with_rules(
@@ -418,7 +432,7 @@ impl Room {
 
         self.running = Some(RunningMatch {
             starts: inits.clone(),
-            pressed_seq: [0; MAX_SLOTS],
+            shot_count: [0; MAX_SLOTS],
             battle: {
                 let mut game = lantern_below::game::Game::with_tuning(
                     lantern_below::arena::Map::Combat,
@@ -647,6 +661,11 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         let vel = f.velocity();
         let pose = f.pose();
         fighters.push(NetFighter {
+            rounds: f.ammo_and_cap().0 as u8,
+            reload: f.reload_phase(),
+            bolt: f.gun().and_then(|g| g.bolt_progress()),
+            single_load: f.gun().is_some_and(|g| g.loading_singly),
+            bow_anim: f.bow().map_or(0., |cb| cb.fire_anim),
             held: f.active_item(),
             melee: f.melee,
             dagger: f.dagger,
@@ -749,6 +768,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
     let drops: Vec<NetDrop> = b
         .drops
         .iter()
+        .filter(|d| d.landing.is_none())
         .filter(|d| !fog_of_war || d.pos.distance_squared(local_pos) <= 420.0 * 420.0)
         .take(48)
         .map(|d| NetDrop::from_item(d.id, d.pos.x, d.pos.y, d.age, d.ttl, d.item))
@@ -830,6 +850,13 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         .collect();
 
     WorldSnapshot {
+        landed: b.drops.iter().filter_map(|d| {
+            let (owner, dir, height) = d.landing?;
+            if fog_of_war && d.pos.distance(local_pos) > 420. { return None; }
+            let lantern_below::editor::combat::DropItem::Slot(entry) = d.item else { return None };
+            let SlotItem::Weapon(w) = entry.item else { return None };
+            Some((owner as u8, w, d.pos.to_array(), dir.to_array(), height))
+        }).collect(),
         projectiles: b
             .bullets_snapshot()
             .iter()
@@ -860,6 +887,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         bought_throw: b.pending_throwable[ls],
         ammo_packs: b.pending_ammo_packs[ls],
         tick: rm.tick,
+        local_shots: rm.shot_count[human.slot],
         ack_input_seq: human.last_input_seq,
         inventory_ack: human.inventory_seq,
         time: b.time,
@@ -1154,6 +1182,9 @@ fn main() {
                                 && room.running.is_none()
                                 && map.decode().is_some()
                             {
+                                if let Some(d) = &map.deployment {
+                                    room.config = d.config;
+                                }
                                 room.custom_map = Some(map);
                                 broadcast_lobby(&socket, room);
                             }
@@ -1216,6 +1247,11 @@ fn main() {
                                         src,
                                         &ServerPacket::Error("至少需要 2 名参战角色才能开局".into()),
                                     );
+                                    continue;
+                                }
+                                if room.custom_map.as_ref().is_some_and(|map| map.spawns.len()
+                                    < room.humans.iter().filter(|h| !h.spectator).count() + room.bots.len()) {
+                                    send_pkt(&socket, src, &ServerPacket::Error("地图出生点不足，请增加出生点或减少参战者".into()));
                                     continue;
                                 }
                                 let inits = room.start_match(&tuning, &profiles);
@@ -1290,14 +1326,16 @@ fn main() {
                                     && !rm.ended
                                     && rm.battle.fighters[slot].as_ref().is_some_and(|f| f.hp > 0.)
                                 {
+                                    if ni.flags & lantern_below::net::protocol::INPUT_BLOCKED != 0 {
+                                        rm.battle.human_inputs[slot] = None;
+                                        rm.battle.fighters[slot].as_mut().unwrap().cancel_trigger();
+                                        continue;
+                                    }
                                     if ni.flags & INPUT_CYCLE_MODE != 0 {
                                         rm.battle.cycle_slot_fire_mode(slot);
                                     }
                                     if ni.flags & INPUT_DROP_SPARE != 0 {
                                         rm.battle.drop_slot_spare_weapon(slot);
-                                    }
-                                    if ni.flags & INPUT_PRESSED != 0 {
-                                        rm.pressed_seq[slot] = ni.seq;
                                     }
                                     let mut input = net_input_to_bot_input(ni);
                                     if input.interact {
@@ -1432,6 +1470,11 @@ fn main() {
                             SoundCue::FireIgnite { pos } => {
                                 rm.push_event(NetEventKind::FireIgnite { x: pos.x, y: pos.y });
                             }
+                            SoundCue::SpearDrop { pos } | SoundCue::SpearWallHit { pos } => {
+                                rm.push_event(NetEventKind::ThrowImpact {
+                                    at: pos.to_array(), wall: matches!(wc, SoundCue::SpearWallHit { .. })
+                                });
+                            }
                             SoundCue::GrenadeBounce { pos } => {
                                 rm.push_event(NetEventKind::GrenadeBounce { x: pos.x, y: pos.y });
                             }
@@ -1449,8 +1492,9 @@ fn main() {
                         match cue {
                             WeaponCue::Gun(CarbineSound::Shot)
                             | WeaponCue::Action(SoundCue::ShotgunBlast | SoundCue::CrossbowFire) => {
+                                rm.shot_count[slot] += 1;
                                 rm.push_event(NetEventKind::Shot {
-                                    pressed_seq: rm.pressed_seq[slot],
+                                    shot_id: rm.shot_count[slot],
                                     slot: slot as u8,
                                     weapon,
                                     x: pos.x,
@@ -1480,7 +1524,7 @@ fn main() {
                         }
                     }
 
-                    rm.pressed_seq.fill(0);
+
                     let total_kills: usize = rm
                         .battle
                         .stats

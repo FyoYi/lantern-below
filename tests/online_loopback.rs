@@ -453,6 +453,14 @@ fn udp_custom_control_and_spectator() {
     }));
     let (side, cells) = encode_board_rle(&Board::blank_with_side(24));
     let map = CustomMap {
+        deployment: Some(lantern_below::net::protocol::Deployment {
+            config: RoomConfig { control_point: true, fog_of_war: false, seed: 2468, ..Default::default() },
+            zone_count: 2,
+            throwable: lantern_below::grenade::GrenadeKind::Smoke,
+            crate_pool: lantern_below::editor::combat::default_crate_pool(),
+            positions: (0..4).map(|i| (lantern_below::weapon::WeaponKind::Carbine,
+                lantern_below::armor::ArmorLevel::Lv1, i % 2)).collect(),
+        }),
         side,
         cells,
         spawns: vec![(3, 3), (18, 18), (3, 18), (18, 3)],
@@ -489,6 +497,8 @@ fn udp_custom_control_and_spectator() {
     }));
     let init = guest.pending_match_start.take().unwrap();
     assert!(init.spectator && init.config.control_point);
+    assert_eq!(init.seed, 2468);
+    assert!(!init.config.fog_of_war);
     assert_eq!(init.board_side, side);
     assert_eq!(init.spawn_points, map.spawns);
     assert!(init.slots.iter().all(|s| s.slot != init.local_slot));
@@ -513,7 +523,80 @@ fn udp_custom_control_and_spectator() {
         guest.latest_snapshot.as_ref().is_some_and(|s| {
             s.prep_timer <= 0.
                 && !s.control_zones.is_empty()
+                && s.control_zones.len() == 2
                 && s.fighters.iter().all(|f| f.hp > 0.)
         })
     }));
+}
+
+#[test]
+fn udp_recover_lost_start_and_ignore_reordered_snapshots() {
+    use lantern_below::net::protocol::{ServerPacket, decode_packet};
+    use std::net::{SocketAddr, UdpSocket};
+    let _server = ServerGuard(Command::new("target/release/lantern-server.exe")
+        .args(["--loopback", "--port", "17879"]).spawn().unwrap());
+    thread::sleep(Duration::from_millis(220));
+    let server: SocketAddr = "127.0.0.1:17879".parse().unwrap();
+    let proxy = UdpSocket::bind("127.0.0.1:0").unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let mut player = NetClient::connect(&proxy.local_addr().unwrap().to_string()).unwrap();
+    let mut client = None;
+    let mut starts = 0;
+    let mut queued = Vec::new();
+    let mut reordered = 0;
+    let mut max_tick = 0;
+    let mut created = false;
+    let mut started = false;
+    let mut deployed = false;
+    let mut buf = vec![0; 65535];
+    assert!(wait_until(Duration::from_secs(8), || {
+        while let Ok((len, from)) = proxy.recv_from(&mut buf) {
+            let packet = &buf[..len];
+            if from == server {
+                let mut lag = 85;
+                match decode_packet::<ServerPacket>(packet).unwrap() {
+                    ServerPacket::MatchStart(_) => {
+                        starts += 1;
+                        if starts == 1 { continue; }
+                    }
+                    ServerPacket::Snapshot(s) if s.tick % 8 == 0 => {
+                        lag += 110;
+                        reordered += 1;
+                    }
+                    _ => {}
+                }
+                queued.push((Instant::now() + Duration::from_millis(lag), packet.to_vec()));
+            } else {
+                client = Some(from);
+                proxy.send_to(packet, server).unwrap();
+            }
+        }
+        queued.retain(|(at, data)| {
+            if *at > Instant::now() { return true; }
+            proxy.send_to(data, client.unwrap()).unwrap();
+            false
+        });
+        player.poll();
+        if player.connected && !created {
+            player.create_room("Recovery".into(), 0, RoomConfig::default());
+            created = true;
+        }
+        if player.lobby.is_some() && !started {
+            player.host_start_match();
+            started = true;
+        }
+        if let Some(init) = player.pending_match_start.take() {
+            assert!(!deployed);
+            assert_eq!(init.local_slot, player.lobby.as_ref().unwrap().your_slot);
+            player.send_prep_action(NetPrepAction::RequestDeploy);
+            deployed = true;
+        }
+        if let Some(s) = &player.latest_snapshot {
+            assert!(s.tick >= max_tick);
+            max_tick = s.tick;
+            return deployed && s.tick > 50 && s.fighters.iter().any(|f| f.slot == s.local_slot && f.hp > 0.);
+        }
+        false
+    }));
+    assert!(starts >= 2 && reordered >= 4);
 }

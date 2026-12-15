@@ -106,6 +106,15 @@ impl Shotgun {
         self.aim.half_angle(self.settings) * 2.0 * self.spread_mult
     }
 
+    #[cfg(feature = "client")]
+    pub(crate) fn sync_reload(&mut self, phase: Option<f32>) {
+        if let Some(p) = phase {
+            self.action = self.load_shell(p * self.settings[Field::ReloadTime]);
+        } else if self.loading() {
+            self.action = Action::Ready;
+        }
+    }
+
     pub fn start_reload(&mut self) {
         if self.rounds < self.settings.capacity()
             && self.reserve != Some(0)

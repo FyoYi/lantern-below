@@ -125,6 +125,7 @@ struct OnlineMatchState {
     aim_dir: Vec2,
     input_accum: f32,
     ui_holds_trigger: bool,
+    spectator_free: bool,
     spectator_target_zoom: f32,
     prev_fire_down: bool,
     prev_ads_down: bool,
@@ -134,7 +135,7 @@ struct OnlineMatchState {
     inventory_seq: u32,
     pending_inventory: std::collections::VecDeque<(u32, crate::inventory_action::InventoryAction)>,
     resend_at: f32,
-    predicted: std::collections::VecDeque<(u32, WeaponKind)>,
+    predicted: FirePrediction,
     pause_open: bool,
     local_kills: u32,
     local_streak: u32,
@@ -281,6 +282,7 @@ impl OnlineMatchState {
             aim_dir: Vec2::X,
             input_accum: 0.0,
             ui_holds_trigger: false,
+            spectator_free: true,
             spectator_target_zoom: 1.,
             prev_fire_down: false,
             prev_ads_down: false,
@@ -506,6 +508,7 @@ impl OnlineMatchState {
                 .drops
                 .iter()
                 .map(|d| GroundDrop {
+                    landing: None,
                     id: d.id,
                     origin: vec2(d.x, d.y),
                     pos: vec2(d.x, d.y),
@@ -611,6 +614,21 @@ impl OnlineMatchState {
 
         self.game.crossbow_bolts.clear();
         self.game.training_throws.clear();
+        use crate::game::{ThrowLocation, LandedWeapon};
+        self.game.spear_location = ThrowLocation::Carried;
+        self.game.dagger_location = ThrowLocation::Carried;
+        for &(owner, kind, pos, dir, height) in &snap.landed {
+            let item = ThrowLocation::Dropped(LandedWeapon {
+                kind, grip: Vec2::from_array(pos), direction: Vec2::from_array(dir), height
+            });
+            if owner != ls || self.game.player.weapon == Some(kind) {
+                self.game.training_throws.push(item);
+            } else if kind == WeaponKind::Dagger {
+                self.game.dagger_location = item;
+            } else {
+                self.game.spear_location = item;
+            }
+        }
         for &(kind, pos, dir, height) in &snap.projectiles {
             let pos = Vec2::from_array(pos);
             let dir = Vec2::from_array(dir);
@@ -676,11 +694,7 @@ impl OnlineMatchState {
                     let cb = &mut self.game.player.crossbow;
                     cb.rounds = snap.local_ammo.min(255) as u8;
                     cb.reserve = reserve;
-                    if lf.flags & F_RELOADING != 0 {
-                        cb.begin_reload();
-                    } else {
-                        cb.holster();
-                    }
+                    cb.sync_reload(lf.reload);
                 }
                 let kit = loadout.active_attachments();
                 self.game.player.carbine.recoil_mult = kit.recoil_multiplier();
@@ -701,12 +715,10 @@ impl OnlineMatchState {
                 self.game.player.dagger = lf.dagger;
                 self.game.player.spear = lf.melee;
                 self.game.player.dagger_throw = lf.melee;
-                if lf.flags & F_RELOADING != 0 {
-                    if wk.magazine_fed() && self.game.player.carbine.reload_progress().is_none() {
-                        self.game.player.carbine.start_reload();
-                    } else if wk == WeaponKind::Shotgun && self.game.player.shotgun.reload_progress().is_none() {
-                        self.game.player.shotgun.start_reload();
-                    }
+                if wk.magazine_fed() {
+                    self.game.player.carbine.sync_action(lf.reload, lf.single_load, lf.bolt);
+                } else if wk == WeaponKind::Shotgun {
+                    self.game.player.shotgun.sync_reload(lf.reload);
                 }
             } else {
                 self.game.player.weapon = None;
@@ -803,7 +815,7 @@ impl OnlineMatchState {
                     }
                 }
                 NetEventKind::Shot {
-                    pressed_seq,
+                    shot_id,
                     slot,
                     weapon,
                     x,
@@ -812,7 +824,7 @@ impl OnlineMatchState {
                     let w = weapon_from_u8(weapon);
                     let pos = vec2(x, y);
                     if slot == ls {
-                        if !self.predicted.contains(&(pressed_seq, w))
+                        if !self.predicted.confirm(shot_id, w)
                             && self.game.player.weapon == Some(w)
                         {
                             self.shot_feedback(w);
@@ -833,7 +845,7 @@ impl OnlineMatchState {
                             let origin = (rf.render_pos - Vec2::Y * (GRIP_HEIGHT + rf.last.lift)).round()
                                 + skin.grip_offset(facing_left);
                             if w.magazine_fed() || w == WeaponKind::Shotgun {
-                                let pose = w.pose(aim, facing_left, &Default::default(), 0.0);
+                                let pose = crate::weapon::HeldPose { offset: vec2(rf.last.pose[0], rf.last.pose[1]), direction: vec2(rf.last.pose[2], rf.last.pose[3]) };
                                 let shot_origin = ShotOrigin::for_weapon(
                                     w,
                                     origin,
@@ -880,7 +892,7 @@ impl OnlineMatchState {
                         let pose = if slot == ls {
                             self.game.player.weapon_pose(weapon)
                         } else {
-                            weapon.pose(f.aim, left, &Default::default(), 0.)
+                            crate::weapon::HeldPose { offset: vec2(f.last.pose[0], f.last.pose[1]), direction: vec2(f.last.pose[2], f.last.pose[3]) }
                         };
                         self.game
                             .carbine_effects
@@ -919,6 +931,11 @@ impl OnlineMatchState {
                 NetEventKind::FireIgnite { x, y } => {
                     audio.play_cue(SoundCue::FireIgnite { pos: vec2(x, y) }, listener, now_clock);
                 }
+                NetEventKind::ThrowImpact { at, wall } => {
+                    let pos = Vec2::from_array(at);
+                    audio.play_cue(if wall { SoundCue::SpearWallHit { pos } }
+                        else { SoundCue::SpearDrop { pos } }, listener, now_clock);
+                }
                 NetEventKind::GrenadeBounce { x, y } => {
                     audio.play_cue(
                         SoundCue::GrenadeBounce { pos: vec2(x, y) },
@@ -934,8 +951,67 @@ impl OnlineMatchState {
             }
         }
 
-        self.predicted.retain(|(seq, _)| *seq > snap.ack_input_seq);
+        self.predicted.reconcile(snap.local_shots, snap.ack_input_seq);
         self.last_snapshot = Some(snap);
+    }
+}
+
+// Presentation only. Each player has an independent, monotonic authoritative shot
+// counter, including shots generated by a held trigger without a new press.
+#[derive(Default)]
+struct FirePrediction {
+    control: Option<(WeaponKind, crate::gun_settings::FireControl)>,
+    ready_at: f32,
+    confirmed: u32,
+    wait_for_ack: u32,
+    pending: std::collections::VecDeque<(u32, u32, WeaponKind)>,
+}
+
+impl FirePrediction {
+    fn interrupt(&mut self) {
+        self.control = None;
+        // Keep outstanding IDs until acknowledged, including across menu transitions.
+    }
+
+    fn trigger(&mut self, seq: u32, now: f32, w: WeaponKind,
+               mode: crate::gun_settings::FireMode, settings: crate::gun_settings::GunSettings,
+               ammo: u16, held: bool, pressed: bool) -> bool {
+        use crate::gun_settings::FireControl;
+        if self.control.as_ref().is_none_or(|(weapon, fc)| *weapon != w || fc.mode() != Some(mode)) {
+            if self.control.as_ref().is_some_and(|(weapon, _)| *weapon != w) {
+                self.ready_at = now;
+            }
+            self.control = Some((w, FireControl::new(mode, settings)));
+        }
+        let fc = &mut self.control.as_mut().unwrap().1;
+        let rounds = ammo.saturating_sub(self.pending.iter().filter(|p| p.2 == w).count() as u16);
+        if rounds == 0 {
+            fc.cancel_burst();
+            return false;
+        }
+        if now < self.ready_at || fc.mode() != Some(mode) || !fc.wants_shot(held, pressed) {
+            return false;
+        }
+        self.ready_at = now + fc.after_shot(mode, settings, (rounds - 1).min(255) as u8);
+        self.pending.push_back((self.confirmed + self.pending.len() as u32 + 1, seq, w));
+        true
+    }
+
+    fn confirm(&self, id: u32, w: WeaponKind) -> bool {
+        id <= self.confirmed || self.pending.iter().any(|p| p.0 == id && p.2 == w)
+    }
+
+    fn reconcile(&mut self, count: u32, ack: u32) {
+        if count < self.confirmed { return; }
+        self.confirmed = count;
+        if ack >= self.wait_for_ack { self.wait_for_ack = 0; }
+        self.pending.retain(|p| p.0 > count);
+        // Allow a few server ticks for fire cadence rounding and reordered inputs.
+        if self.pending.front().is_some_and(|p| ack.saturating_sub(p.1) > 5) {
+            self.pending.clear();
+            self.interrupt();
+            self.ready_at = 0.;
+        }
     }
 }
 
@@ -980,6 +1056,23 @@ impl OnlineController {
             .map(|s| (s.tile.x as i16, s.tile.y as i16))
             .collect();
         let map = crate::net::protocol::CustomMap {
+            deployment: Some(crate::net::protocol::Deployment {
+                config: RoomConfig {
+                    control_point: setup.rules.play_mode == PlayMode::ControlPoint,
+                    seed: setup.seed,
+                    team_preset: crate::net::protocol::team_preset_to_u8(setup.rules.team_preset),
+                    target_kills: setup.config.target_kills,
+                    crate_interval: setup.config.crate_interval,
+                    crate_count: setup.config.crate_count,
+                    fog_of_war: setup.fog_of_war,
+                    map_players: setup.rules.spawn_point_count,
+                },
+                zone_count: setup.rules.zone_count,
+                throwable: setup.rules.human_throwable,
+                crate_pool: setup.config.crate_pool,
+                positions: setup.slots.iter().enumerate().filter(|(_, s)| s.role != Role::Empty)
+                    .map(|(i, s)| (s.weapon, s.armor, setup.rules.teams[i])).collect(),
+            }),
             side,
             cells,
             spawns,
@@ -989,7 +1082,7 @@ impl OnlineController {
                 c.send(&crate::net::protocol::ClientPacket::HostSetCustomMap(map));
                 c.last_error = None;
             } else {
-                c.last_error = Some("地图需要至少两个互通且不重叠的出生点".into());
+                c.last_error = Some("检查地图连通性、出生点与对战可用装备".into());
             }
         }
     }
@@ -1835,6 +1928,23 @@ impl OnlineController {
                             armor: ArmorLevel::Lv1,
                         };
                     }
+                    setup.fog_of_war = lobby.config.fog_of_war;
+                    setup.rules.play_mode = if lobby.config.control_point { PlayMode::ControlPoint } else { PlayMode::TeamDeathmatch };
+                    setup.rules.team_preset = team_preset_from_u8(lobby.config.team_preset);
+                    setup.rules.spawn_point_count = lobby.config.map_players.clamp(4, 16);
+                    setup.config.target_kills = lobby.config.target_kills;
+                    setup.config.crate_interval = lobby.config.crate_interval;
+                    setup.config.crate_count = lobby.config.crate_count;
+                    if let Some(d) = lobby.custom_map.as_ref().and_then(|m| m.deployment.as_ref()) {
+                        setup.rules.human_throwable = d.throwable;
+                        setup.rules.zone_count = d.zone_count;
+                        setup.config.crate_pool = d.crate_pool;
+                        for (i, &(w, armor, team)) in d.positions.iter().enumerate() {
+                            setup.slots[i].weapon = w;
+                            setup.slots[i].armor = armor;
+                            setup.rules.teams[i] = team;
+                        }
+                    }
                     ed.load_setup(setup);
                 }
                 self.map_editor = Some(ed);
@@ -1874,8 +1984,8 @@ impl OnlineController {
             {
                 self.preset = (self.preset + 1) % crate::editor::preset::COUNT;
             }
-            if let Some(err) = self.client.as_ref().and_then(|c| c.last_error.as_deref()) {
-                label_shadow(err, panel.x + 8., panel.bottom() - 10., 0.48, CORAL);
+            if lobby.custom_map.is_some() && self.client.as_ref().is_none_or(|c| c.last_error.is_none()) {
+                label_shadow("布置已应用 · 角色按房间分配，护甲和装备遵循模式规则", panel.x + 8., panel.bottom() - 10., 0.48, GOLD);
             }
         }
         // Start button (Host only)
@@ -2276,25 +2386,38 @@ impl OnlineController {
                         ping_x,
                         ping_y,
                     });
-                    if fire_pressed
-                        && switch_slot == 255
-                        && !reload
-                        && !ms.game.player.is_switching()
-                        && let Some(w) = ms.game.player.weapon
-                        && snap_opt.as_ref().is_some_and(|s| s.local_ammo > 0)
-                        && local_fighter.is_some_and(|f| f.flags & F_RELOADING == 0)
-                        && (w.magazine_fed()
-                            || w == WeaponKind::Shotgun
-                            || w == WeaponKind::Crossbow)
+                    if switch_slot != 255 || reload || cycle_mode || drop_spare || interact {
+                        ms.predicted.wait_for_ack = seq;
+                    }
+                    if ms.predicted.wait_for_ack != 0 || ms.game.player.is_switching()
+                        || ms.ping_wheel.open || ms.ui_holds_trigger
+                        || !local_fighter.is_some_and(|f| f.flags & F_RELOADING == 0)
                     {
-                        ms.shot_feedback(w);
-                        ms.predicted.push_back((seq, w));
+                        ms.predicted.interrupt();
+                    } else if let (Some(w), Some(snap)) = (ms.game.player.weapon, snap_opt.as_ref())
+                        && let Some(mode) = fire_mode_from_u8(snap.local_fire_mode)
+                        && (w.magazine_fed() || matches!(w, WeaponKind::Shotgun | WeaponKind::Crossbow))
+                    {
+                        let p = &ms.game.player;
+                        let settings = match w {
+                            WeaponKind::Shotgun => p.shotgun.settings,
+                            WeaponKind::Crossbow => p.crossbow.settings,
+                            _ => p.carbine.settings,
+                        };
+                        if ms.predicted.trigger(seq, now, w, mode, settings, snap.local_ammo,
+                                                fire_down, fire_pressed) {
+                            ms.shot_feedback(w);
+                        }
+                    } else {
+                        ms.predicted.interrupt();
                     }
                 }
             }
         } else {
+            ms.predicted.interrupt();
             if let Some(c) = self.client.as_mut() {
                 c.send_input(NetInput {
+                    flags: crate::net::protocol::INPUT_BLOCKED,
                     switch_slot: 255,
                     ..Default::default()
                 });
@@ -2336,6 +2459,7 @@ impl OnlineController {
                         &ms.tuning,
                         &ms.profiles,
                     );
+                    bf.sync_remote_arm(&nf);
                     bf.remote_pose = Some(crate::weapon::HeldPose {
                         offset: vec2(nf.pose[0], nf.pose[1]),
                         direction: vec2(nf.pose[2], nf.pose[3]),
@@ -2392,7 +2516,10 @@ impl OnlineController {
                     airborne,
                     aim_time,
                 );
+                let ammo = (p.carbine.rounds(), p.carbine.reserve);
                 let _ = p.carbine.advance(dt);
+                p.carbine.set_rounds(ammo.0);
+                p.carbine.set_reserve(ammo.1);
                 if lf.flags & F_RELOADING == 0 && p.carbine.reload_progress().is_some() {
                     p.carbine.holster();
                 }
@@ -2418,7 +2545,12 @@ impl OnlineController {
                     airborne,
                     aim_time,
                 );
+                if lf.flags & F_RELOADING == 0 && p.shotgun.loading() {
+                    p.shotgun.holster();
+                }
+                let ammo = (p.shotgun.rounds, p.shotgun.reserve);
                 let _ = p.shotgun.advance(dt);
+                (p.shotgun.rounds, p.shotgun.reserve) = ammo;
             }
             ms.game.health_trail = ms
                 .game
@@ -2471,7 +2603,24 @@ impl OnlineController {
             crate::arena::clamp_camera_axis(cam_focus.y - HEIGHT * 0.5, world_size, HEIGHT),
         );
         if ms.init.spectator {
-            if !ms.pause_open && !match_ended {
+            if !ms.pause_open && !match_ended && !show_map {
+                if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::V) {
+                    ms.spectator_free = !ms.spectator_free;
+                }
+                if is_key_pressed(KeyCode::Tab) {
+                    if !ms.spectator_free && let Some(b) = ms.game.battle.as_mut() {
+                        b.next_observer();
+                    }
+                    ms.spectator_free = false;
+                }
+            }
+            if !ms.spectator_free {
+                ms.spectator_target_zoom = 1.;
+                ms.camera.zoom = 1.;
+                if let Some((_, f)) = ms.game.battle.as_ref().and_then(|b| b.observed()) {
+                    ms.camera = MapView::follow(ms.game.map, f.pos);
+                }
+            } else if !ms.pause_open && !match_ended && !show_map {
                 let down = |a| u8::from(settings.keybinds.get(a).is_down()) as f32;
                 let axis = vec2(
                     down(BindAction::MoveRight) - down(BindAction::MoveLeft),
@@ -2540,7 +2689,7 @@ impl OnlineController {
             world_view.visible(),
             settings.language,
             fog_renderer,
-            false,
+            ms.init.spectator && ms.spectator_free,
         );
 
         // === SCREEN-SPACE UI RENDER (100% identical to single-player view::draw_ui) ===
@@ -2563,7 +2712,7 @@ impl OnlineController {
             settings.language,
             (show_map, &settings.keybinds),
             &ms.ping_wheel,
-            (ms.init.spectator, ms.camera.zoom),
+            (ms.init.spectator && ms.spectator_free, ms.camera.zoom),
             &mut ms.minimap_cache,
             ms.result_ui,
         );
@@ -2587,7 +2736,7 @@ impl OnlineController {
         );
         if !is_alive || match_ended {
             ms.pending_inventory.clear();
-            ms.predicted.clear();
+            ms.predicted.interrupt();
         }
         if let Some(action) = ms.inventory.outgoing.take() {
             ms.inventory_seq += 1;
@@ -2728,4 +2877,53 @@ fn draw_text_input_box(rect: Rect, text: &str, active: bool, now: f32) {
     };
     let shown = format!("{text}{cursor}");
     label(&shown, rect.x + 5.0, rect.y + (rect.h - height("A", 0.56)) * 0.5, 0.56, IVORY);
+}
+
+#[cfg(test)]
+mod parity_tests {
+    use super::*;
+    use crate::gun_settings::{FireMode, Gun, GunSettings};
+
+    #[test]
+    fn server_authoritative_fire_prediction_100ms_loss_and_reordering() {
+        let mut pred = FirePrediction::default();
+        let mut settings = GunSettings::defaults(Gun::Carbine);
+        settings.set(Field::AutoEnabled, 1.);
+        settings.set(Field::AutoInterval, 0.1);
+        let w = WeaponKind::Carbine;
+        let mut predicted = Vec::new();
+        let mut delivered = 0;
+        for tick in 1..=60 {
+            // Six ticks of snapshot delay, every fourth snapshot dropped.
+            if tick > 6 && tick % 4 != 0 {
+                let ack = tick - 6;
+                let count = predicted.iter().filter(|&&t| t <= ack).count() as u32;
+                for id in delivered + 1..=count {
+                    assert!(pred.confirm(id, w), "would play a duplicate for shot {id}");
+                }
+                delivered = count;
+                pred.reconcile(count, ack);
+                pred.reconcile(count.saturating_sub(1), ack.saturating_sub(6));
+                assert_eq!(pred.confirmed, count);
+            }
+            if pred.trigger(tick, tick as f32 / 60., w, FireMode::Auto, settings,
+                            5 - delivered as u16, true, tick == 1) {
+                predicted.push(tick);
+            }
+        }
+        assert_eq!(predicted.len(), 5);
+        assert!(predicted.windows(2).all(|p| (6..=7).contains(&(p[1]-p[0]))));
+        assert_eq!(delivered, 5);
+        assert!(pred.pending.is_empty());
+        assert!(pred.trigger(61, 1.1, w, FireMode::Auto, settings, 1, true, true));
+        pred.interrupt();
+        assert!(pred.confirm(6,w));
+        pred.reconcile(5, 70); // server rejected the press
+        assert!(!pred.confirm(6,w));
+        assert!(!pred.trigger(71, 1.2, w, FireMode::Auto, settings, 1, false, false));
+        settings.set(Field::BurstEnabled, 1.);
+        assert!(pred.trigger(72, 1.3, w, FireMode::Burst, settings, 3, true, true));
+        pred.interrupt();
+        assert!(!pred.trigger(90, 1.6, w, FireMode::Burst, settings, 3, false, false));
+    }
 }

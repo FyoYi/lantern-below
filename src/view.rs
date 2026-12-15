@@ -464,7 +464,7 @@ pub fn draw_world(
     });
     if let Map::Skirmish(setup) = game.map {
         let board = game.battle.as_ref().map_or(&setup.board, |b| &b.board);
-        match_floor(visible, board, &setup, active_fog, language);
+        match_floor(visible, board, &setup, active_fog, language, game.battle.as_deref());
         if let Some(b) = &game.battle {
             if !b.zones.is_empty() {
                 draw_control_zones(b, game.time);
@@ -1261,7 +1261,7 @@ fn draw_rival(
             tint,
             f.gun(),
             f.shotgun(),
-            None,
+            f.bow(),
         ),
         Some(SlotItem::Throwable(gkind)) => {
             draw_grenade_icon(gkind, grip_origin + f.facing * 7.0, false, time);
@@ -1987,6 +1987,7 @@ fn match_floor(
     setup: &crate::editor::Setup,
     fog: Option<&crate::editor::fog::FogOfWar>,
     language: Language,
+    battle: Option<&Battle>,
 ) {
     use crate::editor::board::*;
     let world_size = board.size();
@@ -2071,7 +2072,10 @@ fn match_floor(
             draw_line(c.x, c.y, c.x - dx * 6., c.y, 1.5, paint);
             draw_line(c.x, c.y, c.x, c.y - dy * 6., 1.5, paint);
         }
-        let tag = slot_display_name(&setup.slots, i, language);
+        let tag = battle.filter(|b| b.server_authoritative)
+            .and_then(|b| b.slot_name(i))
+            .map(str::to_owned)
+            .unwrap_or_else(|| slot_display_name(&setup.slots, i, language));
         let tag_scale = (68.0 / width(&tag, 1.).max(1.)).clamp(0.45, 0.68);
         let tw = width(&tag, tag_scale);
         let th = crate::pixel_text::height(&tag, tag_scale).max(5.0);
