@@ -1,16 +1,16 @@
+use crate::inventory_action::*;
 use macroquad::prelude::*;
 
 use crate::ammo::AmmoCaliber;
 use crate::arena::{HEIGHT, WIDTH};
 use crate::armor::ArmorLevel;
 use crate::attachments::AttachmentSlot;
-use crate::game::{EquippedSlotRef, Game, VicinityDisplay, VicinityEntry, VicinityRef};
+use crate::game::{EquippedSlotRef, Game, VicinityDisplay, VicinityEntry};
 use crate::gear_art::GearSprites;
 use crate::grenade::{
-    GrenadeKind, MAX_THROWABLE_STACK, SLOT_PRIMARY_1, SLOT_PRIMARY_2, SLOT_SIDEARM,
-    SLOT_THROWABLE, SlotItem, slot_accepts,
+    GrenadeKind, SLOT_PRIMARY_1, SLOT_PRIMARY_2, SLOT_SIDEARM, SLOT_THROWABLE, SlotItem,
 };
-use crate::inventory::{BASE_CAPACITY, InvItemKind};
+use crate::inventory::InvItemKind;
 use crate::localization::Language;
 use crate::pixel_text::{label, width};
 use crate::view::draw_throwable_silhouette_outlined;
@@ -22,15 +22,11 @@ const ROW_H: f32 = 22.0;
 const ROW_GAP: f32 = 2.0;
 const ROW_PITCH: f32 = ROW_H + ROW_GAP;
 
-const VICINITY_RECT: Rect = Rect::new(8.0, 14.0, 128.0, 250.0);
 const VICINITY_LIST_RECT: Rect = Rect::new(12.0, 33.0, 120.0, 214.0);
 
-const BAG_RECT: Rect = Rect::new(140.0, 14.0, 168.0, 250.0);
 const BAG_LIST_RECT: Rect = Rect::new(144.0, 43.0, 160.0, 216.0);
 
 const HELMET_RECT: Rect = Rect::new(312.0, 14.0, 51.0, 56.0);
-const ARMOR_RECT: Rect = Rect::new(366.0, 14.0, 51.0, 56.0);
-const PACK_GEAR_RECT: Rect = Rect::new(420.0, 14.0, 52.0, 56.0);
 
 const BACKDROP: Color = Color::new(0.03, 0.05, 0.08, 0.72);
 const INK: Color = color_u8!(10, 15, 22, 238);
@@ -48,18 +44,6 @@ const AQUA: Color = color_u8!(102, 198, 228, 255);
 const CORAL: Color = color_u8!(228, 96, 92, 255);
 const VALID_EDGE: Color = color_u8!(92, 224, 174, 255);
 
-#[derive(Clone, Copy)]
-enum PendingOrigin {
-    BagItem(u32),
-    CombatSlot(usize),
-    ModSlot {
-        slot_idx: usize,
-        mod_slot: AttachmentSlot,
-    },
-    ArmorSlot,
-    BackpackSlot,
-    Vicinity(VicinityRef),
-}
 
 #[derive(Clone, Copy)]
 struct PendingPress {
@@ -68,36 +52,13 @@ struct PendingPress {
     item: InvItemKind,
 }
 
-#[derive(Clone, Copy)]
-enum DragOrigin {
-    BagItem,
-    CombatSlot(usize),
-    ModSlot(usize),
-    ArmorSlot,
-    BackpackSlot,
-    Vicinity(VicinityRef),
-}
-
-#[derive(Clone, Copy)]
-struct DragState {
-    origin: DragOrigin,
-    item: InvItemKind,
-}
-
-#[derive(Clone, Copy)]
-enum DropTarget {
-    Ground,
-    Bag { valid: bool },
-    CombatSlot { idx: usize, valid: bool },
-    ModSlot { slot_idx: usize, valid: bool },
-    ArmorSlot { valid: bool },
-    BackpackSlot { valid: bool },
-    None,
-}
 
 #[derive(Default)]
 pub struct InventoryUi {
     pub open: bool,
+    pub online: bool,
+    pub outgoing: Option<InventoryAction>,
+    source: Option<PendingOrigin>,
     vicinity_scroll: f32,
     bag_scroll: f32,
     pending: Option<PendingPress>,
@@ -120,7 +81,9 @@ impl InventoryUi {
     pub fn close(&mut self, game: &mut Game) {
         self.pending = None;
         if let Some(drag) = self.drag.take() {
-            restore_drag(game, drag);
+            if !self.online {
+                restore_drag(game, drag);
+            }
         }
         self.open = false;
     }
@@ -184,14 +147,23 @@ impl InventoryUi {
         if self.drag.is_some() {
             if is_mouse_button_pressed(MouseButton::Right) {
                 let cancelled = self.drag.take().unwrap();
-                restore_drag(game, cancelled);
+                if !self.online {
+                    restore_drag(game, cancelled);
+                }
                 self.pending = None;
                 return;
             }
             if is_mouse_button_released(MouseButton::Left) || !is_mouse_button_down(MouseButton::Left)
             {
                 let finished = self.drag.take().unwrap();
-                execute_drop(game, finished, pointer);
+                if self.online {
+                    self.outgoing = self
+                        .source
+                        .take()
+                        .map(|src| InventoryAction::Drag(src, pointer.to_array()));
+                } else {
+                    execute_drop(game, finished, pointer);
+                }
                 self.pending = None;
             }
             return;
@@ -203,7 +175,11 @@ impl InventoryUi {
                 if let PendingOrigin::CombatSlot(idx) = pending.origin
                     && combat_slot_hit_rect(idx).contains(pointer)
                 {
-                    game.select_combat_slot(idx);
+                    if self.online {
+                        self.outgoing = Some(InventoryAction::Select(idx))
+                    } else {
+                        game.select_combat_slot(idx);
+                    }
                 }
                 return;
             }
@@ -226,30 +202,59 @@ impl InventoryUi {
 
     fn handle_right_click(&mut self, game: &mut Game, vicinity: &[VicinityEntry], pointer: Vec2) {
         if let Some(entry) = hit_vicinity(vicinity, self.vicinity_scroll, pointer) {
+            if self.online {
+                self.outgoing = Some(InventoryAction::Quick(PendingOrigin::Vicinity(
+                    entry.reference,
+                )));
+                return;
+            }
             let _ = game.inv_quick_move_vicinity(entry.reference);
             return;
         }
         if let Some(bag_id) = hit_bag_item(game, self.bag_scroll, pointer) {
+            if self.online {
+                self.outgoing = Some(InventoryAction::Quick(PendingOrigin::BagItem(bag_id)));
+                return;
+            }
             let _ = game.inv_quick_move_container(bag_id);
             return;
         }
         for idx in 0..4 {
             if let Some(mod_slot) = hit_mod_slot(idx, pointer) {
+                if self.online {
+                    self.outgoing = Some(InventoryAction::Quick(PendingOrigin::ModSlot {
+                        slot_idx: idx,
+                        mod_slot,
+                    }));
+                    return;
+                }
                 if let Some(removed) = game.inv_remove_attachment(idx, mod_slot) {
                     game.inv_store_or_drop(InvItemKind::Attachment(removed));
                 }
                 return;
             }
             if combat_slot_hit_rect(idx).contains(pointer) {
+                if self.online {
+                    self.outgoing = Some(InventoryAction::Quick(PendingOrigin::CombatSlot(idx)));
+                    return;
+                }
                 let _ = game.inv_quick_move_equipped(EquippedSlotRef::Combat(idx));
                 return;
             }
         }
         if ARMOR_RECT.contains(pointer) {
+            if self.online {
+                self.outgoing = Some(InventoryAction::Quick(PendingOrigin::ArmorSlot));
+                return;
+            }
             let _ = game.inv_quick_move_equipped(EquippedSlotRef::Armor);
             return;
         }
         if PACK_GEAR_RECT.contains(pointer) {
+            if self.online {
+                self.outgoing = Some(InventoryAction::Quick(PendingOrigin::BackpackSlot));
+                return;
+            }
             let _ = game.inv_quick_move_equipped(EquippedSlotRef::Backpack);
         }
     }
@@ -258,6 +263,12 @@ impl InventoryUi {
         if let Some(entry) = hit_vicinity(vicinity, self.vicinity_scroll, pointer) {
             match entry.display {
                 VicinityDisplay::Crate => {
+                    if self.online {
+                        self.outgoing = Some(InventoryAction::Quick(PendingOrigin::Vicinity(
+                            entry.reference,
+                        )));
+                        return;
+                    }
                     let _ = game.inv_quick_move_vicinity(entry.reference);
                 }
                 VicinityDisplay::Item(item) => {
@@ -330,6 +341,22 @@ impl InventoryUi {
     }
 
     fn begin_drag_from_pending(&mut self, game: &mut Game, pending: PendingPress) {
+        if self.online {
+            self.source = Some(pending.origin);
+            let origin = match pending.origin {
+                PendingOrigin::BagItem(_) => DragOrigin::BagItem,
+                PendingOrigin::CombatSlot(i) => DragOrigin::CombatSlot(i),
+                PendingOrigin::ModSlot { slot_idx, .. } => DragOrigin::ModSlot(slot_idx),
+                PendingOrigin::ArmorSlot => DragOrigin::ArmorSlot,
+                PendingOrigin::BackpackSlot => DragOrigin::BackpackSlot,
+                PendingOrigin::Vicinity(v) => DragOrigin::Vicinity(v),
+            };
+            self.drag = Some(DragState {
+                origin,
+                item: pending.item,
+            });
+            return;
+        }
         match pending.origin {
             PendingOrigin::BagItem(item_id) => {
                 if let Some(taken) = game.player.inventory.take_item(item_id) {
@@ -396,18 +423,6 @@ impl InventoryUi {
             0.9,
             GOLD,
         );
-        let hint = language.text(
-            "[TAB/ESC] CLOSE  [DRAG] MOVE/DROP  [RMB] QUICK",
-            "[TAB/ESC] 关闭  [拖拽] 装卸/丢弃  [右键] 快捷移动",
-        );
-        label(
-            hint,
-            WIDTH - 8.0 - width(hint, 0.72),
-            4.0,
-            0.72,
-            MUTED,
-        );
-
         self.draw_vicinity_panel(game, (weapons, gear), language, pointer, vicinity, drop_target);
         self.draw_bag_panel(game, (weapons, gear), language, pointer, drop_target);
         self.draw_right_panels(game, (weapons, gear), language, pointer, drop_target);
@@ -975,40 +990,6 @@ impl InventoryUi {
     }
 }
 
-fn combat_slot_hit_rect(slot_idx: usize) -> Rect {
-    match slot_idx {
-        SLOT_PRIMARY_1 => Rect::new(312.0, 74.0, 128.0, 48.0),
-        SLOT_PRIMARY_2 => Rect::new(312.0, 125.0, 128.0, 48.0),
-        SLOT_SIDEARM => Rect::new(312.0, 176.0, 118.0, 42.0),
-        _ => Rect::new(312.0, 221.0, 160.0, 43.0),
-    }
-}
-
-fn mod_cell_rect(slot_idx: usize, mod_slot: AttachmentSlot) -> Option<Rect> {
-    let i = mod_slot.index();
-    match slot_idx {
-        SLOT_PRIMARY_1 => {
-            let (c, r) = ((i % 2) as f32, (i / 2) as f32);
-            Some(Rect::new(443.0 + c * 13.0, 78.0 + r * 13.0, 13.0, 13.0))
-        }
-        SLOT_PRIMARY_2 => {
-            let (c, r) = ((i % 2) as f32, (i / 2) as f32);
-            Some(Rect::new(443.0 + c * 13.0, 129.0 + r * 13.0, 13.0, 13.0))
-        }
-        SLOT_SIDEARM => {
-            let (c, r) = ((i % 3) as f32, (i / 3) as f32);
-            Some(Rect::new(432.0 + c * 12.0, 188.0 + r * 12.0, 12.0, 12.0))
-        }
-        _ => None,
-    }
-}
-
-fn hit_mod_slot(slot_idx: usize, pointer: Vec2) -> Option<AttachmentSlot> {
-    AttachmentSlot::ALL
-        .into_iter()
-        .find(|&ms| mod_cell_rect(slot_idx, ms).is_some_and(|r| r.contains(pointer)))
-}
-
 fn list_max_scroll(count: usize, view_h: f32) -> f32 {
     let total_h = if count == 0 {
         0.0
@@ -1043,230 +1024,6 @@ fn hit_bag_item(game: &Game, scroll: f32, pointer: Vec2) -> Option<u32> {
         pointer,
     )
     .map(|i| game.player.inventory.items[i].id)
-}
-
-fn resolve_drop_target(game: &Game, drag: DragState, pointer: Vec2) -> DropTarget {
-    if VICINITY_RECT.contains(pointer) && !matches!(drag.origin, DragOrigin::Vicinity(_)) {
-        return DropTarget::Ground;
-    }
-
-    if BAG_RECT.contains(pointer) {
-        let valid = match drag.origin {
-            DragOrigin::BagItem => true,
-            DragOrigin::BackpackSlot => {
-                game.player.inventory.used_capacity() + drag.item.total_weight() <= BASE_CAPACITY
-            }
-            _ => game.player.inventory.can_fit(drag.item),
-        };
-        return DropTarget::Bag { valid };
-    }
-
-    for idx in 0..4 {
-        if let Some(mod_slot) = hit_mod_slot(idx, pointer) {
-            let valid = if let InvItemKind::Attachment(att) = drag.item {
-                att.slot() == mod_slot
-                    && matches!(
-                        game.player.loadout.slot(idx).map(|s| s.item),
-                        Some(SlotItem::Weapon(w)) if game.player.profiles.attachment_slot_enabled(w, mod_slot)
-                    )
-            } else {
-                false
-            };
-            return DropTarget::ModSlot {
-                slot_idx: idx,
-                valid,
-            };
-        }
-        if combat_slot_hit_rect(idx).contains(pointer) {
-            if let InvItemKind::Attachment(att) = drag.item {
-                let valid = matches!(
-                    game.player.loadout.slot(idx).map(|s| s.item),
-                    Some(SlotItem::Weapon(w)) if game.player.profiles.attachment_slot_enabled(w, att.slot())
-                );
-                return DropTarget::ModSlot {
-                    slot_idx: idx,
-                    valid,
-                };
-            }
-            let valid = drag
-                .item
-                .to_slot_entry()
-                .is_some_and(|e| slot_accepts(idx, e.item))
-                && check_throwable_slot_room(game, idx, drag.item);
-            return DropTarget::CombatSlot { idx, valid };
-        }
-    }
-
-    if ARMOR_RECT.contains(pointer) {
-        let valid = matches!(drag.item, InvItemKind::Armor(v) if v.is_intact());
-        return DropTarget::ArmorSlot { valid };
-    }
-
-    if PACK_GEAR_RECT.contains(pointer) {
-        let valid = matches!(drag.item, InvItemKind::Backpack(_))
-            && !matches!(drag.origin, DragOrigin::BackpackSlot);
-        return DropTarget::BackpackSlot { valid };
-    }
-
-    DropTarget::None
-}
-
-fn check_throwable_slot_room(game: &Game, idx: usize, item: InvItemKind) -> bool {
-    if idx != SLOT_THROWABLE {
-        return true;
-    }
-    if let InvItemKind::Throwable { kind, .. } = item
-        && let Some(existing) = game.player.loadout.slot(SLOT_THROWABLE)
-        && existing.item == SlotItem::Throwable(kind)
-    {
-        return existing.count < MAX_THROWABLE_STACK;
-    }
-    true
-}
-
-fn execute_drop(game: &mut Game, drag: DragState, pointer: Vec2) {
-    let target = resolve_drop_target(game, drag, pointer);
-    match target {
-        DropTarget::Ground => match drag.origin {
-            DragOrigin::BackpackSlot => {
-                if let Some(kind) = game.inv_take_backpack() {
-                    game.inv_drop_to_ground(InvItemKind::Backpack(kind));
-                }
-            }
-            _ => game.inv_drop_to_ground(drag.item),
-        },
-        DropTarget::Bag { valid: true } => {
-            let Some(item) = take_drag_item(game, drag) else {
-                return;
-            };
-            if let Some(rem) = game.player.inventory.add_item(item) {
-                return_leftover(game, drag.origin, rem);
-            }
-        }
-        DropTarget::CombatSlot { idx, valid: true } => {
-            let Some(item) = take_drag_item(game, drag) else {
-                return;
-            };
-            match game.inv_equip_to_slot(idx, item) {
-                Ok(None) => {}
-                Ok(Some(displaced)) => return_leftover(game, drag.origin, displaced),
-                Err(returned) => restore_drag_with_item(game, drag.origin, returned),
-            }
-        }
-        DropTarget::ModSlot {
-            slot_idx,
-            valid: true,
-        } => {
-            let Some(item) = take_drag_item(game, drag) else {
-                return;
-            };
-            if let InvItemKind::Attachment(att) = item {
-                match game.inv_install_attachment(slot_idx, att) {
-                    Ok(None) => {}
-                    Ok(Some(prev)) => {
-                        return_leftover(game, drag.origin, InvItemKind::Attachment(prev))
-                    }
-                    Err(back) => restore_drag_with_item(
-                        game,
-                        drag.origin,
-                        InvItemKind::Attachment(back),
-                    ),
-                }
-            } else {
-                restore_drag_with_item(game, drag.origin, item);
-            }
-        }
-        DropTarget::ArmorSlot { valid: true } => {
-            let Some(item) = take_drag_item(game, drag) else {
-                return;
-            };
-            if let InvItemKind::Armor(vest) = item {
-                if let Some(prev) = game.inv_equip_armor(vest) {
-                    return_leftover(game, drag.origin, InvItemKind::Armor(prev));
-                }
-            } else {
-                restore_drag_with_item(game, drag.origin, item);
-            }
-        }
-        DropTarget::BackpackSlot { valid: true } => {
-            let Some(item) = take_drag_item(game, drag) else {
-                return;
-            };
-            if let InvItemKind::Backpack(kind) = item {
-                if let Some(prev) = game.inv_equip_backpack(kind) {
-                    return_leftover(game, drag.origin, InvItemKind::Backpack(prev));
-                }
-            } else {
-                restore_drag_with_item(game, drag.origin, item);
-            }
-        }
-        _ => restore_drag(game, drag),
-    }
-}
-
-fn take_drag_item(game: &mut Game, drag: DragState) -> Option<InvItemKind> {
-    match drag.origin {
-        DragOrigin::Vicinity(vref) => game.inv_take_from_vicinity(vref),
-        DragOrigin::BackpackSlot => game.inv_take_backpack().map(InvItemKind::Backpack),
-        _ => Some(drag.item),
-    }
-}
-
-fn return_leftover(game: &mut Game, origin: DragOrigin, leftover: InvItemKind) {
-    match origin {
-        DragOrigin::CombatSlot(src_idx) => {
-            if let Ok(None) = game.inv_equip_to_slot(src_idx, leftover) {
-                return;
-            }
-        }
-        DragOrigin::ArmorSlot => {
-            if let InvItemKind::Armor(vest) = leftover
-                && !game.player.armor.is_intact()
-            {
-                let _ = game.inv_equip_armor(vest);
-                return;
-            }
-        }
-        DragOrigin::BagItem
-        | DragOrigin::BackpackSlot
-        | DragOrigin::Vicinity(_)
-        | DragOrigin::ModSlot(_) => {}
-    }
-    game.inv_store_or_drop(leftover);
-}
-
-fn restore_drag(game: &mut Game, drag: DragState) {
-    restore_drag_with_item(game, drag.origin, drag.item);
-}
-
-fn restore_drag_with_item(game: &mut Game, origin: DragOrigin, item: InvItemKind) {
-    match origin {
-        DragOrigin::Vicinity(_) | DragOrigin::BackpackSlot => {}
-        DragOrigin::BagItem => game.inv_store_or_drop(item),
-        DragOrigin::CombatSlot(idx) => {
-            if let Err(back) = game.inv_equip_to_slot(idx, item) {
-                game.inv_store_or_drop(back);
-            }
-        }
-        DragOrigin::ModSlot(slot_idx) => {
-            if let InvItemKind::Attachment(att) = item {
-                if let Err(back) = game.inv_install_attachment(slot_idx, att) {
-                    game.inv_store_or_drop(InvItemKind::Attachment(back));
-                }
-            } else {
-                game.inv_store_or_drop(item);
-            }
-        }
-        DragOrigin::ArmorSlot => {
-            if let InvItemKind::Armor(vest) = item {
-                if let Some(prev) = game.inv_equip_armor(vest) {
-                    game.inv_store_or_drop(InvItemKind::Armor(prev));
-                }
-            } else {
-                game.inv_store_or_drop(item);
-            }
-        }
-    }
 }
 
 fn combat_slot_border(

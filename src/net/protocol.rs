@@ -19,7 +19,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const MAX_PACKET_BYTES: usize = 60_000;
 pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 8;
 
@@ -225,6 +225,7 @@ pub fn decode_packet<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomConfig {
+    pub control_point: bool,
     pub seed: u64,
     pub team_preset: u8,      // 0=Solo, 1=Duo, 2=Squad, 3=Custom
     pub target_kills: u16,    // e.g. 20, 30, 50
@@ -237,6 +238,7 @@ pub struct RoomConfig {
 impl Default for RoomConfig {
     fn default() -> Self {
         Self {
+            control_point: false,
             seed: 1234567,
             team_preset: 0, // Solo or Duo
             target_kills: 30,
@@ -261,6 +263,7 @@ pub struct RoomSummary {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LobbySlotInfo {
+    pub spectator: bool,
     pub slot: u8,
     pub is_human: bool,
     pub is_host: bool,
@@ -274,6 +277,7 @@ pub struct LobbySlotInfo {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LobbySnapshot {
+    pub custom_map: Option<CustomMap>,
     pub code: String,
     pub your_slot: u8,
     pub is_host: bool,
@@ -295,7 +299,7 @@ pub const INPUT_CYCLE_MODE: u16 = 1 << 8;
 pub const INPUT_DROP_SPARE: u16 = 1 << 9;
 pub const INPUT_HAS_PING: u16 = 1 << 10;
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetInput {
     pub seq: u32,
     pub ack_event_id: u32,
@@ -308,10 +312,30 @@ pub struct NetInput {
     pub throw_kind: u8,
     pub throw_tx: f32,
     pub throw_ty: f32,
-    pub throw_fuse_ms: u16, // 0 = none
     pub ping_signal: u8,
     pub ping_x: f32,
     pub ping_y: f32,
+}
+
+impl Default for NetInput {
+    fn default() -> Self {
+        Self {
+            seq: 0,
+            ack_event_id: 0,
+            move_x: 0,
+            move_y: 0,
+            aim_x: 0.,
+            aim_y: 0.,
+            flags: 0,
+            switch_slot: 255,
+            throw_kind: 0,
+            throw_tx: 0.,
+            throw_ty: 0.,
+            ping_signal: 0,
+            ping_x: 0.,
+            ping_y: 0.,
+        }
+    }
 }
 
 impl NetInput {
@@ -348,6 +372,7 @@ impl NetSpawnChoice {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum NetPrepAction {
+    BuyShopItem(crate::editor::combat::ShopItem),
     SelectWeapon(u8),
     SelectThrowable(u8),
     SelectSpawn(NetSpawnChoice),
@@ -356,7 +381,16 @@ pub enum NetPrepAction {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ClientPacket {
-    Ping { client_time_ms: u32 },
+    RecoverMatch,
+    Spectate(bool),
+    HostSetCustomMap(CustomMap),
+    InventoryAction {
+        seq: u32,
+        action: crate::inventory_action::InventoryAction,
+    },
+    Ping {
+        client_time_ms: u32,
+    },
     ListRooms,
     CreateRoom {
         nickname: String,
@@ -402,6 +436,7 @@ pub struct MatchSlotMeta {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MatchInit {
+    pub spectator: bool,
     pub room_code: String,
     pub local_slot: u8,
     pub seed: u64,
@@ -423,6 +458,10 @@ pub const F_FACING_LEFT: u8 = 1 << 6;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetFighter {
+    pub held: Option<SlotItem>,
+    pub pose: [f32; 4],
+    pub melee: crate::spear::Spear,
+    pub dagger: crate::weapon::Dagger,
     pub slot: u8,
     pub x: f32,
     pub y: f32,
@@ -488,7 +527,16 @@ pub struct NetSlotStats {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum NetEventKind {
-    TileDestroyed { x: i16, y: i16 },
+    Mechanical {
+        slot: u8,
+        weapon: WeaponKind,
+        at: [f32; 2],
+        cue: MechanicalCue,
+    },
+    TileDestroyed {
+        x: i16,
+        y: i16,
+    },
     Kill {
         killer: u8,
         victim: u8,
@@ -502,13 +550,9 @@ pub enum NetEventKind {
         units: u32,
     },
     Shot {
+        pressed_seq: u32,
         slot: u8,
         weapon: u8,
-        x: f32,
-        y: f32,
-    },
-    Reload {
-        slot: u8,
         x: f32,
         y: f32,
     },
@@ -527,6 +571,8 @@ pub struct NetEvent {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetSlotEntry {
+    #[serde(with = "attachment_mask")]
+    pub attachments: WeaponAttachments,
     pub is_throwable: bool,
     pub item_id: u8,
     pub count: u8,
@@ -537,12 +583,14 @@ impl NetSlotEntry {
     pub fn from_engine(e: SlotEntry) -> Self {
         match e.item {
             SlotItem::Weapon(w) => Self {
+                attachments: e.attachments,
                 is_throwable: false,
                 item_id: weapon_to_u8(w),
                 count: e.count,
                 ammo: e.ammo.map_or(u16::MAX, u16::from),
             },
             SlotItem::Throwable(g) => Self {
+                attachments: e.attachments,
                 is_throwable: true,
                 item_id: grenade_to_u8(g),
                 count: e.count,
@@ -558,7 +606,7 @@ impl NetSlotEntry {
             SlotEntry::weapon_with(
                 weapon_from_u8(self.item_id),
                 (self.ammo != u16::MAX).then_some(self.ammo.min(255) as u8),
-                WeaponAttachments::new(),
+                self.attachments,
             )
         }
     }
@@ -566,6 +614,8 @@ impl NetSlotEntry {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetDrop {
+    #[serde(with = "attachment_mask")]
+    pub attachments: WeaponAttachments,
     pub id: u32,
     pub x: f32,
     pub y: f32,
@@ -588,7 +638,20 @@ impl NetDrop {
             DropItem::Ammo { caliber, count } => (4, caliber.index() as u8, count),
             DropItem::Attachment(att) => (5, att.index() as u8, 0),
         };
-        Self { id, x, y, age, ttl, kind_tag, a, b }
+        Self {
+            id,
+            x,
+            y,
+            age,
+            ttl,
+            kind_tag,
+            a,
+            b,
+            attachments: match item {
+                DropItem::Slot(e) => e.attachments,
+                _ => Default::default(),
+            },
+        }
     }
 
     pub fn to_item(self) -> DropItem {
@@ -596,7 +659,7 @@ impl NetDrop {
             0 => DropItem::Slot(SlotEntry::weapon_with(
                 weapon_from_u8(self.a),
                 (self.b != u16::MAX).then_some(self.b.min(255) as u8),
-                WeaponAttachments::new(),
+                self.attachments,
             )),
             1 => DropItem::Slot(SlotEntry::throwable(
                 grenade_from_u8(self.a),
@@ -744,8 +807,18 @@ pub fn team_signal_from_u8(v: u8) -> TeamSignal {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorldSnapshot {
+    pub projectiles: Vec<(WeaponKind, [f32; 2], [f32; 2], f32)>,
+    pub control_zones: Vec<NetControlZone>,
+    pub team_scores: [f32; MAX_SLOTS],
+    pub local_gold: u32,
+    pub owned: WeaponKind,
+    pub bought_armor: ArmorLevel,
+    pub bought_throw: Option<GrenadeKind>,
+    pub ammo_packs: u8,
+    pub inventory: crate::inventory::PlayerInventory,
     pub tick: u32,
     pub ack_input_seq: u32,
+    pub inventory_ack: u32,
     pub time: f32,
     pub prep_timer: f32,
     pub prep_ready_mask: u32,
@@ -815,4 +888,202 @@ pub fn sanitize_room_code(raw: &str) -> String {
 const _: usize = MAX_SLOTS;
 pub fn _ivec2_check(v: IVec2) -> (i16, i16) {
     (v.x as i16, v.y as i16)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CustomMap {
+    pub side: u8,
+    pub cells: Vec<(u16, u8)>,
+    pub spawns: Vec<(i16, i16)>,
+}
+impl CustomMap {
+    pub fn decode(&self) -> Option<(Board, Vec<IVec2>)> {
+        if !(14..=80).contains(&self.side)
+            || !(2..=MAX_SLOTS).contains(&self.spawns.len())
+            || self.cells.iter().any(|&(n, v)| n == 0 || v > 6)
+            || self.cells.iter().map(|r| usize::from(r.0)).sum::<usize>()
+                != usize::from(self.side).pow(2)
+        {
+            return None;
+        }
+        let board = decode_board_rle(self.side, &self.cells);
+        let mut points = Vec::new();
+        for &(x, y) in &self.spawns {
+            let p = ivec2(i32::from(x), i32::from(y));
+            if points.contains(&p) {
+                return None;
+            }
+            points.push(p);
+        }
+        (board.side() == usize::from(self.side) && board.connected_spawns(&points))
+            .then_some((board, points))
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NetControlZone {
+    pub id: u32,
+    pub pos: [f32; 2],
+    pub radius: f32,
+    pub remaining: f32,
+    pub max_duration: f32,
+    pub owner: Option<u8>,
+    pub contested: bool,
+    pub team_counts: [u8; 2],
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum MechanicalCue {
+    BoltOpen,
+    BoltClose,
+    MagazineRelease,
+    MagazineInsert,
+    MagazineSeat,
+    ReloadStart,
+    ShotgunShellLoad,
+    ShotgunPump,
+    SniperRoundLoad,
+    CrossbowDraw,
+    CrossbowLatch,
+    SpearThrust,
+    DaggerSwing,
+    SpearChargeStart,
+    SpearChargeFull,
+    SpearBrace,
+    SpearThrow,
+    ModeSelector,
+    Equip,
+    CarbineDryFire,
+    ShotgunDryFire,
+    Jump,
+    Land,
+}
+impl MechanicalCue {
+    pub fn encode(cue: crate::editor::combat::WeaponCue) -> Option<Self> {
+        use crate::{carbine::CarbineSound, editor::combat::WeaponCue, sound_cue::SoundCue};
+        Some(match cue {
+            WeaponCue::Gun(CarbineSound::BoltOpen) => Self::BoltOpen,
+            WeaponCue::Gun(CarbineSound::BoltClose) => Self::BoltClose,
+            WeaponCue::Gun(CarbineSound::MagazineRelease) => Self::MagazineRelease,
+            WeaponCue::Gun(CarbineSound::MagazineInsert) => Self::MagazineInsert,
+            WeaponCue::Gun(CarbineSound::MagazineSeat) => Self::MagazineSeat,
+            WeaponCue::Gun(CarbineSound::ReloadStart) => Self::ReloadStart,
+            WeaponCue::Action(SoundCue::ShotgunShellLoad) => Self::ShotgunShellLoad,
+            WeaponCue::Action(SoundCue::ShotgunPump) => Self::ShotgunPump,
+            WeaponCue::Action(SoundCue::SniperRoundLoad) => Self::SniperRoundLoad,
+            WeaponCue::Action(SoundCue::CrossbowDraw) => Self::CrossbowDraw,
+            WeaponCue::Action(SoundCue::CrossbowLatch) => Self::CrossbowLatch,
+            WeaponCue::Action(SoundCue::SpearThrust) => Self::SpearThrust,
+            WeaponCue::Action(SoundCue::DaggerSwing) => Self::DaggerSwing,
+            WeaponCue::Action(SoundCue::SpearChargeStart) => Self::SpearChargeStart,
+            WeaponCue::Action(SoundCue::SpearChargeFull) => Self::SpearChargeFull,
+            WeaponCue::Action(SoundCue::SpearBrace) => Self::SpearBrace,
+            WeaponCue::Action(SoundCue::SpearThrow { .. }) => Self::SpearThrow,
+            WeaponCue::Action(SoundCue::ModeSelector) => Self::ModeSelector,
+            WeaponCue::Action(SoundCue::Equip(_)) => Self::Equip,
+            WeaponCue::Action(SoundCue::CarbineDryFire) => Self::CarbineDryFire,
+            WeaponCue::Action(SoundCue::ShotgunDryFire) => Self::ShotgunDryFire,
+            WeaponCue::Action(SoundCue::Jump) => Self::Jump,
+            WeaponCue::Action(SoundCue::Land) => Self::Land,
+            _ => return None,
+        })
+    }
+    pub fn decode(self, w: WeaponKind) -> crate::editor::combat::WeaponCue {
+        use crate::{carbine::CarbineSound, editor::combat::WeaponCue, sound_cue::SoundCue};
+        match self {
+            Self::BoltOpen => WeaponCue::Gun(CarbineSound::BoltOpen),
+            Self::BoltClose => WeaponCue::Gun(CarbineSound::BoltClose),
+            Self::MagazineRelease => WeaponCue::Gun(CarbineSound::MagazineRelease),
+            Self::MagazineInsert => WeaponCue::Gun(CarbineSound::MagazineInsert),
+            Self::MagazineSeat => WeaponCue::Gun(CarbineSound::MagazineSeat),
+            Self::ReloadStart => WeaponCue::Gun(CarbineSound::ReloadStart),
+            Self::ShotgunShellLoad => WeaponCue::Action(SoundCue::ShotgunShellLoad),
+            Self::ShotgunPump => WeaponCue::Action(SoundCue::ShotgunPump),
+            Self::SniperRoundLoad => WeaponCue::Action(SoundCue::SniperRoundLoad),
+            Self::CrossbowDraw => WeaponCue::Action(SoundCue::CrossbowDraw),
+            Self::CrossbowLatch => WeaponCue::Action(SoundCue::CrossbowLatch),
+            Self::SpearThrust => WeaponCue::Action(SoundCue::SpearThrust),
+            Self::DaggerSwing => WeaponCue::Action(SoundCue::DaggerSwing),
+            Self::SpearChargeStart => WeaponCue::Action(SoundCue::SpearChargeStart),
+            Self::SpearChargeFull => WeaponCue::Action(SoundCue::SpearChargeFull),
+            Self::SpearBrace => WeaponCue::Action(SoundCue::SpearBrace),
+            Self::SpearThrow => WeaponCue::Action(SoundCue::SpearThrow { power: 1.0 }),
+            Self::ModeSelector => WeaponCue::Action(SoundCue::ModeSelector),
+            Self::Equip => WeaponCue::Action(SoundCue::Equip(w)),
+            Self::CarbineDryFire => WeaponCue::Action(SoundCue::CarbineDryFire),
+            Self::ShotgunDryFire => WeaponCue::Action(SoundCue::ShotgunDryFire),
+            Self::Jump => WeaponCue::Action(SoundCue::Jump),
+            Self::Land => WeaponCue::Action(SoundCue::Land),
+        }
+    }
+}
+
+// One bit per socket. The current two attachment types occupy distinct sockets.
+mod attachment_mask {
+    use super::*;
+    pub fn serialize<S: serde::Serializer>(
+        kit: &WeaponAttachments,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mask = kit
+            .slots
+            .iter()
+            .enumerate()
+            .fold(0u8, |mask, (i, item)| mask | ((item.is_some() as u8) << i));
+        s.serialize_u8(mask)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<WeaponAttachments, D::Error> {
+        let mask = u8::deserialize(d)?;
+        let mut kit = WeaponAttachments::new();
+        for a in AttachmentKind::ALL {
+            let i = a.slot().index();
+            if mask & (1 << i) != 0 {
+                kit.slots[i] = Some(a);
+            }
+        }
+        Ok(kit)
+    }
+}
+
+#[cfg(test)]
+mod parity_tests {
+    use super::*;
+    #[test]
+    fn server_authoritative_wire_preserves_every_attachment_combination() {
+        for mask in 0..(1 << AttachmentKind::ALL.len()) {
+            let mut kit = WeaponAttachments::new();
+            for (i, a) in AttachmentKind::ALL.into_iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    kit.install(a, [true; 6]).unwrap();
+                }
+            }
+            let entry = SlotEntry::weapon_with(WeaponKind::Carbine, Some(7), kit);
+            let slot = NetSlotEntry::from_engine(entry);
+            let drop = NetDrop::from_item(9, 1., 2., 0., 10., DropItem::Slot(entry));
+            let pkt = encode_packet(&(slot, drop)).unwrap();
+            let (slot, drop): (NetSlotEntry, NetDrop) = decode_packet(&pkt).unwrap();
+            assert_eq!(slot.to_engine(), entry);
+            assert!(matches!(drop.to_item(),DropItem::Slot(s) if s==entry));
+        }
+    }
+    #[test]
+    fn server_authoritative_map_requires_consistent_runs_and_spawns() {
+        let mut map = CustomMap {
+            side: 14,
+            cells: vec![(196, 1)],
+            spawns: vec![(1, 1), (12, 12)],
+        };
+        assert!(map.decode().is_some());
+        map.cells[0].0 = 195;
+        assert!(map.decode().is_none());
+        map.cells[0].0 = 196;
+        map.spawns[1] = (1, 1);
+        assert!(map.decode().is_none());
+        map.spawns[1] = (-1, 4);
+        assert!(map.decode().is_none());
+        map.spawns[1] = (12, 12);
+        map.cells = vec![(84, 1), (14, 5), (98, 1)];
+        assert!(map.decode().is_none());
+    }
 }

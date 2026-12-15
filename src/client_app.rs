@@ -270,7 +270,11 @@ pub async fn run_client() {
 
         // Global UI overlay (Developer weapon settings / Target console).
         let dev_open_before = gun_menu.open();
-        let dev_event = gun_menu.update(pointer, tuning, targets, &profiles);
+        let dev_event = if screen == AppScreen::Online {
+            Event::None
+        } else {
+            gun_menu.update(pointer, tuning, targets, &profiles)
+        };
         match dev_event {
             Event::Apply(values, weapon_profiles, balance) => {
                 tuning = values;
@@ -316,7 +320,7 @@ pub async fn run_client() {
         }
 
         if screen == AppScreen::Online {
-            let outcome = online.update_and_draw(
+            let mut outcome = online.update_and_draw(
                 pointer,
                 dt,
                 now_clock,
@@ -339,6 +343,58 @@ pub async fn run_client() {
             set_camera(&canvas_camera);
             if gun_menu.open() {
                 gun_menu.draw(pointer, &weapons, false, game_audio.volume);
+            }
+            if online.paused() {
+                let just_opened_pause = !menu_sys.is_open();
+                if just_opened_pause {
+                    menu_sys.stack.replace(MenuPage::Pause(PauseContext {
+                        is_skirmish: false,
+                        online: true,
+                    }));
+                }
+                let (cmd, sfx_list) = menu_sys.draw_and_update(
+                    FrameMenuContext {
+                        dt,
+                        pointer,
+                        esc_allowed: !just_opened_pause,
+                        weapons: &weapons,
+                        tuning: &tuning,
+                        profiles: &profiles,
+                        stats,
+                    },
+                    &mut settings,
+                );
+                for sfx in sfx_list {
+                    game_audio.play_ui_sfx(sfx, now_clock);
+                }
+                match cmd {
+                    MenuCommand::Resume => {
+                        menu_sys.stack.clear();
+                        online.resume();
+                    }
+                    MenuCommand::ReturnToMainMenu => {
+                        online.leave_all();
+                        outcome = crate::online::OnlineOutcome::ExitToMainMenu;
+                    }
+                    MenuCommand::SettingsChanged {
+                        resolution_changed,
+                        fullscreen_changed,
+                    } => {
+                        apply_settings_change(
+                            &settings,
+                            resolution_changed,
+                            fullscreen_changed,
+                            &mut game_audio,
+                            &mut gun_menu,
+                            &mut windowed_size,
+                            #[cfg(target_os = "windows")]
+                            &mut windowed_position,
+                        );
+                    }
+                    _ => {}
+                }
+            } else if menu_sys.is_open() {
+                menu_sys.stack.clear();
             }
             if matches!(outcome, crate::online::OnlineOutcome::ExitToMainMenu) {
                 selected_player_skin = online.selected_skin;
@@ -609,6 +665,7 @@ pub async fn run_client() {
             && is_key_pressed(KeyCode::Escape)
         {
             menu_sys.stack.replace(MenuPage::Pause(PauseContext {
+                online: false,
                 is_skirmish: session.game.battle.is_some(),
             }));
             game_audio.play_ui_sfx(UiSfx::Click, now_clock);

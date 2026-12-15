@@ -11,6 +11,7 @@ pub mod grenade;
 pub mod gun_settings;
 pub mod hero;
 pub mod inventory;
+pub mod inventory_action;
 pub mod json_io;
 pub mod localization;
 pub mod net;
@@ -28,12 +29,18 @@ pub mod audio;
 pub mod capture;
 #[cfg(feature = "client")]
 mod client_app;
-#[cfg(feature = "client")]
 pub mod game;
 #[cfg(feature = "client")]
 pub mod gear_art;
 #[cfg(feature = "client")]
 pub mod gun_menu;
+#[cfg(not(feature = "client"))]
+pub mod gun_menu {
+    #[derive(Default)]
+    pub struct DevOverlayOptions {
+        pub show_sound_waves: bool,
+    }
+}
 #[cfg(feature = "client")]
 pub mod inventory_ui;
 #[cfg(feature = "client")]
@@ -44,7 +51,6 @@ pub mod online;
 pub mod pixel_text;
 #[cfg(feature = "client")]
 pub mod title;
-#[cfg(feature = "client")]
 pub mod training;
 #[cfg(feature = "client")]
 pub mod view;

@@ -10,12 +10,12 @@ pub const LENGTH_SCALE: f32 = 1.15;
 pub const TIP_FROM_GRIP: f32 = 20.5 * (WEAPON_SCALE * LENGTH_SCALE);
 pub const TIP_RADIUS: f32 = 2.0;
 
-#[derive(Default)]
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize, Clone, Copy)]
 pub struct Spear {
     mode: Mode,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug, serde::Serialize, serde::Deserialize)]
 enum Mode {
     #[default]
     Ready,

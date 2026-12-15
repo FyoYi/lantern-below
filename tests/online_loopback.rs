@@ -39,6 +39,7 @@ fn udp_two_clients_plus_bot_full_match_loop() {
 
     let port = 17877u16;
     let child = Command::new(exe)
+        .arg("--loopback")
         .arg("--port")
         .arg(port.to_string())
         .spawn()
@@ -151,6 +152,133 @@ fn udp_two_clients_plus_bot_full_match_loop() {
         }),
         "both players must deploy and appear alive in WorldSnapshot"
     );
+
+    use lantern_below::{
+        ammo::AmmoCaliber,
+        grenade::SlotItem,
+        inventory::BackpackKind,
+        inventory_action::{InventoryAction, PendingOrigin},
+        net::protocol::ClientPacket,
+    };
+    let s = host.latest_snapshot.as_ref().unwrap();
+    let active = s.local_active_slot;
+    let main = s.local_loadout[active as usize].unwrap().to_engine();
+    let SlotItem::Weapon(kind) = main.item else {
+        panic!("expected weapon")
+    };
+    let cal = AmmoCaliber::for_weapon(kind).unwrap();
+    assert_eq!(s.inventory.backpack, Some(BackpackKind::Lv1));
+    assert_eq!(s.inventory.ammo_count(cal), cal.starting_count());
+    assert_eq!(s.local_reserve_ammo, cal.starting_count());
+    let initial = s.local_ammo;
+    for target in [3, active] {
+        host.send_input(NetInput {
+            switch_slot: target,
+            ..Default::default()
+        });
+        assert!(wait_until(Duration::from_secs(1), || {
+            host.poll();
+            guest.poll();
+            host.latest_snapshot.as_ref().is_some_and(|s| {
+                s.local_active_slot == target
+                    && s.fighters.iter().any(|f| {
+                        f.slot == s.local_slot
+                            && f.held
+                                == s.local_loadout[target as usize].map(|v| v.to_engine().item)
+                    })
+            })
+        }));
+    }
+    assert_eq!(host.latest_snapshot.as_ref().unwrap().local_ammo, initial);
+    let packet = ClientPacket::InventoryAction {
+        seq: 1,
+        action: InventoryAction::Drag(PendingOrigin::CombatSlot(3), [160., 80.]),
+    };
+    host.send(&packet);
+    host.send(&packet);
+    assert!(wait_until(Duration::from_secs(1), || {
+        host.poll();
+        guest.poll();
+        host.latest_snapshot.as_ref().is_some_and(|s| {
+            s.local_loadout[3].is_none()
+                && s.inventory
+                    .items
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e.kind,
+                            lantern_below::inventory::InvItemKind::Throwable { .. }
+                        )
+                    })
+                    .count()
+                    == 1
+        })
+    }));
+    assert!(guest.latest_snapshot.as_ref().unwrap().local_loadout[3].is_some());
+    let item = host
+        .latest_snapshot
+        .as_ref()
+        .unwrap()
+        .inventory
+        .items
+        .iter()
+        .find(|e| {
+            matches!(
+                e.kind,
+                lantern_below::inventory::InvItemKind::Throwable { .. }
+            )
+        })
+        .unwrap()
+        .id;
+    host.send(&ClientPacket::InventoryAction {
+        seq: 2,
+        action: InventoryAction::Quick(PendingOrigin::BagItem(item)),
+    });
+    assert!(wait_until(Duration::from_secs(1), || {
+        host.poll();
+        host.latest_snapshot.as_ref().unwrap().local_loadout[3].is_some()
+    }));
+
+    // The second player must never operate the first human's bag or take a distant drop.
+    let before = host
+        .latest_snapshot
+        .as_ref()
+        .unwrap()
+        .inventory
+        .ammo_count(cal);
+    let bag_id = guest.latest_snapshot.as_ref().unwrap().inventory.items[0].id;
+    guest.send(&ClientPacket::InventoryAction {
+        seq: 1,
+        action: InventoryAction::Drag(PendingOrigin::BagItem(bag_id), [30., 80.]),
+    });
+    assert!(wait_until(Duration::from_secs(1), || {
+        guest.poll();
+        host.poll();
+        guest.latest_snapshot.as_ref().is_some_and(|s| {
+            s.inventory_ack == 1 && s.inventory.items.is_empty() && !s.drops.is_empty()
+        })
+    }));
+    assert_eq!(
+        host.latest_snapshot
+            .as_ref()
+            .unwrap()
+            .inventory
+            .ammo_count(cal),
+        before
+    );
+    guest.send_input(NetInput {
+        flags: lantern_below::net::protocol::INPUT_INTERACT,
+        switch_slot: 255,
+        ..Default::default()
+    });
+    assert!(wait_until(Duration::from_secs(1), || {
+        guest.poll();
+        host.poll();
+        guest
+            .latest_snapshot
+            .as_ref()
+            .is_some_and(|s| !s.inventory.items.is_empty() && s.local_reserve_ammo > 0)
+    }));
 
     // Record host start position, send movement + shooting input, verify movement & snapshot updates
     let start_pos = host
@@ -279,4 +407,113 @@ fn udp_remote_server_live_smoke() {
 
     host.leave_room();
     guest.leave_room();
+}
+
+#[test]
+fn udp_custom_control_and_spectator() {
+    use lantern_below::{
+        editor::{board::Board, combat::ShopItem},
+        net::protocol::{ClientPacket, CustomMap, encode_board_rle},
+    };
+    let child = Command::new("target/release/lantern-server.exe")
+        .args(["--loopback", "--port", "17878"])
+        .spawn()
+        .unwrap();
+    let _guard = ServerGuard(child);
+    thread::sleep(Duration::from_millis(200));
+    let mut host = NetClient::connect("127.0.0.1:17878").unwrap();
+    let mut guest = NetClient::connect("127.0.0.1:17878").unwrap();
+    let timeout = Duration::from_secs(4);
+    assert!(wait_until(timeout, || {
+        host.poll();
+        guest.poll();
+        host.connected && guest.connected
+    }));
+    host.create_room(
+        "Builder".into(),
+        0,
+        RoomConfig {
+            control_point: true,
+            ..Default::default()
+        },
+    );
+    assert!(wait_until(timeout, || {
+        host.poll();
+        host.lobby.is_some()
+    }));
+    guest.join_room(
+        host.lobby.as_ref().unwrap().code.clone(),
+        "Observer".into(),
+        1,
+    );
+    assert!(wait_until(timeout, || {
+        host.poll();
+        guest.poll();
+        guest.lobby.is_some()
+    }));
+    let (side, cells) = encode_board_rle(&Board::blank_with_side(24));
+    let map = CustomMap {
+        side,
+        cells,
+        spawns: vec![(3, 3), (18, 18), (3, 18), (18, 3)],
+    };
+    guest.send(&ClientPacket::HostSetCustomMap(map.clone()));
+    guest.send(&ClientPacket::Spectate(true));
+    assert!(wait_until(timeout, || {
+        host.poll();
+        host.lobby
+            .as_ref()
+            .unwrap()
+            .slots
+            .iter()
+            .any(|s| s.spectator)
+    }));
+    assert!(host.lobby.as_ref().unwrap().custom_map.is_none());
+    host.send(&ClientPacket::HostSetCustomMap(map.clone()));
+    assert!(wait_until(timeout, || {
+        host.poll();
+        guest.poll();
+        guest
+            .lobby
+            .as_ref()
+            .unwrap()
+            .custom_map
+            .as_ref()
+            .is_some_and(|m| m.spawns == map.spawns)
+    }));
+    host.host_start_match();
+    assert!(wait_until(timeout, || {
+        host.poll();
+        guest.poll();
+        guest.latest_snapshot.is_some() && host.latest_snapshot.is_some()
+    }));
+    let init = guest.pending_match_start.take().unwrap();
+    assert!(init.spectator && init.config.control_point);
+    assert_eq!(init.board_side, side);
+    assert_eq!(init.spawn_points, map.spawns);
+    assert!(init.slots.iter().all(|s| s.slot != init.local_slot));
+    let s = guest.latest_snapshot.as_ref().unwrap();
+    assert_eq!(s.fighters.len(), init.slots.len());
+    assert!(s.inventory.items.is_empty());
+    let gold = host.latest_snapshot.as_ref().unwrap().local_gold;
+    assert!(gold >= lantern_below::editor::combat::Battle::shop_price(ShopItem::Ammo));
+    {
+        host.send_prep_action(NetPrepAction::BuyShopItem(ShopItem::Ammo));
+        assert!(wait_until(timeout, || {
+            host.poll();
+            host.latest_snapshot
+                .as_ref()
+                .is_some_and(|s| s.local_gold < gold && s.ammo_packs == 1)
+        }));
+    }
+    host.send_prep_action(NetPrepAction::RequestDeploy);
+    assert!(wait_until(timeout, || {
+        host.poll();
+        guest.poll();
+        guest.latest_snapshot.as_ref().is_some_and(|s| {
+            s.prep_timer <= 0.
+                && !s.control_zones.is_empty()
+                && s.fighters.iter().all(|f| f.hp > 0.)
+        })
+    }));
 }

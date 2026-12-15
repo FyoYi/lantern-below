@@ -1,4 +1,5 @@
 use crate::ammo::AmmoCaliber;
+use crate::sim_math::*;
 use crate::arena::{Map, MapView, PLAYER_RADIUS, SPAWN_POINTS, TARGET_CONSOLE_POS};
 use crate::armor::{ArmorState, DamageSource};
 #[cfg(test)]
@@ -31,7 +32,6 @@ use crate::weapon::{
     health_units, thrust_hit_distance, weapon_path_clear,
 };
 use crate::weapon_settings::{MeleeField, Module, WeaponProfiles};
-use macroquad::prelude::*;
 
 pub const MAX_HEALTH: u8 = 5;
 pub const WAVES: u8 = 3;
@@ -116,7 +116,7 @@ pub enum Phase {
     Lost,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum VicinityRef {
     SkirmishCrate(u32),
     SkirmishDrop(u32),
@@ -265,7 +265,7 @@ impl Player {
         }
     }
 
-    fn switch_duration_for(item: Option<SlotItem>) -> f32 {
+    pub(crate) fn switch_duration_for(item: Option<SlotItem>) -> f32 {
         match item {
             None => 0.0,
             Some(SlotItem::Throwable(_)) => 0.24,
@@ -278,7 +278,7 @@ impl Player {
         }
     }
 
-    fn start_switch(&mut self) {
+    pub(crate) fn start_switch(&mut self) {
         let dur = Self::switch_duration_for(self.loadout.active_item());
         self.switch_duration = dur;
         self.switch_timer = dur;
@@ -490,6 +490,28 @@ pub struct FlyingWeapon {
     push: f32,
 }
 
+impl ThrowLocation {
+    #[cfg(feature = "client")]
+    pub(crate) fn network_flight(
+        kind: WeaponKind,
+        tip: Vec2,
+        direction: Vec2,
+        height: f32,
+    ) -> Self {
+        Self::Flying(FlyingWeapon {
+            kind,
+            tip,
+            direction,
+            height,
+            release_distance: 0.,
+            remaining: 0.,
+            speed: 0.,
+            damage: 0,
+            push: 0.,
+        })
+    }
+}
+
 pub struct LandedWeapon {
     pub kind: WeaponKind,
     pub grip: Vec2,
@@ -609,6 +631,8 @@ pub struct Game {
     pub sounds: Vec<SoundCue>,
     pub sound_prints: Vec<SoundPrint>,
     pub sound_waves: Vec<SoundWaveVis>,
+    #[cfg(feature = "client")]
+    pub online_interact: Option<&'static str>,
     pub dev_overlay: crate::gun_menu::DevOverlayOptions,
     pub smoke_veil: f32,
     pub sparks: Vec<Spark>,
@@ -737,6 +761,8 @@ impl Game {
             sounds: Vec::new(),
             sound_prints: Vec::new(),
             sound_waves: Vec::new(),
+            #[cfg(feature = "client")]
+            online_interact: None,
             dev_overlay: crate::gun_menu::DevOverlayOptions::default(),
             smoke_veil: 0.0,
             sparks: Vec::new(),
@@ -1084,60 +1110,9 @@ impl Game {
         if pick_up {
             if let Map::Skirmish(setup) = self.map
                 && setup.human().is_some()
-                && let Some(b) = &mut self.battle
+                && self.battle.is_some()
             {
-                if let Some((at, picked_opt, opened_crate)) = b.take_nearest_human_interact() {
-                    if let Some(picked) = picked_opt {
-                        match picked {
-                            crate::editor::combat::DropItem::Slot(entry)
-                                if matches!(entry.item, SlotItem::Weapon(_)) =>
-                            {
-                                self.player.save_active_ammo();
-                                let res = self.player.loadout.pickup(entry);
-                                if res.picked_up {
-                                    self.player.grenade_hand.reset();
-                                    self.player.apply_active_slot(true);
-                                    b.sync_human_loadout(self.player.loadout);
-                                    if let Some(old) = res.displaced {
-                                        b.restore_human_drop(
-                                            self.player.pos,
-                                            crate::editor::combat::DropItem::Slot(old),
-                                        );
-                                    }
-                                    self.spear_location = ThrowLocation::Carried;
-                                    self.dagger_location = ThrowLocation::Carried;
-                                    if let SlotItem::Weapon(w) = entry.item {
-                                        self.sounds.push(SoundCue::Equip(w));
-                                    }
-                                } else {
-                                    b.restore_human_drop(
-                                        at,
-                                        crate::editor::combat::DropItem::Slot(entry),
-                                    );
-                                }
-                            }
-                            crate::editor::combat::DropItem::Backpack(kind)
-                                if self.player.inventory.backpack.is_none() =>
-                            {
-                                self.inv_equip_backpack(kind);
-                                self.sounds.push(SoundCue::SpearPickup);
-                            }
-                            other => {
-                                if let Some(rem) = self
-                                    .player
-                                    .inventory
-                                    .add_item(InvItemKind::from_drop_item(other))
-                                {
-                                    b.restore_human_drop(at, rem.to_drop_item());
-                                } else {
-                                    self.sounds.push(SoundCue::SpearPickup);
-                                }
-                            }
-                        }
-                    } else if opened_crate {
-                        self.sounds.push(SoundCue::SpearPickup);
-                    }
-                }
+                self.pick_up_skirmish_item();
             } else {
                 self.pick_up_training_item();
             }
@@ -2894,6 +2869,59 @@ impl Game {
             self.dagger_location = spear;
         } else {
             self.spear_location = spear;
+        }
+    }
+
+    pub fn pick_up_skirmish_item(&mut self) {
+        let Some(b) = &mut self.battle else { return };
+        if let Some((at, picked_opt, opened_crate)) = b.take_nearest_human_interact() {
+            if let Some(picked) = picked_opt {
+                match picked {
+                    crate::editor::combat::DropItem::Slot(entry)
+                        if matches!(entry.item, SlotItem::Weapon(_)) =>
+                    {
+                        self.player.save_active_ammo();
+                        let res = self.player.loadout.pickup(entry);
+                        if res.picked_up {
+                            self.player.grenade_hand.reset();
+                            self.player.apply_active_slot(true);
+                            b.sync_human_loadout(self.player.loadout);
+                            if let Some(old) = res.displaced {
+                                b.restore_human_drop(
+                                    self.player.pos,
+                                    crate::editor::combat::DropItem::Slot(old),
+                                );
+                            }
+                            self.spear_location = ThrowLocation::Carried;
+                            self.dagger_location = ThrowLocation::Carried;
+                            if let SlotItem::Weapon(w) = entry.item {
+                                self.sounds.push(SoundCue::Equip(w));
+                            }
+                        } else {
+                            b.restore_human_drop(at, crate::editor::combat::DropItem::Slot(entry));
+                        }
+                    }
+                    crate::editor::combat::DropItem::Backpack(kind)
+                        if self.player.inventory.backpack.is_none() =>
+                    {
+                        self.inv_equip_backpack(kind);
+                        self.sounds.push(SoundCue::SpearPickup);
+                    }
+                    other => {
+                        if let Some(rem) = self
+                            .player
+                            .inventory
+                            .add_item(InvItemKind::from_drop_item(other))
+                        {
+                            b.restore_human_drop(at, rem.to_drop_item());
+                        } else {
+                            self.sounds.push(SoundCue::SpearPickup);
+                        }
+                    }
+                }
+            } else if opened_crate {
+                self.sounds.push(SoundCue::SpearPickup);
+            }
         }
     }
 

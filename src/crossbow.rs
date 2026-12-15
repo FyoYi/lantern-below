@@ -109,6 +109,13 @@ impl Crossbow {
         pose
     }
 
+    pub(crate) fn trigger_shot_visual(&mut self) {
+        self.aim.fired();
+        self.fire_anim = 0.18;
+        self.recoil_offset = (1.4 + self.settings[Field::Recoil] * 0.55)
+            * self.recoil_mult.clamp(0.4, 1.5);
+    }
+
     pub fn holster(&mut self) {
         self.reload_elapsed = None;
         self.draw_cued = false;
@@ -183,13 +190,10 @@ impl Crossbow {
                     && self.cooldown <= 0.0
                 {
                     self.rounds -= 1;
-                    self.aim.fired();
+                    self.trigger_shot_visual();
                     self.cooldown =
                         self.fire_control
                             .after_shot(mode, self.settings, self.rounds);
-                    self.fire_anim = 0.18;
-                    self.recoil_offset = (1.4 + self.settings[Field::Recoil] * 0.55)
-                        * self.recoil_mult.clamp(0.4, 1.5);
                     let half = self.aim.half_angle(self.settings) * self.spread_mult.clamp(0.4, 1.5);
                     let dir = random_direction(aim_dir.normalize_or_zero(), half);
                     sounds.push(CrossbowSound::Fire);

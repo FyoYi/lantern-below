@@ -160,7 +160,7 @@ fn emit_firearms(manifest_dir: &Path, out_dir: &Path) {
     };
 
     let code = format!(
-        "#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] #[repr(usize)] pub enum WeaponKind {{ {enum_body} }}\n\
+        "#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] #[repr(usize)] pub enum WeaponKind {{ {enum_body} }}\n\
          impl WeaponKind {{ pub const ALL: [Self; {}] = [{all_items}]; }}\n\
          pub const FIREARMS: [FirearmAsset; {}] = [{firearm_items}];\n\
          pub const PISTOLS: &[WeaponKind] = &[{}];\n\

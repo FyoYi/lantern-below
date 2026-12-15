@@ -103,7 +103,7 @@ impl WeaponKind {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize, Clone, Copy)]
 pub struct Dagger {
     thrust_elapsed: Option<f32>,
 }

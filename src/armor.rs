@@ -1,7 +1,18 @@
 use crate::localization::Language;
 use crate::weapon::HEALTH_UNITS_PER_POINT;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum ArmorLevel {
     #[default]
     None = 0,
@@ -17,7 +28,7 @@ pub enum DamageSource {
     Throwable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct ArmorState {
     pub level: ArmorLevel,
     pub durability_units: u32,

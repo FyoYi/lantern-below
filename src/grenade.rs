@@ -45,7 +45,7 @@ pub const BURN_DURATION: f32 = 3.0;
 pub const BURN_DPS: f32 = 0.85;
 pub const FIRE_TICK_INTERVAL: f32 = 0.35;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum GrenadeKind {
     Frag,
     Smoke,
@@ -85,7 +85,7 @@ impl GrenadeKind {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum SlotItem {
     Weapon(WeaponKind),
     Throwable(GrenadeKind),
@@ -98,7 +98,7 @@ pub enum CrateItem {
     Armor(ArmorLevel),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SlotEntry {
     pub item: SlotItem,
     pub count: u8,

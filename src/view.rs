@@ -976,7 +976,20 @@ pub fn draw_world(
         && let Some(b) = &game.battle
         && let Some((pos, _)) = b.nearest_interactable(player.pos)
     {
-        pickup_hint(pos - Vec2::Y * 18.0);
+        if let Some(text) = game.online_interact {
+            let w = width(text, 0.7);
+            draw_circle_lines(
+                pos.x,
+                pos.y,
+                crate::editor::combat::INTERACT_RADIUS,
+                0.7,
+                with_alpha(GOLD, 0.6),
+            );
+            rect(pos.x - w * 0.5 - 2., pos.y - 18., w + 4., 10., INK);
+            label(text, pos.x - w * 0.5, pos.y - 16., 0.7, GOLD);
+        } else {
+            pickup_hint(pos - Vec2::Y * 18.0);
+        }
     } else if let Some((pos, _)) = game
         .training
         .as_ref()

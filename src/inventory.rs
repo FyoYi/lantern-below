@@ -9,7 +9,7 @@ use crate::weapon::WeaponKind;
 pub const BASE_CAPACITY: u16 = 50;
 const THROWABLE_UNIT_WEIGHT: u16 = 12;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BackpackKind {
     Lv1,
     Lv2,
@@ -70,7 +70,7 @@ impl BackpackKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum InvItemKind {
     Weapon {
         kind: WeaponKind,
@@ -182,13 +182,13 @@ impl InvItemKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BagEntry {
     pub id: u32,
     pub kind: InvItemKind,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PlayerInventory {
     pub backpack: Option<BackpackKind>,
     pub items: Vec<BagEntry>,

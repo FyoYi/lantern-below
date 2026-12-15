@@ -48,6 +48,7 @@ impl SettingsTab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PauseContext {
+    pub online: bool,
     pub is_skirmish: bool,
 }
 
@@ -649,7 +650,11 @@ impl MenuSystem {
         let panel = draw_rpg_panel(
             Rect::new(142.0, (HEIGHT - panel_h) * 0.5, 196.0, panel_h),
             open_t,
-            Some(language.text("PAUSED", "已暂停")),
+            Some(if ctx.online {
+                language.text("ONLINE • LIVE", "联机对局仍在进行")
+            } else {
+                language.text("PAUSED", "已暂停")
+            }),
         );
         if esc_pressed {
             sfx_queue.push(UiSfx::Cancel);
@@ -663,6 +668,9 @@ impl MenuSystem {
             ("RESUME GAME", "继续游戏", ButtonStyle::Primary, 0),
             ("RESTART", "重新开始当前对局", ButtonStyle::Normal, 1),
         ];
+        if ctx.online {
+            rows.pop();
+        }
         if ctx.is_skirmish {
             rows.push(("RETURN TO EDITOR", "返回布置", ButtonStyle::Normal, 2));
         }

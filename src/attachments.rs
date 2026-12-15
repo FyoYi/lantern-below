@@ -5,6 +5,7 @@ pub const ATTACHMENT_SLOTS: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(usize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum AttachmentSlot {
     Muzzle = 0,
     Foregrip = 1,
@@ -65,6 +66,7 @@ impl AttachmentSlot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum AttachmentKind {
     MuzzleBrake = 0,
     VerticalGrip = 1,
@@ -140,7 +142,7 @@ impl AttachmentKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponAttachments {
     pub slots: [Option<AttachmentKind>; ATTACHMENT_SLOTS],
 }

@@ -1,4 +1,5 @@
 use crate::ammo::AmmoCaliber;
+use crate::sim_math::*;
 use crate::arena::{TRAINING_LINE_Y, bench_position};
 use crate::armor::{ArmorLevel, ArmorState, DamageSource};
 use crate::attachments::AttachmentKind;
@@ -6,7 +7,6 @@ use crate::grenade::{BurnState, GrenadeKind, SlotEntry, SlotItem};
 use crate::inventory::BackpackKind;
 use crate::localization::{Language, settings_dir};
 use crate::weapon::{HEALTH_UNITS_PER_POINT, WeaponKind};
-use macroquad::prelude::*;
 use std::{collections::VecDeque, fs, io};
 
 pub const TARGET_RADIUS: f32 = 11.0;

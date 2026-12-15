@@ -4,6 +4,7 @@ use crate::sim_math::Color;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum AmmoCaliber {
     Mm9 = 0,     // 9x19mm Parabellum (Pistols, V9 SMG)
     Mm556 = 1,   // 5.56x45mm NATO (Assault Rifle / Carbine)

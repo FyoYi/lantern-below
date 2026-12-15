@@ -14,6 +14,8 @@ pub struct NetClient {
     started_at: Instant,
     last_ping_sent: Instant,
     last_recv_at: Instant,
+    in_match: bool,
+    recover_at: Instant,
     pub ping_ms: u16,
     pub connected: bool,
     pub last_error: Option<String>,
@@ -48,6 +50,8 @@ impl NetClient {
             started_at: now,
             last_ping_sent: now,
             last_recv_at: now,
+            in_match: false,
+            recover_at: now,
             ping_ms: 0,
             connected: false,
             last_error: None,
@@ -107,6 +111,7 @@ impl NetClient {
 
     pub fn leave_room(&mut self) {
         self.send(&ClientPacket::LeaveRoom);
+        self.in_match = false;
         self.lobby = None;
         self.latest_snapshot = None;
         self.pending_match_start = None;
@@ -155,12 +160,15 @@ impl NetClient {
         }
         loop {
             match self.socket.recv_from(&mut self.recv_buf) {
-                Ok((len, _from)) => {
-                    self.last_recv_at = Instant::now();
-                    self.connected = true;
+                Ok((len, from)) => {
+                    if from != self.server_addr {
+                        continue;
+                    }
                     let Some(pkt) = decode_packet::<ServerPacket>(&self.recv_buf[..len]) else {
                         continue;
                     };
+                    self.last_recv_at = Instant::now();
+                    self.connected = true;
                     match pkt {
                         ServerPacket::Pong { client_time_ms } => {
                             let rtt = self.now_ms().wrapping_sub(client_time_ms);
@@ -176,6 +184,13 @@ impl NetClient {
                             self.lobby = Some(snap);
                         }
                         ServerPacket::MatchStart(init) => {
+                            if self.in_match
+                                || self.lobby.as_ref().is_none_or(|l| l.code != init.room_code)
+                            {
+                                continue;
+                            }
+                            self.in_match = true;
+                            self.recover_at = Instant::now() + std::time::Duration::from_secs(2);
                             self.last_event_id = 0;
                             self.new_events.clear();
                             self.latest_snapshot = None;
@@ -183,11 +198,21 @@ impl NetClient {
                             self.pending_match_start = Some(init);
                         }
                         ServerPacket::Snapshot(snap) => {
+                            if !self.in_match {
+                                if self.lobby.is_some() && Instant::now() >= self.recover_at {
+                                    self.recover_at =
+                                        Instant::now() + std::time::Duration::from_secs(1);
+                                    self.send(&ClientPacket::RecoverMatch);
+                                }
+                                continue;
+                            }
                             let accept = self
                                 .latest_snapshot
                                 .as_ref()
                                 .is_none_or(|prev| snap.tick >= prev.tick);
                             if accept {
+                                self.recover_at =
+                                    Instant::now() + std::time::Duration::from_secs(2);
                                 for ev in &snap.events {
                                     if ev.id > self.last_event_id {
                                         self.last_event_id = ev.id;
@@ -198,6 +223,9 @@ impl NetClient {
                             }
                         }
                         ServerPacket::ReturnedToLobby(snap) => {
+                            self.in_match = false;
+                            self.pending_match_start = None;
+                            self.new_events.clear();
                             self.lobby = Some(snap);
                             self.latest_snapshot = None;
                             self.pending_return_lobby = true;
@@ -207,6 +235,10 @@ impl NetClient {
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(_) => break,
             }
+        }
+        if self.in_match && Instant::now() >= self.recover_at {
+            self.recover_at = Instant::now() + std::time::Duration::from_secs(2);
+            self.send(&ClientPacket::RecoverMatch);
         }
         if self.connected && self.last_recv_at.elapsed().as_secs_f32() > 8.0 {
             self.connected = false;

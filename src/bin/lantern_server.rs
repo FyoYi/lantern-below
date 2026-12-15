@@ -1,3 +1,4 @@
+use lantern_below::net::protocol::{CustomMap, NetControlZone};
 use lantern_below::{
     armor::ArmorLevel,
     bots,
@@ -50,6 +51,7 @@ const MAX_RETAINED_EVENTS: usize = 64;
 
 #[derive(Clone)]
 struct HumanMember {
+    spectator: bool,
     addr: SocketAddr,
     slot: usize,
     name: String,
@@ -58,7 +60,9 @@ struct HumanMember {
     ready: bool,
     last_seen: Instant,
     ping_ms: u16,
+    inventory_seq: u32,
     last_input_seq: u32,
+    input_time: Instant,
     last_ack_event_id: u32,
 }
 
@@ -69,8 +73,69 @@ struct BotMember {
     team: u8,
 }
 
+struct MatchWorld(Box<lantern_below::game::Game>);
+impl std::ops::Deref for MatchWorld {
+    type Target = Battle;
+    fn deref(&self) -> &Battle {
+        self.0.battle.as_deref().unwrap()
+    }
+}
+impl std::ops::DerefMut for MatchWorld {
+    fn deref_mut(&mut self) -> &mut Battle {
+        self.0.battle.as_deref_mut().unwrap()
+    }
+}
+impl MatchWorld {
+    fn inventory(
+        &mut self,
+        slot: usize,
+        action: Option<lantern_below::inventory_action::InventoryAction>,
+    ) {
+        let game = &mut self.0;
+        let battle = game.battle.as_mut().unwrap();
+        let Some(f) = battle.fighters[slot].as_mut() else {
+            return;
+        };
+        if f.hp <= 0.
+            || f.slot.role != Role::Human
+            || battle.prep_timer > 0.
+            || f.grenade_hand.pin_pulled
+            || f.grenade_hand.pulling_pin
+        {
+            return;
+        }
+        game.player.pos = f.pos;
+        game.player.aim = f.facing;
+        game.player.armor = f.armor;
+        let old = f.loadout.active_item();
+        game.player.loadout = f.loadout;
+        game.player.inventory = std::mem::take(&mut f.inventory);
+        game.player.apply_active_slot(true);
+        battle.set_inventory_slot(Some(slot));
+        if let Some(action) = action {
+            action.apply(game)
+        } else {
+            game.pick_up_skirmish_item()
+        }
+        let battle = game.battle.as_mut().unwrap();
+        battle.sync_human_loadout(game.player.loadout);
+        let f = battle.fighters[slot].as_mut().unwrap();
+        if f.loadout.active_item() != old {
+            f.finish_inventory_switch();
+        }
+        f.inventory = std::mem::take(&mut game.player.inventory);
+        f.armor = game.player.armor;
+        battle.set_inventory_slot(None);
+        for cue in game.sounds.drain(..) {
+            battle.cues.push((slot, WeaponCue::Action(cue)));
+        }
+    }
+}
+
 struct RunningMatch {
-    battle: Battle,
+    battle: MatchWorld,
+    starts: Vec<(SocketAddr, MatchInit)>,
+    pressed_seq: [u32; MAX_SLOTS],
     tick: u32,
     next_event_id: u32,
     event_ring: VecDeque<NetEvent>,
@@ -93,6 +158,7 @@ impl RunningMatch {
 }
 
 struct Room {
+    custom_map: Option<CustomMap>,
     code: String,
     host_addr: SocketAddr,
     config: RoomConfig,
@@ -131,6 +197,7 @@ impl Room {
         let mut slots = Vec::with_capacity(self.humans.len() + self.bots.len());
         for h in &self.humans {
             slots.push(LobbySlotInfo {
+                spectator: h.spectator,
                 slot: h.slot as u8,
                 is_human: true,
                 is_host: h.addr == self.host_addr,
@@ -144,6 +211,7 @@ impl Room {
         }
         for b in &self.bots {
             slots.push(LobbySlotInfo {
+                spectator: false,
                 slot: b.slot as u8,
                 is_human: false,
                 is_host: false,
@@ -159,6 +227,7 @@ impl Room {
         }
         slots.sort_by_key(|s| s.slot);
         LobbySnapshot {
+            custom_map: self.custom_map.clone(),
             code: self.code.clone(),
             your_slot,
             is_host: self.host_addr == viewer,
@@ -185,17 +254,28 @@ impl Room {
         }
     }
 
-    fn start_match(&mut self, tuning: &Tuning, profiles: &WeaponProfiles) -> Vec<(SocketAddr, MatchInit)> {
-        let total_participants = (self.humans.len() + self.bots.len()).max(2);
-        let desired_players = usize::from(self.config.map_players).max(total_participants).clamp(4, MAX_SLOTS);
-        let (board, spawn_tiles) = Board::generate_level(self.config.seed, desired_players);
+    fn start_match(
+        &mut self,
+        tuning: &Tuning,
+        profiles: &WeaponProfiles,
+    ) -> Vec<(SocketAddr, MatchInit)> {
+        let total_participants =
+            (self.humans.iter().filter(|h| !h.spectator).count() + self.bots.len()).max(2);
+        let desired_players = usize::from(self.config.map_players)
+            .max(total_participants)
+            .clamp(4, MAX_SLOTS);
+        let (board, spawn_tiles) = self
+            .custom_map
+            .as_ref()
+            .and_then(CustomMap::decode)
+            .unwrap_or_else(|| Board::generate_level(self.config.seed, desired_players));
 
         let mut slots = [Slot::empty(ivec2(0, 0)); MAX_SLOTS];
         let mut teams = [0u8; MAX_SLOTS];
         let mut meta_slots = Vec::new();
         let mut tile_cursor = 0usize;
 
-        for h in &self.humans {
+        for h in self.humans.iter().filter(|h| !h.spectator) {
             let tile = spawn_tiles
                 .get(tile_cursor % spawn_tiles.len().max(1))
                 .copied()
@@ -246,11 +326,17 @@ impl Room {
         meta_slots.sort_by_key(|m| m.slot);
 
         let mut rules = MatchRules::default();
-        rules.play_mode = PlayMode::TeamDeathmatch;
+        rules.play_mode = if self.config.control_point {
+            PlayMode::ControlPoint
+        } else {
+            PlayMode::TeamDeathmatch
+        };
         rules.team_preset = team_preset_from_u8(self.config.team_preset);
         rules.teams = teams;
         rules.spawn_point_count = (desired_players as u8).clamp(4, 16);
-        if rules.team_preset != lantern_below::editor::combat::TeamPreset::Custom {
+        if self.config.control_point
+            || rules.team_preset != lantern_below::editor::combat::TeamPreset::Custom
+        {
             rules.apply_preset(&slots);
             // Sync computed teams back into lobby & MatchSlotMeta!
             for m in &mut meta_slots {
@@ -281,6 +367,18 @@ impl Room {
             tuning,
             profiles,
         );
+        if self.custom_map.is_some() {
+            battle.spawn_points = spawn_tiles;
+        }
+        // Single-player defaults every human to point zero. Spread online defaults over available spawns.
+        if !battle.spawn_points.is_empty() {
+            for (i, h) in self.humans.iter().filter(|h| !h.spectator).enumerate() {
+                battle.selected_spawn[h.slot] =
+                    Some(lantern_below::editor::combat::SpawnChoice::Point(
+                        i % battle.spawn_points.len(),
+                    ));
+            }
+        }
         battle.enable_server_authoritative();
         for h in &self.humans {
             battle.set_slot_skin(h.slot, skin_from_u8(h.skin));
@@ -297,6 +395,7 @@ impl Room {
         for h in &mut self.humans {
             h.last_ack_event_id = 0;
             h.last_input_seq = 0;
+            h.inventory_seq = 0;
         }
 
         let mut inits = Vec::with_capacity(self.humans.len());
@@ -304,6 +403,7 @@ impl Room {
             inits.push((
                 h.addr,
                 MatchInit {
+                    spectator: h.spectator,
                     room_code: self.code.clone(),
                     local_slot: h.slot as u8,
                     seed: self.config.seed,
@@ -317,7 +417,18 @@ impl Room {
         }
 
         self.running = Some(RunningMatch {
-            battle,
+            starts: inits.clone(),
+            pressed_seq: [0; MAX_SLOTS],
+            battle: {
+                let mut game = lantern_below::game::Game::with_tuning(
+                    lantern_below::arena::Map::Combat,
+                    *tuning,
+                    Default::default(),
+                    profiles.clone(),
+                );
+                game.battle = Some(Box::new(battle));
+                MatchWorld(Box::new(game))
+            },
             tick: 0,
             next_event_id: 0,
             event_ring: VecDeque::with_capacity(MAX_RETAINED_EVENTS),
@@ -352,11 +463,7 @@ fn net_input_to_bot_input(ni: NetInput) -> BotInput {
         Some(GrenadeThrow {
             kind: grenade_from_u8(ni.throw_kind),
             target: vec2(ni.throw_tx, ni.throw_ty),
-            fuse: if ni.throw_fuse_ms > 0 {
-                Some(f32::from(ni.throw_fuse_ms) / 1000.0)
-            } else {
-                None
-            },
+            fuse: None, // computed by the authoritative grenade hand
         })
     } else {
         None
@@ -435,6 +542,7 @@ fn fighter_visible_to_team(battle: &Battle, viewer_slot: usize, target_slot: usi
 fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMember) -> WorldSnapshot {
     let b = &rm.battle;
     let ls = human.slot;
+    let fog_of_war = fog_of_war && !human.spectator;
 
     let mut prep_ready_mask = 0u32;
     for i in 0..MAX_SLOTS {
@@ -468,7 +576,11 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         let (ammo, cap) = lf.ammo_and_cap();
         local_ammo = ammo;
         local_mag_cap = cap;
-        local_reserve_ammo = lf.reserve_ammo().unwrap_or(u16::MAX);
+        local_reserve_ammo = lf
+            .loadout
+            .active_weapon()
+            .and_then(lantern_below::ammo::AmmoCaliber::for_weapon)
+            .map_or(u16::MAX, |cal| lf.inventory.ammo_count(cal));
         local_fire_mode = fire_mode_to_u8(lf.fire_mode());
         local_active_slot = lf.loadout.active.min(3) as u8;
         for s_idx in 0..4 {
@@ -533,7 +645,17 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
             None => (255, 0),
         };
         let vel = f.velocity();
+        let pose = f.pose();
         fighters.push(NetFighter {
+            held: f.active_item(),
+            melee: f.melee,
+            dagger: f.dagger,
+            pose: [
+                pose.offset.x,
+                pose.offset.y,
+                pose.direction.x,
+                pose.direction.y,
+            ],
             slot: i as u8,
             x: f.pos.x,
             y: f.pos.y,
@@ -708,8 +830,38 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         .collect();
 
     WorldSnapshot {
+        projectiles: b
+            .bullets_snapshot()
+            .iter()
+            .filter(|p| {
+                p.traveled >= p.visible_after && (!fog_of_war || p.pos.distance(local_pos) < 420.)
+            })
+            .filter_map(|p| Some((p.special?, p.pos.to_array(), p.dir.to_array(), p.height)))
+            .take(128)
+            .collect(),
+        control_zones: b
+            .zones
+            .iter()
+            .map(|z| NetControlZone {
+                id: z.id,
+                pos: z.pos.to_array(),
+                radius: z.radius,
+                remaining: z.remaining,
+                max_duration: z.max_duration,
+                owner: z.owner,
+                contested: z.contested,
+                team_counts: z.team_counts,
+            })
+            .collect(),
+        team_scores: b.team_scores,
+        local_gold: b.gold[ls],
+        owned: b.owned_weapon[ls],
+        bought_armor: b.pending_armor[ls],
+        bought_throw: b.pending_throwable[ls],
+        ammo_packs: b.pending_ammo_packs[ls],
         tick: rm.tick,
         ack_input_seq: human.last_input_seq,
+        inventory_ack: human.inventory_seq,
         time: b.time,
         prep_timer: b.prep_timer,
         prep_ready_mask,
@@ -721,6 +873,10 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         local_reserve_ammo,
         local_fire_mode,
         local_active_slot,
+        inventory: b.fighters[human.slot]
+            .as_ref()
+            .map(|f| f.inventory.clone())
+            .unwrap_or_default(),
         local_loadout,
         local_pending_weapon,
         local_pending_throwable,
@@ -774,7 +930,11 @@ fn main() {
     let profiles = WeaponProfiles::load();
     bots::sdk::sync_weapon_specs(&tuning, &profiles);
 
-    let bind_addr = format!("0.0.0.0:{port}");
+    let bind_addr = if args.iter().any(|arg| arg == "--loopback") {
+        format!("127.0.0.1:{port}")
+    } else {
+        format!("0.0.0.0:{port}")
+    };
     let socket = UdpSocket::bind(&bind_addr).expect("bind lantern-server UDP socket");
     socket
         .set_nonblocking(true)
@@ -815,6 +975,31 @@ fn main() {
                     }
 
                     match pkt {
+                        ClientPacket::RecoverMatch => {
+                            if let Some(room) =
+                                addr_to_room.get(&src).and_then(|code| rooms.get(code))
+                            {
+                                if let Some(rm) = &room.running {
+                                    if let Some((_, init)) =
+                                        rm.starts.iter().find(|(addr, _)| *addr == src)
+                                    {
+                                        send_pkt(
+                                            &socket,
+                                            src,
+                                            &ServerPacket::MatchStart(init.clone()),
+                                        );
+                                    }
+                                } else {
+                                    send_pkt(
+                                        &socket,
+                                        src,
+                                        &ServerPacket::ReturnedToLobby(
+                                            room.lobby_snapshot_for(src),
+                                        ),
+                                    );
+                                }
+                            }
+                        }
                         ClientPacket::Ping { client_time_ms } => {
                             send_pkt(&socket, src, &ServerPacket::Pong { client_time_ms });
                         }
@@ -836,6 +1021,7 @@ fn main() {
                             let code = generate_room_code(&mut rng_state, &rooms);
                             let name = sanitize_nickname(&nickname);
                             let mut room = Room {
+                                custom_map: None,
                                 code: code.clone(),
                                 host_addr: src,
                                 config,
@@ -848,7 +1034,10 @@ fn main() {
                                     ready: true,
                                     last_seen: now,
                                     ping_ms: 0,
+                                    spectator: false,
+                                    inventory_seq: 0,
                                     last_input_seq: 0,
+                                    input_time: now,
                                     last_ack_event_id: 0,
                                 }],
                                 bots: Vec::new(),
@@ -918,7 +1107,10 @@ fn main() {
                                 ready: true,
                                 last_seen: now,
                                 ping_ms: 0,
+                                spectator: false,
+                                inventory_seq: 0,
                                 last_input_seq: 0,
+                                input_time: now,
                                 last_ack_event_id: 0,
                             });
                             addr_to_room.insert(src, clean_code.clone());
@@ -945,12 +1137,36 @@ fn main() {
                                 broadcast_lobby(&socket, room);
                             }
                         }
+                        ClientPacket::Spectate(value) => {
+                            if let Some(room) =
+                                addr_to_room.get(&src).and_then(|code| rooms.get_mut(code))
+                                && room.running.is_none()
+                                && let Some(h) = room.humans.iter_mut().find(|h| h.addr == src)
+                            {
+                                h.spectator = value;
+                                broadcast_lobby(&socket, room);
+                            }
+                        }
+                        ClientPacket::HostSetCustomMap(map) => {
+                            if let Some(room) =
+                                addr_to_room.get(&src).and_then(|code| rooms.get_mut(code))
+                                && room.host_addr == src
+                                && room.running.is_none()
+                                && map.decode().is_some()
+                            {
+                                room.custom_map = Some(map);
+                                broadcast_lobby(&socket, room);
+                            }
+                        }
                         ClientPacket::HostSetConfig { config } => {
                             if let Some(code) = addr_to_room.get(&src)
                                 && let Some(room) = rooms.get_mut(code)
                                 && room.host_addr == src
                                 && room.running.is_none()
                             {
+                                if config.seed != room.config.seed {
+                                    room.custom_map = None;
+                                }
                                 room.config = config;
                                 broadcast_lobby(&socket, room);
                             }
@@ -991,7 +1207,10 @@ fn main() {
                                 && room.host_addr == src
                                 && room.running.is_none()
                             {
-                                if room.humans.len() + room.bots.len() < 2 {
+                                if room.humans.iter().filter(|h| !h.spectator).count()
+                                    + room.bots.len()
+                                    < 2
+                                {
                                     send_pkt(
                                         &socket,
                                         src,
@@ -1027,28 +1246,65 @@ fn main() {
                                 println!("[room {code}] returned to lobby");
                             }
                         }
+                        ClientPacket::InventoryAction { seq, action } => {
+                            if let Some(room) =
+                                addr_to_room.get(&src).and_then(|code| rooms.get_mut(code))
+                                && let Some(h) = room.humans.iter_mut().find(|h| h.addr == src)
+                                && let Some(rm) = room.running.as_mut()
+                                && !rm.ended
+                                && seq > h.inventory_seq
+                            {
+                                h.inventory_seq = seq;
+                                rm.battle.inventory(h.slot, Some(action));
+                            }
+                        }
                         ClientPacket::Input(ni) => {
+                            if ![
+                                ni.aim_x,
+                                ni.aim_y,
+                                ni.throw_tx,
+                                ni.throw_ty,
+                                ni.ping_x,
+                                ni.ping_y,
+                            ]
+                            .into_iter()
+                            .all(|v| v.is_finite() && v.abs() < 100000.)
+                            {
+                                continue;
+                            }
                             if let Some(code) = addr_to_room.get(&src)
                                 && let Some(room) = rooms.get_mut(code)
                             {
                                 let mut human_slot = None;
                                 if let Some(h) = room.humans.iter_mut().find(|h| h.addr == src) {
-                                    if ni.seq > h.last_input_seq {
+                                    if !h.spectator && ni.seq > h.last_input_seq {
                                         h.last_input_seq = ni.seq;
+                                        h.input_time = now;
                                         human_slot = Some(h.slot);
                                     }
                                     if ni.ack_event_id > h.last_ack_event_id {
                                         h.last_ack_event_id = ni.ack_event_id;
                                     }
                                 }
-                                if let (Some(slot), Some(rm)) = (human_slot, room.running.as_mut()) {
+                                if let (Some(slot), Some(rm)) = (human_slot, room.running.as_mut())
+                                    && !rm.ended
+                                    && rm.battle.fighters[slot].as_ref().is_some_and(|f| f.hp > 0.)
+                                {
                                     if ni.flags & INPUT_CYCLE_MODE != 0 {
                                         rm.battle.cycle_slot_fire_mode(slot);
                                     }
                                     if ni.flags & INPUT_DROP_SPARE != 0 {
                                         rm.battle.drop_slot_spare_weapon(slot);
                                     }
-                                    rm.battle.set_slot_input(slot, net_input_to_bot_input(ni));
+                                    if ni.flags & INPUT_PRESSED != 0 {
+                                        rm.pressed_seq[slot] = ni.seq;
+                                    }
+                                    let mut input = net_input_to_bot_input(ni);
+                                    if input.interact {
+                                        rm.battle.inventory(slot, None);
+                                        input.interact = false;
+                                    }
+                                    rm.battle.set_slot_input(slot, input);
                                 }
                             }
                         }
@@ -1062,8 +1318,36 @@ fn main() {
                                     .find(|h| h.addr == src)
                                     .map(|h| h.slot);
                                 if let (Some(slot), Some(rm)) = (slot, room.running.as_mut()) {
+                                    if rm.ended || rm.battle.fighters[slot].is_none() {
+                                        continue;
+                                    }
+                                    if rm.battle.rules.play_mode == PlayMode::ControlPoint
+                                        && matches!(
+                                            act,
+                                            NetPrepAction::SelectWeapon(_)
+                                                | NetPrepAction::SelectThrowable(_)
+                                        )
+                                    {
+                                        continue;
+                                    }
                                     match act {
+                                        NetPrepAction::BuyShopItem(item) => {
+                                            use lantern_below::editor::combat::{
+                                                ShopItem, skirmish_weapons,
+                                            };
+                                            if matches!(item,ShopItem::Weapon(w) if !skirmish_weapons().contains(&w))
+                                                || matches!(item, ShopItem::Armor(ArmorLevel::None))
+                                            {
+                                                continue;
+                                            }
+                                            rm.battle.buy_shop_item(slot, item);
+                                        }
                                         NetPrepAction::SelectWeapon(w) => {
+                                            if !lantern_below::editor::combat::skirmish_weapons()
+                                                .contains(&weapon_from_u8(w))
+                                            {
+                                                continue;
+                                            }
                                             let _ = rm
                                                 .battle
                                                 .set_slot_respawn_weapon(slot, weapon_from_u8(w));
@@ -1107,6 +1391,14 @@ fn main() {
                 rm.tick = rm.tick.wrapping_add(1);
 
                 if !rm.ended {
+                    for h in &room.humans {
+                        if h.input_time.elapsed() > Duration::from_millis(350) {
+                            rm.battle.human_inputs[h.slot] = None;
+                        }
+                    }
+                    // Input and inventory actions can emit cues between simulation ticks.
+                    let mut cues = std::mem::take(&mut rm.battle.cues);
+                    rm.recent_sounds.append(&mut rm.battle.sound_events);
                     rm.battle.update_step(None, TICK_DT, true);
                     rm.recent_sounds.extend(rm.battle.sound_events.drain(..));
 
@@ -1147,7 +1439,7 @@ fn main() {
                         }
                     }
 
-                    let cues: Vec<_> = rm.battle.cues.drain(..).collect();
+                    cues.append(&mut rm.battle.cues);
                     for (slot, cue) in cues {
                         let Some(f) = rm.battle.fighters[slot].as_ref() else {
                             continue;
@@ -1158,18 +1450,9 @@ fn main() {
                             WeaponCue::Gun(CarbineSound::Shot)
                             | WeaponCue::Action(SoundCue::ShotgunBlast | SoundCue::CrossbowFire) => {
                                 rm.push_event(NetEventKind::Shot {
+                                    pressed_seq: rm.pressed_seq[slot],
                                     slot: slot as u8,
                                     weapon,
-                                    x: pos.x,
-                                    y: pos.y,
-                                });
-                            }
-                            WeaponCue::Gun(CarbineSound::ReloadStart)
-                            | WeaponCue::Action(
-                                SoundCue::ShotgunShellLoad | SoundCue::SniperRoundLoad,
-                            ) => {
-                                rm.push_event(NetEventKind::Reload {
-                                    slot: slot as u8,
                                     x: pos.x,
                                     y: pos.y,
                                 });
@@ -1181,10 +1464,23 @@ fn main() {
                                     y: pos.y,
                                 });
                             }
-                            _ => {}
+                            other => {
+                                if let Some(cue) =
+                                    lantern_below::net::protocol::MechanicalCue::encode(other)
+                                {
+                                    let weapon = f.slot.weapon;
+                                    rm.push_event(NetEventKind::Mechanical {
+                                        slot: slot as u8,
+                                        weapon,
+                                        at: pos.to_array(),
+                                        cue,
+                                    });
+                                }
+                            }
                         }
                     }
 
+                    rm.pressed_seq.fill(0);
                     let total_kills: usize = rm
                         .battle
                         .stats
@@ -1270,6 +1566,10 @@ fn remove_human_from_room(
     if let Some(room) = rooms.get_mut(code) {
         if let Some(pos) = room.humans.iter().position(|h| h.addr == addr) {
             let removed = room.humans.remove(pos);
+            if let Some(rm) = &mut room.running {
+                rm.battle.human_inputs[removed.slot] = None;
+                rm.battle.fighters[removed.slot] = None;
+            }
             println!("[room {code}] {} ({addr}) left", removed.name);
         }
         if room.humans.is_empty() {
@@ -1282,9 +1582,7 @@ fn remove_human_from_room(
                     room.humans[0].name
                 );
             }
-            if room.running.is_none() {
-                broadcast_lobby(socket, room);
-            }
+            broadcast_lobby(socket, room);
         }
     }
     if should_remove_room {
