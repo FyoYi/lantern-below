@@ -19,7 +19,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 pub const MAX_PACKET_BYTES: usize = 60_000;
 pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 8;
 
@@ -838,6 +838,7 @@ pub struct WorldSnapshot {
     pub local_mag_cap: u16,
     pub local_reserve_ammo: u16, // u16::MAX = unlimited
     pub local_fire_mode: u8,
+    pub local_thrown: bool,
     pub local_active_slot: u8,
     pub local_loadout: [Option<NetSlotEntry>; 4],
     pub local_pending_weapon: u8,

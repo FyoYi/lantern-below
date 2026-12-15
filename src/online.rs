@@ -621,7 +621,7 @@ impl OnlineMatchState {
             let item = ThrowLocation::Dropped(LandedWeapon {
                 kind, grip: Vec2::from_array(pos), direction: Vec2::from_array(dir), height
             });
-            if owner != ls || self.game.player.weapon == Some(kind) {
+            if owner != ls {
                 self.game.training_throws.push(item);
             } else if kind == WeaponKind::Dagger {
                 self.game.dagger_location = item;
@@ -658,6 +658,7 @@ impl OnlineMatchState {
             for s_idx in 0..4 {
                 loadout.slots[s_idx] = snap.local_loadout[s_idx].map(|e| e.to_engine());
             }
+            loadout.thrown = snap.local_thrown;
             loadout.active = usize::from(snap.local_active_slot).min(3);
             let changed = self.game.player.loadout.active != loadout.active
                 || self.game.player.loadout.active_item() != loadout.active_item();
@@ -1784,13 +1785,13 @@ impl OnlineController {
             TeamPreset::Custom => "自定义阵营",
         };
         let mode = if cfg.control_point {
-            "占点"
+            "占点 · 双方".to_owned()
         } else {
-            "团竞"
+            format!("团竞 · {preset_name}")
         };
         if rpg_button(
             Rect::new(rx + 4., cfg_box.y + 3., rw - 60., 16.),
-            &format!("{mode} · {preset_name}"),
+            &mode,
             ButtonStyle::Ghost,
             false,
             pointer,
@@ -1822,7 +1823,7 @@ impl OnlineController {
         {
             c.send(&crate::net::protocol::ClientPacket::Spectate(!watching));
         }
-        if lobby.is_host {
+        if lobby.is_host && !cfg.control_point {
             let mode_r = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 4.0, 46.0, 14.0);
             let (hm, _) = rpg_button(mode_r, "切换", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9105);
             if hm {
@@ -1831,8 +1832,13 @@ impl OnlineController {
             }
         }
 
-        label(&format!("目标击杀: {}", cfg.target_kills), cfg_box.x + 6.0, cfg_box.y + 25.0, 0.56, IVORY);
-        if lobby.is_host {
+        let goal = if cfg.control_point {
+            format!("目标分: {}", crate::balance::combat_balance().cp_target_score)
+        } else {
+            format!("目标击杀: {}", cfg.target_kills)
+        };
+        label(&goal, cfg_box.x + 6.0, cfg_box.y + 25.0, 0.56, IVORY);
+        if lobby.is_host && !cfg.control_point {
             let km = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 22.0, 21.0, 14.0);
             let kp = Rect::new(cfg_box.right() - 27.0, cfg_box.y + 22.0, 21.0, 14.0);
             let (hkm, _) = rpg_button(km, "-", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9106);
@@ -1910,7 +1916,7 @@ impl OnlineController {
             )
             .0
             {
-                let mut ed = Box::new(crate::editor::Editor::new());
+                let mut ed = Box::new(crate::editor::Editor::new_online());
                 if let Some((_, _, board, points)) = &self.preview_board {
                     let mut setup = ed.setup();
                     setup.board = *board;
@@ -2823,13 +2829,13 @@ impl OnlineController {
                 .and_then(|c| c.lobby.as_ref())
                 .is_some_and(|l| l.is_host);
             if is_host {
-                let r = Rect::new(WIDTH * 0.5 - 108.0, HEIGHT - 28.0, 102.0, 20.0);
+                let r = view::EDIT_DEPLOYMENT;
                 let (h, _) = rpg_button(r, "返回房间再来一局", ButtonStyle::Hero, false, pointer, click, &mut self.hover, 9401);
                 if h {
                     host_return = true;
                 }
             }
-            let lr = Rect::new(WIDTH * 0.5 + 8.0, HEIGHT - 28.0, 96.0, 20.0);
+            let lr = view::REMATCH;
             let (hl, _) = rpg_button(lr, "退出联机大厅", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9402);
             if hl {
                 exit_to_menu = true;

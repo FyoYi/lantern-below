@@ -98,6 +98,9 @@ pub(crate) fn resolve_drop_target(game: &Game, drag: DragState, pointer: Vec2) -
     }
 
     for idx in 0..4 {
+        if game.player.loadout.reserved(idx) {
+            continue;
+        }
         if let Some(mod_slot) = hit_mod_slot(idx, pointer) {
             let valid = if let InvItemKind::Attachment(att) = drag.item {
                 att.slot() == mod_slot

@@ -755,6 +755,7 @@ impl Fighter {
         }
     }
     pub fn active_item(&self) -> Option<SlotItem> {
+        if self.loadout.reserved(self.loadout.active) { return None; }
         self.loadout.active_item()
     }
     pub fn alive(&self) -> bool {
@@ -3247,10 +3248,10 @@ impl Battle {
         Some(self.drops.swap_remove(idx).item)
     }
 
-    pub fn take_nearest_human_interact(&mut self) -> Option<(Vec2, Option<DropItem>, bool)> {
+    pub fn recover_personal_throw(&mut self) -> Option<(Vec2, Option<DropItem>, bool)> {
         let human_slot = self.inventory_owner()?;
         let actor = self.fighters[human_slot].as_ref()?;
-        if actor.hp > 0. && actor.lift < 6.
+        if actor.loadout.thrown && actor.hp > 0. && actor.lift < 6.
             && let Some((idx, _)) = self.drops.iter().enumerate().filter(|(_, d)| {
                 d.landing.is_some_and(|(owner, _, height)| owner == human_slot && height == 0.)
                     && d.pos.distance_squared(actor.pos) <= crate::game::SPEAR_PICKUP_RADIUS.powi(2)
@@ -3258,9 +3259,18 @@ impl Battle {
                 .total_cmp(&b.pos.distance_squared(actor.pos)))
         {
             let d = self.drops.swap_remove(idx);
+            self.fighters[human_slot].as_mut()?.loadout.thrown = false;
             self.cues.push((human_slot, WeaponCue::Action(SoundCue::SpearPickup)));
             return Some((d.pos, Some(d.item), false));
         }
+        None
+    }
+
+    pub fn take_nearest_human_interact(&mut self) -> Option<(Vec2, Option<DropItem>, bool)> {
+        if let Some(result) = self.recover_personal_throw() {
+            return Some(result);
+        }
+        let human_slot = self.inventory_owner()?;
         let f_pos = self.fighters[human_slot]
             .as_ref()
             .filter(|f| f.hp > 0.)?
@@ -3939,6 +3949,13 @@ impl Battle {
                 if let Some(rounds) = f.arm.rounds() {
                     f.loadout.set_active_ammo(rounds);
                 }
+                if f.loadout.thrown {
+                    f.loadout.slots[grenade::SLOT_SIDEARM] = None;
+                    f.loadout.thrown = false;
+                    self.drops.retain(|d| !d.landing.is_some_and(|(owner, _, _)| owner == target));
+                    self.bullets.retain(|p| p.owner != target
+                        || !matches!(p.special, Some(WeaponKind::Spear | WeaponKind::Dagger)));
+                }
                 f.burn.clear();
                 let left = f.armor.is_intact().then_some(f.armor);
                 f.armor = ArmorState::NONE;
@@ -4544,6 +4561,7 @@ impl Battle {
                     if self.server_authoritative
                         && let Some(f) = &mut self.fighters[i]
                     {
+                        f.loadout.thrown = false;
                         f.reset_special();
                         f.restore_mode();
                         f.grenade_hand.reset();
@@ -5457,7 +5475,7 @@ impl Battle {
 
             let mut triggered_reload = false;
             let mut triggered_brace = false;
-            if is_server_human && (f.loadout.active_weapon().is_none() || f.switch_cooldown > 0.) {
+            if is_server_human && (f.loadout.reserved(f.loadout.active) || f.loadout.active_weapon().is_none() || f.switch_cooldown > 0.) {
                 continue;
             }
             let kit = f.loadout.active_attachments();
@@ -5886,14 +5904,8 @@ impl Battle {
                         source: DamageSource::Melee,
                     });
                     if is_server_human {
-                        f.loadout.drop_active();
+                        f.loadout.thrown = true;
                         f.reset_special();
-                        if let Some(entry) = f.loadout.active_entry()
-                            && let SlotItem::Weapon(w) = entry.item
-                        {
-                            f.slot.weapon = w;
-                            f.arm = Arm::new_with_ammo(w, entry.ammo, &self.tuning, &self.profiles);
-                        }
                     }
                 }
             }
@@ -8388,6 +8400,108 @@ mod tests {
                     assert_eq!(g.spread_mult, kit.spread_multiplier());
                 }
             }
+        }
+    }
+
+    fn thrown_duel(w: WeaponKind, full: bool) -> Battle {
+        let mut battle = network_duel();
+        if w == WeaponKind::Dagger && !battle.profiles.dagger.enabled(Module::Throw) {
+            battle.profiles.dagger.toggle(Module::Throw);
+        }
+        let f = battle.fighters[0].as_mut().unwrap();
+        f.pos = center(ivec2(10, 10));
+        f.loadout = Loadout::single_weapon(w);
+        f.slot.weapon = w;
+        f.arm = Arm::new(w, &battle.tuning, &battle.profiles);
+        if full {
+            f.loadout.slots[0] = Some(SlotEntry::weapon(WeaponKind::Carbine));
+            f.loadout.slots[1] = Some(SlotEntry::weapon(WeaponKind::Rifle));
+            f.loadout.slots[3] = Some(SlotEntry::throwable(GrenadeKind::Frag, 1));
+        }
+        battle.set_slot_input(0, BotInput {
+            aim: -Vec2::Y, ads: true, pressed: true, ..Default::default()
+        });
+        battle.update(None, 1. / 60.);
+        battle
+    }
+
+    #[test]
+    fn server_authoritative_throw_reserves_slot_and_recovers_in_place() {
+        use crate::{game::Game, inventory::InvItemKind, inventory_action::{InventoryAction, PendingOrigin}};
+        for w in [WeaponKind::Dagger, WeaponKind::Spear] {
+            for full in [false, true] {
+                let mut battle = thrown_duel(w, full);
+                let original = battle.fighters[0].as_ref().unwrap().loadout;
+                assert!(original.thrown);
+                assert_eq!(original.active, grenade::SLOT_SIDEARM);
+                assert_eq!(original.active_weapon(), Some(w));
+                assert_eq!(battle.bullets_snapshot().len(), 1);
+                if full {
+                    for i in [0, grenade::SLOT_SIDEARM, 1] {
+                        battle.set_slot_input(0, BotInput {switch_slot: Some(i), ..Default::default()});
+                        for _ in 0..25 { battle.update(None, 1./60.); }
+                        let f = battle.fighters[0].as_ref().unwrap();
+                        assert_eq!(f.loadout.active, i);
+                        assert!(f.loadout.thrown);
+                        if i == grenade::SLOT_SIDEARM {
+                            assert!(f.active_item().is_none());
+                            battle.set_slot_input(0, BotInput {aim: Vec2::X, ads: true,
+                                pressed: true, ..Default::default()});
+                            battle.update(None, 1./60.);
+                            assert!(battle.bullets_snapshot().is_empty());
+                        }
+                    }
+                }
+                for _ in 0..120 { battle.update(None, 1./60.); }
+                assert_eq!(battle.drops.iter().filter(|d| d.landing.is_some()).count(), 1);
+                let d = *battle.drops.iter().find(|d| d.landing.is_some()).unwrap();
+                let f = battle.fighters[0].as_mut().unwrap();
+                f.pos = d.pos;
+                let mut game = Box::new(Game::for_map(Map::Combat));
+                game.player.loadout = f.loadout;
+                game.player.pos = d.pos;
+                game.player.inventory.clear();
+                game.player.inventory.add_item(InvItemKind::Ammo {caliber: AmmoCaliber::Bolt, count: 250});
+                assert_eq!(game.player.inventory.remaining_capacity(), 0);
+                battle.set_inventory_slot(Some(0));
+                game.battle = Some(Box::new(battle));
+                let before = game.player.loadout;
+                for action in [
+                    InventoryAction::Quick(PendingOrigin::CombatSlot(2)),
+                    InventoryAction::Drag(PendingOrigin::CombatSlot(2), [40., 60.]),
+                    InventoryAction::Drag(PendingOrigin::CombatSlot(2), [170., 80.]),
+                ] {
+                    action.apply(&mut game);
+                    assert_eq!(game.player.loadout, before);
+                }
+                assert!(!game.player.loadout.pickup(SlotEntry::weapon(WeaponKind::Pistol)).picked_up);
+                assert!(game.vicinity_items().is_empty());
+                game.pick_up_skirmish_item();
+                assert_eq!(game.player.loadout.slots, before.slots);
+                assert_eq!(game.player.loadout.active, before.active);
+                assert!(!game.player.loadout.thrown);
+                assert!(game.battle.as_ref().unwrap().drops.is_empty());
+                assert_eq!(game.player.inventory.remaining_capacity(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn server_authoritative_throw_cleanup_on_death_and_respawn() {
+        for ticks in [0, 120] {
+            let mut b = thrown_duel(WeaponKind::Spear, true);
+            for _ in 0..ticks { b.update(None, 1./60.); }
+            b.fighters[0].as_mut().unwrap().invuln_timer = 0.;
+            assert!(b.score_hit(1, 0, 5000, Vec2::X, DamageSource::Bullet) > 0);
+            assert!(!b.fighters[0].as_ref().unwrap().loadout.thrown);
+            assert!(b.bullets_snapshot().iter().all(|p| p.special != Some(WeaponKind::Spear)));
+            assert!(b.drops.iter().all(|d| !matches!(d.item, DropItem::Slot(e)
+                if e.item == SlotItem::Weapon(WeaponKind::Spear))));
+            for _ in 0..320 { b.update(None, 1./60.); }
+            assert!(b.request_slot_respawn(0));
+            b.update(None, 1./60.);
+            let f = b.fighters[0].as_ref().unwrap();
+            assert!(f.hp > 0. && !f.loadout.thrown && f.active_item().is_some());
         }
     }
 

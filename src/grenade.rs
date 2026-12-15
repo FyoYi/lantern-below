@@ -174,6 +174,8 @@ pub fn slot_accepts(slot_idx: usize, item: SlotItem) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Loadout {
+    /// The sidearm is still equipped and selectable but its model is in the world.
+    pub thrown: bool,
     pub slots: [Option<SlotEntry>; COMBAT_SLOTS],
     pub active: usize,
 }
@@ -193,14 +195,19 @@ impl Loadout {
             SLOT_PRIMARY_1
         };
         slots[active] = Some(SlotEntry::weapon(kind));
-        Self { slots, active }
+        Self { slots, active, thrown: false }
     }
 
     pub const fn empty() -> Self {
         Self {
+            thrown: false,
             slots: [None; COMBAT_SLOTS],
             active: 0,
         }
+    }
+
+    pub fn reserved(&self, slot: usize) -> bool {
+        self.thrown && slot == SLOT_SIDEARM
     }
 
     pub fn active_entry(&self) -> Option<SlotEntry> {
@@ -262,6 +269,7 @@ impl Loadout {
     }
 
     pub fn slot_attachments_mut(&mut self, idx: usize) -> Option<&mut WeaponAttachments> {
+        if self.reserved(idx) { return None; }
         let entry = self.slots.get_mut(idx)?.as_mut()?;
         matches!(entry.item, SlotItem::Weapon(_)).then_some(&mut entry.attachments)
     }
@@ -350,6 +358,9 @@ impl Loadout {
                 }
             }
             SlotItem::Weapon(w) if is_sidearm_weapon(w) => {
+                if self.thrown {
+                    return PickupResult { picked_up: false, switched_to_slot: false, displaced: Some(incoming) };
+                }
                 let displaced = self.slots[SLOT_SIDEARM].replace(incoming);
                 let switched = self.active != SLOT_SIDEARM;
                 self.active = SLOT_SIDEARM;
@@ -382,6 +393,7 @@ impl Loadout {
     }
 
     pub fn drop_active(&mut self) -> Option<SlotEntry> {
+        if self.reserved(self.active) { return None; }
         let idx = self.active.min(COMBAT_SLOTS - 1);
         let dropped = self.slots[idx].take();
         if dropped.is_some()

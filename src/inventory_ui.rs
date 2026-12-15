@@ -24,7 +24,7 @@ const ROW_PITCH: f32 = ROW_H + ROW_GAP;
 
 const VICINITY_LIST_RECT: Rect = Rect::new(12.0, 33.0, 120.0, 214.0);
 
-const BAG_LIST_RECT: Rect = Rect::new(144.0, 43.0, 160.0, 216.0);
+const BAG_LIST_RECT: Rect = Rect::new(144.0, 52.0, 160.0, 8.0 * ROW_PITCH - ROW_GAP);
 
 const HELMET_RECT: Rect = Rect::new(312.0, 14.0, 51.0, 56.0);
 
@@ -155,7 +155,7 @@ impl InventoryUi {
                     (self.vicinity_scroll - wheel.signum() * step).clamp(0.0, max_vscroll);
             } else if BAG_RECT.contains(pointer) {
                 self.bag_scroll =
-                    (self.bag_scroll - wheel.signum() * step).clamp(0.0, max_bscroll);
+                    (self.bag_scroll - wheel.signum() * ROW_PITCH).clamp(0.0, max_bscroll);
             }
         }
 
@@ -355,6 +355,9 @@ impl InventoryUi {
 
     fn begin_drag_from_pending(&mut self, game: &mut Game, pending: PendingPress) {
         if self.online {
+            if matches!(pending.origin, PendingOrigin::CombatSlot(i) | PendingOrigin::ModSlot { slot_idx: i, .. } if game.player.loadout.reserved(i)) {
+                return;
+            }
             self.source = Some(pending.origin);
             let origin = match pending.origin {
                 PendingOrigin::BagItem(_) => DragOrigin::BagItem,
@@ -618,7 +621,7 @@ impl InventoryUi {
 
         for (idx, entry) in game.player.inventory.items.iter().enumerate() {
             let y = BAG_LIST_RECT.y + idx as f32 * ROW_PITCH - self.bag_scroll;
-            if y + ROW_H < BAG_LIST_RECT.y || y > BAG_LIST_RECT.bottom() {
+            if y < BAG_LIST_RECT.y || y + ROW_H > BAG_LIST_RECT.bottom() {
                 continue;
             }
             let row = Rect::new(BAG_LIST_RECT.x, y, BAG_LIST_RECT.w, ROW_H);
@@ -869,6 +872,9 @@ impl InventoryUi {
             );
         } else {
             draw_combat_slot_contents(game, weapons, language, sidearm_hit, SLOT_SIDEARM);
+            if game.player.loadout.thrown {
+                label(language.text("THROWN", "已投出"), sidearm_hit.right() - 32., sidearm_hit.y + 3., 0.65, CORAL);
+            }
         }
         draw_weapon_mod_grid(
             game,
@@ -1452,6 +1458,19 @@ fn draw_box(rect: Rect, fill: Color, border: Color) {
 #[cfg(test)]
 mod online_input_tests {
     use super::*;
+
+    #[test]
+    fn server_authoritative_bag_header_is_outside_scrollable_hit_area() {
+        let rect = BAG_LIST_RECT;
+        for count in [1, 8, 9, 24] {
+            let scroll = list_max_scroll(count, rect.h);
+            assert_eq!(scroll % ROW_PITCH, 0.);
+            assert_eq!(hit_list_idx(rect, count, scroll, vec2(160., 44.)), None);
+            assert_eq!(hit_list_idx(rect, count, scroll, vec2(160., rect.y + 1.)),
+                Some(count.saturating_sub(8)));
+            assert_eq!(hit_list_idx(rect, count, scroll, vec2(160., rect.y + ROW_H + 1.)), None);
+        }
+    }
 
     #[test]
     fn server_authoritative_drag_release_without_motion_frame() {

@@ -527,6 +527,7 @@ impl Brush {
 }
 
 pub struct Editor {
+    online: bool,
     seed: u64,
     seed_edit: Option<(String, bool)>,
     board: Board,
@@ -640,7 +641,7 @@ impl Editor {
             seed: self.seed,
             board: self.board,
             slots: self.slots,
-            fog_of_war: true,
+            fog_of_war: self.fog_of_war,
             config: self.config,
             rules,
         }
@@ -651,9 +652,11 @@ impl Editor {
         self.seed = setup.seed;
         self.board = setup.board;
         self.slots = setup.slots;
-        self.fog_of_war = true;
+        self.fog_of_war = !self.online || setup.fog_of_war;
         self.config = setup.config;
-        self.rules = if setup.rules.play_mode != PlayMode::TeamDeathmatch {
+        self.rules = if setup.rules.play_mode != PlayMode::TeamDeathmatch
+            && !(self.online && setup.rules.play_mode == PlayMode::ControlPoint)
+        {
             let mut r = MatchRules::default();
             r.team_preset = setup.rules.team_preset;
             r.teams = setup.rules.teams;
@@ -674,6 +677,10 @@ impl Editor {
         self.board_dirty = true;
     }
 
+    pub(crate) fn new_online() -> Self {
+        Self { online: true, ..Self::new() }
+    }
+
     pub fn new() -> Self {
         let seed = u64::from(rand::gen_range(0u32, u32::MAX));
         let spawn_count = 4;
@@ -690,6 +697,7 @@ impl Editor {
         rules.apply_preset(&slots);
         let preview_spawns = super::combat::preview_random_spawn_points(&board, spawn_count, seed);
         Self {
+            online: false,
             seed,
             board,
             seed_edit: None,
@@ -2101,5 +2109,24 @@ impl Editor {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod online_editor_tests {
+    use super::*;
+
+    #[test]
+    fn server_authoritative_editor_preserves_control_rules_and_fog() {
+        let mut editor = Editor::new_online();
+        let mut setup = editor.setup();
+        setup.fog_of_war = false;
+        setup.rules.play_mode = PlayMode::ControlPoint;
+        setup.rules.zone_count = 2;
+        editor.load_setup(setup);
+        let edited = editor.setup();
+        assert_eq!(edited.rules.play_mode, PlayMode::ControlPoint);
+        assert_eq!(edited.rules.zone_count, 2);
+        assert!(!edited.fog_of_war);
     }
 }

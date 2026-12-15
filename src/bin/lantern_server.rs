@@ -900,6 +900,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         local_mag_cap,
         local_reserve_ammo,
         local_fire_mode,
+        local_thrown: b.fighters[ls].as_ref().is_some_and(|f| f.loadout.thrown),
         local_active_slot,
         inventory: b.fighters[human.slot]
             .as_ref()

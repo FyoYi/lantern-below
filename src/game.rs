@@ -2874,6 +2874,12 @@ impl Game {
 
     pub fn pick_up_skirmish_item(&mut self) {
         let Some(b) = &mut self.battle else { return };
+        // The slot already owns this item. Recovery only makes it usable again,
+        // even when another slot is selected or the backpack has no room.
+        if self.player.loadout.thrown && b.recover_personal_throw().is_some() {
+            self.player.loadout.thrown = false;
+            return;
+        }
         if let Some((at, picked_opt, opened_crate)) = b.take_nearest_human_interact() {
             if let Some(picked) = picked_opt {
                 match picked {
@@ -3447,7 +3453,7 @@ impl Game {
         let Some(entry) = item.to_slot_entry() else {
             return Err(item);
         };
-        if !crate::grenade::slot_accepts(slot_idx, entry.item) {
+        if self.player.loadout.reserved(slot_idx) || !crate::grenade::slot_accepts(slot_idx, entry.item) {
             return Err(item);
         }
         self.player.save_active_ammo();
@@ -3492,7 +3498,7 @@ impl Game {
     }
 
     pub fn inv_take_from_slot(&mut self, slot_idx: usize) -> Option<InvItemKind> {
-        if slot_idx >= COMBAT_SLOTS {
+        if slot_idx >= COMBAT_SLOTS || self.player.loadout.reserved(slot_idx) {
             return None;
         }
         self.player.save_active_ammo();

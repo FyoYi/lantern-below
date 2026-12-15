@@ -1078,6 +1078,7 @@ fn draw_player(
         Vec2::ZERO
     };
     if let Some(kind) = player.weapon
+        && !player.loadout.reserved(player.loadout.active)
         && match kind {
             WeaponKind::Spear => matches!(game.spear_location, ThrowLocation::Carried),
             WeaponKind::Dagger => matches!(game.dagger_location, ThrowLocation::Carried),
@@ -1680,8 +1681,10 @@ pub fn draw_ui(
                         who_scale,
                         fighter_accent(b, i),
                     );
-                    weapons.draw_silhouette(f.slot.weapon, vec2(WIDTH - 76., HEIGHT - 13.), IVORY);
-                    if let Some((n, cap)) = f.ammo() {
+                    if let Some(SlotItem::Weapon(w)) = f.active_item() {
+                        weapons.draw_silhouette(w, vec2(WIDTH - 76., HEIGHT - 13.), IVORY);
+                    }
+                    if matches!(f.active_item(), Some(SlotItem::Weapon(_))) && let Some((n, cap)) = f.ammo() {
                         outlined_label(&format!("{n}/{cap}"), WIDTH - 54., HEIGHT - 16., 1., IVORY);
                     }
                 }
@@ -2056,6 +2059,11 @@ fn match_floor(
             }
         }
     }
+    // Online spawn choices are shared, not permanent per-player locations.
+    // Draw them on the deployment map only, independent of live fighter visibility.
+    if battle.is_some_and(|b| b.server_authoritative) {
+        return;
+    }
     for (i, slot) in setup.slots.iter().enumerate() {
         if slot.role == crate::editor::combat::Role::Empty {
             continue;
@@ -2072,10 +2080,7 @@ fn match_floor(
             draw_line(c.x, c.y, c.x - dx * 6., c.y, 1.5, paint);
             draw_line(c.x, c.y, c.x, c.y - dy * 6., 1.5, paint);
         }
-        let tag = battle.filter(|b| b.server_authoritative)
-            .and_then(|b| b.slot_name(i))
-            .map(str::to_owned)
-            .unwrap_or_else(|| slot_display_name(&setup.slots, i, language));
+        let tag = slot_display_name(&setup.slots, i, language);
         let tag_scale = (68.0 / width(&tag, 1.).max(1.)).clamp(0.45, 0.68);
         let tw = width(&tag, tag_scale);
         let th = crate::pixel_text::height(&tag, tag_scale).max(5.0);
@@ -3508,7 +3513,9 @@ fn draw_compact_team_killboard(
         0.48,
         GOLD,
     );
-    let cap_txt = if b.is_deathmatch() {
+    let cap_txt = if b.rules.play_mode == PlayMode::ControlPoint {
+        format!("{}{}", lang.text("T:", "目标 "), combat_balance().cp_target_score)
+    } else if b.is_deathmatch() {
         format!("{}{}", lang.text("T:", "目标 "), b.config.target_kills)
     } else {
         format!("{} {}", lang.text("ALIVE", "存活"), b.survivors())
@@ -3602,7 +3609,9 @@ fn draw_map_team_killboard(b: &Battle, lang: Language, panel: Rect) {
         0.84,
         GOLD,
     );
-    let summary = if b.is_deathmatch() {
+    let summary = if b.rules.play_mode == PlayMode::ControlPoint {
+        format!("{}{}", lang.text("SCORE", "目标分 "), combat_balance().cp_target_score)
+    } else if b.is_deathmatch() {
         format!("{} {}", lang.text("TARGET", "目标击杀"), b.config.target_kills)
     } else {
         format!("{} {}", teams.len(), lang.text("TEAMS", "支队伍"))
@@ -6079,6 +6088,10 @@ fn match_result(
         }
     }
 
+    // Online renders its own return-to-room and leave actions.
+    if b.server_authoritative {
+        return;
+    }
     crate::title::button(
         EDIT_DEPLOYMENT,
         tr("Edit deployment", "返回布置"),
