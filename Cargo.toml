@@ -2,7 +2,26 @@
 name = "lantern-below"
 version = "0.1.0"
 edition = "2024"
+default-run = "lantern-below"
+
+[features]
+default = ["client"]
+client = ["dep:macroquad"]
+server = ["dep:glam"]
+
+[[bin]]
+name = "lantern-below"
+path = "src/main.rs"
+required-features = ["client"]
+
+[[bin]]
+name = "lantern-server"
+path = "src/bin/lantern_server.rs"
+required-features = ["server"]
 
 [dependencies]
-macroquad = { version = "0.4.16", features = ["audio"] }
+macroquad = { version = "0.4.16", features = ["audio"], optional = true }
+glam = { version = "0.27", optional = true }
 png = "0.17"
+serde = { version = "1", features = ["derive"] }
+bincode = "1.3"

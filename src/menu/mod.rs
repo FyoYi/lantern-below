@@ -74,6 +74,7 @@ pub enum ConfirmAction {
 
 pub enum MenuCommand {
     None,
+    OpenOnline,
     OpenEditor(Option<Setup>),
     StartTraining,
     Resume,
@@ -468,7 +469,7 @@ impl MenuSystem {
         let alpha = ease.clamp(0.0, 1.0);
 
         // Center-anchored translucent frosted-glass navigation panel over the live skirmish
-        let rail = Rect::new((WIDTH - 186.0) * 0.5, 16.0, 186.0, 238.0);
+        let rail = Rect::new((WIDTH - 186.0) * 0.5, 10.0, 186.0, 250.0);
         draw_soft_shadow(rail, 5.0, 0.44 * alpha);
         draw_vgrad_rect(
             rail,
@@ -544,26 +545,27 @@ impl MenuSystem {
             with_alpha(BORDER_GOLD, 0.72),
         );
 
-        let nav_items: [(&str, &str, ButtonStyle, usize, f32, f32); 8] = [
-            ("ARENA EDITOR", "进入编辑模式", ButtonStyle::Hero, 1, 52.5, 23.0),
-            ("TRAINING RANGE", "进入训练场", ButtonStyle::Primary, 2, 79.5, 20.0),
-            ("DEPLOYMENTS", "布置存档管理", ButtonStyle::Ghost, 3, 108.5, 18.0),
-            ("WEAPON CODEX", "武器图鉴", ButtonStyle::Ghost, 4, 128.5, 18.0),
-            ("CAREER STATS", "战绩统计", ButtonStyle::Ghost, 5, 148.5, 18.0),
-            ("CONTROLS", "操作说明", ButtonStyle::Ghost, 6, 175.5, 18.0),
-            ("SETTINGS", "系统设置", ButtonStyle::Ghost, 7, 195.5, 18.0),
-            ("QUIT GAME", "退出游戏", ButtonStyle::Danger, 8, 216.0, 17.5),
+        let nav_items: [(&str, &str, ButtonStyle, usize, f32, f32); 9] = [
+            ("ONLINE TDM", "在线联机", ButtonStyle::Hero, 0, 50.0, 21.0),
+            ("ARENA EDITOR", "进入编辑模式", ButtonStyle::Primary, 1, 74.0, 19.0),
+            ("TRAINING RANGE", "进入训练场", ButtonStyle::Primary, 2, 96.0, 18.0),
+            ("DEPLOYMENTS", "布置存档管理", ButtonStyle::Ghost, 3, 121.0, 17.0),
+            ("WEAPON CODEX", "武器图鉴", ButtonStyle::Ghost, 4, 140.0, 17.0),
+            ("CAREER STATS", "战绩统计", ButtonStyle::Ghost, 5, 159.0, 17.0),
+            ("CONTROLS", "操作说明", ButtonStyle::Ghost, 6, 183.0, 17.0),
+            ("SETTINGS", "系统设置", ButtonStyle::Ghost, 7, 202.0, 17.0),
+            ("QUIT GAME", "退出游戏", ButtonStyle::Danger, 8, 224.0, 17.0),
         ];
 
         draw_accent_divider(
             rail.x + 14.0,
-            rail.y + 104.0,
+            rail.y + 117.0,
             rail.w - 28.0,
             with_alpha(HAIRLINE, 1.2),
         );
         draw_accent_divider(
             rail.x + 14.0,
-            rail.y + 170.5,
+            rail.y + 179.0,
             rail.w - 28.0,
             with_alpha(HAIRLINE, 1.2),
         );
@@ -585,6 +587,7 @@ impl MenuSystem {
             }
             if hit {
                 match idx {
+                    0 => return MenuCommand::OpenOnline,
                     1 => return MenuCommand::OpenEditor(None),
                     2 => return MenuCommand::StartTraining,
                     3 => self.stack.push(MenuPage::Deployments),

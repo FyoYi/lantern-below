@@ -111,7 +111,7 @@ pub(crate) const DIFFICULTY_BOTS: [(MatchMode, Level, Option<&'static str>); 9] 
     (MatchMode::LoadoutDeathmatch, Level::Hard, None),
 ];
 
-pub(crate) fn list_packages() -> &'static [&'static str] {
+pub fn list_packages() -> &'static [&'static str] {
     BOT_PACKAGES
 }
 

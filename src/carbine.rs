@@ -1,7 +1,7 @@
 use crate::arena::Map;
 use crate::gun_settings::{Aim, Field, FireControl, FireMode, Gun, GunSettings, random_direction};
 use crate::weapon::{HeldPose, WEAPON_SCALE, WeaponKind};
-use macroquad::prelude::*;
+use crate::sim_math::*;
 
 #[cfg(test)]
 pub const BASE_DAMAGE: u16 = 160;
@@ -198,6 +198,25 @@ impl Carbine {
 
     pub fn set_rounds(&mut self, rounds: u8) {
         self.rounds = rounds.min(self.settings.capacity());
+    }
+
+    pub fn set_reserve(&mut self, reserve: Option<u16>) {
+        self.reserve = reserve;
+    }
+
+    pub fn set_fire_mode(&mut self, mode: FireMode) {
+        self.fire_control.set_mode(mode, self.settings);
+    }
+
+    pub fn trigger_shot_visual(&mut self, aim: Vec2) {
+        let dir = aim.normalize_or_zero();
+        if dir != Vec2::ZERO {
+            self.recoil = Some(Recoil {
+                direction: dir,
+                elapsed: 0.0,
+            });
+        }
+        self.aim.fired();
     }
 
     pub fn bolt_progress(&self) -> Option<f32> {

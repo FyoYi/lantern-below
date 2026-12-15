@@ -1,4 +1,4 @@
-use macroquad::prelude::*;
+use crate::sim_math::*;
 use std::collections::VecDeque;
 
 pub const SIDE: usize = 80;

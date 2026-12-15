@@ -433,7 +433,9 @@ fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
 
-    emit_imm32_shim(&out_dir);
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        emit_imm32_shim(&out_dir);
+    }
     emit_firearms(&manifest_dir, &out_dir);
     emit_agents(&manifest_dir, &out_dir);
     emit_embedded_configs(&manifest_dir, &out_dir);

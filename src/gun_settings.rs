@@ -1,7 +1,7 @@
 use crate::balance::config_weapons_dir;
 use crate::json_io::JsonValue;
 use crate::localization::{Language, settings_dir};
-use macroquad::prelude::*;
+use crate::sim_math::*;
 use std::{fs, io, ops::Index, path::PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -746,6 +746,13 @@ impl FireControl {
 
     pub fn mode(&self) -> Option<FireMode> {
         self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: FireMode, settings: GunSettings) {
+        if settings.mode_enabled(mode) {
+            self.mode = Some(mode);
+            self.cancel_burst();
+        }
     }
 
     pub fn reconcile(&mut self, settings: GunSettings) {

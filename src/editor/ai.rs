@@ -14,7 +14,7 @@ use crate::{
     weapon::WeaponKind,
     weapon_settings::{MeleeField, MeleeProfile, Module},
 };
-use macroquad::prelude::*;
+use crate::sim_math::*;
 
 const DIRS: [IVec2; 4] = [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y];
 const ALL_DIRS: [IVec2; 8] = [
@@ -116,7 +116,7 @@ pub(crate) fn weapon_base_rating(kind: WeaponKind, wall_density: usize) -> f32 {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GrenadeThrow {
+pub struct GrenadeThrow {
     pub kind: GrenadeKind,
     pub target: Vec2,
     /// Optional pre-cooked fuse in seconds (clamped to `[0.35, kind.cook_duration()]` for Frag/Smoke; ignored for Incendiary).
@@ -130,14 +130,14 @@ pub(crate) const TEAM_MSG_HUD_TTL: f32 = 3.5;
 
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BotDropAction {
+pub enum BotDropAction {
     Slot(usize),
     Armor,
 }
 
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TeamSignal {
+pub enum TeamSignal {
     EnemySpotted,
     NeedBackup,
     PushZone,
@@ -154,7 +154,7 @@ pub(crate) enum TeamSignal {
 
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct TeamPacket {
+pub struct TeamPacket {
     pub signal: TeamSignal,
     pub pos: Option<Vec2>,
     pub target_id: Option<usize>,
@@ -209,7 +209,7 @@ impl TeamPacket {
 
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TeamMessage {
+pub struct TeamMessage {
     pub sender: usize,
     pub team: u8,
     pub time: f32,
@@ -281,7 +281,7 @@ pub(crate) struct ShopSnapshot {
 }
 
 #[derive(Default, Clone, Copy)]
-pub(crate) struct BotInput {
+pub struct BotInput {
     pub movement: Vec2,
     pub aim: Vec2,
     pub held: bool,

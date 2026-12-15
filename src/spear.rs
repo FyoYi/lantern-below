@@ -2,7 +2,7 @@
 use crate::weapon::WeaponKind;
 use crate::weapon::{Attack, HeldPose, ThrowPower, WEAPON_SCALE};
 use crate::weapon_settings::{MeleeField as Field, MeleeProfile, Module};
-use macroquad::prelude::*;
+use crate::sim_math::*;
 
 const THRUST_IMPACT: f32 = 0.11;
 const THRUST_END: f32 = 0.34;

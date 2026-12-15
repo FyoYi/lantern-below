@@ -1,5 +1,5 @@
 use crate::weapon::{FIREARMS, WeaponKind};
-use macroquad::prelude::*;
+use crate::sim_math::*;
 use std::collections::BinaryHeap;
 use std::cmp::Reverse;
 

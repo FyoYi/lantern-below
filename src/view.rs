@@ -252,6 +252,9 @@ fn fighter_display_name(
     slot_idx: usize,
     lang: Language,
 ) -> String {
+    if let Some(name) = b.slot_name(slot_idx) {
+        return name.to_owned();
+    }
     disambiguate_name(b.fighters.len(), slot_idx, lang, |j| {
         b.fighters.get(j).and_then(|f| f.as_ref()).map(|f| f.slot.role)
     })
@@ -676,9 +679,10 @@ pub fn draw_world(
                     actors.push((dr.pos.y, Actor::Drop(dr)));
                 }
             }
+            let local_human = setup.human();
             for (i, f) in b.fighters.iter().enumerate() {
                 if let Some(f) = f
-                    && f.slot.role.is_bot()
+                    && Some(i) != local_human
                     && f.hp > 0.
                 {
                     if active_fog.is_some() && watched == Some(i) {
@@ -755,7 +759,11 @@ pub fn draw_world(
                         )
                     },
                 );
-                draw_rival(hero, weapons, accent, f, &name, false, regen, is_enemy, game.time);
+                let skin = game
+                    .battle
+                    .as_ref()
+                    .map_or_else(|| crate::hero::HeroSkin::for_role(f.slot.role), |b| b.skin_of(i));
+                draw_rival(hero, weapons, accent, f, skin, &name, false, regen, is_enemy, game.time);
             }
             Actor::Crate(cr) => draw_supply_crate(cr, game.time),
             Actor::Drop(dr) => draw_ground_drop(weapons, gear, dr, game.time),
@@ -896,6 +904,7 @@ pub fn draw_world(
                 weapons,
                 fighter_accent(b, i),
                 f,
+                b.skin_of(i),
                 &fighter_display_name(b, i, language),
                 true,
                 f.is_regenerating(b.time),
@@ -1042,12 +1051,14 @@ fn draw_player(
     } else {
         WHITE
     };
-    hero.draw(
+    hero.draw_skin(
+        game.player_skin,
         &player.animation,
         origin + Vec2::Y * GRIP_HEIGHT,
         player.facing_left,
         tint,
     );
+    let grip_origin = origin + game.player_skin.grip_offset(player.facing_left);
     let draw_drop = if player.is_switching() {
         Vec2::Y * ((1.0 - player.switch_progress()) * 4.5).round()
     } else {
@@ -1064,7 +1075,7 @@ fn draw_player(
         draw_held(
             weapons,
             kind,
-            origin + draw_drop,
+            grip_origin + draw_drop,
             pose,
             player.facing_left,
             tint,
@@ -1076,7 +1087,7 @@ fn draw_player(
         let lit = player.grenade_hand.aiming || player.grenade_hand.pin_pulled;
         draw_grenade_icon(
             gkind,
-            origin + draw_drop + player.aim * 7.0,
+            grip_origin + draw_drop + player.aim * 7.0,
             lit,
             game.time,
         );
@@ -1186,6 +1197,7 @@ fn draw_rival(
     weapons: &WeaponSprites,
     accent: Color,
     f: &crate::editor::combat::Fighter,
+    skin: crate::hero::HeroSkin,
     name: &str,
     include_shadow: bool,
     regenerating: bool,
@@ -1211,6 +1223,8 @@ fn draw_rival(
     let left = f.facing.x < 0.;
     let tint = if f.flash > 0. {
         color_u8!(255, 134, 133, 255)
+    } else if skin != crate::hero::HeroSkin::Default {
+        WHITE
     } else {
         Color::new(
             0.48 + accent.r * 0.52,
@@ -1220,14 +1234,15 @@ fn draw_rival(
         )
     };
     if is_enemy {
-        hero.draw_outline(&f.animation, body_feet, left, color_u8!(255, 42, 42, 248));
+        hero.draw_outline_skin(skin, &f.animation, body_feet, left, color_u8!(255, 42, 42, 248));
     }
-    hero.draw(&f.animation, body_feet, left, tint);
+    hero.draw_skin(skin, &f.animation, body_feet, left, tint);
+    let grip_origin = origin + skin.grip_offset(left);
     match f.active_item() {
         Some(SlotItem::Weapon(kind)) => draw_held(
             weapons,
             kind,
-            origin,
+            grip_origin,
             f.pose(),
             left,
             tint,
@@ -1236,7 +1251,7 @@ fn draw_rival(
             None,
         ),
         Some(SlotItem::Throwable(gkind)) => {
-            draw_grenade_icon(gkind, origin + f.facing * 7.0, false, time);
+            draw_grenade_icon(gkind, grip_origin + f.facing * 7.0, false, time);
         }
         None => {}
     }
@@ -1707,6 +1722,9 @@ pub fn draw_ui(
         return;
     }
     if !paused {
+        if game.map == Map::Training {
+            draw_training_skin_picker(game.player_skin, pointer, language);
+        }
         match game.phase {
             Phase::Incoming => {
                 let title = match language {
@@ -1738,6 +1756,87 @@ pub fn draw_ui(
             Phase::Fighting => {}
         }
     }
+}
+
+pub fn training_skin_picker_rects() -> (Rect, Rect, Rect) {
+    let panel = Rect::new(WIDTH - 176.0, 8.0, 168.0, 22.0);
+    let prev = Rect::new(panel.x + 3.0, panel.y + 3.0, 16.0, 16.0);
+    let next = Rect::new(panel.right() - 19.0, panel.y + 3.0, 16.0, 16.0);
+    (panel, prev, next)
+}
+
+fn draw_training_skin_picker(
+    skin: crate::hero::HeroSkin,
+    pointer: Vec2,
+    language: Language,
+) {
+    let (panel, prev, next) = training_skin_picker_rects();
+    draw_soft_shadow(panel, 2.0, 0.30);
+    draw_vgrad_rect(panel, color_u8!(18, 26, 40, 225), color_u8!(10, 15, 24, 236));
+    draw_hairline_rect(
+        panel,
+        if panel.contains(pointer) {
+            BORDER_GOLD
+        } else {
+            HAIRLINE
+        },
+    );
+
+    for (btn, glyph) in [(prev, "<"), (next, ">")] {
+        let hover = btn.contains(pointer);
+        draw_vgrad_rect(
+            btn,
+            if hover {
+                color_u8!(56, 72, 98, 245)
+            } else {
+                color_u8!(24, 34, 52, 220)
+            },
+            if hover {
+                color_u8!(38, 52, 74, 245)
+            } else {
+                color_u8!(15, 22, 34, 228)
+            },
+        );
+        draw_hairline_rect(btn, if hover { GOLD } else { HAIRLINE });
+        let gw = width(glyph, 0.72);
+        let gh = crate::pixel_text::height(glyph, 0.72);
+        label(
+            glyph,
+            (btn.x + (btn.w - gw) * 0.5).round(),
+            (btn.y + (btn.h - gh) * 0.5).round(),
+            0.72,
+            if hover { GOLD } else { IVORY },
+        );
+    }
+
+    let title = format!(
+        "{} ({}/{})",
+        skin.label(language),
+        skin.index() + 1,
+        crate::hero::HeroSkin::ALL.len()
+    );
+    let inner_w = panel.w - 42.0;
+    let sc = (inner_w / width(&title, 1.0).max(1.0)).clamp(0.42, 0.62);
+    let tw = width(&title, sc);
+    let th = crate::pixel_text::height(&title, sc);
+    label(
+        &title,
+        (panel.x + 21.0 + (inner_w - tw) * 0.5).round(),
+        (panel.y + (panel.h - th) * 0.5).round(),
+        sc,
+        GOLD,
+    );
+
+    let hint = language.text("SKIN: CLICK < > OR F6", "测试形象: 点 < > 或按 F6 切换");
+    let hsc = 0.44;
+    let hw = width(hint, hsc);
+    outlined_label(
+        hint,
+        (panel.right() - hw).round(),
+        panel.bottom() + 2.0,
+        hsc,
+        MUTED,
+    );
 }
 
 fn aim_triangle(feet: Vec2, aim: Vec2, color: Color) {
@@ -3336,6 +3435,9 @@ pub(crate) fn short_bot_label(raw: &str) -> String {
 }
 
 fn team_rep_short_name(b: &Battle, slot: usize, lang: Language) -> String {
+    if let Some(name) = b.slot_name(slot) {
+        return name.to_owned();
+    }
     let Some(f) = b.fighters.get(slot).and_then(|s| s.as_ref()) else {
         return crate::editor::IDS[slot].to_owned();
     };

@@ -1,6 +1,6 @@
 use crate::localization::Language;
 use crate::weapon::{FIREARMS, WeaponKind};
-use macroquad::prelude::Color;
+use crate::sim_math::Color;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]

@@ -1,7 +1,7 @@
 use crate::carbine::shouldered_pose;
 use crate::gun_settings::{Aim, Field, FireControl, FireMode, GunSettings, random_direction};
 use crate::weapon::HeldPose;
-use macroquad::prelude::*;
+use crate::sim_math::*;
 
 pub const SPRITE_SCALE: f32 = 0.90;
 pub const GRIP: Vec2 = Vec2::new(12.0, 5.5);
@@ -157,6 +157,22 @@ impl Shotgun {
 
     pub fn loading(&self) -> bool {
         matches!(self.action, Action::Loading { .. })
+    }
+
+    pub fn set_rounds(&mut self, rounds: u8) {
+        self.rounds = rounds.min(self.settings.capacity());
+    }
+
+    pub fn set_reserve(&mut self, reserve: Option<u16>) {
+        self.reserve = reserve;
+    }
+
+    pub fn trigger_shot_visual(&mut self) {
+        self.aim.fired();
+        self.action = Action::Cycling {
+            elapsed: 0.0,
+            duration: 0.42,
+        };
     }
 
     pub fn holster(&mut self) {

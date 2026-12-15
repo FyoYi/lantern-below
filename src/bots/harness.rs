@@ -222,7 +222,7 @@ pub(crate) fn evaluate_duel(
     for s in 0..cfg.seeds {
         let seed = cfg.base_seed.wrapping_add(s as u64);
         for &swap in sides {
-            crate::rand::srand(seed.wrapping_mul(67).wrapping_add(u64::from(swap)));
+            crate::sim_math::rand::srand(seed.wrapping_mul(67).wrapping_add(u64::from(swap)));
             let names = if swap { [bot_b, bot_a] } else { [bot_a, bot_b] };
             let (slot_a, slot_b) = if swap { (1, 0) } else { (0, 1) };
             let mut battle = build_match(&names, seed, cfg);
@@ -263,7 +263,7 @@ pub(crate) fn evaluate_ffa(bot_names: &[&str], cfg: &EvalConfig) -> Vec<BotRepor
     let mut reports: Vec<BotReport> = bot_names.iter().map(|&n| BotReport::new(n)).collect();
     for s in 0..cfg.seeds {
         let seed = cfg.base_seed.wrapping_add(s as u64);
-        crate::rand::srand(seed.wrapping_mul(131).wrapping_add(count as u64));
+        crate::sim_math::rand::srand(seed.wrapping_mul(131).wrapping_add(count as u64));
         // Rotate slot assignment each seed so spawn location bias averages out.
         let mut rotated: Vec<&str> = Vec::with_capacity(count);
         for slot in 0..count {
@@ -568,7 +568,7 @@ impl TrainingEnv {
 
     pub fn reset(&mut self, seed: u64) -> BotObs {
         let total = 1 + self.opponents.len();
-        crate::rand::srand(seed.wrapping_mul(193).wrapping_add(total as u64));
+        crate::sim_math::rand::srand(seed.wrapping_mul(193).wrapping_add(total as u64));
         let (board, spawns) = Board::generate_level(seed, total);
         let start_weapon = if self.mode == MatchMode::LootDeathmatch {
             WeaponKind::Dagger

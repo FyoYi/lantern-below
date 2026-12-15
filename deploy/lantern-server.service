@@ -1,0 +1,16 @@
+[Unit]
+Description=Lantern Below Authoritative Multiplayer Server (UDP 7777)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/opt/lantern-server
+ExecStart=/opt/lantern-server/lantern-server --port 7777
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

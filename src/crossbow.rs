@@ -1,7 +1,7 @@
 use crate::carbine::shouldered_pose;
 use crate::gun_settings::{Aim, Field, FireControl, FireMode, Gun, GunSettings, random_direction};
 use crate::weapon::HeldPose;
-use macroquad::prelude::*;
+use crate::sim_math::*;
 
 pub const MUZZLE_OFFSET: f32 = 13.5;
 
@@ -211,7 +211,9 @@ impl Crossbow {
     }
 }
 
-pub fn build_crossbow_sprite_image() -> Image {
+#[cfg(feature = "client")]
+pub fn build_crossbow_sprite_image() -> macroquad::texture::Image {
+    use macroquad::prelude::{Color, Image};
     let mut img = Image::gen_image_color(20, 12, Color::new(0.0, 0.0, 0.0, 0.0));
     let outline = Color::from_rgba(14, 16, 22, 255);
     let wood_dark = Color::from_rgba(92, 54, 34, 255);

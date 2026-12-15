@@ -12,7 +12,7 @@ use crate::{
     localization::settings_dir,
     weapon::{FIREARMS, WeaponKind},
 };
-use macroquad::prelude::ivec2;
+use crate::sim_math::ivec2;
 use std::{
     fs,
     io::{self, ErrorKind},
@@ -458,7 +458,7 @@ mod tests {
         let mut setup = decode(&valid).unwrap();
         let s = setup.board.side() as i32;
         let tile = (0..s * s)
-            .map(|n| macroquad::prelude::ivec2(n % s, n / s))
+            .map(|n| crate::sim_math::ivec2(n % s, n / s))
             .find(|&p| setup.board.wall(p))
             .unwrap();
         assert!(setup.board.paint(tile, false));

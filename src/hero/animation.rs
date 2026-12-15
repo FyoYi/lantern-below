@@ -60,10 +60,12 @@ pub struct HeroAnimation {
     elapsed_ms: f32,
     airborne: bool,
     land_ms: f32,
+    backpedaling: bool,
 }
 
 impl HeroAnimation {
     /// Updates the animation after collision resolution and reports any footfall this frame.
+    #[allow(dead_code)]
     pub fn advance(
         &mut self,
         dt: f32,
@@ -71,7 +73,23 @@ impl HeroAnimation {
         running: bool,
         airborne: bool,
     ) -> Option<Footstep> {
-        let dt_ms = dt * 1000.0;
+        self.advance_with_motion(dt, moving, running, airborne, false)
+    }
+
+    /// Updates the animation accounting for facing-relative travel direction (`backpedaling`).
+    /// When retreating opposite to facing direction, feet cycle in reverse and forward-wind
+    /// sprint hair streaming is suppressed so motion obeys physical momentum.
+    pub fn advance_with_motion(
+        &mut self,
+        dt: f32,
+        moving: bool,
+        running: bool,
+        airborne: bool,
+        backpedaling: bool,
+    ) -> Option<Footstep> {
+        self.backpedaling = moving && backpedaling;
+        let speed_mult = if self.backpedaling && running { 1.32 } else { 1.0 };
+        let dt_ms = dt * 1000.0 * speed_mult;
         if airborne {
             self.airborne = true;
             self.land_ms = 0.0;
@@ -81,18 +99,24 @@ impl HeroAnimation {
         self.land_ms = if self.airborne {
             LAND_TIME_MS
         } else {
-            (self.land_ms - dt_ms).max(0.0)
+            (self.land_ms - dt * 1000.0).max(0.0)
         };
         self.airborne = false;
 
-        let gait = if running { Clip::Run } else { Clip::Walk };
+        // When backpedaling into our own hair, use upright Walk frames (in reverse) instead of
+        // forward-streaming Run frames whose hair whips opposite to physical travel wind.
+        let gait = if running && !self.backpedaling {
+            Clip::Run
+        } else {
+            Clip::Walk
+        };
         match (self.clip, moving) {
             (Clip::Idle | Clip::Stop, true) => {
-                self.clip = Clip::Start;
+                self.clip = if self.backpedaling { gait } else { Clip::Start };
                 self.elapsed_ms = 0.0;
             }
             (Clip::Start | Clip::Walk | Clip::Run, false) => {
-                self.clip = Clip::Stop;
+                self.clip = if backpedaling { Clip::Idle } else { Clip::Stop };
                 self.elapsed_ms = 0.0;
             }
             (Clip::Walk | Clip::Run, true) if self.clip != gait => {
@@ -131,7 +155,11 @@ impl HeroAnimation {
         let step_crossed = (to / half_cycle).floor() > (from / half_cycle).floor();
         match self.clip {
             Clip::Run if started_gait || step_crossed => Some(Footstep::Run),
-            Clip::Walk if started_gait || step_crossed => Some(Footstep::Walk),
+            Clip::Walk if started_gait || step_crossed => Some(if running {
+                Footstep::Run
+            } else {
+                Footstep::Walk
+            }),
             _ => None,
         }
     }
@@ -139,8 +167,8 @@ impl HeroAnimation {
     pub fn frame(&self) -> HeroFrame {
         if self.airborne {
             return HeroFrame {
-                row: Clip::Run,
-                column: 3,
+                row: if self.backpedaling { Clip::Walk } else { Clip::Run },
+                column: if self.backpedaling { 1 } else { 3 },
                 lift: 2.0,
                 squash: 0.0,
             };
@@ -153,9 +181,14 @@ impl HeroAnimation {
                 squash: (2.0 * self.land_ms / LAND_TIME_MS).ceil(),
             };
         }
+        let mut col = self.clip.column(self.elapsed_ms);
+        if self.backpedaling && self.clip == Clip::Walk {
+            let max_col = (self.clip.durations_ms().len() - 1) as u8;
+            col = max_col.saturating_sub(col);
+        }
         HeroFrame {
             row: self.clip,
-            column: self.clip.column(self.elapsed_ms),
+            column: col,
             lift: 0.0,
             squash: 0.0,
         }

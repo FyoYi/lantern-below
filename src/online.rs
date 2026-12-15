@@ -1,0 +1,2175 @@
+use crate::{
+    arena::{CameraShake, HEIGHT, Map, MapView, WIDTH},
+    armor::{ArmorLevel, ArmorState},
+    audio::{GameAudio, UiSfx},
+    balance::combat_balance,
+    carbine::{CarbineSound, ShotOrigin},
+    editor::{
+        Level, MatchConfig, MatchMode, MatchRules, PlayMode, Role, Setup, Slot,
+        ai::{TeamMessage, TeamPacket, TeamSignal},
+        board::{Board, CellKind, MAX_SLOTS, SIDE, TILE},
+        combat::{
+            GroundDrop, HP, KillEvent, SupplyCrate, TeamPreset, Trail, default_crate_pool,
+        },
+    },
+    game::{
+        DAMAGE_POPUP_TIME, DamagePopup, Game, HitMarker, KillBanner, KillVictim, MAX_HEALTH, Phase,
+    },
+    gear_art::GearSprites,
+    grenade::{
+        ActiveGrenade, ExplosionBurst, FirePatch, FireZone, Loadout, SmokeCloud, SlotItem,
+    },
+    gun_settings::{Field, Tuning},
+    hero::{HeroAnimation, HeroArt, HeroSkin},
+    localization::Language,
+    menu::{
+        config::{AppSettings, BindAction},
+        widgets::{
+            AQUA, BORDER_GOLD, ButtonStyle, CORAL, GOLD, HAIRLINE, IVORY, MUTED, UiHoverTracker,
+            draw_accent_divider, draw_corner_ticks, draw_hairline_rect, draw_soft_shadow,
+            draw_vgrad_rect, rpg_button, with_alpha,
+        },
+    },
+    net::{
+        DEFAULT_SERVER_ADDR,
+        client::NetClient,
+        protocol::{
+            F_BURNING, F_IN_SMOKE, F_INVULN, F_RELOADING, F_RUNNING, INPUT_ADS, INPUT_CYCLE_MODE,
+            INPUT_DROP_SPARE, INPUT_HAS_PING, INPUT_HAS_THROW, INPUT_HELD, INPUT_INTERACT,
+            INPUT_JUMP, INPUT_PRESSED, INPUT_RELOAD, INPUT_RUN, MatchInit, MatchSlotMeta,
+            NetEventKind, NetFighter, NetInput, NetPrepAction, NetSpawnChoice, RoomConfig,
+            WorldSnapshot, armor_from_u8, bot_preset_count, bot_preset_name, bot_preset_role,
+            decode_board_rle, fire_mode_from_u8, grenade_from_u8, grenade_to_u8,
+            kill_cause_from_u8, sanitize_nickname, sanitize_room_code, skin_from_u8, skin_to_u8,
+            sound_kind_from_u8, team_preset_from_u8, team_signal_from_u8, team_signal_to_u8,
+            weapon_from_u8, weapon_to_u8,
+        },
+    },
+    pixel_text::{height, label, label_shadow, width},
+    sound_cue::SoundCue,
+    sound_print::{
+        SoundEvent, SoundKind, SoundPrint, advance_sound_prints, propagate_sound_on_board,
+    },
+    training::TargetSettings,
+    view,
+    weapon::{GRIP_HEIGHT, WeaponKind},
+    weapon_art::WeaponSprites,
+    weapon_settings::WeaponProfiles,
+};
+use macroquad::prelude::*;
+
+const TEAM_COLORS: [Color; 8] = [
+    color_u8!(94, 219, 199, 255),
+    color_u8!(251, 153, 108, 255),
+    color_u8!(158, 180, 254, 255),
+    color_u8!(221, 164, 232, 255),
+    color_u8!(247, 206, 114, 255),
+    color_u8!(132, 214, 128, 255),
+    color_u8!(245, 134, 165, 255),
+    color_u8!(128, 204, 240, 255),
+];
+
+fn team_color(team: u8) -> Color {
+    TEAM_COLORS[usize::from(team) % TEAM_COLORS.len()]
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextField {
+    None,
+    ServerAddr,
+    Nickname,
+    RoomCode,
+}
+
+struct InterpFighter {
+    render_pos: Vec2,
+    target_pos: Vec2,
+    aim: Vec2,
+    last: NetFighter,
+    seen_tick: u32,
+}
+
+struct OnlineMatchState {
+    init: MatchInit,
+    game: Box<Game>,
+    tuning: Tuning,
+    profiles: WeaponProfiles,
+    camera: MapView,
+    camera_shake: CameraShake,
+    minimap_cache: view::MinimapCache,
+    ping_wheel: view::PingWheelUi,
+    result_ui: view::ResultScreenState,
+    slots_meta: [Option<MatchSlotMeta>; MAX_SLOTS],
+    fighters: [Option<InterpFighter>; MAX_SLOTS],
+    local_pred_pos: Vec2,
+    local_pred_height: f32,
+    local_initialized: bool,
+    local_hurt_flash: f32,
+    local_prev_hp: f32,
+    aim_dir: Vec2,
+    input_accum: f32,
+    prev_fire_down: bool,
+    prev_ads_down: bool,
+    last_snapshot: Option<WorldSnapshot>,
+    show_map: bool,
+    pause_open: bool,
+    local_kills: u32,
+    local_streak: u32,
+    last_kill_time: f32,
+}
+
+fn build_fire_zones_from_patches(zones: &[crate::net::protocol::NetZone]) -> Vec<FireZone> {
+    if zones.is_empty() {
+        return Vec::new();
+    }
+    let mut patches = Vec::with_capacity(zones.len());
+    let mut max_rem = 0.1f32;
+    for z in zones {
+        max_rem = max_rem.max(z.remaining);
+        patches.push(FirePatch {
+            pos: vec2(z.x, z.y),
+            radius: z.radius.max(7.0),
+            delay: 0.0,
+            active: true,
+            seed: ((z.x as u32).wrapping_mul(31) ^ (z.y as u32).wrapping_mul(17)) as u8,
+        });
+    }
+    vec![FireZone {
+        owner: None,
+        origin: vec2(zones[0].x, zones[0].y),
+        elapsed: 1.0,
+        remaining: max_rem,
+        patches,
+    }]
+}
+
+impl OnlineMatchState {
+    fn from_init(
+        init: MatchInit,
+        tuning: Tuning,
+        targets: TargetSettings,
+        profiles: &WeaponProfiles,
+    ) -> Self {
+        let board = decode_board_rle(init.board_side, &init.board_rle);
+        let mut slots_meta: [Option<MatchSlotMeta>; MAX_SLOTS] = std::array::from_fn(|_| None);
+        let mut slots = [Slot::empty(ivec2(2, 2)); MAX_SLOTS];
+        let mut teams = [0u8; MAX_SLOTS];
+        for (i, t) in teams.iter_mut().enumerate() {
+            *t = i as u8;
+        }
+        let mut local_skin = HeroSkin::Default;
+        for (idx, m) in init.slots.iter().enumerate() {
+            let s = usize::from(m.slot);
+            if s >= MAX_SLOTS {
+                continue;
+            }
+            slots_meta[s] = Some(m.clone());
+            teams[s] = m.team;
+            let sp_tile = init
+                .spawn_points
+                .get(idx % init.spawn_points.len().max(1))
+                .map_or(ivec2(2, 2), |&(x, y)| ivec2(i32::from(x), i32::from(y)));
+            let role = if m.slot == init.local_slot {
+                local_skin = skin_from_u8(m.skin);
+                Role::Human
+            } else if m.is_human {
+                // Non-local human uses a non-Human role in Setup so `setup.human()`
+                // uniquely identifies `init.local_slot`; custom nickname & skin are
+                // driven via `Battle::slot_names` + `Battle::slot_skins`.
+                Role::Bot(Level::Hard)
+            } else {
+                bot_preset_role(m.bot_preset)
+            };
+            slots[s] = Slot {
+                role,
+                weapon: WeaponKind::Carbine,
+                tile: sp_tile,
+                armor: ArmorLevel::Lv1,
+            };
+        }
+
+        let mut rules = MatchRules::default();
+        rules.play_mode = PlayMode::TeamDeathmatch;
+        rules.team_preset = team_preset_from_u8(init.config.team_preset);
+        rules.teams = teams;
+        rules.spawn_point_count = init.spawn_points.len().clamp(4, 16) as u8;
+
+        let config = MatchConfig {
+            mode: MatchMode::LoadoutDeathmatch,
+            target_kills: init.config.target_kills.max(5),
+            crate_interval: init.config.crate_interval.clamp(8, 90),
+            crate_count: init.config.crate_count.clamp(1, 6),
+            crate_pool: default_crate_pool(),
+        };
+
+        let setup = Setup {
+            seed: init.seed,
+            board,
+            slots,
+            fog_of_war: init.config.fog_of_war,
+            config,
+            rules,
+        };
+        let map = Map::Skirmish(setup);
+        let mut game = Box::new(Game::with_tuning(map, tuning, targets, profiles.clone()));
+        game.player_skin = local_skin;
+        game.phase = Phase::Fighting;
+        if let Some(b) = game.battle.as_mut() {
+            b.enable_server_authoritative();
+            b.spawn_points = init
+                .spawn_points
+                .iter()
+                .map(|&(x, y)| ivec2(i32::from(x), i32::from(y)))
+                .collect();
+            for m in &init.slots {
+                let s = usize::from(m.slot);
+                if s < MAX_SLOTS {
+                    b.set_slot_skin(s, skin_from_u8(m.skin));
+                    if m.is_human {
+                        b.set_slot_name(s, Some(m.name.clone()));
+                    }
+                }
+            }
+        }
+
+        let world_mid = Vec2::splat(board.size() * 0.5);
+        let camera = MapView::follow(map, world_mid);
+        Self {
+            init,
+            game,
+            tuning,
+            profiles: profiles.clone(),
+            camera,
+            camera_shake: CameraShake::default(),
+            minimap_cache: view::MinimapCache::new(),
+            ping_wheel: view::PingWheelUi::default(),
+            result_ui: view::ResultScreenState::default(),
+            slots_meta,
+            fighters: std::array::from_fn(|_| None),
+            local_pred_pos: world_mid,
+            local_pred_height: 0.0,
+            local_initialized: false,
+            local_hurt_flash: 0.0,
+            local_prev_hp: HP,
+            aim_dir: Vec2::X,
+            input_accum: 0.0,
+            prev_fire_down: false,
+            prev_ads_down: false,
+            last_snapshot: None,
+            show_map: false,
+            pause_open: false,
+            local_kills: 0,
+            local_streak: 0,
+            last_kill_time: -10.0,
+        }
+    }
+
+    fn slot_team(&self, slot: u8) -> u8 {
+        self.slots_meta
+            .get(usize::from(slot))
+            .and_then(|m| m.as_ref())
+            .map_or(slot, |m| m.team)
+    }
+
+    fn apply_snapshot(
+        &mut self,
+        snap: WorldSnapshot,
+        events: Vec<crate::net::protocol::NetEvent>,
+        audio: &mut GameAudio,
+        now_clock: f32,
+    ) {
+        let ls = self.init.local_slot;
+        let ls_idx = usize::from(ls);
+        let my_team = self.slot_team(ls);
+
+        for f in &snap.fighters {
+            let idx = usize::from(f.slot);
+            if idx >= MAX_SLOTS {
+                continue;
+            }
+            let pos = vec2(f.x, f.y);
+            let aim = vec2(f.aim_x, f.aim_y).normalize_or_zero();
+            if f.slot == ls {
+                if !self.local_initialized
+                    || self.local_pred_pos.distance(pos) > 42.0
+                    || f.hp <= 0.0
+                {
+                    self.local_pred_pos = pos;
+                    self.local_initialized = true;
+                } else {
+                    self.local_pred_pos = self.local_pred_pos.lerp(pos, 0.28);
+                }
+            }
+            if let Some(existing) = self.fighters[idx].as_mut() {
+                if existing.render_pos.distance(pos) > 56.0 {
+                    existing.render_pos = pos;
+                }
+                existing.target_pos = pos;
+                if aim.length_squared() > 0.01 {
+                    existing.aim = aim;
+                }
+                existing.last = *f;
+                existing.seen_tick = snap.tick;
+            } else {
+                self.fighters[idx] = Some(InterpFighter {
+                    render_pos: pos,
+                    target_pos: pos,
+                    aim: if aim.length_squared() > 0.01 {
+                        aim
+                    } else {
+                        Vec2::X
+                    },
+                    last: *f,
+                    seen_tick: snap.tick,
+                });
+            }
+        }
+        // Clear fighters hidden by server fog of war
+        let meta = &self.slots_meta;
+        for (i, slot) in self.fighters.iter_mut().enumerate() {
+            let team = meta
+                .get(i)
+                .and_then(|m| m.as_ref())
+                .map_or(i as u8, |m| m.team);
+            if let Some(f) = slot.as_ref()
+                && f.seen_tick != snap.tick
+                && i as u8 != ls
+                && team != my_team
+            {
+                *slot = None;
+            }
+        }
+
+        // Sync snapshot into shadow Game + Battle
+        self.game.time = snap.time;
+        if snap.match_ended {
+            self.game.phase = if snap.winner_team == Some(my_team) {
+                Phase::Won
+            } else {
+                Phase::Lost
+            };
+        } else {
+            self.game.phase = Phase::Fighting;
+        }
+
+        if let Some(b) = self.game.battle.as_mut() {
+            b.time = snap.time;
+            b.prep_timer = snap.prep_timer;
+            for i in 0..MAX_SLOTS {
+                b.prep_ready[i] = (snap.prep_ready_mask >> i) & 1 != 0;
+            }
+            for st in &snap.stats {
+                let idx = usize::from(st.slot);
+                if idx < MAX_SLOTS {
+                    b.stats[idx].eliminations = st.eliminations;
+                    b.stats[idx].deaths = st.deaths;
+                    b.stats[idx].damage = st.damage;
+                }
+            }
+            b.sync_online_local_respawn(
+                ls_idx,
+                snap.local_respawn_timer,
+                weapon_from_u8(snap.local_pending_weapon),
+                grenade_from_u8(snap.local_pending_throwable),
+                snap.local_selected_spawn.map(NetSpawnChoice::to_engine),
+                snap.local_locked_weapons,
+            );
+            for &(ally_slot, spawn_pt) in &snap.ally_spawns {
+                let idx = usize::from(ally_slot);
+                if idx < MAX_SLOTS && idx != ls_idx {
+                    b.selected_spawn[idx] =
+                        Some(crate::editor::combat::SpawnChoice::Point(usize::from(spawn_pt)));
+                }
+            }
+            b.crates = snap
+                .crates
+                .iter()
+                .map(|c| SupplyCrate {
+                    id: c.id,
+                    tile: ivec2((c.x / TILE).floor() as i32, (c.y / TILE).floor() as i32),
+                    pos: vec2(c.x, c.y),
+                    age: c.age,
+                })
+                .collect();
+            b.drops = snap
+                .drops
+                .iter()
+                .map(|d| GroundDrop {
+                    id: d.id,
+                    origin: vec2(d.x, d.y),
+                    pos: vec2(d.x, d.y),
+                    item: d.to_item(),
+                    ttl: d.ttl,
+                    age: d.age,
+                })
+                .collect();
+            for dtile in &snap.damaged_tiles {
+                let tx = i32::from(dtile.x);
+                let ty = i32::from(dtile.y);
+                if tx >= 0 && ty >= 0 && (tx as usize) < SIDE && (ty as usize) < SIDE {
+                    b.obstacle_hp[ty as usize * SIDE + tx as usize] = dtile.hp;
+                }
+            }
+            b.team_chat_log = snap
+                .team_pings
+                .iter()
+                .map(|tp| TeamMessage {
+                    sender: usize::from(tp.sender),
+                    team: tp.team,
+                    time: tp.time,
+                    packet: TeamPacket::quick(
+                        team_signal_from_u8(tp.signal),
+                        tp.has_pos.then(|| vec2(tp.x, tp.y)),
+                        None,
+                    ),
+                })
+                .collect();
+            for t in &snap.trails {
+                b.trails.push(Trail {
+                    from: vec2(t.x0, t.y0),
+                    to: vec2(t.x1, t.y1),
+                    age: 0.0,
+                    height: t.height,
+                    is_player: t.is_human,
+                });
+            }
+            b.grenades.active = snap
+                .grenades
+                .iter()
+                .map(|g| ActiveGrenade {
+                    owner: None,
+                    kind: grenade_from_u8(g.kind),
+                    pos: vec2(g.x, g.y),
+                    vel: Vec2::ZERO,
+                    height: g.z,
+                    vz: 0.0,
+                    gravity: 0.0,
+                    fuse: g.fuse_left,
+                    bounces: 0,
+                    spin: snap.time * 8.0,
+                    stopped: g.z <= 0.5,
+                })
+                .collect();
+            b.grenades.smokes = snap
+                .smoke_zones
+                .iter()
+                .map(|z| SmokeCloud {
+                    pos: vec2(z.x, z.y),
+                    radius: z.radius,
+                    remaining: z.remaining,
+                    max_duration: 14.0,
+                })
+                .collect();
+            b.grenades.fires = build_fire_zones_from_patches(&snap.fire_zones);
+
+            // Feed directional sound radar (exact single-player acoustic propagation)
+            let listener_pos = self.local_pred_pos;
+            for se in &snap.sound_events {
+                let kind = sound_kind_from_u8(se.kind);
+                let src = (se.source != 255).then(|| usize::from(se.source));
+                let raw = SoundEvent::with_loudness(src, vec2(se.x, se.y), kind, se.loudness);
+                if let Some((apparent_pos, eff_dist)) =
+                    propagate_sound_on_board(&b.board, listener_pos, raw)
+                    && let Some(intensity) = SoundKind::intensity_for_loudness(se.loudness, eff_dist)
+                {
+                    self.game.sound_prints.push(SoundPrint {
+                        source: src,
+                        pos: apparent_pos,
+                        kind,
+                        intensity,
+                        age: 0.0,
+                        ttl: kind.ttl(),
+                    });
+                }
+            }
+            if self.game.sound_prints.len() > 28 {
+                let drop_n = self.game.sound_prints.len() - 28;
+                self.game.sound_prints.drain(..drop_n);
+            }
+
+            // Zero out HP for enemies hidden by fog so draw_world skips them
+            for i in 0..MAX_SLOTS {
+                if i != ls_idx
+                    && self.fighters[i].is_none()
+                    && let Some(bf) = b.fighters[i].as_mut()
+                {
+                    bf.hp = 0.0;
+                }
+            }
+        }
+
+        // Sync full 4-slot loadout, active slot, weapon, ammo, reserve, fire mode into shadow Player
+        if let Some(lf) = self.fighters[ls_idx].as_ref().map(|f| f.last) {
+            if lf.hp < self.local_prev_hp - 0.05 && lf.hp > 0.0 {
+                self.local_hurt_flash = 0.16;
+            }
+            self.local_prev_hp = lf.hp;
+
+            let mut loadout = Loadout::empty();
+            for s_idx in 0..4 {
+                loadout.slots[s_idx] = snap.local_loadout[s_idx].map(|e| e.to_engine());
+            }
+            loadout.active = usize::from(snap.local_active_slot).min(3);
+            self.game.player.loadout = loadout;
+
+            let active_weapon = match loadout.active_item() {
+                Some(SlotItem::Weapon(w)) => Some(w),
+                Some(SlotItem::Throwable(_)) => None,
+                None => Some(weapon_from_u8(lf.weapon)),
+            };
+            if let Some(wk) = active_weapon {
+                if self.game.player.weapon != Some(wk) {
+                    self.game.player.equip_fresh(wk);
+                    self.game.player.weapon = Some(wk);
+                }
+                let reserve = (snap.local_reserve_ammo != u16::MAX).then_some(snap.local_reserve_ammo);
+                if wk.magazine_fed() {
+                    self.game.player.carbine.set_rounds(snap.local_ammo.min(255) as u8);
+                    self.game.player.carbine.set_reserve(reserve);
+                    if let Some(fm) = fire_mode_from_u8(snap.local_fire_mode) {
+                        self.game.player.carbine.set_fire_mode(fm);
+                    }
+                } else if wk == WeaponKind::Shotgun {
+                    self.game.player.shotgun.set_rounds(snap.local_ammo.min(255) as u8);
+                    self.game.player.shotgun.set_reserve(reserve);
+                }
+                if lf.flags & F_RELOADING != 0 {
+                    if wk.magazine_fed() && self.game.player.carbine.reload_progress().is_none() {
+                        self.game.player.carbine.start_reload();
+                    } else if wk == WeaponKind::Shotgun && self.game.player.shotgun.reload_progress().is_none() {
+                        self.game.player.shotgun.start_reload();
+                    }
+                }
+            } else {
+                self.game.player.weapon = None;
+            }
+        }
+
+        // Process reliable events (audio + muzzle flash + casings + recoil + kill feed + popups + wall destruction)
+        let listener = self.local_pred_pos;
+        for ev in events {
+            match ev.kind {
+                NetEventKind::TileDestroyed { x, y } => {
+                    if let Some(b) = self.game.battle.as_mut() {
+                        let tile = ivec2(i32::from(x), i32::from(y));
+                        b.board.set_cell(tile, CellKind::Floor);
+                        if tile.x >= 0 && tile.y >= 0 && (tile.x as usize) < SIDE && (tile.y as usize) < SIDE {
+                            b.obstacle_hp[tile.y as usize * SIDE + tile.x as usize] = 0;
+                        }
+                        b.board_version = b.board_version.wrapping_add(1);
+                    }
+                }
+                NetEventKind::Kill {
+                    killer,
+                    victim,
+                    cause_tag,
+                    cause_sub,
+                    time,
+                } => {
+                    if let Some(b) = self.game.battle.as_mut() {
+                        b.kill_feed.push(KillEvent {
+                            killer: usize::from(killer),
+                            victim: usize::from(victim),
+                            cause: kill_cause_from_u8(cause_tag, cause_sub),
+                            time,
+                        });
+                        if b.kill_feed.len() > 24 {
+                            b.kill_feed.remove(0);
+                        }
+                    }
+                    if killer == ls && victim != ls {
+                        self.local_kills = self.local_kills.saturating_add(1);
+                        if now_clock - self.last_kill_time <= 6.0 {
+                            self.local_streak = self.local_streak.saturating_add(1);
+                        } else {
+                            self.local_streak = 1;
+                        }
+                        self.last_kill_time = now_clock;
+                        self.game.hit_marker = Some(HitMarker {
+                            age: 0.0,
+                            ttl: 0.28,
+                            kill: true,
+                        });
+                        self.game.kill_banner = Some(KillBanner {
+                            victim: KillVictim::Fighter(usize::from(victim)),
+                            total_kills: self.local_kills,
+                            streak: self.local_streak,
+                            age: 0.0,
+                            ttl: 2.0,
+                        });
+                        audio.play_cue(SoundCue::KillConfirm, listener, now_clock);
+                    }
+                    if victim == ls {
+                        self.local_streak = 0;
+                        audio.play_cue(SoundCue::PlayerHurt, listener, now_clock);
+                    }
+                }
+                NetEventKind::Damage {
+                    attacker,
+                    target,
+                    units,
+                } => {
+                    if let Some(tf) = self.fighters.get(usize::from(target)).and_then(|s| s.as_ref())
+                    {
+                        self.game.damage_popups.push(DamagePopup {
+                            origin: tf.render_pos - Vec2::Y * 18.0,
+                            amount: units.min(u32::from(u16::MAX)) as u16,
+                            age: 0.0,
+                            velocity: vec2(0.0, -24.0),
+                        });
+                    }
+                    if attacker == ls && target != ls {
+                        self.game.hit_marker = Some(HitMarker {
+                            age: 0.0,
+                            ttl: 0.18,
+                            kill: false,
+                        });
+                        audio.play_cue(SoundCue::HitConfirm, listener, now_clock);
+                    } else if target == ls {
+                        self.local_hurt_flash = 0.16;
+                        audio.play_cue(SoundCue::PlayerHurt, listener, now_clock);
+                    }
+                }
+                NetEventKind::Shot { slot, weapon, x, y } => {
+                    let w = weapon_from_u8(weapon);
+                    let pos = vec2(x, y);
+                    if slot == ls {
+                        // Trigger exact single-player recoil, spread bloom, muzzle flash, gun smoke, and shell casing!
+                        let aim = self.aim_dir;
+                        let facing_left = aim.x < 0.0;
+                        let origin = self.game.player.render_grip_origin()
+                            + self.game.player_skin.grip_offset(facing_left);
+                        let pose = self.game.player.weapon_pose(w);
+                        if w.magazine_fed() || w == WeaponKind::Shotgun {
+                            let shot_origin = ShotOrigin::for_weapon(
+                                w,
+                                origin,
+                                pose,
+                                facing_left,
+                                self.game.player.height + GRIP_HEIGHT,
+                            );
+                            self.game.carbine_effects.spawn_shot_visuals(shot_origin);
+                        }
+                        if w == WeaponKind::Shotgun {
+                            self.game.player.shotgun.trigger_shot_visual();
+                            self.camera_shake
+                                .start(self.game.player.shotgun.settings[Field::CameraShake], 0.16);
+                            audio.play_cue(SoundCue::ShotgunBlast, listener, now_clock);
+                        } else if w == WeaponKind::Crossbow {
+                            audio.play_cue(SoundCue::CrossbowFire, listener, now_clock);
+                        } else if w.magazine_fed() {
+                            self.game.player.carbine.trigger_shot_visual(aim);
+                            self.camera_shake
+                                .start(self.game.player.carbine.settings[Field::CameraShake], 0.12);
+                            audio.play_carbine(CarbineSound::Shot, Some(w), listener, now_clock);
+                        } else if w == WeaponKind::Dagger {
+                            self.game.player.dagger.advance(0.0, true);
+                        }
+                    } else {
+                        // Spawn muzzle flash + shell casing on visible rivals too!
+                        if let Some(rf) = self.fighters.get(usize::from(slot)).and_then(|s| s.as_ref()) {
+                            let aim = rf.aim;
+                            let facing_left = aim.x < 0.0;
+                            let skin = self.game.battle.as_ref().map_or(HeroSkin::Default, |b| b.skin_of(usize::from(slot)));
+                            let origin = (rf.render_pos - Vec2::Y * (GRIP_HEIGHT + rf.last.lift)).round()
+                                + skin.grip_offset(facing_left);
+                            if w.magazine_fed() || w == WeaponKind::Shotgun {
+                                let pose = w.pose(aim, facing_left, &Default::default(), 0.0);
+                                let shot_origin = ShotOrigin::for_weapon(
+                                    w,
+                                    origin,
+                                    pose,
+                                    facing_left,
+                                    rf.last.lift + GRIP_HEIGHT,
+                                );
+                                self.game.carbine_effects.spawn_shot_visuals(shot_origin);
+                            }
+                        }
+                        if pos.distance(listener) < 420.0 {
+                            let cue = if w == WeaponKind::Shotgun {
+                                crate::editor::combat::WeaponCue::Action(SoundCue::ShotgunBlast)
+                            } else {
+                                crate::editor::combat::WeaponCue::Gun(CarbineSound::Shot)
+                            };
+                            audio.play_rival(cue, w, pos, listener, now_clock);
+                        }
+                    }
+                }
+                NetEventKind::Reload { slot, .. } => {
+                    if slot == ls {
+                        if let Some(wk) = self.game.player.weapon.filter(|w| w.magazine_fed()) {
+                            let facing_left = self.game.player.facing_left;
+                            let origin = self.game.player.render_grip_origin()
+                                + self.game.player_skin.grip_offset(facing_left);
+                            let pose = self.game.player.weapon_pose(wk);
+                            self.game.carbine_effects.drop_magazine_visuals(
+                                wk,
+                                origin,
+                                pose,
+                                facing_left,
+                                self.game.player.height + GRIP_HEIGHT,
+                            );
+                        }
+                        audio.play_carbine(
+                            CarbineSound::ReloadStart,
+                            self.game.player.weapon,
+                            listener,
+                            now_clock,
+                        );
+                    }
+                }
+                NetEventKind::FragExplode { x, y } => {
+                    let pos = vec2(x, y);
+                    if let Some(b) = self.game.battle.as_mut() {
+                        b.grenades.explosions.push(ExplosionBurst {
+                            pos,
+                            radius: 56.0,
+                            remaining: 0.34,
+                            max_duration: 0.34,
+                        });
+                    }
+                    let prox = (1.0 - pos.distance(listener) / 240.0).clamp(0.0, 1.0);
+                    if prox > 0.05 {
+                        self.camera_shake.start(5.5 * prox, 0.24);
+                    }
+                    audio.play_cue(SoundCue::FragExplode { pos }, listener, now_clock);
+                }
+                NetEventKind::SmokeDeploy { x, y } => {
+                    audio.play_cue(SoundCue::SmokeDeploy { pos: vec2(x, y) }, listener, now_clock);
+                }
+                NetEventKind::FireIgnite { x, y } => {
+                    audio.play_cue(SoundCue::FireIgnite { pos: vec2(x, y) }, listener, now_clock);
+                }
+                NetEventKind::GrenadeBounce { x, y } => {
+                    audio.play_cue(
+                        SoundCue::GrenadeBounce { pos: vec2(x, y) },
+                        listener,
+                        now_clock,
+                    );
+                }
+                NetEventKind::GrenadeThrow { slot, .. } => {
+                    if slot == ls {
+                        audio.play_cue(SoundCue::GrenadeThrow, listener, now_clock);
+                    }
+                }
+            }
+        }
+
+        self.last_snapshot = Some(snap);
+    }
+}
+
+pub enum OnlineOutcome {
+    Stay,
+    ExitToMainMenu,
+}
+
+pub struct OnlineController {
+    client: Option<NetClient>,
+    pub server_addr_text: String,
+    pub nickname_text: String,
+    pub room_code_text: String,
+    pub selected_skin: HeroSkin,
+    pub room_config: RoomConfig,
+    pub selected_bot_preset: u8,
+    editing: TextField,
+    hover: UiHoverTracker,
+    preview_anim: HeroAnimation,
+    preview_board: Option<(u64, usize, Board, Vec<IVec2>)>,
+    match_state: Option<OnlineMatchState>,
+    last_refresh: f32,
+}
+
+impl OnlineController {
+    pub fn new(initial_skin: HeroSkin) -> Self {
+        let default_nick = std::env::var("USERNAME")
+            .or_else(|_| std::env::var("USER"))
+            .map(|s| sanitize_nickname(&s))
+            .unwrap_or_else(|_| "Player".to_owned());
+        Self {
+            client: None,
+            server_addr_text: DEFAULT_SERVER_ADDR.to_owned(),
+            nickname_text: default_nick,
+            room_code_text: String::new(),
+            selected_skin: initial_skin,
+            room_config: RoomConfig::default(),
+            selected_bot_preset: 1 % (bot_preset_count().max(1) as u8),
+            editing: TextField::None,
+            hover: UiHoverTracker::default(),
+            preview_anim: HeroAnimation::default(),
+            preview_board: None,
+            match_state: None,
+            last_refresh: -10.0,
+        }
+    }
+
+    pub fn editing_text(&self) -> bool {
+        self.editing != TextField::None
+    }
+
+    pub fn enter(&mut self, skin: HeroSkin) {
+        self.selected_skin = skin;
+        self.editing = TextField::None;
+        if self.client.is_none() {
+            self.reconnect();
+        } else if let Some(c) = &self.client {
+            c.request_room_list();
+        }
+    }
+
+    pub fn leave_all(&mut self) {
+        if let Some(c) = self.client.as_mut() {
+            c.leave_room();
+        }
+        self.match_state = None;
+        self.editing = TextField::None;
+    }
+
+    fn reconnect(&mut self) {
+        match NetClient::connect(&self.server_addr_text) {
+            Ok(c) => {
+                self.client = Some(c);
+            }
+            Err(err) => {
+                if let Some(c) = self.client.as_mut() {
+                    c.last_error = Some(err);
+                }
+            }
+        }
+    }
+
+    fn handle_text_input(&mut self) {
+        if self.editing == TextField::None {
+            return;
+        }
+        let target = match self.editing {
+            TextField::ServerAddr => &mut self.server_addr_text,
+            TextField::Nickname => &mut self.nickname_text,
+            TextField::RoomCode => &mut self.room_code_text,
+            TextField::None => return,
+        };
+        let max_len = match self.editing {
+            TextField::ServerAddr => 36,
+            TextField::Nickname => 16,
+            TextField::RoomCode => 6,
+            TextField::None => 0,
+        };
+        while let Some(ch) = get_char_pressed() {
+            if ch == '\x08' {
+                target.pop();
+            } else if ch == '\r' || ch == '\n' {
+                self.editing = TextField::None;
+                return;
+            } else if !ch.is_control() && target.chars().count() < max_len {
+                match self.editing {
+                    TextField::RoomCode => {
+                        if ch.is_ascii_alphanumeric() {
+                            target.push(ch.to_ascii_uppercase());
+                        }
+                    }
+                    TextField::ServerAddr => {
+                        if ch.is_ascii_graphic() {
+                            target.push(ch);
+                        }
+                    }
+                    TextField::Nickname => target.push(ch),
+                    TextField::None => {}
+                }
+            }
+        }
+        if is_key_pressed(KeyCode::Backspace) {
+            target.pop();
+        }
+        if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Enter) {
+            self.editing = TextField::None;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_and_draw(
+        &mut self,
+        pointer: Vec2,
+        dt: f32,
+        now: f32,
+        settings: &AppSettings,
+        hero: &HeroArt,
+        weapons: &WeaponSprites,
+        gear: &GearSprites,
+        tuning: Tuning,
+        targets: TargetSettings,
+        profiles: &WeaponProfiles,
+        fog_renderer: &mut crate::view::FogRenderer,
+        audio: &mut GameAudio,
+        canvas_camera: &mut Camera2D,
+        base_zoom: Vec2,
+        canvas_center: Vec2,
+    ) -> OnlineOutcome {
+        self.hover.begin_frame();
+        self.preview_anim.advance(dt, false, false, false);
+
+        // Poll network
+        if let Some(c) = self.client.as_mut() {
+            c.poll();
+            if let Some(init) = c.pending_match_start.take() {
+                self.editing = TextField::None;
+                self.match_state = Some(OnlineMatchState::from_init(
+                    init, tuning, targets, profiles,
+                ));
+            }
+            if c.pending_return_lobby {
+                c.pending_return_lobby = false;
+                self.match_state = None;
+            }
+            if let (Some(ms), Some(snap)) = (self.match_state.as_mut(), c.latest_snapshot.clone()) {
+                let events = c.take_events();
+                let is_newer = ms
+                    .last_snapshot
+                    .as_ref()
+                    .is_none_or(|prev| snap.tick > prev.tick);
+                if is_newer || !events.is_empty() {
+                    ms.apply_snapshot(snap, events, audio, now);
+                }
+            }
+        }
+
+        let outcome = if self.match_state.is_some() {
+            self.update_and_draw_match(
+                pointer,
+                dt,
+                now,
+                settings,
+                hero,
+                weapons,
+                gear,
+                fog_renderer,
+                audio,
+                canvas_camera,
+                base_zoom,
+                canvas_center,
+            )
+        } else {
+            canvas_camera.zoom = base_zoom;
+            canvas_camera.target = canvas_center;
+            canvas_camera.rotation = 0.0;
+            set_camera(canvas_camera);
+            show_mouse(true);
+            self.handle_text_input();
+
+            let in_room = self.client.as_ref().is_some_and(|c| c.lobby.is_some());
+            if in_room {
+                self.draw_room_lobby(pointer, now, settings.language, hero, audio)
+            } else {
+                self.draw_browser(pointer, now, settings.language, hero, audio)
+            }
+        };
+        self.hover.end_frame();
+        outcome
+    }
+
+    fn draw_browser(
+        &mut self,
+        pointer: Vec2,
+        now: f32,
+        lang: Language,
+        hero: &HeroArt,
+        audio: &mut GameAudio,
+    ) -> OnlineOutcome {
+        let click = is_mouse_button_pressed(MouseButton::Left);
+        if is_key_pressed(KeyCode::Escape) && self.editing == TextField::None {
+            audio.play_ui_sfx(UiSfx::Cancel, now);
+            return OnlineOutcome::ExitToMainMenu;
+        }
+        if now - self.last_refresh >= 2.5 {
+            self.last_refresh = now;
+            if let Some(c) = &self.client {
+                c.request_room_list();
+            }
+        }
+
+        clear_background(color_u8!(10, 14, 22, 255));
+        let panel = Rect::new(14.0, 12.0, WIDTH - 28.0, HEIGHT - 24.0);
+        draw_soft_shadow(panel, 5.0, 0.45);
+        draw_vgrad_rect(panel, color_u8!(15, 22, 34, 245), color_u8!(9, 14, 24, 252));
+        draw_hairline_rect(panel, with_alpha(BORDER_GOLD, 0.55));
+        draw_corner_ticks(panel, 4.0, GOLD);
+
+        // Header
+        label_shadow(
+            lang.text("ONLINE MULTIPLAYER", "在线联机大厅 · 好友开黑"),
+            panel.x + 12.0,
+            panel.y + 8.0,
+            0.95,
+            GOLD,
+        );
+        let (connected, ping_ms) = self
+            .client
+            .as_ref()
+            .map_or((false, 0), |c| (c.connected, c.ping_ms));
+        let status_txt = if connected {
+            format!("已连接 · {ping_ms}ms")
+        } else {
+            "连接服务器中...".to_owned()
+        };
+        let status_col = if connected { AQUA } else { CORAL };
+        let sw = width(&status_txt, 0.62);
+        label_shadow(
+            &status_txt,
+            panel.right() - sw - 68.0,
+            panel.y + 11.0,
+            0.62,
+            status_col,
+        );
+
+        let back_r = Rect::new(panel.right() - 58.0, panel.y + 7.0, 48.0, 16.0);
+        let (hit_back, sfx) = rpg_button(
+            back_r,
+            lang.text("BACK", "返回"),
+            ButtonStyle::Ghost,
+            false,
+            pointer,
+            click,
+            &mut self.hover,
+            9001,
+        );
+        if let Some(s) = sfx {
+            audio.play_ui_sfx(s, now);
+        }
+        if hit_back {
+            return OnlineOutcome::ExitToMainMenu;
+        }
+        draw_accent_divider(panel.x + 10.0, panel.y + 27.0, panel.w - 20.0, BORDER_GOLD);
+
+        // Left column: Profile + Server + Skin + Create/Join
+        let lx = panel.x + 12.0;
+        let lw = 196.0;
+
+        // Server input
+        label("服务器地址 (UDP)", lx, panel.y + 33.0, 0.58, MUTED);
+        let srv_box = Rect::new(lx, panel.y + 44.0, lw - 44.0, 16.0);
+        let nick_box = Rect::new(lx, panel.y + 76.0, lw, 16.0);
+        let code_box = Rect::new(lx, panel.y + 204.0, 96.0, 18.0);
+        if click {
+            if srv_box.contains(pointer) {
+                self.editing = TextField::ServerAddr;
+            } else if nick_box.contains(pointer) {
+                self.editing = TextField::Nickname;
+            } else if code_box.contains(pointer) {
+                self.editing = TextField::RoomCode;
+            } else {
+                self.editing = TextField::None;
+            }
+        }
+        draw_text_input_box(srv_box, &self.server_addr_text, self.editing == TextField::ServerAddr, now);
+        let conn_btn = Rect::new(srv_box.right() + 4.0, srv_box.y, 40.0, 16.0);
+        let (hit_conn, _) = rpg_button(conn_btn, "连接", ButtonStyle::Primary, false, pointer, click, &mut self.hover, 9002);
+        if hit_conn {
+            self.editing = TextField::None;
+            self.reconnect();
+            audio.play_ui_sfx(UiSfx::Click, now);
+        }
+
+        // Nickname input
+        label("我的昵称", lx, panel.y + 65.0, 0.58, MUTED);
+        draw_text_input_box(nick_box, &self.nickname_text, self.editing == TextField::Nickname, now);
+
+        // Skin preview card
+        let skin_card = Rect::new(lx, panel.y + 98.0, lw, 56.0);
+        draw_vgrad_rect(skin_card, color_u8!(18, 27, 42, 230), color_u8!(12, 18, 30, 240));
+        draw_hairline_rect(skin_card, HAIRLINE);
+        hero.draw_skin(
+            self.selected_skin,
+            &self.preview_anim,
+            vec2(skin_card.x + 28.0, skin_card.bottom() - 8.0),
+            false,
+            WHITE,
+        );
+        label("出战形象", skin_card.x + 56.0, skin_card.y + 6.0, 0.56, MUTED);
+        label_shadow(
+            self.selected_skin.label(lang),
+            skin_card.x + 56.0,
+            skin_card.y + 18.0,
+            0.62,
+            IVORY,
+        );
+        let prev_s = Rect::new(skin_card.x + 56.0, skin_card.y + 34.0, 26.0, 15.0);
+        let next_s = Rect::new(skin_card.x + 86.0, skin_card.y + 34.0, 26.0, 15.0);
+        let (hp, _) = rpg_button(prev_s, "<", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9003);
+        let (hn, _) = rpg_button(next_s, ">", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9004);
+        if hp {
+            self.selected_skin = self.selected_skin.prev();
+            audio.play_ui_sfx(UiSfx::Click, now);
+        }
+        if hn {
+            self.selected_skin = self.selected_skin.next();
+            audio.play_ui_sfx(UiSfx::Click, now);
+        }
+
+        // Create room button
+        let create_r = Rect::new(lx, panel.y + 162.0, lw, 24.0);
+        let (hit_create, sfx) = rpg_button(
+            create_r,
+            lang.text("CREATE ROOM", "创建开黑房间"),
+            ButtonStyle::Hero,
+            false,
+            pointer,
+            click,
+            &mut self.hover,
+            9005,
+        );
+        if let Some(s) = sfx {
+            audio.play_ui_sfx(s, now);
+        }
+        if hit_create {
+            self.editing = TextField::None;
+            let nick = sanitize_nickname(&self.nickname_text);
+            let skin = skin_to_u8(self.selected_skin);
+            self.room_config.seed = (now * 100_000.0) as u64 ^ 0x51A7_9921;
+            let cfg = self.room_config;
+            if let Some(c) = self.client.as_mut() {
+                c.create_room(nick, skin, cfg);
+            }
+        }
+
+        // Join by room code
+        label("房间号快速加入", lx, panel.y + 193.0, 0.58, MUTED);
+        draw_text_input_box(code_box, &self.room_code_text, self.editing == TextField::RoomCode, now);
+        let join_r = Rect::new(code_box.right() + 6.0, code_box.y, lw - 102.0, 18.0);
+        let (hit_join, sfx) = rpg_button(
+            join_r,
+            lang.text("JOIN", "加入房间"),
+            ButtonStyle::Primary,
+            false,
+            pointer,
+            click,
+            &mut self.hover,
+            9006,
+        );
+        if let Some(s) = sfx {
+            audio.play_ui_sfx(s, now);
+        }
+        if hit_join && !self.room_code_text.trim().is_empty() {
+            self.editing = TextField::None;
+            let code = sanitize_room_code(&self.room_code_text);
+            let nick = sanitize_nickname(&self.nickname_text);
+            let skin = skin_to_u8(self.selected_skin);
+            if let Some(c) = self.client.as_mut() {
+                c.join_room(code, nick, skin);
+            }
+        }
+
+        // Right column: Live Room List
+        let rx = lx + lw + 14.0;
+        let rw = panel.right() - rx - 12.0;
+        let list_box = Rect::new(rx, panel.y + 34.0, rw, panel.h - 46.0);
+        draw_vgrad_rect(list_box, color_u8!(12, 18, 29, 235), color_u8!(8, 12, 20, 245));
+        draw_hairline_rect(list_box, HAIRLINE);
+        label_shadow("在线房间列表", list_box.x + 8.0, list_box.y + 6.0, 0.72, IVORY);
+        let ref_r = Rect::new(list_box.right() - 48.0, list_box.y + 4.0, 42.0, 14.0);
+        let (hit_ref, _) = rpg_button(ref_r, "刷新", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9007);
+        if hit_ref {
+            if let Some(c) = &self.client {
+                c.request_room_list();
+            }
+            audio.play_ui_sfx(UiSfx::Click, now);
+        }
+        draw_accent_divider(list_box.x + 6.0, list_box.y + 22.0, list_box.w - 12.0, HAIRLINE);
+
+        let rooms_clone = self
+            .client
+            .as_ref()
+            .map(|c| c.rooms.clone())
+            .unwrap_or_default();
+        if rooms_clone.is_empty() {
+            label(
+                "当前暂无房间，点击左侧「创建开黑房间」发房间号给好友！",
+                list_box.x + 10.0,
+                list_box.y + 38.0,
+                0.56,
+                MUTED,
+            );
+        } else {
+            let mut join_target: Option<String> = None;
+            for (idx, rm) in rooms_clone.iter().take(7).enumerate() {
+                let row = Rect::new(
+                    list_box.x + 6.0,
+                    list_box.y + 28.0 + (idx as f32) * 23.0,
+                    list_box.w - 12.0,
+                    20.0,
+                );
+                let hov = row.contains(pointer);
+                draw_vgrad_rect(
+                    row,
+                    if hov { color_u8!(26, 40, 62, 240) } else { color_u8!(16, 24, 38, 220) },
+                    color_u8!(12, 18, 28, 235),
+                );
+                draw_hairline_rect(row, if hov { GOLD } else { HAIRLINE });
+                let info = format!(
+                    "[{}] {} · {}人+{}Bot · {}杀",
+                    rm.code, rm.host_name, rm.humans, rm.bots, rm.target_kills
+                );
+                label(&info, row.x + 6.0, row.y + 5.0, 0.56, IVORY);
+                let tag = if rm.in_match { "对战中" } else { "加入" };
+                let tcol = if rm.in_match { CORAL } else { AQUA };
+                let tw = width(tag, 0.56);
+                label(tag, row.right() - tw - 6.0, row.y + 5.0, 0.56, tcol);
+                if click && hov && !rm.in_match {
+                    join_target = Some(rm.code.clone());
+                }
+            }
+            if let Some(code) = join_target {
+                let nick = sanitize_nickname(&self.nickname_text);
+                let skin = skin_to_u8(self.selected_skin);
+                if let Some(c) = self.client.as_mut() {
+                    c.join_room(code, nick, skin);
+                }
+                audio.play_ui_sfx(UiSfx::Click, now);
+            }
+        }
+
+        if let Some(err) = self.client.as_ref().and_then(|c| c.last_error.as_deref()) {
+            label_shadow(err, list_box.x + 8.0, list_box.bottom() - 15.0, 0.56, CORAL);
+        }
+
+        OnlineOutcome::Stay
+    }
+
+    fn draw_room_lobby(
+        &mut self,
+        pointer: Vec2,
+        now: f32,
+        lang: Language,
+        hero: &HeroArt,
+        audio: &mut GameAudio,
+    ) -> OnlineOutcome {
+        let click = is_mouse_button_pressed(MouseButton::Left);
+        let Some(lobby) = self.client.as_ref().and_then(|c| c.lobby.clone()) else {
+            return OnlineOutcome::Stay;
+        };
+        let ping_ms = self.client.as_ref().map_or(0, |c| c.ping_ms);
+
+        clear_background(color_u8!(10, 14, 22, 255));
+        let panel = Rect::new(14.0, 12.0, WIDTH - 28.0, HEIGHT - 24.0);
+        draw_soft_shadow(panel, 5.0, 0.45);
+        draw_vgrad_rect(panel, color_u8!(15, 22, 34, 248), color_u8!(9, 14, 24, 252));
+        draw_hairline_rect(panel, with_alpha(BORDER_GOLD, 0.6));
+        draw_corner_ticks(panel, 4.0, GOLD);
+
+        // Room header
+        let title = format!("房间号: {}   (发给好友输入即可加入)", lobby.code);
+        label_shadow(&title, panel.x + 12.0, panel.y + 8.0, 0.86, GOLD);
+        let ptxt = format!("Ping: {ping_ms}ms");
+        label(&ptxt, panel.right() - 122.0, panel.y + 11.0, 0.58, AQUA);
+
+        let leave_r = Rect::new(panel.right() - 62.0, panel.y + 7.0, 52.0, 16.0);
+        let (hit_leave, _) = rpg_button(leave_r, "离开房间", ButtonStyle::Danger, false, pointer, click, &mut self.hover, 9101);
+        if hit_leave {
+            if let Some(c) = self.client.as_mut() {
+                c.leave_room();
+                c.request_room_list();
+            }
+            audio.play_ui_sfx(UiSfx::Cancel, now);
+            return OnlineOutcome::Stay;
+        }
+        draw_accent_divider(panel.x + 10.0, panel.y + 27.0, panel.w - 20.0, BORDER_GOLD);
+
+        // Left: Live generated map preview (exact single-player Editor style with spawn points!)
+        let desired_players = usize::from(lobby.config.map_players)
+            .max(lobby.slots.len())
+            .clamp(4, MAX_SLOTS);
+        let need_regen = self
+            .preview_board
+            .as_ref()
+            .is_none_or(|(s, n, _, _)| *s != lobby.config.seed || *n != desired_players);
+        if need_regen {
+            let (b, sp) = Board::generate_level(lobby.config.seed, desired_players);
+            self.preview_board = Some((lobby.config.seed, desired_players, b, sp));
+        }
+
+        let map_col_w = 124.0;
+        let map_box = Rect::new(panel.x + 10.0, panel.y + 34.0, map_col_w, map_col_w);
+        draw_rectangle(map_box.x, map_box.y, map_box.w, map_box.h, color_u8!(8, 12, 18, 255));
+        draw_hairline_rect(map_box, with_alpha(BORDER_GOLD, 0.5));
+        if let Some((_, _, ref pb, ref spawns)) = self.preview_board {
+            let side = pb.side().max(1) as f32;
+            let cpx = map_box.w / side;
+            for ty in 0..pb.side() as i32 {
+                for tx in 0..pb.side() as i32 {
+                    let kind = pb.cell_kind(ivec2(tx, ty));
+                    let col = match kind {
+                        CellKind::Void => color_u8!(7, 10, 16, 255),
+                        CellKind::Floor => {
+                            if (tx + ty) % 2 == 0 {
+                                color_u8!(22, 34, 42, 255)
+                            } else {
+                                color_u8!(19, 30, 38, 255)
+                            }
+                        }
+                        CellKind::WoodLow => color_u8!(145, 96, 52, 255),
+                        CellKind::WoodHigh => color_u8!(110, 70, 38, 255),
+                        CellKind::StoneLow => color_u8!(96, 110, 118, 255),
+                        CellKind::StoneHigh | CellKind::Boundary => color_u8!(66, 78, 86, 255),
+                    };
+                    draw_rectangle(
+                        map_box.x + tx as f32 * cpx,
+                        map_box.y + ty as f32 * cpx,
+                        cpx.ceil(),
+                        cpx.ceil(),
+                        col,
+                    );
+                }
+            }
+            for (idx, sp) in spawns.iter().enumerate() {
+                let cx = map_box.x + (sp.x as f32 + 0.5) * cpx;
+                let cy = map_box.y + (sp.y as f32 + 0.5) * cpx;
+                draw_circle(cx, cy, 4.2, color_u8!(12, 26, 36, 220));
+                draw_circle_lines(cx, cy, 4.2, 0.9, AQUA);
+                let num = format!("{}", idx + 1);
+                let nw = width(&num, 0.40);
+                label(&num, cx - nw * 0.5, cy - 2.6, 0.40, IVORY);
+            }
+            let meta = format!("{}x{} · {}出生点", pb.side(), pb.side(), spawns.len());
+            label(&meta, map_box.x + 3.0, map_box.bottom() - 9.0, 0.44, AQUA);
+        }
+
+        // Bottom-left: My skin & team
+        let me_box = Rect::new(panel.x + 10.0, map_box.bottom() + 6.0, map_col_w, panel.bottom() - map_box.bottom() - 16.0);
+        draw_vgrad_rect(me_box, color_u8!(17, 25, 40, 235), color_u8!(11, 17, 28, 245));
+        draw_hairline_rect(me_box, HAIRLINE);
+        let my_slot_info = lobby.slots.iter().find(|s| s.slot == lobby.your_slot);
+        let my_team = my_slot_info.map_or(0, |s| s.team);
+        hero.draw_skin(
+            self.selected_skin,
+            &self.preview_anim,
+            vec2(me_box.x + 22.0, me_box.bottom() - 8.0),
+            false,
+            WHITE,
+        );
+        label_shadow(self.selected_skin.label(lang), me_box.x + 44.0, me_box.y + 6.0, 0.48, IVORY);
+        let ps = Rect::new(me_box.x + 44.0, me_box.y + 20.0, 22.0, 14.0);
+        let ns = Rect::new(me_box.x + 70.0, me_box.y + 20.0, 22.0, 14.0);
+        let (hp, _) = rpg_button(ps, "<", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9102);
+        let (hn, _) = rpg_button(ns, ">", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9103);
+        if hp || hn {
+            self.selected_skin = if hp { self.selected_skin.prev() } else { self.selected_skin.next() };
+            if let Some(c) = &self.client {
+                c.update_player(skin_to_u8(self.selected_skin), Some(my_team), true);
+            }
+            audio.play_ui_sfx(UiSfx::Click, now);
+        }
+        let team_btn = Rect::new(me_box.x + 44.0, me_box.y + 40.0, me_box.w - 49.0, 15.0);
+        let team_lbl = format!("阵营: {}队", my_team + 1);
+        let (ht, _) = rpg_button(team_btn, &team_lbl, ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9104);
+        if ht {
+            let next_t = (my_team + 1) % 4;
+            if let Some(c) = &self.client {
+                c.update_player(skin_to_u8(self.selected_skin), Some(next_t), true);
+            }
+            audio.play_ui_sfx(UiSfx::Click, now);
+        }
+
+        // Middle: Participant Roster
+        let roster = Rect::new(map_box.right() + 8.0, panel.y + 34.0, 154.0, panel.h - 44.0);
+        draw_vgrad_rect(roster, color_u8!(12, 18, 29, 235), color_u8!(8, 12, 20, 245));
+        draw_hairline_rect(roster, HAIRLINE);
+        let hdr = format!("参战列表 ({} 人/Bot)", lobby.slots.len());
+        label_shadow(&hdr, roster.x + 7.0, roster.y + 5.0, 0.58, IVORY);
+
+        let mut remove_bot_slot: Option<u8> = None;
+        for (idx, s) in lobby.slots.iter().take(10).enumerate() {
+            let row = Rect::new(
+                roster.x + 5.0,
+                roster.y + 20.0 + (idx as f32) * 17.5,
+                roster.w - 10.0,
+                15.5,
+            );
+            let is_me = s.slot == lobby.your_slot;
+            draw_rectangle(
+                row.x,
+                row.y,
+                row.w,
+                row.h,
+                if is_me {
+                    color_u8!(26, 44, 58, 220)
+                } else {
+                    color_u8!(15, 22, 34, 200)
+                },
+            );
+            let tc = team_color(s.team);
+            draw_rectangle(row.x, row.y, 3.0, row.h, tc);
+            let badge = if s.is_host {
+                "[房]"
+            } else if s.is_human {
+                "[人]"
+            } else {
+                "[AI]"
+            };
+            let disp_name = if s.is_human {
+                s.name.clone()
+            } else {
+                view::short_bot_label(&s.name)
+            };
+            let line = format!("{badge}{disp_name}·{}队", s.team + 1);
+            label(&line, row.x + 5.0, row.y + 4.0, 0.46, if s.is_human { IVORY } else { MUTED });
+
+            if lobby.is_host && !s.is_human {
+                let del_r = Rect::new(row.right() - 18.0, row.y + 1.5, 16.0, 12.5);
+                let (hdel, _) = rpg_button(del_r, "×", ButtonStyle::Danger, false, pointer, click, &mut self.hover, 9200 + u64::from(s.slot));
+                if hdel {
+                    remove_bot_slot = Some(s.slot);
+                }
+            }
+        }
+        if let Some(slot) = remove_bot_slot {
+            if let Some(c) = &self.client {
+                c.host_remove_slot(slot);
+            }
+            audio.play_ui_sfx(UiSfx::Click, now);
+        }
+
+        // Right: Host rules + Add Bot + Start button
+        let rx = roster.right() + 8.0;
+        let rw = panel.right() - rx - 10.0;
+        let cfg_box = Rect::new(rx, panel.y + 34.0, rw, 152.0);
+        draw_vgrad_rect(cfg_box, color_u8!(14, 21, 33, 235), color_u8!(10, 15, 24, 245));
+        draw_hairline_rect(cfg_box, HAIRLINE);
+        let mut cfg = lobby.config;
+        let mut cfg_changed = false;
+
+        let preset_name = match team_preset_from_u8(cfg.team_preset) {
+            TeamPreset::Solo => "1人单排",
+            TeamPreset::Duo => "2人双排",
+            TeamPreset::Squad => "4人四排",
+            TeamPreset::Custom => "自定义阵营",
+        };
+        label(&format!("模式: 团竞 · {preset_name}"), cfg_box.x + 6.0, cfg_box.y + 6.0, 0.56, AQUA);
+        if lobby.is_host {
+            let mode_r = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 4.0, 46.0, 14.0);
+            let (hm, _) = rpg_button(mode_r, "切换", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9105);
+            if hm {
+                cfg.team_preset = (cfg.team_preset + 1) % 4;
+                cfg_changed = true;
+            }
+        }
+
+        label(&format!("目标击杀: {}", cfg.target_kills), cfg_box.x + 6.0, cfg_box.y + 25.0, 0.56, IVORY);
+        if lobby.is_host {
+            let km = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 22.0, 21.0, 14.0);
+            let kp = Rect::new(cfg_box.right() - 27.0, cfg_box.y + 22.0, 21.0, 14.0);
+            let (hkm, _) = rpg_button(km, "-", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9106);
+            let (hkp, _) = rpg_button(kp, "+", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9107);
+            if hkm {
+                cfg.target_kills = cfg.target_kills.saturating_sub(5).max(10);
+                cfg_changed = true;
+            }
+            if hkp {
+                cfg.target_kills = (cfg.target_kills + 5).min(100);
+                cfg_changed = true;
+            }
+        }
+
+        label(&format!("地图种子: {}", cfg.seed % 1_000_000), cfg_box.x + 6.0, cfg_box.y + 44.0, 0.54, MUTED);
+        if lobby.is_host {
+            let sr = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 41.0, 46.0, 14.0);
+            let (hs, _) = rpg_button(sr, "随机图", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9108);
+            if hs {
+                cfg.seed = cfg.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                cfg_changed = true;
+            }
+        }
+
+        if cfg_changed {
+            if let Some(c) = &self.client {
+                c.host_set_config(cfg);
+            }
+            audio.play_ui_sfx(UiSfx::Click, now);
+        }
+
+        // Host Add Bot picker
+        if lobby.is_host {
+            draw_accent_divider(cfg_box.x + 6.0, cfg_box.y + 60.0, cfg_box.w - 12.0, HAIRLINE);
+            let bot_name = crate::view::short_bot_label(bot_preset_name(self.selected_bot_preset));
+            label(&format!("人机: {bot_name}"), cfg_box.x + 6.0, cfg_box.y + 66.0, 0.54, GOLD);
+            let bp = Rect::new(cfg_box.x + 6.0, cfg_box.y + 82.0, 22.0, 16.0);
+            let bn = Rect::new(cfg_box.x + 31.0, cfg_box.y + 82.0, 22.0, 16.0);
+            let ba = Rect::new(cfg_box.x + 58.0, cfg_box.y + 82.0, cfg_box.w - 64.0, 16.0);
+            let (hbp, _) = rpg_button(bp, "<", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9109);
+            let (hbn, _) = rpg_button(bn, ">", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9110);
+            let (hba, _) = rpg_button(ba, "+ 添加 AI", ButtonStyle::Primary, false, pointer, click, &mut self.hover, 9111);
+            let total_bots = bot_preset_count().max(1);
+            if hbp {
+                self.selected_bot_preset = ((usize::from(self.selected_bot_preset) + total_bots - 1) % total_bots) as u8;
+                audio.play_ui_sfx(UiSfx::Click, now);
+            }
+            if hbn {
+                self.selected_bot_preset = ((usize::from(self.selected_bot_preset) + 1) % total_bots) as u8;
+                audio.play_ui_sfx(UiSfx::Click, now);
+            }
+            if hba {
+                let team = (lobby.slots.len() as u8) % 4;
+                if let Some(c) = &self.client {
+                    c.host_add_bot(self.selected_bot_preset, team);
+                }
+                audio.play_ui_sfx(UiSfx::Click, now);
+            }
+        } else {
+            label("等待房主配置并开始对局...", cfg_box.x + 8.0, cfg_box.y + 72.0, 0.56, MUTED);
+        }
+
+        // Start button (Host only)
+        let start_r = Rect::new(rx, cfg_box.bottom() + 8.0, rw, 26.0);
+        if lobby.is_host {
+            let (hit_start, sfx) = rpg_button(
+                start_r,
+                "开始联机对局",
+                ButtonStyle::Hero,
+                false,
+                pointer,
+                click,
+                &mut self.hover,
+                9112,
+            );
+            if let Some(s) = sfx {
+                audio.play_ui_sfx(s, now);
+            }
+            if hit_start {
+                if let Some(c) = &self.client {
+                    c.host_start_match();
+                }
+            }
+        } else {
+            draw_vgrad_rect(start_r, color_u8!(18, 26, 38, 200), color_u8!(12, 18, 28, 220));
+            draw_hairline_rect(start_r, HAIRLINE);
+            label("等待房主发车...", start_r.x + 28.0, start_r.y + 8.0, 0.62, AQUA);
+        }
+
+        if let Some(err) = self.client.as_ref().and_then(|c| c.last_error.as_deref()) {
+            label_shadow(err, panel.x + 12.0, panel.bottom() - 12.0, 0.54, CORAL);
+        }
+
+        OnlineOutcome::Stay
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_and_draw_match(
+        &mut self,
+        pointer: Vec2,
+        dt: f32,
+        now: f32,
+        settings: &AppSettings,
+        hero: &HeroArt,
+        weapons: &WeaponSprites,
+        gear: &GearSprites,
+        fog_renderer: &mut crate::view::FogRenderer,
+        audio: &mut GameAudio,
+        canvas_camera: &mut Camera2D,
+        base_zoom: Vec2,
+        canvas_center: Vec2,
+    ) -> OnlineOutcome {
+        let Some(ms) = self.match_state.as_mut() else {
+            return OnlineOutcome::Stay;
+        };
+
+        if is_key_pressed(KeyCode::Escape) {
+            ms.pause_open = !ms.pause_open;
+            audio.play_ui_sfx(UiSfx::Click, now);
+        }
+
+        let snap_opt = ms.last_snapshot.clone();
+        let ls = ms.init.local_slot;
+        let ls_idx = usize::from(ls);
+        let local_fighter = ms.fighters.get(ls_idx).and_then(|f| f.as_ref()).map(|f| f.last);
+        let is_prep = snap_opt.as_ref().is_some_and(|s| s.prep_timer > 0.0);
+        let match_ended = snap_opt.as_ref().is_some_and(|s| s.match_ended);
+        let is_alive = !is_prep && local_fighter.is_some_and(|f| f.hp > 0.0);
+        let needs_respawn_ui = !match_ended && (is_prep || !is_alive);
+
+        // Toggle / hold tactical map + side-by-side team killboard (exact single-player M / Tab behavior)
+        if !ms.pause_open && !needs_respawn_ui && !match_ended {
+            if settings.keybinds.is_pressed(BindAction::Map) {
+                ms.show_map = !ms.show_map;
+            }
+        } else {
+            ms.show_map = false;
+        }
+        let show_map = (ms.show_map || is_key_down(KeyCode::Tab)) && !ms.pause_open && !needs_respawn_ui && !match_ended;
+
+        // Advance visual FX inside shadow Game & Battle (100% single-player parity)
+        ms.game.time += dt;
+        ms.local_hurt_flash = (ms.local_hurt_flash - dt).max(0.0);
+        ms.camera_shake.advance(dt);
+        ms.game.carbine_effects.advance(ms.game.map, dt);
+        for cue in ms.game.carbine_effects.sounds.drain(..) {
+            audio.play_carbine(cue, ms.game.player.weapon, ms.local_pred_pos, now);
+        }
+        advance_sound_prints(&mut ms.game.sound_prints, dt);
+        ms.game.player.dagger.advance(dt, false);
+        if let Some(b) = ms.game.battle.as_mut() {
+            b.trails.retain_mut(|t| {
+                t.age += dt;
+                t.age < 0.07
+            });
+            b.grenades.explosions.retain_mut(|e| {
+                e.remaining -= dt;
+                e.remaining > 0.0
+            });
+        }
+        ms.game.damage_popups.retain_mut(|p| {
+            p.age += dt;
+            p.origin += p.velocity * dt;
+            p.velocity *= 0.92;
+            p.age < DAMAGE_POPUP_TIME
+        });
+        if let Some(hm) = ms.game.hit_marker.as_mut() {
+            hm.age += dt;
+            if hm.age >= hm.ttl {
+                ms.game.hit_marker = None;
+            }
+        }
+        if let Some(kb) = ms.game.kill_banner.as_mut() {
+            kb.age += dt;
+            if kb.age >= kb.ttl {
+                ms.game.kill_banner = None;
+            }
+        }
+
+        // Interpolate remote fighters smoothly and sync them into shadow Battle
+        let blend = 1.0 - (-18.0 * dt).exp();
+        for (i, slot) in ms.fighters.iter_mut().enumerate() {
+            if let Some(f) = slot.as_mut() {
+                if i == ls_idx {
+                    f.render_pos = ms.local_pred_pos;
+                } else {
+                    f.render_pos = f.render_pos.lerp(f.target_pos, blend);
+                }
+            }
+        }
+
+        // Sample local controls & predict movement when alive
+        let mut ads_down = false;
+        let mut run_down = false;
+        let mut local_moved = false;
+        ms.game.grenade_preview = None;
+        if is_alive && !ms.pause_open && !match_ended {
+            let kb = &settings.keybinds;
+            let mut mv = Vec2::ZERO;
+            if kb.get(BindAction::MoveUp).is_down() { mv.y -= 1.0; }
+            if kb.get(BindAction::MoveDown).is_down() { mv.y += 1.0; }
+            if kb.get(BindAction::MoveLeft).is_down() { mv.x -= 1.0; }
+            if kb.get(BindAction::MoveRight).is_down() { mv.x += 1.0; }
+            let mv_n = mv.normalize_or_zero();
+            let run = kb.get(BindAction::Run).is_down();
+            let ads = kb.get(BindAction::Aim).is_down();
+            let ads_pressed = ads && !ms.prev_ads_down;
+            ms.prev_ads_down = ads;
+            ads_down = ads;
+            run_down = run;
+            let fire_down = kb.get(BindAction::Attack).is_down();
+            let fire_pressed = fire_down && !ms.prev_fire_down;
+            let fire_released = !fire_down && ms.prev_fire_down;
+            ms.prev_fire_down = fire_down;
+            let reload = kb.get(BindAction::Reload).is_pressed();
+            let jump = kb.get(BindAction::Jump).is_pressed();
+            let interact = kb.get(BindAction::Interact).is_pressed();
+            let cycle_mode = kb.get(BindAction::FireMode).is_pressed();
+            let drop_spare = is_key_pressed(KeyCode::G);
+
+            // Aim world position from screen pointer + camera
+            let world_pointer = ms.camera.world_at(pointer);
+            let aim_vec = (world_pointer - (ms.local_pred_pos - Vec2::Y * GRIP_HEIGHT)).normalize_or_zero();
+            if aim_vec.length_squared() > 0.01 {
+                ms.aim_dir = aim_vec;
+            }
+
+            // Local client-side movement prediction (0ms perceived input lag)
+            let bal = combat_balance();
+            let speed = if run && !ads && mv_n.length_squared() > 0.01 {
+                bal.run_speed
+            } else if ads {
+                bal.walk_speed * 0.45
+            } else {
+                bal.walk_speed
+            };
+            let old = ms.local_pred_pos;
+            if let Some(b) = ms.game.battle.as_ref() {
+                ms.local_pred_pos = b.board.move_body(old, mv_n * speed * dt);
+            }
+            local_moved = ms.local_pred_pos.distance_squared(old) > 0.0001;
+            let facing_x = if ms.aim_dir.x < 0.0 { -1.0 } else { 1.0 };
+            let vel_x = (ms.local_pred_pos.x - old.x) / dt.max(0.001);
+            let backpedal = local_moved && vel_x * facing_x < -4.0;
+            let airborne = ms.local_pred_height > 0.2 || local_fighter.is_some_and(|f| f.lift > 0.2);
+            ms.game.player.animation.advance_with_motion(
+                dt,
+                local_moved,
+                run && !ads && local_moved,
+                airborne,
+                backpedal,
+            );
+
+            // Team Ping Wheel (Middle-Click) & Z/X/C tactical pings (100% single-player parity)
+            let mut ping_out: Option<(TeamSignal, Vec2)> = None;
+            if !show_map {
+                if is_mouse_button_pressed(MouseButton::Middle) {
+                    ms.ping_wheel.holding = true;
+                    ms.ping_wheel.hold_time = 0.0;
+                    ms.ping_wheel.origin_screen = pointer;
+                    ms.ping_wheel.origin_world = world_pointer;
+                    ms.ping_wheel.open = false;
+                    ms.ping_wheel.hovered_sector = None;
+                }
+                if ms.ping_wheel.holding {
+                    if is_mouse_button_down(MouseButton::Middle) {
+                        ms.ping_wheel.hold_time += dt;
+                        if ms.ping_wheel.hold_time >= 0.18
+                            || pointer.distance(ms.ping_wheel.origin_screen) >= 12.0
+                        {
+                            ms.ping_wheel.open = true;
+                            let center = view::ping_wheel_center(ms.ping_wheel.origin_screen);
+                            ms.ping_wheel.hovered_sector =
+                                view::ping_wheel_sector_from_delta(pointer - center);
+                        }
+                    } else {
+                        if ms.ping_wheel.open {
+                            if let Some(sec) = ms.ping_wheel.hovered_sector {
+                                ping_out = Some((
+                                    view::PING_WHEEL_SECTORS[sec],
+                                    ms.ping_wheel.origin_world,
+                                ));
+                                audio.play_ui_sfx(UiSfx::Confirm, now);
+                            }
+                        } else if now - ms.ping_wheel.last_click_time <= 0.34 {
+                            ping_out = Some((TeamSignal::FocusTarget, ms.ping_wheel.origin_world));
+                            ms.ping_wheel.last_click_time = -10.0;
+                            audio.play_ui_sfx(UiSfx::Confirm, now);
+                        } else {
+                            ping_out = Some((TeamSignal::EnemySpotted, ms.ping_wheel.origin_world));
+                            ms.ping_wheel.last_click_time = now;
+                            audio.play_ui_sfx(UiSfx::Click, now);
+                        }
+                        ms.ping_wheel.holding = false;
+                        ms.ping_wheel.open = false;
+                        ms.ping_wheel.hovered_sector = None;
+                    }
+                }
+                if is_key_pressed(KeyCode::Z) {
+                    ping_out = Some((TeamSignal::EnemySpotted, world_pointer));
+                    audio.play_ui_sfx(UiSfx::Click, now);
+                } else if is_key_pressed(KeyCode::X) {
+                    ping_out = Some((TeamSignal::NeedBackup, ms.local_pred_pos));
+                    audio.play_ui_sfx(UiSfx::Click, now);
+                } else if is_key_pressed(KeyCode::C) {
+                    ping_out = Some((TeamSignal::PushZone, world_pointer));
+                    audio.play_ui_sfx(UiSfx::Click, now);
+                }
+            }
+
+            // 4-slot loadout switching (1/2/3/4 + Mouse Wheel scroll — exact single-player!)
+            let mut switch_slot = 255u8;
+            if kb.is_pressed(BindAction::Slot1) { switch_slot = 0; }
+            if kb.is_pressed(BindAction::Slot2) { switch_slot = 1; }
+            if kb.is_pressed(BindAction::Slot3) { switch_slot = 2; }
+            if kb.is_pressed(BindAction::Slot4) { switch_slot = 3; }
+            if switch_slot == 255 && !ms.ping_wheel.open {
+                let wheel = mouse_wheel().1;
+                let dir = if wheel > 0.01 { -1i32 } else if wheel < -0.01 { 1i32 } else { 0 };
+                if dir != 0 {
+                    let cur = ms.game.player.loadout.active as i32;
+                    for step in 1..=4 {
+                        let cand = (cur + dir * step).rem_euclid(4) as usize;
+                        if ms.game.player.loadout.slots[cand].is_some() {
+                            switch_slot = cand as u8;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Exact single-player grenade in-hand aiming, pin-pull, cooking & parabolic arc preview!
+            let active_throw = ms.game.player.active_throwable().map(|(gk, _)| gk);
+            let mut throw_now = false;
+            let mut throw_kind = 0u8;
+            let mut throw_fuse_ms = 0u16;
+            if let Some(gk) = active_throw {
+                let prev_fuse = ms.game.player.grenade_hand.fuse_remaining;
+                let was_pulled = ms.game.player.grenade_hand.pin_pulled;
+                let gev = ms.game.player.grenade_hand.update(
+                    Some(gk),
+                    fire_down,
+                    fire_released,
+                    ads_pressed,
+                    dt,
+                );
+                if gev.pin_pull_started {
+                    audio.play_cue(SoundCue::GrenadePinPull, ms.local_pred_pos, now);
+                }
+                if fire_down || ms.game.player.grenade_hand.pin_pulled {
+                    ms.game.grenade_preview = Some((gk, world_pointer));
+                }
+                if gev.threw || gev.hand_detonated {
+                    throw_now = true;
+                    throw_kind = grenade_to_u8(gk);
+                    if was_pulled || gev.hand_detonated {
+                        throw_fuse_ms = ((prev_fuse.max(0.05) * 1000.0).round() as u16).max(50);
+                    }
+                    ms.game.player.grenade_hand.reset();
+                }
+            } else {
+                ms.game.player.grenade_hand.reset();
+            }
+
+            let mut flags = 0u16;
+            // Don't fire gun while holding throwable slot!
+            if active_throw.is_none() {
+                if fire_down { flags |= INPUT_HELD; }
+                if fire_pressed { flags |= INPUT_PRESSED; }
+                if ads { flags |= INPUT_ADS; }
+            }
+            if reload { flags |= INPUT_RELOAD; }
+            if run { flags |= INPUT_RUN; }
+            if jump { flags |= INPUT_JUMP; }
+            if interact { flags |= INPUT_INTERACT; }
+            if cycle_mode { flags |= INPUT_CYCLE_MODE; }
+            if drop_spare { flags |= INPUT_DROP_SPARE; }
+            if throw_now { flags |= INPUT_HAS_THROW; }
+            let (ping_signal, ping_x, ping_y) = if let Some((sig, ppos)) = ping_out {
+                flags |= INPUT_HAS_PING;
+                (team_signal_to_u8(sig), ppos.x, ppos.y)
+            } else {
+                (0, 0.0, 0.0)
+            };
+
+            ms.input_accum += dt;
+            let has_edge = fire_pressed
+                || reload
+                || jump
+                || interact
+                || cycle_mode
+                || drop_spare
+                || switch_slot < 4
+                || throw_now
+                || ping_out.is_some();
+            if ms.input_accum >= 1.0 / 60.0 || has_edge {
+                ms.input_accum = 0.0;
+                if let Some(c) = self.client.as_mut() {
+                    c.send_input(NetInput {
+                        seq: 0,
+                        ack_event_id: 0,
+                        move_x: (mv_n.x * 100.0).round().clamp(-100.0, 100.0) as i8,
+                        move_y: (mv_n.y * 100.0).round().clamp(-100.0, 100.0) as i8,
+                        aim_x: ms.aim_dir.x,
+                        aim_y: ms.aim_dir.y,
+                        flags,
+                        switch_slot,
+                        throw_kind,
+                        throw_tx: world_pointer.x,
+                        throw_ty: world_pointer.y,
+                        throw_fuse_ms,
+                        ping_signal,
+                        ping_x,
+                        ping_y,
+                    });
+                }
+            }
+        } else {
+            ms.prev_fire_down = false;
+            ms.prev_ads_down = false;
+            ms.ping_wheel.holding = false;
+            ms.ping_wheel.open = false;
+            ms.ping_wheel.hovered_sector = None;
+            ms.game.player.grenade_hand.reset();
+        }
+
+        // Sync interpolated fighters into shadow Battle & shadow Player every frame
+        if let Some(b) = ms.game.battle.as_mut() {
+            for i in 0..MAX_SLOTS {
+                if let (Some(interp), Some(bf)) = (ms.fighters[i].as_ref(), b.fighters[i].as_mut()) {
+                    let nf = interp.last;
+                    let arm = ArmorState {
+                        level: armor_from_u8(nf.armor_lv),
+                        durability_units: nf.armor_hp.max(0.0) as u32,
+                    };
+                    let thr = (nf.throwable_kind < 3 && nf.throwable_count > 0)
+                        .then(|| (grenade_from_u8(nf.throwable_kind), nf.throwable_count));
+                    let pos = if i == ls_idx { ms.local_pred_pos } else { interp.render_pos };
+                    let aim = if i == ls_idx { ms.aim_dir } else { interp.aim };
+                    bf.apply_net_visual(
+                        pos,
+                        aim,
+                        nf.hp,
+                        nf.lift,
+                        weapon_from_u8(nf.weapon),
+                        thr,
+                        arm,
+                        nf.flags & F_RUNNING != 0,
+                        nf.flags & F_BURNING != 0,
+                        nf.flags & F_IN_SMOKE != 0,
+                        nf.flags & F_INVULN != 0,
+                        dt,
+                        &ms.tuning,
+                        &ms.profiles,
+                    );
+                }
+            }
+        }
+
+        // Sync shadow Player (exact single-player draw_player, HUD, aim pose, reload reticle, smoke veil)
+        if let Some(lf) = local_fighter {
+            let h_blend = 1.0 - (-26.0 * dt).exp();
+            ms.local_pred_height = ms.local_pred_height.lerp(lf.lift, h_blend);
+            let airborne = ms.local_pred_height > 0.2;
+            let p = &mut ms.game.player;
+            p.pos = ms.local_pred_pos;
+            p.aim = ms.aim_dir;
+            p.facing_left = ms.aim_dir.x < 0.0;
+            p.height = ms.local_pred_height;
+            p.health = ((lf.hp / HP).clamp(0.0, 1.0) * f32::from(MAX_HEALTH)).ceil() as u8;
+            p.armor = ArmorState {
+                level: armor_from_u8(lf.armor_lv),
+                durability_units: lf.armor_hp.max(0.0) as u32,
+            };
+            // Brief hurt flash only (spawn invuln shield is rendered from `b.human().invuln_timer`!)
+            p.invulnerable = ms.local_hurt_flash;
+            p.burn.remaining = if lf.flags & F_BURNING != 0 { 0.5 } else { 0.0 };
+            p.in_smoke = lf.flags & F_IN_SMOKE != 0;
+            p.smoke_blind = if p.in_smoke { (p.smoke_blind + dt * 3.0).min(1.0) } else { (p.smoke_blind - dt * 2.5).max(0.0) };
+
+            let target_veil = if p.in_smoke { 1.0 } else { 0.0 };
+            ms.game.smoke_veil += (target_veil - ms.game.smoke_veil) * (1.0 - (-6.0 * dt).exp());
+
+            // Advance weapon aim/reload visuals smoothly so spread arc & reload reticle match single-player
+            let moving = local_moved;
+            if p.weapon.is_some_and(WeaponKind::magazine_fed) {
+                p.carbine.aim.set_movement(moving, run_down && !ads_down);
+                let aim_time = p.carbine.settings[Field::AimTime];
+                p.carbine.aim.advance(dt, ads_down, airborne, aim_time);
+                let _ = p.carbine.advance(dt);
+                if lf.flags & F_RELOADING == 0 && p.carbine.reload_progress().is_some() {
+                    p.carbine.holster();
+                }
+            } else if p.weapon == Some(WeaponKind::Shotgun) {
+                p.shotgun.aim.set_movement(moving, run_down && !ads_down);
+                let aim_time = p.shotgun.settings[Field::AimTime];
+                p.shotgun.aim.advance(dt, ads_down, airborne, aim_time);
+                let _ = p.shotgun.advance(dt);
+            }
+            ms.game.health_trail = ms
+                .game
+                .health_trail
+                .lerp((lf.hp / HP).clamp(0.0, 1.0), 1.0 - (-8.0 * dt).exp());
+        }
+
+        // Refresh exact single-player FogOfWar
+        ms.game.refresh_fog();
+
+        // Update camera smoothly toward local player (or spectate alive teammate while dead — exact single-player!)
+        let world_size = ms.game.battle.as_ref().map_or(WIDTH, |b| b.board.size());
+        let my_team = ms.slot_team(ls);
+        let cam_focus = if is_alive {
+            ms.local_pred_pos
+        } else {
+            ms.fighters
+                .iter()
+                .enumerate()
+                .find_map(|(i, slot)| {
+                    let f = slot.as_ref()?;
+                    (i != ls_idx && f.last.hp > 0.0 && ms.slot_team(i as u8) == my_team)
+                        .then_some(f.render_pos)
+                })
+                .unwrap_or(Vec2::splat(world_size * 0.5))
+        };
+        let target_off = vec2(
+            crate::arena::clamp_camera_axis(cam_focus.x - WIDTH * 0.5, world_size, WIDTH),
+            crate::arena::clamp_camera_axis(cam_focus.y - HEIGHT * 0.5, world_size, HEIGHT),
+        );
+        ms.camera.offset = ms.camera.offset.lerp(target_off, 1.0 - (-10.0 * dt).exp());
+        let world_view = MapView {
+            offset: ms.camera.offset,
+            rotation: ms.camera.rotation + ms.camera_shake.rotation(),
+            zoom: ms.camera.zoom,
+        };
+
+        // === WORLD RENDER (100% identical to single-player view::draw_world) ===
+        canvas_camera.zoom = base_zoom * world_view.zoom;
+        canvas_camera.target = canvas_center + world_view.offset;
+        canvas_camera.rotation = world_view.rotation;
+        set_camera(canvas_camera);
+        view::draw_world(
+            &ms.game,
+            hero,
+            weapons,
+            gear,
+            world_view.visible(),
+            settings.language,
+            fog_renderer,
+            false,
+        );
+
+        // === SCREEN-SPACE UI RENDER (100% identical to single-player view::draw_ui) ===
+        canvas_camera.zoom = base_zoom;
+        canvas_camera.target = canvas_center;
+        canvas_camera.rotation = 0.0;
+        set_camera(canvas_camera);
+
+        let aiming_live = is_alive && !ms.pause_open && !match_ended && !show_map;
+        let cursor = aiming_live.then_some(pointer);
+        show_mouse(!aiming_live);
+
+        view::draw_ui(
+            &ms.game,
+            weapons,
+            ms.pause_open,
+            (cursor, pointer),
+            world_view,
+            settings.language,
+            (show_map, &settings.keybinds),
+            &ms.ping_wheel,
+            (false, 1.0),
+            &mut ms.minimap_cache,
+            ms.result_ui,
+        );
+
+        // Subtle top-center online room & ping pill (non-intrusive)
+        let ping_ms = self.client.as_ref().map_or(0, |c| c.ping_ms);
+        let pill_txt = format!("房间 {} · {}ms", ms.init.room_code, ping_ms);
+        let pw = width(&pill_txt, 0.52) + 10.0;
+        let px = ((WIDTH - pw) * 0.5).round();
+        draw_rectangle(px, 3.0, pw, 11.0, color_u8!(10, 15, 24, 170));
+        draw_hairline_rect(Rect::new(px, 3.0, pw, 11.0), with_alpha(BORDER_GOLD, 0.45));
+        label_shadow(&pill_txt, px + 5.0, 5.0, 0.52, AQUA);
+
+        // Handle clicks on single-player Respawn / Prep overlay -> instant local highlight + NetPrepAction!
+        let click = is_mouse_button_pressed(MouseButton::Left);
+        let mut prep_action_to_send: Option<NetPrepAction> = None;
+        if needs_respawn_ui && !ms.pause_open
+            && let (Some(b), Some(snap)) = (ms.game.battle.as_mut(), snap_opt.as_ref())
+        {
+            if click {
+                if let Some(wk) = view::respawn_picker_hit(pointer) {
+                    let w_u8 = weapon_to_u8(wk);
+                    let locked = (snap.local_locked_weapons >> u32::from(w_u8)) & 1 != 0;
+                    if !locked {
+                        let _ = b.set_slot_respawn_weapon(ls_idx, wk);
+                        prep_action_to_send = Some(NetPrepAction::SelectWeapon(w_u8));
+                        audio.play_ui_sfx(UiSfx::Click, now);
+                    }
+                } else if let Some(gk) = view::respawn_throwable_hit(pointer) {
+                    b.set_slot_respawn_throwable(ls_idx, gk);
+                    b.rules.human_throwable = gk;
+                    prep_action_to_send = Some(NetPrepAction::SelectThrowable(grenade_to_u8(gk)));
+                    audio.play_ui_sfx(UiSfx::Click, now);
+                } else if let Some(choice) = view::respawn_spawn_hit(b, pointer) {
+                    let _ = b.set_slot_spawn_choice(ls_idx, choice);
+                    prep_action_to_send = Some(NetPrepAction::SelectSpawn(NetSpawnChoice::from_engine(choice)));
+                    audio.play_ui_sfx(UiSfx::Click, now);
+                } else if view::respawn_confirm_hit(b, pointer) {
+                    prep_action_to_send = Some(NetPrepAction::RequestDeploy);
+                    audio.play_ui_sfx(UiSfx::Confirm, now);
+                }
+            }
+            let ready_now = (snap.prep_ready_mask >> u32::from(ls)) & 1 != 0;
+            let can_deploy = if snap.prep_timer > 0.0 {
+                !ready_now
+            } else {
+                snap.local_respawn_timer <= 0.0
+            };
+            if prep_action_to_send.is_none()
+                && can_deploy
+                && (is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter))
+            {
+                prep_action_to_send = Some(NetPrepAction::RequestDeploy);
+                audio.play_ui_sfx(UiSfx::Confirm, now);
+            }
+        }
+
+        // Match End interactions (click team rows for details + return to room / leave)
+        let mut host_return = false;
+        let mut exit_to_menu = false;
+        if match_ended && !ms.pause_open {
+            if let Some(b) = ms.game.battle.as_ref() {
+                view::handle_match_result_input(
+                    b,
+                    &mut ms.result_ui,
+                    pointer,
+                    click,
+                    mouse_wheel().1,
+                );
+            }
+            let is_host = self
+                .client
+                .as_ref()
+                .and_then(|c| c.lobby.as_ref())
+                .is_some_and(|l| l.is_host);
+            if is_host {
+                let r = Rect::new(WIDTH * 0.5 - 108.0, HEIGHT - 28.0, 102.0, 20.0);
+                let (h, _) = rpg_button(r, "返回房间再来一局", ButtonStyle::Hero, false, pointer, click, &mut self.hover, 9401);
+                if h {
+                    host_return = true;
+                }
+            }
+            let lr = Rect::new(WIDTH * 0.5 + 8.0, HEIGHT - 28.0, 96.0, 20.0);
+            let (hl, _) = rpg_button(lr, "退出联机大厅", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9402);
+            if hl {
+                exit_to_menu = true;
+            }
+        }
+
+        // Pause menu
+        if ms.pause_open {
+            let pbox = Rect::new(WIDTH * 0.5 - 78.0, HEIGHT * 0.5 - 46.0, 156.0, 92.0);
+            draw_vgrad_rect(pbox, color_u8!(14, 20, 32, 245), color_u8!(8, 12, 22, 250));
+            draw_hairline_rect(pbox, BORDER_GOLD);
+            label_shadow("联机对局菜单", pbox.x + 36.0, pbox.y + 8.0, 0.72, GOLD);
+            let b1 = Rect::new(pbox.x + 14.0, pbox.y + 30.0, pbox.w - 28.0, 20.0);
+            let b2 = Rect::new(pbox.x + 14.0, pbox.y + 56.0, pbox.w - 28.0, 20.0);
+            let (h1, _) = rpg_button(b1, "继续对局 (ESC)", ButtonStyle::Primary, false, pointer, click, &mut self.hover, 9410);
+            let (h2, _) = rpg_button(b2, "离开联机房间", ButtonStyle::Danger, false, pointer, click, &mut self.hover, 9411);
+            if h1 {
+                ms.pause_open = false;
+            }
+            if h2 {
+                exit_to_menu = true;
+            }
+        }
+
+        if let Some(act) = prep_action_to_send
+            && let Some(c) = &self.client
+        {
+            c.send_prep_action(act);
+        }
+        if host_return
+            && let Some(c) = &self.client
+        {
+            c.host_return_lobby();
+        }
+        if exit_to_menu {
+            if let Some(c) = self.client.as_mut() {
+                c.leave_room();
+                c.request_room_list();
+            }
+            self.match_state = None;
+        }
+        OnlineOutcome::Stay
+    }
+}
+
+fn draw_text_input_box(rect: Rect, text: &str, active: bool, now: f32) {
+    draw_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        if active {
+            color_u8!(22, 34, 52, 255)
+        } else {
+            color_u8!(12, 18, 28, 255)
+        },
+    );
+    draw_hairline_rect(rect, if active { GOLD } else { HAIRLINE });
+    let cursor = if active && ((now * 2.5) as u32).is_multiple_of(2) {
+        "_"
+    } else {
+        ""
+    };
+    let shown = format!("{text}{cursor}");
+    label(&shown, rect.x + 5.0, rect.y + (rect.h - height("A", 0.56)) * 0.5, 0.56, IVORY);
+}

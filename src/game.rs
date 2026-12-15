@@ -460,7 +460,7 @@ struct Damageable {
     pos: Vec2,
     previous_pos: Vec2,
     radius: f32,
-    contour: Option<(crate::hero::HeroFrame, bool, f32)>,
+    contour: Option<(crate::hero::HeroFrame, crate::hero::HeroSkin, bool, f32)>,
 }
 
 impl Enemy {
@@ -587,91 +587,12 @@ pub struct Tracer {
     pub age: f32,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum SoundCue {
-    Footstep {
-        running: bool,
-    },
-    Jump,
-    Land,
-    Equip(WeaponKind),
-    DaggerSwing,
-    SpearThrust,
-    SpearBrace,
-    SpearChargeStart,
-    SpearChargeFull,
-    SpearThrow {
-        power: f32,
-    },
-    SpearWallHit {
-        pos: Vec2,
-    },
-    SpearDrop {
-        pos: Vec2,
-    },
-    SpearPickup,
-    ModeSelector,
-    CarbineDryFire,
-    CarbineAim,
-    ShotgunBlast,
-    ShotgunPump,
-    ShotgunShellLoad,
-    SniperRoundLoad,
-    ShotgunDryFire,
-    CrossbowFire,
-    CrossbowDraw,
-    CrossbowLatch,
-    BulletWallHit {
-        pos: Vec2,
-    },
-    HitTrainingTarget {
-        pos: Vec2,
-        moving: bool,
-        heavy: bool,
-    },
-    HitEnemy {
-        pos: Vec2,
-        heavy: bool,
-    },
-    EnemyDeath {
-        pos: Vec2,
-    },
-    HitConfirm,
-    KillConfirm,
-    EnemySpawn,
-    SentinelWindup {
-        pos: Vec2,
-    },
-    SentinelFire {
-        pos: Vec2,
-    },
-    BoltImpact {
-        pos: Vec2,
-    },
-    PlayerHurt,
-    WaveIncoming,
-    WaveClear,
-    Victory,
-    Defeat,
-    GrenadePinPull,
-    GrenadeThrow,
-    GrenadeBounce {
-        pos: Vec2,
-    },
-    FragExplode {
-        pos: Vec2,
-    },
-    SmokeDeploy {
-        pos: Vec2,
-    },
-    FireIgnite {
-        pos: Vec2,
-    },
-}
+pub use crate::sound_cue::SoundCue;
 
 pub struct Game {
     pub map: Map,
     pub player: Player,
+    pub player_skin: crate::hero::HeroSkin,
     pub enemies: Vec<Enemy>,
     pub training: Option<TrainingRange>,
     pub battle: Option<Box<crate::editor::combat::Battle>>,
@@ -799,6 +720,7 @@ impl Game {
         let mut game = Self {
             map,
             player,
+            player_skin: crate::hero::HeroSkin::Default,
             battle,
             fog,
             scene_vision,
@@ -1984,10 +1906,15 @@ impl Game {
             burst(sparks, player.pos, SparkKind::Dust, 9);
             sounds.push(SoundCue::Land);
         }
-        match player
-            .animation
-            .advance(dt, moving, running, player.height > 0.0)
-        {
+        let facing_x = if player.facing_left { -1.0 } else { 1.0 };
+        let backpedaling = moving && step.x * facing_x < -0.05;
+        match player.animation.advance_with_motion(
+            dt,
+            moving,
+            running,
+            player.height > 0.0,
+            backpedaling,
+        ) {
             Some(Footstep::Run) => {
                 burst(
                     sparks,
@@ -2239,6 +2166,7 @@ impl Game {
                                 radius: crate::editor::board::RADIUS,
                                 contour: Some((
                                     f.animation.frame(),
+                                    crate::hero::HeroSkin::for_role(f.slot.role),
                                     f.facing.x < 0.,
                                     f.lift(),
                                 )),
@@ -2476,7 +2404,7 @@ impl Game {
         let point_blank_t = if barrel_len > 0.01 {
             self.targets_filtered(true)
                 .filter_map(|target| {
-                    if let Some((frame, facing_left, lift)) = target.contour {
+                    if let Some((frame, skin, facing_left, lift)) = target.contour {
                         if lift > 0.0 {
                             if height <= crate::editor::board::LOW_OBSTACLE_HEIGHT && lift > 9.0 {
                                 None
@@ -2488,7 +2416,8 @@ impl Game {
                                 )
                             }
                         } else {
-                            crate::hero::frame_contour_hit_fraction(
+                            crate::hero::frame_contour_hit_fraction_skin(
+                                skin,
                                 frame,
                                 facing_left,
                                 target.previous_pos,
@@ -2581,7 +2510,7 @@ impl Game {
                 .filter_map(|target| {
                     let end = target.previous_pos.lerp(target.pos, time_fraction);
                     let fraction = match target.contour {
-                        Some((frame, facing_left, lift)) => {
+                        Some((frame, skin, facing_left, lift)) => {
                             if lift > 0.0 {
                                 if pellet.height <= crate::editor::board::LOW_OBSTACLE_HEIGHT
                                     && lift > 9.0
@@ -2595,7 +2524,8 @@ impl Game {
                                     )
                                 }
                             } else {
-                                crate::hero::frame_contour_hit_fraction(
+                                crate::hero::frame_contour_hit_fraction_skin(
+                                    skin,
                                     frame,
                                     facing_left,
                                     target.previous_pos,

@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use macroquad::prelude::*;
+use crate::sim_math::*;
 
 use crate::arena::Map;
 use crate::armor::ArmorLevel;

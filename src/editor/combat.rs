@@ -16,7 +16,7 @@ use crate::{
     carbine::{Carbine, ShotOrigin},
     grenade::{self, BurnState, CrateItem, GrenadeKind, GrenadeWorld, Loadout, SlotEntry, SlotItem},
     gun_settings::{Field, GunSettings, Tuning},
-    hero::{Footstep, contour_hit_fraction},
+    hero::{Footstep, HeroSkin, contour_hit_fraction_skin},
     inventory::BackpackKind,
     shotgun::Shotgun,
     sound_print::{SoundEvent, SoundKind},
@@ -24,8 +24,8 @@ use crate::{
     weapon::{GRIP_HEIGHT, HEALTH_UNITS_PER_POINT, WeaponKind},
     weapon_settings::{MeleeField, MeleeProfile, Module, WeaponProfiles},
 };
-use crate::{carbine::CarbineSound, game::SoundCue};
-use macroquad::prelude::*;
+use crate::{carbine::CarbineSound, sound_cue::SoundCue};
+use crate::sim_math::*;
 
 const _: () = assert!(WeaponKind::ALL.len() <= 56);
 
@@ -629,6 +629,115 @@ impl Fighter {
     pub fn lift(&self) -> f32 {
         self.lift
     }
+
+    pub fn velocity(&self) -> Vec2 {
+        self.velocity
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
+    pub fn ammo_and_cap(&self) -> (u16, u16) {
+        let rounds = self.arm.rounds().map_or(0, u16::from);
+        let cap = self.arm.settings().map_or(0, |s| u16::from(s.capacity()));
+        (rounds, cap)
+    }
+
+    pub fn fire_mode(&self) -> Option<crate::gun_settings::FireMode> {
+        match &self.arm {
+            Arm::Magazine(g) => g.fire_control.mode(),
+            Arm::Shells(g) => g.fire_control.mode(),
+            Arm::Blade { .. } => None,
+        }
+    }
+
+    pub fn reserve_ammo(&self) -> Option<u16> {
+        match &self.arm {
+            Arm::Magazine(g) => g.reserve,
+            Arm::Shells(g) => g.reserve,
+            Arm::Blade { .. } => None,
+        }
+    }
+
+    pub fn cycle_fire_mode(&mut self) -> bool {
+        match &mut self.arm {
+            Arm::Magazine(g) => g.fire_control.cycle(g.settings),
+            Arm::Shells(g) => g.fire_control.cycle(g.settings),
+            Arm::Blade { .. } => false,
+        }
+    }
+
+    pub fn is_reloading(&self) -> bool {
+        self.arm.is_reloading()
+    }
+
+    pub fn aim_pose_val(&self) -> f32 {
+        match &self.arm {
+            Arm::Magazine(g) => g.aim.pose_progress(),
+            Arm::Shells(g) => g.aim.pose_progress(),
+            Arm::Blade { .. } => 0.0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_net_visual(
+        &mut self,
+        pos: Vec2,
+        aim: Vec2,
+        hp: f32,
+        lift: f32,
+        weapon: WeaponKind,
+        throwable: Option<(GrenadeKind, u8)>,
+        armor: ArmorState,
+        running: bool,
+        burning: bool,
+        in_smoke: bool,
+        invuln: bool,
+        dt: f32,
+        tuning: &Tuning,
+        profiles: &WeaponProfiles,
+    ) {
+        if hp < self.hp - 0.05 && hp > 0.0 {
+            self.flash = 0.14;
+        } else {
+            self.flash = (self.flash - dt).max(0.0);
+        }
+        let delta = pos - self.pos;
+        let moved = delta.length_squared() > 0.01;
+        let facing = if aim.length_squared() > 0.01 {
+            aim.normalize()
+        } else {
+            self.facing
+        };
+        let backpedal = moved && delta.x * facing.x < -0.05;
+        self.previous = self.pos;
+        self.pos = pos;
+        self.facing = facing;
+        self.hp = hp;
+        self.lift = lift;
+        self.running = running;
+        self.armor = armor;
+        self.in_smoke = in_smoke;
+        self.invuln_timer = if invuln { 0.8 } else { 0.0 };
+        self.burn.remaining = if burning { 0.5 } else { 0.0 };
+        if self.slot.weapon != weapon {
+            self.slot.weapon = weapon;
+            self.arm = Arm::new(weapon, tuning, profiles);
+            let mut next_loadout = Loadout::single_weapon(weapon);
+            if let Some((gk, cnt)) = throwable.filter(|(_, c)| *c > 0) {
+                next_loadout.slots[grenade::SLOT_THROWABLE] = Some(SlotEntry::throwable(gk, cnt));
+            }
+            self.loadout = next_loadout;
+        } else {
+            self.loadout.slots[grenade::SLOT_THROWABLE] =
+                throwable.filter(|(_, c)| *c > 0).map(|(gk, cnt)| SlotEntry::throwable(gk, cnt));
+        }
+        if dt > 0.0 {
+            self.animation
+                .advance_with_motion(dt, moved, running && moved, lift > 0.0, backpedal);
+        }
+    }
     pub fn is_regenerating(&self, now: f32) -> bool {
         self.hp > 0.
             && self.hp < HP
@@ -724,20 +833,20 @@ impl Fighter {
     }
 }
 
-struct Projectile {
-    owner: usize,
-    pos: Vec2,
-    dir: Vec2,
-    traveled: f32,
-    visible_after: f32,
-    owner_is_human: bool,
-    range: f32,
-    speed: f32,
-    damage: f32,
-    width: f32,
-    height: f32,
-    settings: Option<GunSettings>,
-    source: DamageSource,
+pub struct Projectile {
+    pub owner: usize,
+    pub pos: Vec2,
+    pub dir: Vec2,
+    pub traveled: f32,
+    pub visible_after: f32,
+    pub owner_is_human: bool,
+    pub range: f32,
+    pub speed: f32,
+    pub damage: f32,
+    pub width: f32,
+    pub height: f32,
+    pub settings: Option<GunSettings>,
+    pub source: DamageSource,
 }
 pub struct Trail {
     pub from: Vec2,
@@ -823,8 +932,15 @@ pub struct Battle {
     pub pending_throwable: [Option<GrenadeKind>; MAX_SLOTS],
     pub pending_ammo_packs: [u8; MAX_SLOTS],
     pub human_respawn_ammo_packs: u8,
+    pub human_skin: HeroSkin,
+    pub server_authoritative: bool,
+    pub slot_skins: [HeroSkin; MAX_SLOTS],
+    pub slot_names: [Option<String>; MAX_SLOTS],
+    pub human_inputs: [Option<BotInput>; MAX_SLOTS],
     human_deploy_requested: bool,
+    human_deploy_requested_slots: [bool; MAX_SLOTS],
     human_initial_deploy: bool,
+    human_initial_deploy_slots: [bool; MAX_SLOTS],
     last_team_msg_at: [f32; MAX_SLOTS],
     pending_team_msgs: Vec<TeamMessage>,
     delivered_team_msgs: Vec<TeamMessage>,
@@ -1094,8 +1210,17 @@ impl Battle {
             pending_throwable,
             pending_ammo_packs,
             human_respawn_ammo_packs: 0,
+            human_skin: HeroSkin::Default,
+            server_authoritative: false,
+            slot_skins: std::array::from_fn(|i| HeroSkin::for_role(slots[i].role)),
+            slot_names: std::array::from_fn(|_| None),
+            human_inputs: [None; MAX_SLOTS],
             human_deploy_requested: false,
+            human_deploy_requested_slots: [false; MAX_SLOTS],
             human_initial_deploy,
+            human_initial_deploy_slots: std::array::from_fn(|i| {
+                rules.play_mode == PlayMode::TeamDeathmatch && slots[i].role == Role::Human
+            }),
             last_team_msg_at: [-10.0; MAX_SLOTS],
             pending_team_msgs: Vec::new(),
             delivered_team_msgs: Vec::new(),
@@ -1697,22 +1822,161 @@ impl Battle {
         }
     }
 
+    pub fn enable_server_authoritative(&mut self) {
+        self.server_authoritative = true;
+    }
+
+    pub fn set_slot_skin(&mut self, slot: usize, skin: HeroSkin) {
+        if slot < MAX_SLOTS {
+            self.slot_skins[slot] = skin;
+        }
+    }
+
+    pub fn set_slot_name(&mut self, slot: usize, name: Option<String>) {
+        if slot < MAX_SLOTS {
+            self.slot_names[slot] = name;
+        }
+    }
+
+    pub fn slot_name(&self, slot: usize) -> Option<&str> {
+        self.slot_names.get(slot).and_then(|s| s.as_deref())
+    }
+
+    pub fn skin_of(&self, slot: usize) -> HeroSkin {
+        if slot >= MAX_SLOTS {
+            return HeroSkin::Default;
+        }
+        if self.server_authoritative {
+            return self.slot_skins[slot];
+        }
+        let Some(f) = self.fighters[slot].as_ref() else {
+            return self.slot_skins[slot];
+        };
+        if f.slot.role == Role::Human {
+            self.human_skin
+        } else {
+            HeroSkin::for_role(f.slot.role)
+        }
+    }
+
+    pub fn sync_online_local_respawn(
+        &mut self,
+        local_slot: usize,
+        respawn_timer: f32,
+        pending_weapon: WeaponKind,
+        pending_throwable: GrenadeKind,
+        selected_spawn: Option<SpawnChoice>,
+        locked_mask: u64,
+    ) {
+        if local_slot >= MAX_SLOTS {
+            return;
+        }
+        if let Some(f) = self.fighters[local_slot].as_mut() {
+            f.respawn_timer = respawn_timer;
+            f.pending_weapon = pending_weapon;
+        }
+        self.owned_weapon[local_slot] = pending_weapon;
+        self.pending_throwable[local_slot] = Some(pending_throwable);
+        self.rules.human_throwable = pending_throwable;
+        self.selected_spawn[local_slot] = selected_spawn;
+        for w_idx in 0..64 {
+            self.weapon_lockout[local_slot][w_idx] = if (locked_mask >> w_idx) & 1 != 0 {
+                1
+            } else {
+                0
+            };
+        }
+    }
+
+    pub fn set_slot_input(&mut self, slot: usize, input: BotInput) {
+        if slot < MAX_SLOTS {
+            // Merge one-shot edge triggers if multiple packets arrive within one tick.
+            if let Some(prev) = self.human_inputs[slot] {
+                let mut merged = input;
+                merged.pressed |= prev.pressed;
+                merged.jump |= prev.jump;
+                merged.reload |= prev.reload;
+                merged.interact |= prev.interact;
+                if merged.switch_slot.is_none() {
+                    merged.switch_slot = prev.switch_slot;
+                }
+                if merged.throw_grenade.is_none() {
+                    merged.throw_grenade = prev.throw_grenade;
+                }
+                if merged.drop_item.is_none() {
+                    merged.drop_item = prev.drop_item;
+                }
+                if merged.team_message.is_none() {
+                    merged.team_message = prev.team_message;
+                }
+                self.human_inputs[slot] = Some(merged);
+            } else {
+                self.human_inputs[slot] = Some(input);
+            }
+        }
+    }
+
+    pub fn bullets_snapshot(&self) -> &[Projectile] {
+        &self.bullets
+    }
+
+    pub fn cycle_slot_fire_mode(&mut self, slot: usize) {
+        if let Some(f) = self.fighters.get_mut(slot).and_then(|s| s.as_mut()) {
+            f.cycle_fire_mode();
+        }
+    }
+
+    pub fn drop_slot_spare_weapon(&mut self, slot: usize) {
+        if slot >= MAX_SLOTS {
+            return;
+        }
+        let Some(f) = self.fighters[slot].as_mut() else {
+            return;
+        };
+        if f.hp <= 0.0 || f.loadout.slots[f.loadout.active].is_none() {
+            return;
+        }
+        let spare_slot = if f.loadout.active == grenade::SLOT_PRIMARY_1 {
+            grenade::SLOT_PRIMARY_2
+        } else {
+            grenade::SLOT_PRIMARY_1
+        };
+        if let Some(spare) = f.loadout.slots[spare_slot].take() {
+            let origin = f.pos;
+            let drop_pos = f.pos + f.facing.normalize_or_zero() * 18.0;
+            self.push_popped_drop(origin, drop_pos, DropItem::Slot(spare));
+        }
+    }
+
+    pub fn set_slot_respawn_weapon(&mut self, slot: usize, kind: WeaponKind) -> bool {
+        if slot >= MAX_SLOTS || self.fighters[slot].is_none() {
+            return false;
+        }
+        if self.rules.play_mode == PlayMode::TeamDeathmatch && self.is_weapon_locked(slot, kind) {
+            return false;
+        }
+        if let Some(f) = self.fighters[slot].as_mut() {
+            f.pending_weapon = kind;
+        }
+        if self.rules.play_mode != PlayMode::ControlPoint {
+            self.owned_weapon[slot] = kind;
+        }
+        true
+    }
+
+    pub fn set_slot_respawn_throwable(&mut self, slot: usize, kind: GrenadeKind) {
+        if slot < MAX_SLOTS && self.fighters[slot].is_some() {
+            self.pending_throwable[slot] = Some(kind);
+        }
+    }
+
     pub fn set_human_respawn_weapon(&mut self, kind: WeaponKind) -> bool {
         if let Some(i) = self
             .fighters
             .iter()
             .position(|f| f.as_ref().is_some_and(|f| f.slot.role == Role::Human))
         {
-            if self.rules.play_mode == PlayMode::TeamDeathmatch && self.is_weapon_locked(i, kind) {
-                return false;
-            }
-            if let Some(f) = self.fighters[i].as_mut() {
-                f.pending_weapon = kind;
-            }
-            if self.rules.play_mode != PlayMode::ControlPoint {
-                self.owned_weapon[i] = kind;
-            }
-            return true;
+            return self.set_slot_respawn_weapon(i, kind);
         }
         false
     }
@@ -1723,7 +1987,7 @@ impl Battle {
             .iter()
             .position(|f| f.as_ref().is_some_and(|f| f.slot.role == Role::Human))
         {
-            self.pending_throwable[i] = Some(kind);
+            self.set_slot_respawn_throwable(i, kind);
         }
         self.rules.human_throwable = kind;
     }
@@ -1924,6 +2188,33 @@ impl Battle {
         self.selected_spawn[hi]
     }
 
+    pub fn set_slot_spawn_choice(&mut self, slot: usize, choice: SpawnChoice) -> bool {
+        if slot >= MAX_SLOTS || self.fighters[slot].is_none() {
+            return false;
+        }
+        match choice {
+            SpawnChoice::Point(idx) => {
+                if idx >= self.spawn_points.len() {
+                    return false;
+                }
+                self.selected_spawn[slot] = Some(SpawnChoice::Point(idx));
+                true
+            }
+            SpawnChoice::Ally(ally) => {
+                if self.prep_timer > 0.0
+                    || ally == slot
+                    || ally >= MAX_SLOTS
+                    || !self.same_team(slot, ally)
+                    || self.is_ally_in_combat(ally)
+                {
+                    return false;
+                }
+                self.selected_spawn[slot] = Some(SpawnChoice::Ally(ally));
+                true
+            }
+        }
+    }
+
     pub fn set_human_spawn_choice(&mut self, choice: SpawnChoice) -> bool {
         let Some(hi) = self
             .fighters
@@ -1932,27 +2223,7 @@ impl Battle {
         else {
             return false;
         };
-        match choice {
-            SpawnChoice::Point(idx) => {
-                if idx >= self.spawn_points.len() {
-                    return false;
-                }
-                self.selected_spawn[hi] = Some(SpawnChoice::Point(idx));
-                true
-            }
-            SpawnChoice::Ally(ally) => {
-                if self.prep_timer > 0.0
-                    || ally == hi
-                    || ally >= MAX_SLOTS
-                    || !self.same_team(hi, ally)
-                    || self.is_ally_in_combat(ally)
-                {
-                    return false;
-                }
-                self.selected_spawn[hi] = Some(SpawnChoice::Ally(ally));
-                true
-            }
-        }
+        self.set_slot_spawn_choice(hi, choice)
     }
 
     pub fn human_pending_ammo_packs(&self) -> u8 {
@@ -2016,10 +2287,46 @@ impl Battle {
         }
     }
 
-    pub fn request_human_respawn(&mut self) -> bool {
-        if !self.is_deathmatch() && self.prep_timer <= 0.0 {
+    pub fn request_slot_respawn(&mut self, slot: usize) -> bool {
+        if (!self.is_deathmatch() && self.prep_timer <= 0.0) || slot >= MAX_SLOTS {
             return false;
         }
+        let Some(f) = self.fighters[slot].as_ref() else {
+            return false;
+        };
+        if self.prep_timer > 0.0 {
+            if self.selected_spawn[slot].is_none() && !self.spawn_points.is_empty() {
+                self.selected_spawn[slot] = Some(SpawnChoice::Point(slot % self.spawn_points.len()));
+            }
+            self.prep_ready[slot] = true;
+            if self.all_active_prep_ready() {
+                self.prep_timer = 0.0;
+                self.human_deploy_requested = true;
+                for i in 0..MAX_SLOTS {
+                    if self.fighters[i]
+                        .as_ref()
+                        .is_some_and(|ft| ft.slot.role == Role::Human)
+                    {
+                        self.human_deploy_requested_slots[i] = true;
+                    }
+                }
+            }
+            return true;
+        }
+        if f.hp > 0.0 || f.respawn_timer > 0.0 {
+            return false;
+        }
+        if let Some(SpawnChoice::Ally(ally)) = self.selected_spawn[slot]
+            && self.is_ally_in_combat(ally)
+        {
+            return false;
+        }
+        self.human_deploy_requested = true;
+        self.human_deploy_requested_slots[slot] = true;
+        true
+    }
+
+    pub fn request_human_respawn(&mut self) -> bool {
         let Some(hi) = self
             .fighters
             .iter()
@@ -2027,30 +2334,7 @@ impl Battle {
         else {
             return false;
         };
-        let Some(f) = self.fighters[hi].as_ref() else {
-            return false;
-        };
-        if self.prep_timer > 0.0 {
-            if self.selected_spawn[hi].is_none() && !self.spawn_points.is_empty() {
-                self.selected_spawn[hi] = Some(SpawnChoice::Point(0));
-            }
-            self.prep_ready[hi] = true;
-            if self.all_active_prep_ready() {
-                self.prep_timer = 0.0;
-                self.human_deploy_requested = true;
-            }
-            return true;
-        }
-        if f.hp > 0.0 || f.respawn_timer > 0.0 {
-            return false;
-        }
-        if let Some(SpawnChoice::Ally(ally)) = self.selected_spawn[hi]
-            && self.is_ally_in_combat(ally)
-        {
-            return false;
-        }
-        self.human_deploy_requested = true;
-        true
+        self.request_slot_respawn(hi)
     }
 
     pub(crate) fn send_team_message(&mut self, sender: usize, mut packet: TeamPacket) -> bool {
@@ -3607,6 +3891,14 @@ impl Battle {
             }
             self.prep_timer = 0.0;
             self.human_deploy_requested = true;
+            for i in 0..MAX_SLOTS {
+                if self.fighters[i]
+                    .as_ref()
+                    .is_some_and(|f| f.slot.role == Role::Human)
+                {
+                    self.human_deploy_requested_slots[i] = true;
+                }
+            }
             true
         } else {
             false
@@ -3732,7 +4024,12 @@ impl Battle {
                 } else if dm {
                     f.respawn_timer = (f.respawn_timer - dt).max(0.0);
                     if f.slot.role == Role::Human && play_mode != PlayMode::Legacy {
-                        f.respawn_timer <= 0.0 && self.human_deploy_requested
+                        let requested = if self.server_authoritative {
+                            self.human_deploy_requested_slots[i]
+                        } else {
+                            self.human_deploy_requested
+                        };
+                        f.respawn_timer <= 0.0 && requested
                     } else {
                         f.respawn_timer <= 0.0
                     }
@@ -3749,7 +4046,11 @@ impl Battle {
                     .is_some_and(|f| f.slot.role == Role::Human);
                 let spawn_tile = if self.spawn_points.is_empty() {
                     if is_human
-                        && self.human_initial_deploy
+                        && (if self.server_authoritative {
+                            self.human_initial_deploy_slots[i]
+                        } else {
+                            self.human_initial_deploy
+                        })
                         && let Some(home_tile) = self.fighters[i].as_ref().map(|f| f.slot.tile)
                         && self.board.cell_kind(home_tile) == CellKind::Floor
                     {
@@ -3984,6 +4285,8 @@ impl Battle {
                     self.pending_ammo_packs[i] = 0;
                     self.human_deploy_requested = false;
                     self.human_initial_deploy = false;
+                    self.human_deploy_requested_slots[i] = false;
+                    self.human_initial_deploy_slots[i] = false;
                 } else {
                     self.pending_ammo_packs[i] = 0;
                     if play_mode == PlayMode::TeamDeathmatch {
@@ -4213,7 +4516,12 @@ impl Battle {
             if f.hp <= 0. {
                 continue;
             }
-            let Some(level) = f.slot.role.bot_level() else {
+            let is_server_human = self.server_authoritative && f.slot.role == Role::Human;
+            let level = if let Some(lvl) = f.slot.role.bot_level() {
+                lvl
+            } else if is_server_human {
+                Level::Hard
+            } else {
                 continue;
             };
 
@@ -4253,7 +4561,20 @@ impl Battle {
             f.switch_cooldown = (f.switch_cooldown - dt).max(0.0);
             f.drop_cooldown = (f.drop_cooldown - dt).max(0.0);
 
-            let input = if skip_think {
+            let input = if is_server_human {
+                let raw = self.human_inputs[i].unwrap_or_default();
+                // Keep continuous state (movement, run, aim, ads, held) between packets while
+                // consuming single-tick edge triggers once.
+                self.human_inputs[i] = Some(BotInput {
+                    movement: raw.movement,
+                    run: raw.run,
+                    aim: raw.aim,
+                    ads: raw.ads,
+                    held: raw.held,
+                    ..BotInput::default()
+                });
+                raw
+            } else if skip_think {
                 let mut cached = f.last_bot_input;
                 cached.pressed = false;
                 cached.jump = false;
@@ -4700,7 +5021,11 @@ impl Battle {
                 push_sound(i, f.pos, SoundKind::JumpLand, SoundKind::JumpLand.max_dist());
             }
 
-            let (walk_speed, run_speed) = ai::move_speeds(level);
+            let (walk_speed, run_speed) = if is_server_human {
+                (bal.walk_speed, bal.run_speed)
+            } else {
+                ai::move_speeds(level)
+            };
             let weight_scale = f.arm.settings().map_or(1., |s| s.move_scale());
             let running = input.run && !input.ads && input.movement.length_squared() > 0.01;
             let braced_now = matches!(&f.arm, Arm::Blade { braced: true, .. });
@@ -4724,11 +5049,15 @@ impl Battle {
             f.pos = self.board.move_body(old, move_dir * move_speed * dt);
             f.velocity = (f.pos - old) / dt;
             f.running = running;
-            match f.animation.advance(
+            let moving = f.pos.distance_squared(old) > 0.0001;
+            let facing_x = if f.facing.x < 0.0 { -1.0 } else { 1.0 };
+            let backpedaling = moving && f.velocity.x * facing_x < -4.0;
+            match f.animation.advance_with_motion(
                 dt,
-                f.pos.distance_squared(old) > 0.0001,
+                moving,
                 running,
                 f.lift > 0.,
+                backpedaling,
             ) {
                 Some(Footstep::Run) => {
                     push_sound(i, f.pos, SoundKind::RunStep, SoundKind::RunStep.max_dist())
@@ -4799,7 +5128,11 @@ impl Battle {
             f.invuln_timer = 0.0;
             f.last_attack = self.time;
             let shot_height = GRIP_HEIGHT + f.lift;
-            let cadence = ai::skill_profile(level).cadence;
+            let cadence = if is_server_human {
+                0.0
+            } else {
+                ai::skill_profile(level).cadence
+            };
             match fired {
                 FiredShot::Gun(base) => {
                     let recovery = match &f.arm {
@@ -5224,7 +5557,17 @@ impl Battle {
                         contact_fraction(b.pos - f.previous, end - target_end, RADIUS)
                             .map(|fraction| (i, fraction))
                     } else {
-                        contour_hit_fraction(
+                        let skin = if f.slot.role == Role::Human {
+                            if self.server_authoritative {
+                                self.slot_skins[i]
+                            } else {
+                                self.human_skin
+                            }
+                        } else {
+                            HeroSkin::for_role(f.slot.role)
+                        };
+                        contour_hit_fraction_skin(
+                            skin,
                             &f.animation,
                             f.facing.x < 0.,
                             f.previous,
@@ -7317,5 +7660,96 @@ mod tests {
 
         mixed.update(None, 0.7);
         assert!(mixed.fighters[1].as_ref().unwrap().hp > 0.0);
+    }
+
+    #[test]
+    fn server_authoritative_multi_human_moves_shoots_and_scores() {
+        let board = Board::blank();
+        let mut slots = [Slot::empty(ivec2(0, 0)); MAX_SLOTS];
+        slots[0] = Slot {
+            role: Role::Human,
+            weapon: WeaponKind::Carbine,
+            tile: ivec2(5, 10),
+            armor: ArmorLevel::Lv1,
+        };
+        slots[1] = Slot {
+            role: Role::Human,
+            weapon: WeaponKind::Carbine,
+            tile: ivec2(10, 10),
+            armor: ArmorLevel::Lv1,
+        };
+        slots[2] = Slot {
+            role: Role::Bot(Level::Easy),
+            weapon: WeaponKind::Carbine,
+            tile: ivec2(15, 10),
+            armor: ArmorLevel::Lv1,
+        };
+        let mut rules = MatchRules::default();
+        rules.play_mode = PlayMode::TeamDeathmatch;
+        rules.team_preset = TeamPreset::Solo;
+        let t = Tuning::default();
+        let p = WeaponProfiles::default();
+        let mut battle = Battle::new_with_rules(
+            board,
+            slots,
+            MatchConfig {
+                mode: MatchMode::LoadoutDeathmatch,
+                target_kills: 5,
+                crate_interval: 30,
+                crate_count: 1,
+                crate_pool: default_crate_pool(),
+            },
+            rules,
+            777,
+            &t,
+            &p,
+        );
+        battle.enable_server_authoritative();
+        battle.set_slot_skin(0, HeroSkin::GeminiBig);
+        battle.set_slot_skin(1, HeroSkin::GptAstra);
+        battle.set_slot_name(0, Some("Alice".into()));
+        battle.set_slot_name(1, Some("Bob".into()));
+        // Deploy both humans via per-slot respawn request (matching real TDM start!)
+        assert!(battle.request_slot_respawn(0));
+        assert!(battle.request_slot_respawn(1));
+        battle.update(None, 1.0 / 60.0);
+        assert!(battle.fighters[0].as_ref().unwrap().hp > 0.0);
+        assert!(battle.fighters[1].as_ref().unwrap().hp > 0.0);
+        // Place both humans facing each other in clear view and clear spawn invulnerability.
+        let p0 = center(ivec2(6, 10));
+        let p1 = center(ivec2(10, 10));
+        if let Some(f0) = battle.fighters[0].as_mut() {
+            f0.pos = p0;
+            f0.previous = p0;
+            f0.invuln_timer = 0.0;
+        }
+        if let Some(f1) = battle.fighters[1].as_mut() {
+            f1.pos = p1;
+            f1.previous = p1;
+            f1.invuln_timer = 0.0;
+        }
+        let start_x0 = battle.fighters[0].as_ref().unwrap().pos.x;
+        // Drive Human 0 to walk east and shoot directly at Human 1.
+        for _ in 0..40 {
+            battle.set_slot_input(
+                0,
+                BotInput {
+                    movement: vec2(1.0, 0.0),
+                    aim: vec2(1.0, 0.0),
+                    pressed: true,
+                    held: true,
+                    ..BotInput::default()
+                },
+            );
+            battle.update(None, 1.0 / 60.0);
+        }
+        assert!(
+            battle.fighters[0].as_ref().unwrap().pos.x > start_x0 + 5.0,
+            "server-authoritative human 0 should move under remote input"
+        );
+        assert!(
+            battle.stats[0].damage > 0,
+            "server-authoritative human 0 bullets should damage human 1"
+        );
     }
 }

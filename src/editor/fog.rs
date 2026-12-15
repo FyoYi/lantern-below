@@ -1,5 +1,5 @@
 use super::board::{self, Board, MAX_SLOTS, SIDE, TILE};
-use macroquad::prelude::*;
+use crate::sim_math::*;
 use std::f32::consts::PI;
 
 pub const GRID: usize = 160;
@@ -174,7 +174,7 @@ pub(crate) fn ray_distance_with_smoke(
     (board.size() * 2.0).min(limit)
 }
 
-pub(crate) fn has_line_of_sight(board: &Board, eye: Vec2, target: Vec2, jumping: bool) -> bool {
+pub fn has_line_of_sight(board: &Board, eye: Vec2, target: Vec2, jumping: bool) -> bool {
     has_los_with_smoke(board, eye, target, jumping, &[])
 }
 

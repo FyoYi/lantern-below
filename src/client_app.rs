@@ -1,0 +1,1490 @@
+use crate::{arena, audio, balance, bots, capture, carbine, editor, gear_art, grenade, hero, inventory_ui, menu, pixel_text, view, weapon_art};
+use crate::arena::{CameraShake, HEIGHT, Map, MapView, WIDTH};
+use crate::audio::UiSfx;
+use crate::game::{AimTarget, Controls, Game, Phase, SoundCue};
+use crate::gun_menu::{Event, Menu};
+use crate::gun_settings::{Field, Tuning};
+use crate::localization::Language;
+use macroquad::prelude::*;
+use crate::menu::{
+    FrameMenuContext, MenuCommand, MenuPage, MenuSystem, PauseContext,
+    config::{AppSettings, BindAction, CareerStats, KeyBindings, ScaleMode},
+};
+use crate::training::TargetSettings;
+use crate::weapon::{HEALTH_UNITS_PER_POINT, WeaponKind};
+use crate::weapon_settings::{Module, WeaponProfiles};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AppScreen {
+    MainMenu,
+    Editor,
+    Playing,
+    Online,
+}
+
+pub fn client_window() -> Conf {
+    Conf {
+        window_title: "灯下遗迹 · Lantern Below".to_owned(),
+        window_width: (WIDTH * 2.0) as i32,
+        window_height: (HEIGHT * 2.0) as i32,
+        window_resizable: true,
+        sample_count: 1,
+        ..Default::default()
+    }
+}
+
+struct PlaySession {
+    game: Game,
+    camera: MapView,
+    camera_shake: CameraShake,
+    match_recorded: bool,
+    mouse_aim: bool,
+    last_pointer_target: Option<Vec2>,
+    atk_was_down: bool,
+    ui_holds_trigger: bool,
+    inventory_ui: inventory_ui::InventoryUi,
+    ping_wheel: view::PingWheelUi,
+    spectator_free_cam: bool,
+    spectator_pos: Vec2,
+    spectator_zoom: f32,
+    spectator_target_zoom: f32,
+    minimap_cache: view::MinimapCache,
+    result_ui: view::ResultScreenState,
+}
+
+impl PlaySession {
+    fn launch(
+        map: Map,
+        tuning: Tuning,
+        targets: TargetSettings,
+        profiles: &WeaponProfiles,
+        keybinds: &KeyBindings,
+    ) -> Box<Self> {
+        let game = Game::with_tuning(map, tuning, targets, profiles.clone());
+        let camera = MapView::follow(map, game.camera_subject());
+        let atk_was_down = keybinds.is_down(BindAction::Attack);
+        let ui_holds_trigger = is_mouse_button_down(MouseButton::Left);
+        let spectator_pos = game.camera_subject();
+        let spectator_free_cam = matches!(map, Map::Skirmish(s) if s.human().is_none());
+        Box::new(Self {
+            game,
+            camera,
+            camera_shake: CameraShake::default(),
+            match_recorded: false,
+            mouse_aim: false,
+            last_pointer_target: None,
+            atk_was_down,
+            ui_holds_trigger,
+            inventory_ui: inventory_ui::InventoryUi::default(),
+            ping_wheel: view::PingWheelUi::default(),
+            spectator_free_cam,
+            spectator_pos,
+            spectator_zoom: 1.0,
+            spectator_target_zoom: 1.0,
+            minimap_cache: view::MinimapCache::new(),
+            result_ui: view::ResultScreenState::default(),
+        })
+    }
+}
+
+fn apply_settings_change(
+    settings: &AppSettings,
+    resolution_changed: bool,
+    fullscreen_changed: bool,
+    game_audio: &mut audio::GameAudio,
+    gun_menu: &mut Menu,
+    windowed_size: &mut Option<(f32, f32)>,
+    #[cfg(target_os = "windows")] windowed_position: &mut (u32, u32),
+) {
+    game_audio.apply_settings(settings.master_volume, settings.sfx_volume, settings.muted);
+    gun_menu.set_language(settings.language);
+    if fullscreen_changed {
+        set_fullscreen_state(
+            settings.fullscreen,
+            settings.resolution.dimensions(),
+            windowed_size,
+            #[cfg(target_os = "windows")]
+            windowed_position,
+        );
+    } else if resolution_changed && !settings.fullscreen {
+        let (w, h) = settings.resolution.dimensions();
+        request_new_screen_size(w, h);
+    }
+    let _ = settings.save();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn enter_playing(
+    map: Map,
+    tuning: Tuning,
+    targets: TargetSettings,
+    profiles: &WeaponProfiles,
+    keybinds: &KeyBindings,
+    session: &mut Box<PlaySession>,
+    screen: &mut AppScreen,
+    menu_sys: &mut MenuSystem,
+    stats: &mut CareerStats,
+) {
+    if map == Map::Training {
+        stats.training_visits += 1;
+        let _ = stats.save();
+    }
+    *session = PlaySession::launch(map, tuning, targets, profiles, keybinds);
+    *screen = AppScreen::Playing;
+    menu_sys.stack.clear();
+}
+
+fn set_fullscreen_state(
+    fullscreen: bool,
+    resolution: (f32, f32),
+    windowed_size: &mut Option<(f32, f32)>,
+    #[cfg(target_os = "windows")] windowed_position: &mut (u32, u32),
+) {
+    if fullscreen {
+        if windowed_size.is_none() {
+            *windowed_size = Some((screen_width(), screen_height()));
+            #[cfg(target_os = "windows")]
+            {
+                *windowed_position = macroquad::miniquad::window::get_window_position();
+            }
+        }
+        set_fullscreen(true);
+    } else {
+        set_fullscreen(false);
+        let (w, h) = windowed_size.take().unwrap_or(resolution);
+        request_new_screen_size(w, h);
+        #[cfg(target_os = "windows")]
+        macroquad::miniquad::window::set_window_position(
+            windowed_position.0,
+            windowed_position.1,
+        );
+    }
+}
+
+pub async fn run_client() {
+    let tick = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    rand::srand((tick ^ (tick >> 64)) as u64);
+    #[cfg(target_os = "windows")]
+    macroquad::miniquad::window::set_ime_enabled(false);
+
+    let mut settings = AppSettings::load();
+    let mut stats = CareerStats::load();
+    let mut stats_dirty = false;
+
+    let hero = hero::HeroArt::load();
+    let weapons = weapon_art::WeaponSprites::load();
+    let gear = gear_art::GearSprites::load();
+    let mut fog_renderer = view::FogRenderer::new();
+    let mut game_audio = audio::GameAudio::load().await;
+    game_audio.apply_settings(settings.master_volume, settings.sfx_volume, settings.muted);
+
+    let mut capture = capture::Capture::default();
+    let mut canvas_scale = 0u32;
+    let mut canvas_filter = settings.scale_mode;
+    let mut canvas_camera = Camera2D::from_display_rect(Rect::new(0.0, 0.0, WIDTH, HEIGHT));
+    let base_zoom = canvas_camera.zoom;
+    let canvas_center = canvas_camera.target;
+
+    let mut tuning = Tuning::load();
+    let mut targets = TargetSettings::load();
+    let mut profiles = WeaponProfiles::load();
+    bots::sdk::sync_weapon_specs(&tuning, &profiles);
+
+    let mut gun_menu = Menu::new(tuning, settings.language);
+    let mut menu_sys = MenuSystem::new();
+    let mut menu_backdrop = menu::backdrop::MenuBackdrop::new(
+        (tick ^ (tick >> 16)) as u64,
+        tuning,
+        targets,
+        &profiles,
+    );
+    let mut editor = editor::Editor::new();
+    let mut screen = AppScreen::MainMenu;
+    let mut selected_player_skin = hero::HeroSkin::Default;
+    let mut online = crate::online::OnlineController::new(selected_player_skin);
+
+    let mut session = PlaySession::launch(
+        Map::Training,
+        tuning,
+        targets,
+        &profiles,
+        &settings.keybinds,
+    );
+    session.game.player_skin = selected_player_skin;
+
+    let mut last_mouse = Vec2::from(mouse_position());
+    let mut windowed_size: Option<(f32, f32)> = None;
+    #[cfg(target_os = "windows")]
+    let mut windowed_position = (0u32, 0u32);
+    #[cfg(target_os = "windows")]
+    let mut name_ime = false;
+
+    if settings.fullscreen {
+        let res = settings.resolution.dimensions();
+        windowed_size = Some(res);
+        set_fullscreen_state(
+            true,
+            res,
+            &mut windowed_size,
+            #[cfg(target_os = "windows")]
+            &mut windowed_position,
+        );
+    } else if settings.resolution != menu::config::ResolutionPreset::R960x540 {
+        let (w, h) = settings.resolution.dimensions();
+        request_new_screen_size(w, h);
+    }
+
+    loop {
+        let now_clock = get_time() as f32;
+        if is_key_pressed(KeyCode::F11) {
+            settings.fullscreen = !settings.fullscreen;
+            set_fullscreen_state(
+                settings.fullscreen,
+                settings.resolution.dimensions(),
+                &mut windowed_size,
+                #[cfg(target_os = "windows")]
+                &mut windowed_position,
+            );
+            let _ = settings.save();
+        }
+        let dt = get_frame_time().min(0.125);
+        let (origin, scale) = viewport(settings.scale_mode);
+        let raster_scale = (scale as u32).clamp(1, 8);
+        if raster_scale != canvas_scale || canvas_filter != settings.scale_mode {
+            let canvas = render_target(WIDTH as u32 * raster_scale, HEIGHT as u32 * raster_scale);
+            canvas.texture.set_filter(if settings.scale_mode == ScaleMode::FitLinear {
+                FilterMode::Linear
+            } else {
+                FilterMode::Nearest
+            });
+            canvas_camera.render_target = Some(canvas);
+            pixel_text::set_raster_scale(raster_scale);
+            canvas_scale = raster_scale;
+            canvas_filter = settings.scale_mode;
+        }
+        let mouse = Vec2::from(mouse_position());
+        let pointer = (mouse - origin) / scale;
+
+        // Global UI overlay (Developer weapon settings / Target console).
+        let dev_open_before = gun_menu.open();
+        let dev_event = gun_menu.update(pointer, tuning, targets, &profiles);
+        match dev_event {
+            Event::Apply(values, weapon_profiles, balance) => {
+                tuning = values;
+                profiles = weapon_profiles;
+                balance::set_combat_balance(balance);
+                bots::sdk::sync_weapon_specs(&tuning, &profiles);
+                session.game.apply_tuning(tuning);
+                session.game.apply_profiles(profiles.clone());
+                let saved = tuning.save().is_ok()
+                    && profiles.save().is_ok()
+                    && balance.save().is_ok();
+                gun_menu.report_saved(saved);
+                game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
+            }
+            Event::ApplyTargets(values) => {
+                targets = values;
+                if let Some(range) = &mut session.game.training {
+                    range.apply_settings(targets);
+                }
+                gun_menu.report_saved(targets.save().is_ok());
+                game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
+            }
+            Event::SetVolume(level) => {
+                settings.master_volume = level.min(100);
+                game_audio.apply_settings(settings.master_volume, settings.sfx_volume, settings.muted);
+                let _ = settings.save();
+                game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+            }
+            Event::Changed => game_audio.play_ui_sfx(UiSfx::Click, now_clock),
+            Event::Restart | Event::Home | Event::None => {}
+        }
+        let dev_blocking = dev_open_before || gun_menu.open();
+
+        #[cfg(target_os = "windows")]
+        {
+            let want_ime = gun_menu.editing_name()
+                || menu_sys.editing_text()
+                || (screen == AppScreen::Online && online.editing_text());
+            if name_ime != want_ime {
+                name_ime = want_ime;
+                macroquad::miniquad::window::set_ime_enabled(name_ime);
+            }
+        }
+
+        if screen == AppScreen::Online {
+            let outcome = online.update_and_draw(
+                pointer,
+                dt,
+                now_clock,
+                &settings,
+                &hero,
+                &weapons,
+                &gear,
+                tuning,
+                targets,
+                &profiles,
+                &mut fog_renderer,
+                &mut game_audio,
+                &mut canvas_camera,
+                base_zoom,
+                canvas_center,
+            );
+            canvas_camera.zoom = base_zoom;
+            canvas_camera.target = canvas_center;
+            canvas_camera.rotation = 0.;
+            set_camera(&canvas_camera);
+            if gun_menu.open() {
+                gun_menu.draw(pointer, &weapons, false, game_audio.volume);
+            }
+            if matches!(outcome, crate::online::OnlineOutcome::ExitToMainMenu) {
+                selected_player_skin = online.selected_skin;
+                session.game.player_skin = selected_player_skin;
+                menu_sys.stack.replace(MenuPage::MainMenu);
+                screen = AppScreen::MainMenu;
+            }
+            present(&canvas_camera, origin, scale, &mut capture, settings.language);
+            next_frame().await;
+            continue;
+        }
+
+        if screen == AppScreen::Editor {
+            show_mouse(true);
+            let act = if dev_blocking {
+                editor::Action::Edit
+            } else {
+                editor.update(pointer, &tuning, &profiles)
+            };
+            match act {
+                editor::Action::Menu => {
+                    menu_sys.stack.replace(MenuPage::MainMenu);
+                    screen = AppScreen::MainMenu;
+                    game_audio.play_ui_sfx(UiSfx::Cancel, now_clock);
+                }
+                editor::Action::Training => {
+                    enter_playing(
+                        Map::Training,
+                        tuning,
+                        targets,
+                        &profiles,
+                        &settings.keybinds,
+                        &mut session,
+                        &mut screen,
+                        &mut menu_sys,
+                        &mut stats,
+                    );
+                    game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
+                }
+                editor::Action::Start(setup) => {
+                    enter_playing(
+                        Map::Skirmish(setup),
+                        tuning,
+                        targets,
+                        &profiles,
+                        &settings.keybinds,
+                        &mut session,
+                        &mut screen,
+                        &mut menu_sys,
+                        &mut stats,
+                    );
+                    game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
+                }
+                editor::Action::Edit => {
+                    canvas_camera.target = canvas_center;
+                    canvas_camera.rotation = 0.;
+                    set_camera(&canvas_camera);
+                    editor.draw(pointer, settings.language, &weapons, &tuning, &profiles);
+                    if gun_menu.open() {
+                        gun_menu.draw(pointer, &weapons, false, game_audio.volume);
+                    }
+                    present(&canvas_camera, origin, scale, &mut capture, settings.language);
+                }
+            }
+            next_frame().await;
+            continue;
+        }
+
+        if screen == AppScreen::MainMenu {
+            show_mouse(true);
+            menu_backdrop.update(dt, tuning, targets, &profiles);
+            canvas_camera.zoom = base_zoom;
+            canvas_camera.target = canvas_center;
+            canvas_camera.rotation = 0.;
+            menu_backdrop.draw(
+                &canvas_camera,
+                &hero,
+                &weapons,
+                &gear,
+                settings.language,
+                &mut fog_renderer,
+            );
+            set_camera(&canvas_camera);
+            if !dev_blocking {
+                let (cmd, sfx_list) = menu_sys.draw_and_update(
+                    FrameMenuContext {
+                        dt,
+                        pointer,
+                        esc_allowed: true,
+                        weapons: &weapons,
+                        tuning: &tuning,
+                        profiles: &profiles,
+                        stats,
+                    },
+                    &mut settings,
+                );
+                for sfx in sfx_list {
+                    game_audio.play_ui_sfx(sfx, now_clock);
+                }
+                match cmd {
+                    MenuCommand::OpenOnline => {
+                        online.enter(selected_player_skin);
+                        screen = AppScreen::Online;
+                        menu_sys.stack.clear();
+                    }
+                    MenuCommand::OpenEditor(opt) => {
+                        if let Some(s) = opt {
+                            editor.load_setup(s);
+                        }
+                        screen = AppScreen::Editor;
+                        menu_sys.stack.clear();
+                    }
+                    MenuCommand::StartTraining => {
+                        enter_playing(
+                            Map::Training,
+                            tuning,
+                            targets,
+                            &profiles,
+                            &settings.keybinds,
+                            &mut session,
+                            &mut screen,
+                            &mut menu_sys,
+                            &mut stats,
+                        );
+                    }
+                    MenuCommand::SavePreset(slot) => {
+                        let res = editor::preset::save(slot, editor.setup());
+                        let msg = if res.is_ok() {
+                            if settings.language == Language::English {
+                                format!("SLOT #{} SAVED", slot + 1)
+                            } else {
+                                format!("已保存至槽位 #{}", slot + 1)
+                            }
+                        } else {
+                            settings.language.text("SAVE FAILED", "保存失败").to_owned()
+                        };
+                        menu_sys.deployments.show_notice(msg);
+                    }
+                    MenuCommand::LoadPresetToEditor(slot) => {
+                        if let Ok(setup) = editor::preset::load(slot) {
+                            editor.load_setup(setup);
+                            screen = AppScreen::Editor;
+                            menu_sys.stack.clear();
+                        }
+                    }
+                    MenuCommand::PlayPreset(slot) => {
+                        if let Ok(setup) = editor::preset::load(slot) {
+                            enter_playing(
+                                Map::Skirmish(setup),
+                                tuning,
+                                targets,
+                                &profiles,
+                                &settings.keybinds,
+                                &mut session,
+                                &mut screen,
+                                &mut menu_sys,
+                                &mut stats,
+                            );
+                        }
+                    }
+                    MenuCommand::ClearPreset(slot) => {
+                        let _ = editor::preset::clear(slot);
+                        menu_sys.deployments.show_notice(
+                            settings
+                                .language
+                                .text("SLOT CLEARED", "已清空该槽位")
+                                .to_owned(),
+                        );
+                    }
+                    MenuCommand::ResetStats => {
+                        stats.reset();
+                        stats_dirty = false;
+                        let _ = stats.save();
+                    }
+                    MenuCommand::SettingsChanged {
+                        resolution_changed,
+                        fullscreen_changed,
+                    } => {
+                        apply_settings_change(
+                            &settings,
+                            resolution_changed,
+                            fullscreen_changed,
+                            &mut game_audio,
+                            &mut gun_menu,
+                            &mut windowed_size,
+                            #[cfg(target_os = "windows")]
+                            &mut windowed_position,
+                        );
+                    }
+                    MenuCommand::OpenDevWeapons => {
+                        gun_menu.open_developer(tuning, &profiles);
+                    }
+                    MenuCommand::Quit => {
+                        let _ = stats.save();
+                        let _ = settings.save();
+                        std::process::exit(0);
+                    }
+                    _ => {}
+                }
+            } else {
+                draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, color_u8!(7, 10, 17, 255));
+                gun_menu.draw(pointer, &weapons, false, game_audio.volume);
+            }
+            present(&canvas_camera, origin, scale, &mut capture, settings.language);
+            next_frame().await;
+            continue;
+        }
+
+        // AppScreen::Playing
+        let finished = matches!(session.game.phase, Phase::Won | Phase::Lost);
+        if finished && !session.match_recorded {
+            session.match_recorded = true;
+            stats.matches_played += 1;
+            if session.game.phase == Phase::Won {
+                stats.wins += 1;
+            }
+            if let Some(b) = &session.game.battle {
+                stats.skirmish_played += 1;
+                if let Map::Skirmish(setup) = session.game.map
+                    && let Some(h) = setup.human()
+                {
+                    stats.total_kills += u32::from(b.stats[h].eliminations);
+                    stats.total_deaths += u32::from(b.stats[h].deaths);
+                    stats.best_match_damage = stats.best_match_damage.max(b.stats[h].damage);
+                }
+            } else if session.game.map == Map::Combat {
+                stats.total_kills += session.game.defeated as u32;
+                if session.game.phase == Phase::Lost {
+                    stats.total_deaths += 1;
+                }
+            }
+            stats_dirty = false;
+            let _ = stats.save();
+        }
+        if let Some(range) = &session.game.training {
+            let dps = range.dps as f32 / f32::from(HEALTH_UNITS_PER_POINT);
+            if dps > stats.best_training_dps {
+                stats.best_training_dps = dps;
+                stats_dirty = true;
+            }
+        }
+
+        let can_inventory = session.game.has_live_player()
+            && !finished
+            && !menu_sys.is_open()
+            && !dev_blocking
+            && !gun_menu.open();
+        let mut esc_closed_inventory = false;
+        if !can_inventory {
+            session.inventory_ui.close(&mut session.game);
+        } else {
+            if settings.keybinds.is_pressed(BindAction::Inventory) {
+                session.inventory_ui.toggle(&mut session.game);
+                game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+            }
+            if session.inventory_ui.open && is_key_pressed(KeyCode::Escape) {
+                session.inventory_ui.close(&mut session.game);
+                game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+                esc_closed_inventory = true;
+            }
+        }
+
+        let was_menu_open = menu_sys.is_open() || dev_blocking;
+        let mut just_opened_pause = false;
+        if !dev_blocking
+            && !menu_sys.is_open()
+            && !esc_closed_inventory
+            && is_key_pressed(KeyCode::Escape)
+        {
+            menu_sys.stack.replace(MenuPage::Pause(PauseContext {
+                is_skirmish: session.game.battle.is_some(),
+            }));
+            game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+            just_opened_pause = true;
+        }
+
+        let result_click = finished
+            && session.game.battle.is_some()
+            && !menu_sys.is_open()
+            && !dev_blocking
+            && is_mouse_button_pressed(MouseButton::Left);
+        if finished
+            && !menu_sys.is_open()
+            && !dev_blocking
+            && let Some(b) = &session.game.battle
+            && view::handle_match_result_input(
+                b,
+                &mut session.result_ui,
+                pointer,
+                result_click,
+                mouse_wheel().1,
+            )
+        {
+            game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+        }
+        let mut restart_match = result_click && view::REMATCH.contains(pointer);
+        if result_click && view::EDIT_DEPLOYMENT.contains(pointer) {
+            if stats_dirty {
+                stats_dirty = false;
+                let _ = stats.save();
+            }
+            screen = AppScreen::Editor;
+            menu_sys.stack.clear();
+            game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+            next_frame().await;
+            continue;
+        }
+
+        let interact = !menu_sys.is_open()
+            && !dev_blocking
+            && !session.inventory_ui.open
+            && settings.keybinds.is_pressed(BindAction::Interact);
+        if interact && session.game.can_use_target_console() {
+            gun_menu.open_targets(targets);
+            game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+        }
+
+        let paused = menu_sys.is_open() || gun_menu.open();
+        if !paused
+            && !was_menu_open
+            && (restart_match
+                || is_key_pressed(KeyCode::F5)
+                || (finished && is_key_pressed(KeyCode::Enter)))
+        {
+            restart_match = true;
+        }
+        if !paused
+            && !was_menu_open
+            && matches!(session.game.map, Map::Combat | Map::Training)
+            && is_key_pressed(KeyCode::F2)
+        {
+            let map = if session.game.map == Map::Combat {
+                Map::Training
+            } else {
+                Map::Combat
+            };
+            let weapon = session.game.player.weapon.unwrap_or_default();
+            session = PlaySession::launch(map, tuning, targets, &profiles, &settings.keybinds);
+            if map == Map::Combat {
+                session.game.player.equip(weapon);
+            }
+            game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+        }
+
+        let inv_open = session.inventory_ui.open;
+        let show_map = !paused
+            && !was_menu_open
+            && !inv_open
+            && settings.keybinds.is_down(BindAction::Map);
+        let picking_respawn_early = session.game.battle.as_ref().is_some_and(|b| {
+            b.is_prep_phase() || (b.is_deathmatch() && b.human_respawn_remaining().is_some())
+        });
+        let can_spectate = !paused
+            && !was_menu_open
+            && !finished
+            && !inv_open
+            && !show_map
+            && !picking_respawn_early
+            && !session.game.has_live_player()
+            && matches!(session.game.map, Map::Skirmish(_));
+        if can_spectate {
+            if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::V) {
+                session.spectator_free_cam = !session.spectator_free_cam;
+                if session.spectator_free_cam {
+                    session.spectator_pos = session.camera.offset + vec2(WIDTH, HEIGHT) * 0.5;
+                } else {
+                    session.spectator_zoom = 1.0;
+                    session.spectator_target_zoom = 1.0;
+                    session.game.refresh_fog();
+                }
+                game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+            }
+            if is_key_pressed(KeyCode::Tab)
+                && let Some(b) = &mut session.game.battle
+            {
+                if session.spectator_free_cam {
+                    session.spectator_free_cam = false;
+                    session.spectator_zoom = 1.0;
+                    session.spectator_target_zoom = 1.0;
+                } else {
+                    b.next_observer();
+                }
+                session.game.refresh_fog();
+                game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+            }
+            if session.spectator_free_cam {
+                let mut pan = movement(&settings.keybinds);
+                if is_key_down(KeyCode::Up) {
+                    pan.y -= 1.0;
+                }
+                if is_key_down(KeyCode::Down) {
+                    pan.y += 1.0;
+                }
+                if is_key_down(KeyCode::Left) {
+                    pan.x -= 1.0;
+                }
+                if is_key_down(KeyCode::Right) {
+                    pan.x += 1.0;
+                }
+                if pan != Vec2::ZERO {
+                    let boost = if is_key_down(KeyCode::LeftShift)
+                        || is_key_down(KeyCode::RightShift)
+                    {
+                        1.8
+                    } else {
+                        1.0
+                    };
+                    let speed = 220.0 * boost / session.spectator_zoom.max(0.35);
+                    let world_size = session
+                        .game
+                        .battle
+                        .as_ref()
+                        .map_or(WIDTH, |b| b.board.size());
+                    session.spectator_pos = (session.spectator_pos
+                        + pan.normalize() * speed * dt)
+                        .clamp(Vec2::ZERO, Vec2::splat(world_size));
+                }
+                let wheel = mouse_wheel().1;
+                if wheel.abs() > 0.01 {
+                    let notch = if wheel.abs() > 10.0 {
+                        (wheel / 120.0).clamp(-2.0, 2.0)
+                    } else {
+                        wheel.clamp(-2.0, 2.0)
+                    };
+                    session.spectator_target_zoom =
+                        (session.spectator_target_zoom * 1.08_f32.powf(notch)).clamp(0.35, 2.2);
+                }
+            }
+        }
+        let free_cam_active = !session.game.has_live_player()
+            && session.spectator_free_cam
+            && !picking_respawn_early
+            && !matches!(session.game.phase, Phase::Won | Phase::Lost)
+            && matches!(session.game.map, Map::Skirmish(_));
+
+        if !paused {
+            if free_cam_active {
+                let z_blend = 1.0 - (-10.0 * dt).exp();
+                session.spectator_zoom +=
+                    (session.spectator_target_zoom - session.spectator_zoom) * z_blend;
+                session.camera.offset = session.spectator_pos - vec2(WIDTH, HEIGHT) * 0.5;
+                session.camera.zoom = session.spectator_zoom;
+            } else {
+                session.camera.zoom = 1.0;
+                let mut target = MapView::follow(session.game.map, session.game.camera_subject());
+                if session.game.has_live_player()
+                    && (session.game.player.weapon.is_some_and(WeaponKind::magazine_fed)
+                        || session.game.player.weapon == Some(WeaponKind::Crossbow))
+                {
+                    let (progress, reach) =
+                        if session.game.player.weapon == Some(WeaponKind::Crossbow) {
+                            (
+                                session.game.player.crossbow.aim.pose_progress(),
+                                session.game.player.crossbow.settings[Field::AimLook],
+                            )
+                        } else {
+                            (
+                                session.game.player.carbine.aim.pose_progress(),
+                                session.game.player.carbine.settings[Field::AimLook],
+                            )
+                        };
+                    let lead = ((pointer - vec2(WIDTH, HEIGHT) * 0.5) * 0.8).clamp_length_max(reach)
+                        * progress;
+                    if session.game.map != Map::Training {
+                        target.offset += lead;
+                    } else {
+                        let floor = arena::TRAINING_FLOOR;
+                        let padding = Vec2::splat(6.0);
+                        target.offset = (target.offset + lead).clamp(
+                            vec2(floor.x, floor.y) - padding,
+                            vec2(floor.right() - WIDTH, floor.bottom() - HEIGHT) + padding,
+                        );
+                    }
+                }
+                if let Map::Skirmish(setup) = session.game.map {
+                    let world_size = setup.board.size();
+                    target.offset = vec2(
+                        arena::clamp_camera_axis(target.offset.x, world_size, WIDTH),
+                        arena::clamp_camera_axis(target.offset.y, world_size, HEIGHT),
+                    );
+                }
+                session.camera.ease_toward(target, session.game.map, dt);
+            }
+        } else {
+            session.camera_shake = CameraShake::default();
+        }
+        let world_view = MapView {
+            rotation: if settings.camera_rotation {
+                session.camera_shake.rotation()
+            } else {
+                0.0
+            },
+            ..session.camera.pixel_aligned()
+        };
+        session.camera_shake.advance(dt);
+        let mouse_target = world_view.pointer_target(session.game.map, pointer);
+        let mouse_in_arena = mouse_target.is_some();
+        let equip = (session.game.map == Map::Combat)
+            .then(weapon_selection)
+            .flatten();
+        let selected_weapon = equip.or(session.game.player.weapon);
+        let holding_throwable = equip.is_none() && session.game.player.active_throwable().is_some();
+        let firearm =
+            selected_weapon.is_some_and(|kind| kind.magazine_fed() || kind == WeaponKind::Shotgun);
+        let firearm_pointer = (firearm || holding_throwable) && Rect::new(0., 0., WIDTH, HEIGHT).contains(pointer);
+        let accepts_attack = firearm_pointer
+            || mouse_in_arena
+            || holding_throwable
+            || selected_weapon == Some(WeaponKind::Spear)
+            || selected_weapon == Some(WeaponKind::Dagger)
+                && profiles.dagger.enabled(Module::Throw);
+
+        let attack_bind = settings.keybinds.get(BindAction::Attack);
+        let raw_atk_down = attack_bind.is_down();
+        let raw_atk_pressed = attack_bind.is_pressed();
+        let mut training_skin_ui_hit = false;
+        if session.game.map == Map::Training && !paused && !was_menu_open && !restart_match && !inv_open {
+            let (skin_panel, skin_prev, skin_next) = view::training_skin_picker_rects();
+            training_skin_ui_hit = skin_panel.contains(pointer);
+            let mut next_skin = None;
+            if is_key_pressed(KeyCode::F6) || is_key_pressed(KeyCode::RightBracket) {
+                next_skin = Some(selected_player_skin.next());
+            } else if is_key_pressed(KeyCode::LeftBracket) {
+                next_skin = Some(selected_player_skin.prev());
+            } else if is_mouse_button_pressed(MouseButton::Left) {
+                if skin_prev.contains(pointer) {
+                    next_skin = Some(selected_player_skin.prev());
+                } else if skin_next.contains(pointer) {
+                    next_skin = Some(selected_player_skin.next());
+                }
+            }
+            if let Some(skin) = next_skin {
+                selected_player_skin = skin;
+                session.game.player_skin = skin;
+                game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+            }
+        }
+        session.game.player_skin = selected_player_skin;
+        if let Some(battle) = session.game.battle.as_deref_mut() {
+            battle.human_skin = selected_player_skin;
+        }
+        if !raw_atk_down {
+            session.ui_holds_trigger = false;
+        } else if paused || was_menu_open || restart_match || inv_open || training_skin_ui_hit {
+            session.ui_holds_trigger = true;
+        }
+        let wheel_blocks_input = session.ping_wheel.open;
+        let atk_allowed = !inv_open
+            && !wheel_blocks_input
+            && !training_skin_ui_hit
+            && (!attack_bind.is_mouse() || accepts_attack);
+        let atk_pressed = !session.ui_holds_trigger
+            && atk_allowed
+            && (raw_atk_pressed || (raw_atk_down && !session.atk_was_down));
+        let atk_held = !session.ui_holds_trigger && atk_allowed && raw_atk_down;
+        let atk_released = !paused
+            && !was_menu_open
+            && !restart_match
+            && !inv_open
+            && session.atk_was_down
+            && !raw_atk_down;
+        session.atk_was_down = raw_atk_down;
+
+        let aim_bind = settings.keybinds.get(BindAction::Aim);
+        let aim_pressed =
+            !paused && !was_menu_open && !restart_match && !inv_open && aim_bind.is_pressed();
+        let charge = !inv_open && (aim_bind.is_down() || aim_pressed);
+        if !inv_open
+            && (mouse_in_arena || firearm_pointer)
+            && (firearm
+                || holding_throwable
+                || mouse != last_mouse
+                || atk_pressed
+                || atk_held
+                || atk_released
+                || charge)
+        {
+            session.mouse_aim = true;
+        }
+        last_mouse = mouse;
+        let aim_target = if session.mouse_aim && (mouse_in_arena || firearm_pointer) {
+            session.last_pointer_target = mouse_target;
+            Some(AimTarget::Screen(pointer, world_view))
+        } else if session.mouse_aim && (firearm || holding_throwable) {
+            session
+                .last_pointer_target
+                .filter(|point| session.game.map.contains_world(*point))
+                .map(AimTarget::World)
+        } else {
+            None
+        };
+
+        session.game.dev_overlay = gun_menu.overlay_options();
+        let is_cp = session.game.battle.as_ref().is_some_and(|b| {
+            b.rules.play_mode == editor::combat::PlayMode::ControlPoint
+        });
+        if !paused && !was_menu_open && !finished && !restart_match {
+            let picking_respawn = session.game.battle.as_ref().is_some_and(|b| {
+                b.human().is_some()
+                    && (b.is_prep_phase()
+                        || (b.is_deathmatch() && b.human_respawn_remaining().is_some()))
+            });
+            if picking_respawn && !show_map {
+                let confirm_clicked = is_mouse_button_pressed(MouseButton::Left)
+                    && session
+                        .game
+                        .battle
+                        .as_ref()
+                        .is_some_and(|b| view::respawn_confirm_hit(b, pointer));
+                let confirm_key = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
+                if confirm_clicked || confirm_key {
+                    if confirm_clicked {
+                        session.ui_holds_trigger = true;
+                    }
+                    let deployed = session
+                        .game
+                        .battle
+                        .as_mut()
+                        .is_some_and(|b| b.request_human_respawn());
+                    game_audio.play_ui_sfx(
+                        if deployed { UiSfx::Confirm } else { UiSfx::Click },
+                        now_clock,
+                    );
+                } else if is_cp {
+                    if is_mouse_button_pressed(MouseButton::Left)
+                        && let Some(item) = view::shop_picker_hit(pointer)
+                    {
+                        session.ui_holds_trigger = true;
+                        let bought = session
+                            .game
+                            .battle
+                            .as_mut()
+                            .is_some_and(|b| b.buy_human_shop_item(item));
+                        game_audio.play_ui_sfx(
+                            if bought { UiSfx::Confirm } else { UiSfx::Click },
+                            now_clock,
+                        );
+                    }
+                } else {
+                    let mut picked = None;
+                    let mut picked_throwable = None;
+                    if is_mouse_button_pressed(MouseButton::Left) {
+                        if let Some(w) = view::respawn_picker_hit(pointer) {
+                            picked = Some(w);
+                            session.ui_holds_trigger = true;
+                        } else if let Some(g) = view::respawn_throwable_hit(pointer) {
+                            picked_throwable = Some(g);
+                            session.ui_holds_trigger = true;
+                        } else if let Some(b) = &mut session.game.battle
+                            && let Some(choice) = view::respawn_spawn_hit(b, pointer)
+                        {
+                            session.ui_holds_trigger = true;
+                            if b.set_human_spawn_choice(choice) {
+                                game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+                            }
+                        }
+                    } else {
+                        let list = editor::combat::skirmish_weapons();
+                        let hotkeys = [
+                            KeyCode::Key1,
+                            KeyCode::Key2,
+                            KeyCode::Key3,
+                            KeyCode::Key4,
+                            KeyCode::Key5,
+                            KeyCode::Key6,
+                            KeyCode::Key7,
+                            KeyCode::Key8,
+                            KeyCode::Key9,
+                            KeyCode::Key0,
+                        ];
+                        for (idx, &key) in hotkeys.iter().enumerate() {
+                            if is_key_pressed(key)
+                                && let Some(&w) = list.get(idx)
+                            {
+                                picked = Some(w);
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(w) = picked
+                        && let Some(b) = &mut session.game.battle
+                    {
+                        if b.set_human_respawn_weapon(w) {
+                            game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+                        }
+                    }
+                    if let Some(g) = picked_throwable
+                        && let Some(b) = &mut session.game.battle
+                    {
+                        b.set_human_respawn_throwable(g);
+                        game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+                    }
+                }
+            } else if !inv_open
+                && !show_map
+                && session.game.has_live_player()
+                && let Some(b) = &mut session.game.battle
+                && b.rules.play_mode != editor::combat::PlayMode::Legacy
+            {
+                let world_max = (b.board.size() - 8.0).max(16.0);
+                let ping_pos = world_view
+                    .pointer_target(session.game.map, pointer)
+                    .unwrap_or_else(|| world_view.world_at(pointer).clamp(vec2(8.0, 8.0), Vec2::splat(world_max)));
+                if is_mouse_button_pressed(MouseButton::Middle) {
+                    session.ping_wheel.holding = true;
+                    session.ping_wheel.open = false;
+                    session.ping_wheel.hold_time = 0.0;
+                    session.ping_wheel.origin_screen = pointer;
+                    session.ping_wheel.origin_world = ping_pos;
+                    session.ping_wheel.hovered_sector = None;
+                }
+                if session.ping_wheel.holding {
+                    if is_mouse_button_down(MouseButton::Middle) {
+                        session.ping_wheel.hold_time += dt;
+                        if session.ping_wheel.hold_time >= 0.18
+                            || pointer.distance(session.ping_wheel.origin_screen) >= 12.0
+                        {
+                            session.ping_wheel.open = true;
+                            let center = view::ping_wheel_center(session.ping_wheel.origin_screen);
+                            session.ping_wheel.hovered_sector =
+                                view::ping_wheel_sector_from_delta(pointer - center);
+                        }
+                    } else {
+                        if session.ping_wheel.open {
+                            if let Some(sec) = session.ping_wheel.hovered_sector {
+                                let sig = view::PING_WHEEL_SECTORS[sec];
+                                if b.send_human_team_message(editor::ai::TeamPacket::quick(
+                                    sig,
+                                    Some(session.ping_wheel.origin_world),
+                                    None,
+                                )) {
+                                    game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
+                                }
+                            }
+                        } else if now_clock - session.ping_wheel.last_click_time <= 0.34 {
+                            if b.upgrade_human_recent_ping(editor::ai::TeamPacket::quick(
+                                editor::ai::TeamSignal::FocusTarget,
+                                Some(session.ping_wheel.origin_world),
+                                None,
+                            )) {
+                                game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
+                            }
+                            session.ping_wheel.last_click_time = -10.0;
+                        } else {
+                            if b.send_human_team_message(editor::ai::TeamPacket::quick(
+                                editor::ai::TeamSignal::EnemySpotted,
+                                Some(session.ping_wheel.origin_world),
+                                None,
+                            )) {
+                                game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+                            }
+                            session.ping_wheel.last_click_time = now_clock;
+                        }
+                        session.ping_wheel.holding = false;
+                        session.ping_wheel.open = false;
+                        session.ping_wheel.hovered_sector = None;
+                    }
+                }
+                let packet = if is_key_pressed(KeyCode::Z) {
+                    Some(editor::ai::TeamPacket::quick(
+                        editor::ai::TeamSignal::EnemySpotted,
+                        Some(ping_pos),
+                        None,
+                    ))
+                } else if is_key_pressed(KeyCode::X) {
+                    Some(editor::ai::TeamPacket::quick(
+                        editor::ai::TeamSignal::NeedBackup,
+                        Some(session.game.player.pos),
+                        None,
+                    ))
+                } else if is_key_pressed(KeyCode::C) {
+                    let zone_pos = b
+                        .zones
+                        .first()
+                        .map_or(ping_pos, |z| z.pos);
+                    Some(editor::ai::TeamPacket::quick(
+                        editor::ai::TeamSignal::PushZone,
+                        Some(if mouse_in_arena { ping_pos } else { zone_pos }),
+                        None,
+                    ))
+                } else {
+                    None
+                };
+                if let Some(pkt) = packet
+                    && b.send_human_team_message(pkt)
+                {
+                    game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+                }
+                if is_key_pressed(KeyCode::G)
+                    && session.game.player.loadout.slots[session.game.player.loadout.active].is_some()
+                {
+                    let spare_slot = if session.game.player.loadout.active == 0 {
+                        grenade::SLOT_PRIMARY_2
+                    } else {
+                        grenade::SLOT_PRIMARY_1
+                    };
+                    if let Some(spare) = session.game.player.loadout.slots[spare_slot].take() {
+                        let drop_pos = session.game.player.pos
+                            + session.game.player.aim.normalize_or_zero() * 18.0;
+                        b.push_popped_drop(
+                            session.game.player.pos,
+                            drop_pos,
+                            editor::combat::DropItem::Slot(spare),
+                        );
+                        b.sync_human_loadout(session.game.player.loadout);
+                        let _ = b.send_human_team_message(editor::ai::TeamPacket::quick(
+                            editor::ai::TeamSignal::LootDrop,
+                            Some(drop_pos),
+                            None,
+                        ));
+                        game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
+                    }
+                }
+            } else {
+                session.ping_wheel.holding = false;
+                session.ping_wheel.open = false;
+                session.ping_wheel.hovered_sector = None;
+            }
+            let switch_slot = if !inv_open && !picking_respawn && session.game.has_live_player() {
+                if settings.keybinds.is_pressed(BindAction::Slot1) {
+                    Some(0)
+                } else if settings.keybinds.is_pressed(BindAction::Slot2) {
+                    Some(1)
+                } else if settings.keybinds.is_pressed(BindAction::Slot3) {
+                    Some(2)
+                } else if settings.keybinds.is_pressed(BindAction::Slot4) {
+                    Some(3)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let scroll_slot = if !inv_open
+                && !session.ping_wheel.open
+                && !picking_respawn
+                && session.game.has_live_player()
+                && switch_slot.is_none()
+            {
+                let wheel = mouse_wheel().1;
+                if wheel > 0.01 {
+                    -1
+                } else if wheel < -0.01 {
+                    1
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            let input = Controls {
+                movement: movement(&settings.keybinds),
+                aim_at: aim_target,
+                run: settings.keybinds.is_down(BindAction::Run),
+                jump: settings.keybinds.is_pressed(BindAction::Jump),
+                attack: atk_held,
+                attack_pressed: atk_pressed,
+                attack_released: atk_released,
+                charge,
+                aim_pressed,
+                reload: !inv_open && settings.keybinds.is_pressed(BindAction::Reload),
+                cycle_fire_mode: !inv_open && settings.keybinds.is_pressed(BindAction::FireMode),
+                pick_up: !inv_open && interact,
+                equip: if inv_open { None } else { equip },
+                switch_slot,
+                scroll_slot,
+            };
+            for (step_idx, (step, input)) in input.frame_steps(dt).enumerate() {
+                session.game.update_step(step, input, step_idx == 0, false);
+                if let Some(b) = &session.game.battle {
+                    let listener = session.game.camera_subject();
+                    for &(id, cue) in &b.cues {
+                        let f = b.fighters[id].as_ref().unwrap();
+                        game_audio.play_rival(
+                            cue,
+                            f.slot.weapon,
+                            f.pos,
+                            listener,
+                            session.game.time,
+                        );
+                    }
+                }
+                for &cue in &session.game.carbine_effects.sounds {
+                    if matches!(cue, carbine::CarbineSound::Shot) {
+                        session.camera_shake.start(
+                            session.game.player.carbine.settings[Field::CameraShake],
+                            0.12,
+                        );
+                    }
+                    game_audio.play_carbine(
+                        cue,
+                        session.game.player.weapon,
+                        session.game.player.pos,
+                        session.game.time,
+                    );
+                }
+                let listener = session.game.camera_subject();
+                for &cue in &session.game.sounds {
+                    match cue {
+                        SoundCue::ShotgunBlast => {
+                            session.camera_shake.start(
+                                session.game.player.shotgun.settings[Field::CameraShake],
+                                0.16,
+                            );
+                        }
+                        SoundCue::FragExplode { pos } => {
+                            let prox = (1.0 - pos.distance(listener) / 240.0).clamp(0.0, 1.0);
+                            if prox > 0.05 {
+                                session.camera_shake.start(5.5 * prox, 0.24);
+                            }
+                        }
+                        _ => {}
+                    }
+                    game_audio.play_cue(cue, listener, session.game.time);
+                }
+            }
+            session.game.refresh_fog();
+        } else {
+            session.ping_wheel.holding = false;
+            session.ping_wheel.open = false;
+            session.ping_wheel.hovered_sector = None;
+        }
+
+        let playing = matches!(session.game.phase, Phase::Incoming | Phase::Fighting) && !paused;
+        let cursor = (session.game.has_live_player()
+            && playing
+            && !inv_open
+            && !training_skin_ui_hit
+            && !session.ping_wheel.open
+            && (mouse_in_arena || firearm_pointer))
+            .then_some(pointer);
+        show_mouse(cursor.is_none() && !session.ping_wheel.open);
+
+        session.game.dev_overlay = gun_menu.overlay_options();
+        canvas_camera.zoom = base_zoom * world_view.zoom;
+        canvas_camera.target = canvas_center + world_view.offset;
+        canvas_camera.rotation = world_view.rotation;
+        set_camera(&canvas_camera);
+        view::draw_world(
+            &session.game,
+            &hero,
+            &weapons,
+            &gear,
+            world_view.visible(),
+            settings.language,
+            &mut fog_renderer,
+            free_cam_active,
+        );
+
+        canvas_camera.zoom = base_zoom;
+        canvas_camera.target = canvas_center;
+        canvas_camera.rotation = 0.0;
+        set_camera(&canvas_camera);
+        view::draw_ui(
+            &session.game,
+            &weapons,
+            paused,
+            (cursor, pointer),
+            world_view,
+            settings.language,
+            (show_map, &settings.keybinds),
+            &session.ping_wheel,
+            (free_cam_active, session.spectator_zoom),
+            &mut session.minimap_cache,
+            session.result_ui,
+        );
+
+        if inv_open && !paused && !dev_blocking && session.game.has_live_player() && !finished {
+            session.inventory_ui.update_and_draw(
+                &mut session.game,
+                &weapons,
+                &gear,
+                settings.language,
+                pointer,
+                was_menu_open,
+            );
+        }
+
+        if menu_sys.is_open() && !dev_blocking {
+            let (cmd, sfx_list) = menu_sys.draw_and_update(
+                FrameMenuContext {
+                    dt,
+                    pointer,
+                    esc_allowed: !just_opened_pause,
+                    weapons: &weapons,
+                    tuning: &tuning,
+                    profiles: &profiles,
+                    stats,
+                },
+                &mut settings,
+            );
+            for sfx in sfx_list {
+                game_audio.play_ui_sfx(sfx, now_clock);
+            }
+            match cmd {
+                MenuCommand::Resume => menu_sys.stack.clear(),
+                MenuCommand::Restart => {
+                    restart_match = true;
+                    menu_sys.stack.clear();
+                }
+                MenuCommand::ReturnToEditor => {
+                    if stats_dirty {
+                        stats_dirty = false;
+                        let _ = stats.save();
+                    }
+                    screen = AppScreen::Editor;
+                    menu_sys.stack.clear();
+                }
+                MenuCommand::ReturnToMainMenu => {
+                    if stats_dirty {
+                        stats_dirty = false;
+                        let _ = stats.save();
+                    }
+                    screen = AppScreen::MainMenu;
+                    menu_sys.stack.replace(MenuPage::MainMenu);
+                }
+                MenuCommand::OpenDevWeapons => {
+                    gun_menu.open_developer(tuning, &profiles);
+                }
+                MenuCommand::SettingsChanged {
+                    resolution_changed,
+                    fullscreen_changed,
+                } => {
+                    apply_settings_change(
+                        &settings,
+                        resolution_changed,
+                        fullscreen_changed,
+                        &mut game_audio,
+                        &mut gun_menu,
+                        &mut windowed_size,
+                        #[cfg(target_os = "windows")]
+                        &mut windowed_position,
+                    );
+                }
+                MenuCommand::Quit => {
+                    let _ = stats.save();
+                    let _ = settings.save();
+                    std::process::exit(0);
+                }
+                _ => {}
+            }
+        }
+        if gun_menu.open() {
+            gun_menu.draw(
+                pointer,
+                &weapons,
+                session.game.battle.is_some(),
+                game_audio.volume,
+            );
+        }
+
+        if restart_match {
+            if stats_dirty {
+                stats_dirty = false;
+                let _ = stats.save();
+            }
+            session = PlaySession::launch(
+                session.game.map,
+                tuning,
+                targets,
+                &profiles,
+                &settings.keybinds,
+            );
+            menu_sys.stack.clear();
+            game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+        }
+
+        present(&canvas_camera, origin, scale, &mut capture, settings.language);
+        next_frame().await;
+    }
+}
+
+fn present(
+    canvas_camera: &Camera2D,
+    origin: Vec2,
+    scale: f32,
+    capture: &mut capture::Capture,
+    language: Language,
+) {
+    set_default_camera();
+    clear_background(color_u8!(5, 8, 13, 255));
+    draw_texture_ex(
+        &canvas_camera
+            .render_target
+            .as_ref()
+            .expect("canvas initialized")
+            .texture,
+        origin.x,
+        origin.y,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(vec2(WIDTH, HEIGHT) * scale),
+            flip_y: true,
+            ..Default::default()
+        },
+    );
+    capture.update(
+        &canvas_camera.render_target.as_ref().unwrap().texture,
+        origin,
+        scale,
+        language,
+    );
+}
+
+fn weapon_selection() -> Option<WeaponKind> {
+    let keys = [
+        KeyCode::Key1,
+        KeyCode::Key2,
+        KeyCode::Key3,
+        KeyCode::Key4,
+        KeyCode::Key5,
+        KeyCode::Key6,
+        KeyCode::Key7,
+        KeyCode::Key8,
+        KeyCode::Key9,
+        KeyCode::Key0,
+    ];
+    keys.into_iter()
+        .zip(WeaponKind::ALL)
+        .find_map(|(key, kind)| is_key_pressed(key).then_some(kind))
+}
+
+fn movement(keybinds: &KeyBindings) -> Vec2 {
+    let right = keybinds.is_down(BindAction::MoveRight);
+    let left = keybinds.is_down(BindAction::MoveLeft);
+    let down = keybinds.is_down(BindAction::MoveDown);
+    let up = keybinds.is_down(BindAction::MoveUp);
+    vec2(
+        f32::from(right) - f32::from(left),
+        f32::from(down) - f32::from(up),
+    )
+    .normalize_or_zero()
+}
+
+fn viewport(mode: ScaleMode) -> (Vec2, f32) {
+    let window_size = vec2(screen_width(), screen_height());
+    let logical_size = vec2(WIDTH, HEIGHT);
+    let fit = (window_size / logical_size).min_element().max(0.01);
+    let scale = match mode {
+        ScaleMode::IntegerNearest if fit >= 1.0 => fit.floor(),
+        _ => fit,
+    };
+    (
+        (window_size - logical_size * scale)
+            .mul_add(Vec2::splat(0.5), Vec2::ZERO)
+            .floor(),
+        scale,
+    )
+}

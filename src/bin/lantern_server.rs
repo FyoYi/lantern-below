@@ -1,0 +1,1294 @@
+use lantern_below::{
+    armor::ArmorLevel,
+    bots,
+    carbine::CarbineSound,
+    editor::{
+        ai::{BotInput, GrenadeThrow, TeamPacket},
+        board::{Board, MAX_SLOTS},
+        combat::{
+            Battle, MatchConfig, MatchMode, MatchRules, PlayMode, Role, Slot, WeaponCue,
+            default_crate_pool,
+        },
+        fog,
+    },
+    grenade::{SLOT_THROWABLE, SlotItem},
+    gun_settings::Tuning,
+    net::{
+        DEFAULT_SERVER_PORT,
+        protocol::{
+            ClientPacket, F_AIMING, F_BURNING, F_FACING_LEFT, F_IN_SMOKE, F_INVULN, F_RELOADING,
+            F_RUNNING, INPUT_ADS, INPUT_CYCLE_MODE, INPUT_DROP_SPARE, INPUT_HAS_PING,
+            INPUT_HAS_THROW, INPUT_HELD, INPUT_INTERACT, INPUT_JUMP, INPUT_PRESSED, INPUT_RELOAD,
+            INPUT_RUN, LobbySlotInfo, LobbySnapshot, MAX_HUMAN_PLAYERS_PER_ROOM, MAX_PACKET_BYTES,
+            MatchInit, MatchSlotMeta, NetCrate, NetDamagedTile, NetDrop, NetEvent, NetEventKind,
+            NetFighter, NetGrenade, NetInput, NetPrepAction, NetSlotEntry, NetSlotStats,
+            NetSoundEvent, NetSpawnChoice, NetTeamPing, NetTrail, NetZone, RoomConfig,
+            RoomSummary, ServerPacket, WorldSnapshot, armor_to_u8, bot_preset_name,
+            bot_preset_role, decode_packet, encode_board_rle, encode_packet, fire_mode_to_u8,
+            grenade_from_u8, grenade_to_u8, kill_cause_to_u8, sanitize_nickname,
+            sanitize_room_code, skin_from_u8, sound_kind_to_u8, team_preset_from_u8,
+            team_signal_from_u8, team_signal_to_u8, weapon_from_u8, weapon_to_u8,
+        },
+    },
+    sim_math::{Vec2, ivec2, vec2},
+    sound_cue::SoundCue,
+    sound_print::SoundEvent,
+    weapon::WeaponKind,
+    weapon_settings::WeaponProfiles,
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    net::{SocketAddr, UdpSocket},
+    time::{Duration, Instant},
+};
+
+const TICK_HZ: f32 = 60.0;
+const TICK_DT: f32 = 1.0 / TICK_HZ;
+const SNAPSHOT_EVERY_TICKS: u32 = 2; // 30 Hz snapshots
+const CLIENT_TIMEOUT_SECS: f32 = 12.0;
+const MAX_RETAINED_EVENTS: usize = 64;
+
+#[derive(Clone)]
+struct HumanMember {
+    addr: SocketAddr,
+    slot: usize,
+    name: String,
+    skin: u8,
+    team: u8,
+    ready: bool,
+    last_seen: Instant,
+    ping_ms: u16,
+    last_input_seq: u32,
+    last_ack_event_id: u32,
+}
+
+#[derive(Clone)]
+struct BotMember {
+    slot: usize,
+    bot_preset: u8,
+    team: u8,
+}
+
+struct RunningMatch {
+    battle: Battle,
+    tick: u32,
+    next_event_id: u32,
+    event_ring: VecDeque<NetEvent>,
+    recent_sounds: Vec<SoundEvent>,
+    prev_kill_count: usize,
+    ended: bool,
+}
+
+impl RunningMatch {
+    fn push_event(&mut self, kind: NetEventKind) {
+        self.next_event_id = self.next_event_id.wrapping_add(1);
+        self.event_ring.push_back(NetEvent {
+            id: self.next_event_id,
+            kind,
+        });
+        while self.event_ring.len() > MAX_RETAINED_EVENTS {
+            self.event_ring.pop_front();
+        }
+    }
+}
+
+struct Room {
+    code: String,
+    host_addr: SocketAddr,
+    config: RoomConfig,
+    humans: Vec<HumanMember>,
+    bots: Vec<BotMember>,
+    running: Option<RunningMatch>,
+}
+
+impl Room {
+    fn occupied_slots(&self) -> [bool; MAX_SLOTS] {
+        let mut used = [false; MAX_SLOTS];
+        for h in &self.humans {
+            if h.slot < MAX_SLOTS {
+                used[h.slot] = true;
+            }
+        }
+        for b in &self.bots {
+            if b.slot < MAX_SLOTS {
+                used[b.slot] = true;
+            }
+        }
+        used
+    }
+
+    fn first_free_slot(&self) -> Option<usize> {
+        let used = self.occupied_slots();
+        used.iter().position(|&u| !u)
+    }
+
+    fn lobby_snapshot_for(&self, viewer: SocketAddr) -> LobbySnapshot {
+        let your_slot = self
+            .humans
+            .iter()
+            .find(|h| h.addr == viewer)
+            .map_or(0, |h| h.slot as u8);
+        let mut slots = Vec::with_capacity(self.humans.len() + self.bots.len());
+        for h in &self.humans {
+            slots.push(LobbySlotInfo {
+                slot: h.slot as u8,
+                is_human: true,
+                is_host: h.addr == self.host_addr,
+                name: h.name.clone(),
+                skin: h.skin,
+                team: h.team,
+                bot_preset: 0,
+                ping_ms: h.ping_ms,
+                ready: h.ready,
+            });
+        }
+        for b in &self.bots {
+            slots.push(LobbySlotInfo {
+                slot: b.slot as u8,
+                is_human: false,
+                is_host: false,
+                name: bot_preset_name(b.bot_preset).to_owned(),
+                skin: lantern_below::net::protocol::skin_to_u8(
+                    lantern_below::hero::HeroSkin::for_role(bot_preset_role(b.bot_preset)),
+                ),
+                team: b.team,
+                bot_preset: b.bot_preset,
+                ping_ms: 0,
+                ready: true,
+            });
+        }
+        slots.sort_by_key(|s| s.slot);
+        LobbySnapshot {
+            code: self.code.clone(),
+            your_slot,
+            is_host: self.host_addr == viewer,
+            in_match: self.running.is_some(),
+            config: self.config,
+            slots,
+        }
+    }
+
+    fn summary(&self) -> RoomSummary {
+        let host_name = self
+            .humans
+            .iter()
+            .find(|h| h.addr == self.host_addr)
+            .map_or_else(|| "Host".to_owned(), |h| h.name.clone());
+        RoomSummary {
+            code: self.code.clone(),
+            host_name,
+            humans: self.humans.len() as u8,
+            max_humans: MAX_HUMAN_PLAYERS_PER_ROOM as u8,
+            bots: self.bots.len() as u8,
+            in_match: self.running.is_some(),
+            target_kills: self.config.target_kills,
+        }
+    }
+
+    fn start_match(&mut self, tuning: &Tuning, profiles: &WeaponProfiles) -> Vec<(SocketAddr, MatchInit)> {
+        let total_participants = (self.humans.len() + self.bots.len()).max(2);
+        let desired_players = usize::from(self.config.map_players).max(total_participants).clamp(4, MAX_SLOTS);
+        let (board, spawn_tiles) = Board::generate_level(self.config.seed, desired_players);
+
+        let mut slots = [Slot::empty(ivec2(0, 0)); MAX_SLOTS];
+        let mut teams = [0u8; MAX_SLOTS];
+        let mut meta_slots = Vec::new();
+        let mut tile_cursor = 0usize;
+
+        for h in &self.humans {
+            let tile = spawn_tiles
+                .get(tile_cursor % spawn_tiles.len().max(1))
+                .copied()
+                .unwrap_or(ivec2(2, 2));
+            tile_cursor += 1;
+            slots[h.slot] = Slot {
+                role: Role::Human,
+                weapon: WeaponKind::Carbine,
+                tile,
+                armor: ArmorLevel::Lv1,
+            };
+            teams[h.slot] = h.team;
+            meta_slots.push(MatchSlotMeta {
+                slot: h.slot as u8,
+                is_human: true,
+                name: h.name.clone(),
+                skin: h.skin,
+                team: h.team,
+                bot_preset: 0,
+            });
+        }
+
+        for b in &self.bots {
+            let tile = spawn_tiles
+                .get(tile_cursor % spawn_tiles.len().max(1))
+                .copied()
+                .unwrap_or(ivec2(2, 2));
+            tile_cursor += 1;
+            let role = bot_preset_role(b.bot_preset);
+            slots[b.slot] = Slot {
+                role,
+                weapon: WeaponKind::Carbine,
+                tile,
+                armor: ArmorLevel::Lv1,
+            };
+            teams[b.slot] = b.team;
+            meta_slots.push(MatchSlotMeta {
+                slot: b.slot as u8,
+                is_human: false,
+                name: bot_preset_name(b.bot_preset).to_owned(),
+                skin: lantern_below::net::protocol::skin_to_u8(
+                    lantern_below::hero::HeroSkin::for_role(role),
+                ),
+                team: b.team,
+                bot_preset: b.bot_preset,
+            });
+        }
+        meta_slots.sort_by_key(|m| m.slot);
+
+        let mut rules = MatchRules::default();
+        rules.play_mode = PlayMode::TeamDeathmatch;
+        rules.team_preset = team_preset_from_u8(self.config.team_preset);
+        rules.teams = teams;
+        rules.spawn_point_count = (desired_players as u8).clamp(4, 16);
+        if rules.team_preset != lantern_below::editor::combat::TeamPreset::Custom {
+            rules.apply_preset(&slots);
+            // Sync computed teams back into lobby & MatchSlotMeta!
+            for m in &mut meta_slots {
+                m.team = rules.teams[usize::from(m.slot)];
+            }
+            for h in &mut self.humans {
+                h.team = rules.teams[h.slot];
+            }
+            for b in &mut self.bots {
+                b.team = rules.teams[b.slot];
+            }
+        }
+
+        let config = MatchConfig {
+            mode: MatchMode::LoadoutDeathmatch,
+            target_kills: self.config.target_kills.max(5),
+            crate_interval: self.config.crate_interval.clamp(8, 90),
+            crate_count: self.config.crate_count.clamp(1, 6),
+            crate_pool: default_crate_pool(),
+        };
+
+        let mut battle = Battle::new_with_rules(
+            board,
+            slots,
+            config,
+            rules,
+            self.config.seed,
+            tuning,
+            profiles,
+        );
+        battle.enable_server_authoritative();
+        for h in &self.humans {
+            battle.set_slot_skin(h.slot, skin_from_u8(h.skin));
+            battle.set_slot_name(h.slot, Some(h.name.clone()));
+        }
+
+        let (board_side, board_rle) = encode_board_rle(&battle.board);
+        let spawn_points: Vec<(i16, i16)> = battle
+            .spawn_points
+            .iter()
+            .map(|p| (p.x as i16, p.y as i16))
+            .collect();
+
+        for h in &mut self.humans {
+            h.last_ack_event_id = 0;
+            h.last_input_seq = 0;
+        }
+
+        let mut inits = Vec::with_capacity(self.humans.len());
+        for h in &self.humans {
+            inits.push((
+                h.addr,
+                MatchInit {
+                    room_code: self.code.clone(),
+                    local_slot: h.slot as u8,
+                    seed: self.config.seed,
+                    board_side,
+                    board_rle: board_rle.clone(),
+                    config: self.config,
+                    spawn_points: spawn_points.clone(),
+                    slots: meta_slots.clone(),
+                },
+            ));
+        }
+
+        self.running = Some(RunningMatch {
+            battle,
+            tick: 0,
+            next_event_id: 0,
+            event_ring: VecDeque::with_capacity(MAX_RETAINED_EVENTS),
+            recent_sounds: Vec::new(),
+            prev_kill_count: 0,
+            ended: false,
+        });
+        inits
+    }
+}
+
+fn generate_room_code(rng: &mut u64, existing: &HashMap<String, Room>) -> String {
+    const CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    for _ in 0..64 {
+        let mut s = String::with_capacity(4);
+        for _ in 0..4 {
+            *rng = rng
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let idx = ((*rng >> 32) as usize) % CHARS.len();
+            s.push(CHARS[idx] as char);
+        }
+        if !existing.contains_key(&s) {
+            return s;
+        }
+    }
+    "ROOM".to_owned()
+}
+
+fn net_input_to_bot_input(ni: NetInput) -> BotInput {
+    let throw_grenade = if ni.flags & INPUT_HAS_THROW != 0 {
+        Some(GrenadeThrow {
+            kind: grenade_from_u8(ni.throw_kind),
+            target: vec2(ni.throw_tx, ni.throw_ty),
+            fuse: if ni.throw_fuse_ms > 0 {
+                Some(f32::from(ni.throw_fuse_ms) / 1000.0)
+            } else {
+                None
+            },
+        })
+    } else {
+        None
+    };
+    let team_message = if ni.flags & INPUT_HAS_PING != 0 {
+        Some(TeamPacket::quick(
+            team_signal_from_u8(ni.ping_signal),
+            Some(vec2(ni.ping_x, ni.ping_y)),
+            None,
+        ))
+    } else {
+        None
+    };
+    BotInput {
+        movement: ni.movement_vec(),
+        aim: ni.aim_vec(),
+        held: ni.flags & INPUT_HELD != 0,
+        pressed: ni.flags & INPUT_PRESSED != 0,
+        ads: ni.flags & INPUT_ADS != 0,
+        reload: ni.flags & INPUT_RELOAD != 0,
+        run: ni.flags & INPUT_RUN != 0,
+        jump: ni.flags & INPUT_JUMP != 0,
+        melee_throw: false,
+        melee_brace: false,
+        interact: ni.flags & INPUT_INTERACT != 0,
+        switch_slot: (ni.switch_slot < 4).then_some(usize::from(ni.switch_slot)),
+        pickup_replace_slot: None,
+        throw_grenade,
+        drop_item: None,
+        team_message,
+    }
+}
+
+fn fighter_visible_to_team(battle: &Battle, viewer_slot: usize, target_slot: usize, fog_enabled: bool) -> bool {
+    if !fog_enabled || battle.same_team(viewer_slot, target_slot) {
+        return true;
+    }
+    let Some(target) = battle.fighters[target_slot].as_ref() else {
+        return false;
+    };
+    if target.hp <= 0.0 {
+        return false;
+    }
+    let smokes = battle.grenades.smoke_occluders();
+    for (i, slot) in battle.fighters.iter().enumerate() {
+        let Some(ally) = slot.as_ref() else {
+            continue;
+        };
+        if ally.hp <= 0.0 || !battle.same_team(viewer_slot, i) {
+            continue;
+        }
+        if ally.pos.distance_squared(target.pos) > 360.0 * 360.0 {
+            continue;
+        }
+        let los = fog::has_line_of_sight(&battle.board, ally.pos, target.pos, ally.lift() > 0.0);
+        if !los {
+            continue;
+        }
+        let blocked_by_smoke = smokes.iter().any(|s| {
+            let d = target.pos - ally.pos;
+            let len2 = d.length_squared();
+            if len2 < 1e-4 {
+                return false;
+            }
+            let t = ((s.center - ally.pos).dot(d) / len2).clamp(0.0, 1.0);
+            let closest = ally.pos + d * t;
+            closest.distance_squared(s.center) <= s.radius * s.radius
+        });
+        if !blocked_by_smoke {
+            return true;
+        }
+    }
+    false
+}
+
+fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMember) -> WorldSnapshot {
+    let b = &rm.battle;
+    let ls = human.slot;
+
+    let mut prep_ready_mask = 0u32;
+    for i in 0..MAX_SLOTS {
+        if b.prep_ready[i] {
+            prep_ready_mask |= 1u32 << (i as u32);
+        }
+    }
+
+    let mut ally_spawns = Vec::new();
+    if b.prep_timer > 0.0 {
+        for i in 0..MAX_SLOTS {
+            if b.fighters[i].is_some()
+                && b.same_team(ls, i)
+                && let Some(lantern_below::editor::combat::SpawnChoice::Point(pt)) =
+                    b.selected_spawn[i]
+            {
+                ally_spawns.push((i as u8, pt as u8));
+            }
+        }
+    }
+
+    let mut local_ammo = 0u16;
+    let mut local_mag_cap = 0u16;
+    let mut local_reserve_ammo = u16::MAX;
+    let mut local_fire_mode = 0u8;
+    let mut local_active_slot = 0u8;
+    let mut local_loadout: [Option<NetSlotEntry>; 4] = [None; 4];
+    let mut local_pending_weapon = weapon_to_u8(WeaponKind::Carbine);
+    let mut local_respawn_timer = 0.0f32;
+    if let Some(lf) = b.fighters[ls].as_ref() {
+        let (ammo, cap) = lf.ammo_and_cap();
+        local_ammo = ammo;
+        local_mag_cap = cap;
+        local_reserve_ammo = lf.reserve_ammo().unwrap_or(u16::MAX);
+        local_fire_mode = fire_mode_to_u8(lf.fire_mode());
+        local_active_slot = lf.loadout.active.min(3) as u8;
+        for s_idx in 0..4 {
+            local_loadout[s_idx] = lf.loadout.slots[s_idx].map(NetSlotEntry::from_engine);
+        }
+        local_pending_weapon = weapon_to_u8(lf.pending_weapon);
+        local_respawn_timer = lf.respawn_timer.max(0.0);
+    }
+    let local_pending_throwable = grenade_to_u8(
+        b.pending_throwable[ls].unwrap_or(b.rules.human_throwable),
+    );
+    let local_selected_spawn = b.selected_spawn[ls].map(NetSpawnChoice::from_engine);
+    let mut local_locked_weapons = 0u64;
+    for (wi, &wk) in WeaponKind::ALL.iter().enumerate() {
+        if wi < 64 && b.is_weapon_locked(ls, wk) {
+            local_locked_weapons |= 1u64 << (wi as u32);
+        }
+    }
+
+    let mut fighters = Vec::new();
+    for (i, opt) in b.fighters.iter().enumerate() {
+        let Some(f) = opt.as_ref() else {
+            continue;
+        };
+        let is_self = i == ls;
+        let is_ally = b.same_team(ls, i);
+        let visible = is_self
+            || is_ally
+            || rm.ended
+            || fighter_visible_to_team(b, ls, i, fog_of_war);
+        if !visible {
+            continue;
+        }
+        let frame = f.animation.frame();
+        let mut flags = 0u8;
+        if f.is_running() {
+            flags |= F_RUNNING;
+        }
+        if f.is_reloading() {
+            flags |= F_RELOADING;
+        }
+        if f.aim_pose_val() > 0.25 {
+            flags |= F_AIMING;
+        }
+        if f.burn.is_burning() {
+            flags |= F_BURNING;
+        }
+        if f.invuln_timer > 0.0 {
+            flags |= F_INVULN;
+        }
+        if f.in_smoke {
+            flags |= F_IN_SMOKE;
+        }
+        if f.facing.x < 0.0 {
+            flags |= F_FACING_LEFT;
+        }
+        let (throw_kind, throw_count) = match f.loadout.slots[SLOT_THROWABLE] {
+            Some(entry) => match entry.item {
+                SlotItem::Throwable(g) => (grenade_to_u8(g), entry.count),
+                _ => (255, 0),
+            },
+            None => (255, 0),
+        };
+        let vel = f.velocity();
+        fighters.push(NetFighter {
+            slot: i as u8,
+            x: f.pos.x,
+            y: f.pos.y,
+            vx: vel.x,
+            vy: vel.y,
+            aim_x: f.facing.x,
+            aim_y: f.facing.y,
+            hp: f.hp,
+            armor_lv: armor_to_u8(f.armor.level),
+            armor_hp: f.armor.durability_units as f32,
+            lift: f.lift(),
+            weapon: weapon_to_u8(f.slot.weapon),
+            anim_row: frame.row as u8,
+            anim_col: frame.column,
+            flash: (f.flash.clamp(0.0, 1.0) * 255.0) as u8,
+            flags,
+            throwable_kind: throw_kind,
+            throwable_count: throw_count,
+        });
+    }
+
+    let local_pos = b.fighters[ls]
+        .as_ref()
+        .map_or(Vec2::splat(b.board.size() * 0.5), |f| f.pos);
+
+    let trails: Vec<NetTrail> = b
+        .trails
+        .iter()
+        .filter(|t| t.age < 0.045 && (t.from.distance_squared(local_pos) <= 440.0 * 440.0 || !fog_of_war))
+        .take(24)
+        .map(|t| NetTrail {
+            x0: t.from.x,
+            y0: t.from.y,
+            x1: t.to.x,
+            y1: t.to.y,
+            height: t.height,
+            is_human: t.is_player,
+        })
+        .collect();
+
+    let grenades: Vec<NetGrenade> = b
+        .grenades
+        .active
+        .iter()
+        .map(|g| NetGrenade {
+            kind: grenade_to_u8(g.kind),
+            x: g.pos.x,
+            y: g.pos.y,
+            z: g.height,
+            fuse_left: g.fuse,
+        })
+        .collect();
+
+    let smoke_zones: Vec<NetZone> = b
+        .grenades
+        .smokes
+        .iter()
+        .map(|s| NetZone {
+            x: s.pos.x,
+            y: s.pos.y,
+            radius: s.current_radius(),
+            remaining: s.remaining,
+        })
+        .collect();
+
+    let mut fire_zones = Vec::new();
+    for fz in &b.grenades.fires {
+        for p in &fz.patches {
+            if p.active {
+                fire_zones.push(NetZone {
+                    x: p.pos.x,
+                    y: p.pos.y,
+                    radius: p.radius,
+                    remaining: fz.remaining,
+                });
+            }
+        }
+    }
+
+    let crates: Vec<NetCrate> = b
+        .crates
+        .iter()
+        .map(|c| NetCrate {
+            id: c.id,
+            x: c.pos.x,
+            y: c.pos.y,
+            age: c.age,
+        })
+        .collect();
+
+    let drops: Vec<NetDrop> = b
+        .drops
+        .iter()
+        .filter(|d| !fog_of_war || d.pos.distance_squared(local_pos) <= 420.0 * 420.0)
+        .take(48)
+        .map(|d| NetDrop::from_item(d.id, d.pos.x, d.pos.y, d.age, d.ttl, d.item))
+        .collect();
+
+    let mut damaged_tiles = Vec::new();
+    let side = b.board.side() as i32;
+    for y in 0..side {
+        for x in 0..side {
+            let tile = ivec2(x, y);
+            let kind = b.board.cell_kind(tile);
+            if kind.destructible() {
+                let hp = b.obstacle_hp(tile);
+                if hp > 0 && hp < kind.max_hp() {
+                    damaged_tiles.push(NetDamagedTile {
+                        x: x as i16,
+                        y: y as i16,
+                        hp,
+                    });
+                }
+            }
+        }
+    }
+
+    let viewer_team = b.team_of(ls);
+    let team_pings: Vec<NetTeamPing> = b
+        .team_chat_log
+        .iter()
+        .filter(|m| m.team == viewer_team && b.time - m.time <= 4.0)
+        .map(|m| NetTeamPing {
+            sender: m.sender as u8,
+            team: m.team,
+            time: m.time,
+            signal: team_signal_to_u8(m.packet.signal),
+            has_pos: m.packet.pos.is_some(),
+            x: m.packet.pos.map_or(0.0, |p| p.x),
+            y: m.packet.pos.map_or(0.0, |p| p.y),
+        })
+        .collect();
+
+    let sound_events: Vec<NetSoundEvent> = rm
+        .recent_sounds
+        .iter()
+        .filter(|s| {
+            if s.source == Some(ls) {
+                return false;
+            }
+            let r = s.loudness.max(40.0);
+            s.pos.distance_squared(local_pos) <= r * r
+        })
+        .take(20)
+        .map(|s| NetSoundEvent {
+            source: s.source.map_or(255, |id| id as u8),
+            kind: sound_kind_to_u8(s.kind),
+            x: s.pos.x,
+            y: s.pos.y,
+            loudness: s.loudness,
+        })
+        .collect();
+
+    let mut stats = Vec::new();
+    for i in 0..MAX_SLOTS {
+        if b.fighters[i].is_some() {
+            let st = b.stats[i];
+            stats.push(NetSlotStats {
+                slot: i as u8,
+                eliminations: st.eliminations,
+                deaths: st.deaths,
+                damage: st.damage,
+            });
+        }
+    }
+
+    let events: Vec<NetEvent> = rm
+        .event_ring
+        .iter()
+        .filter(|e| e.id > human.last_ack_event_id)
+        .copied()
+        .collect();
+
+    WorldSnapshot {
+        tick: rm.tick,
+        ack_input_seq: human.last_input_seq,
+        time: b.time,
+        prep_timer: b.prep_timer,
+        prep_ready_mask,
+        match_ended: rm.ended,
+        winner_team: if rm.ended { b.winning_team() } else { None },
+        local_slot: ls as u8,
+        local_ammo,
+        local_mag_cap,
+        local_reserve_ammo,
+        local_fire_mode,
+        local_active_slot,
+        local_loadout,
+        local_pending_weapon,
+        local_pending_throwable,
+        local_respawn_timer,
+        local_selected_spawn,
+        local_locked_weapons,
+        fighters,
+        ally_spawns,
+        trails,
+        grenades,
+        fire_zones,
+        smoke_zones,
+        crates,
+        drops,
+        damaged_tiles,
+        team_pings,
+        sound_events,
+        stats,
+        events,
+    }
+}
+
+fn send_pkt(socket: &UdpSocket, addr: SocketAddr, pkt: &ServerPacket) {
+    if let Some(bytes) = encode_packet(pkt) {
+        let _ = socket.send_to(&bytes, addr);
+    }
+}
+
+fn broadcast_lobby(socket: &UdpSocket, room: &Room) {
+    for h in &room.humans {
+        let snap = room.lobby_snapshot_for(h.addr);
+        send_pkt(socket, h.addr, &ServerPacket::Lobby(snap));
+    }
+}
+
+fn main() {
+    let mut port = std::env::var("LANTERN_PORT")
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(DEFAULT_SERVER_PORT);
+    let args: Vec<String> = std::env::args().collect();
+    for i in 0..args.len() {
+        if args[i] == "--port"
+            && let Some(val) = args.get(i + 1).and_then(|s| s.parse::<u16>().ok())
+        {
+            port = val;
+        }
+    }
+
+    let tuning = Tuning::load();
+    let profiles = WeaponProfiles::load();
+    bots::sdk::sync_weapon_specs(&tuning, &profiles);
+
+    let bind_addr = format!("0.0.0.0:{port}");
+    let socket = UdpSocket::bind(&bind_addr).expect("bind lantern-server UDP socket");
+    socket
+        .set_nonblocking(true)
+        .expect("set lantern-server nonblocking");
+
+    println!(
+        "[lantern-server] listening on udp://{bind_addr} | bots registered: {}",
+        bots::list_packages().len()
+    );
+
+    let mut rooms: HashMap<String, Room> = HashMap::new();
+    let mut addr_to_room: HashMap<SocketAddr, String> = HashMap::new();
+    let mut rng_state: u64 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64
+        ^ 0x9E37_79B9_7F4A_7C15;
+
+    let mut recv_buf = vec![0u8; MAX_PACKET_BYTES];
+    let tick_dur = Duration::from_secs_f32(TICK_DT);
+    let mut next_tick = Instant::now();
+    let mut last_cleanup = Instant::now();
+
+    loop {
+        // 1. Drain all incoming UDP packets
+        loop {
+            match socket.recv_from(&mut recv_buf) {
+                Ok((len, src)) => {
+                    let Some(pkt) = decode_packet::<ClientPacket>(&recv_buf[..len]) else {
+                        continue;
+                    };
+                    let now = Instant::now();
+                    if let Some(code) = addr_to_room.get(&src)
+                        && let Some(room) = rooms.get_mut(code)
+                        && let Some(h) = room.humans.iter_mut().find(|h| h.addr == src)
+                    {
+                        h.last_seen = now;
+                    }
+
+                    match pkt {
+                        ClientPacket::Ping { client_time_ms } => {
+                            send_pkt(&socket, src, &ServerPacket::Pong { client_time_ms });
+                        }
+                        ClientPacket::ListRooms => {
+                            let mut list: Vec<RoomSummary> =
+                                rooms.values().map(Room::summary).collect();
+                            list.sort_by(|a, b| a.code.cmp(&b.code));
+                            send_pkt(&socket, src, &ServerPacket::RoomList(list));
+                        }
+                        ClientPacket::CreateRoom {
+                            nickname,
+                            skin,
+                            config,
+                        } => {
+                            // Leave previous room if any
+                            if let Some(old_code) = addr_to_room.remove(&src) {
+                                remove_human_from_room(&socket, &mut rooms, &old_code, src);
+                            }
+                            let code = generate_room_code(&mut rng_state, &rooms);
+                            let name = sanitize_nickname(&nickname);
+                            let mut room = Room {
+                                code: code.clone(),
+                                host_addr: src,
+                                config,
+                                humans: vec![HumanMember {
+                                    addr: src,
+                                    slot: 0,
+                                    name: name.clone(),
+                                    skin,
+                                    team: 0,
+                                    ready: true,
+                                    last_seen: now,
+                                    ping_ms: 0,
+                                    last_input_seq: 0,
+                                    last_ack_event_id: 0,
+                                }],
+                                bots: Vec::new(),
+                                running: None,
+                            };
+                            // Default-add 2 friendly bots so even 1-2 friends can test immediately!
+                            for bi in 0..2usize {
+                                if let Some(slot) = room.first_free_slot() {
+                                    let preset = ((bi + 1) % lantern_below::net::protocol::bot_preset_count()) as u8;
+                                    room.bots.push(BotMember {
+                                        slot,
+                                        bot_preset: preset,
+                                        team: (slot as u8) % 4,
+                                    });
+                                }
+                            }
+                            println!("[room {code}] created by {name} ({src})");
+                            addr_to_room.insert(src, code.clone());
+                            broadcast_lobby(&socket, &room);
+                            rooms.insert(code, room);
+                        }
+                        ClientPacket::JoinRoom {
+                            code,
+                            nickname,
+                            skin,
+                        } => {
+                            let clean_code = sanitize_room_code(&code);
+                            if let Some(old_code) = addr_to_room.remove(&src) {
+                                remove_human_from_room(&socket, &mut rooms, &old_code, src);
+                            }
+                            let Some(room) = rooms.get_mut(&clean_code) else {
+                                send_pkt(
+                                    &socket,
+                                    src,
+                                    &ServerPacket::Error(format!("房间 {clean_code} 不存在")),
+                                );
+                                continue;
+                            };
+                            if room.running.is_some() {
+                                send_pkt(
+                                    &socket,
+                                    src,
+                                    &ServerPacket::Error("该房间已开局，请等待本局结束".into()),
+                                );
+                                continue;
+                            }
+                            if room.humans.len() >= MAX_HUMAN_PLAYERS_PER_ROOM {
+                                send_pkt(
+                                    &socket,
+                                    src,
+                                    &ServerPacket::Error("房间真人席位已满 (最多8人)".into()),
+                                );
+                                continue;
+                            }
+                            let Some(slot) = room.first_free_slot() else {
+                                send_pkt(&socket, src, &ServerPacket::Error("房间已满".into()));
+                                continue;
+                            };
+                            let name = sanitize_nickname(&nickname);
+                            let team = (room.humans.len() as u8) % 4;
+                            room.humans.push(HumanMember {
+                                addr: src,
+                                slot,
+                                name: name.clone(),
+                                skin,
+                                team,
+                                ready: true,
+                                last_seen: now,
+                                ping_ms: 0,
+                                last_input_seq: 0,
+                                last_ack_event_id: 0,
+                            });
+                            addr_to_room.insert(src, clean_code.clone());
+                            println!("[room {clean_code}] {name} ({src}) joined slot {slot}");
+                            broadcast_lobby(&socket, room);
+                        }
+                        ClientPacket::LeaveRoom => {
+                            if let Some(old_code) = addr_to_room.remove(&src) {
+                                remove_human_from_room(&socket, &mut rooms, &old_code, src);
+                            }
+                        }
+                        ClientPacket::UpdatePlayer { skin, team, ready } => {
+                            if let Some(code) = addr_to_room.get(&src)
+                                && let Some(room) = rooms.get_mut(code)
+                                && room.running.is_none()
+                            {
+                                if let Some(h) = room.humans.iter_mut().find(|h| h.addr == src) {
+                                    h.skin = skin;
+                                    if let Some(t) = team {
+                                        h.team = t % 8;
+                                    }
+                                    h.ready = ready;
+                                }
+                                broadcast_lobby(&socket, room);
+                            }
+                        }
+                        ClientPacket::HostSetConfig { config } => {
+                            if let Some(code) = addr_to_room.get(&src)
+                                && let Some(room) = rooms.get_mut(code)
+                                && room.host_addr == src
+                                && room.running.is_none()
+                            {
+                                room.config = config;
+                                broadcast_lobby(&socket, room);
+                            }
+                        }
+                        ClientPacket::HostAddBot { bot_preset, team } => {
+                            if let Some(code) = addr_to_room.get(&src)
+                                && let Some(room) = rooms.get_mut(code)
+                                && room.host_addr == src
+                                && room.running.is_none()
+                            {
+                                if let Some(slot) = room.first_free_slot() {
+                                    let count = lantern_below::net::protocol::bot_preset_count().max(1);
+                                    room.bots.push(BotMember {
+                                        slot,
+                                        bot_preset: (usize::from(bot_preset) % count) as u8,
+                                        team: team % 8,
+                                    });
+                                    broadcast_lobby(&socket, room);
+                                }
+                            }
+                        }
+                        ClientPacket::HostRemoveSlot { slot } => {
+                            if let Some(code) = addr_to_room.get(&src)
+                                && let Some(room) = rooms.get_mut(code)
+                                && room.host_addr == src
+                                && room.running.is_none()
+                            {
+                                let before = room.bots.len();
+                                room.bots.retain(|b| b.slot != usize::from(slot));
+                                if room.bots.len() != before {
+                                    broadcast_lobby(&socket, room);
+                                }
+                            }
+                        }
+                        ClientPacket::HostStartMatch => {
+                            if let Some(code) = addr_to_room.get(&src).cloned()
+                                && let Some(room) = rooms.get_mut(&code)
+                                && room.host_addr == src
+                                && room.running.is_none()
+                            {
+                                if room.humans.len() + room.bots.len() < 2 {
+                                    send_pkt(
+                                        &socket,
+                                        src,
+                                        &ServerPacket::Error("至少需要 2 名参战角色才能开局".into()),
+                                    );
+                                    continue;
+                                }
+                                let inits = room.start_match(&tuning, &profiles);
+                                println!(
+                                    "[room {code}] match started ({} humans + {} bots, seed={})",
+                                    room.humans.len(),
+                                    room.bots.len(),
+                                    room.config.seed
+                                );
+                                for (addr, init) in inits {
+                                    send_pkt(&socket, addr, &ServerPacket::MatchStart(init));
+                                }
+                            }
+                        }
+                        ClientPacket::HostReturnLobby => {
+                            if let Some(code) = addr_to_room.get(&src).cloned()
+                                && let Some(room) = rooms.get_mut(&code)
+                                && room.host_addr == src
+                                && room.running.is_some()
+                            {
+                                room.running = None;
+                                // Refresh seed slightly for next round
+                                room.config.seed = room.config.seed.wrapping_add(137);
+                                for h in &room.humans {
+                                    let snap = room.lobby_snapshot_for(h.addr);
+                                    send_pkt(&socket, h.addr, &ServerPacket::ReturnedToLobby(snap));
+                                }
+                                println!("[room {code}] returned to lobby");
+                            }
+                        }
+                        ClientPacket::Input(ni) => {
+                            if let Some(code) = addr_to_room.get(&src)
+                                && let Some(room) = rooms.get_mut(code)
+                            {
+                                let mut human_slot = None;
+                                if let Some(h) = room.humans.iter_mut().find(|h| h.addr == src) {
+                                    if ni.seq > h.last_input_seq {
+                                        h.last_input_seq = ni.seq;
+                                        human_slot = Some(h.slot);
+                                    }
+                                    if ni.ack_event_id > h.last_ack_event_id {
+                                        h.last_ack_event_id = ni.ack_event_id;
+                                    }
+                                }
+                                if let (Some(slot), Some(rm)) = (human_slot, room.running.as_mut()) {
+                                    if ni.flags & INPUT_CYCLE_MODE != 0 {
+                                        rm.battle.cycle_slot_fire_mode(slot);
+                                    }
+                                    if ni.flags & INPUT_DROP_SPARE != 0 {
+                                        rm.battle.drop_slot_spare_weapon(slot);
+                                    }
+                                    rm.battle.set_slot_input(slot, net_input_to_bot_input(ni));
+                                }
+                            }
+                        }
+                        ClientPacket::PrepAction(act) => {
+                            if let Some(code) = addr_to_room.get(&src)
+                                && let Some(room) = rooms.get_mut(code)
+                            {
+                                let slot = room
+                                    .humans
+                                    .iter()
+                                    .find(|h| h.addr == src)
+                                    .map(|h| h.slot);
+                                if let (Some(slot), Some(rm)) = (slot, room.running.as_mut()) {
+                                    match act {
+                                        NetPrepAction::SelectWeapon(w) => {
+                                            let _ = rm
+                                                .battle
+                                                .set_slot_respawn_weapon(slot, weapon_from_u8(w));
+                                        }
+                                        NetPrepAction::SelectThrowable(g) => {
+                                            rm.battle.set_slot_respawn_throwable(
+                                                slot,
+                                                grenade_from_u8(g),
+                                            );
+                                        }
+                                        NetPrepAction::SelectSpawn(choice) => {
+                                            let _ = rm
+                                                .battle
+                                                .set_slot_spawn_choice(slot, choice.to_engine());
+                                        }
+                                        NetPrepAction::RequestDeploy => {
+                                            let _ = rm.battle.request_slot_respawn(slot);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+        }
+
+        // 2. Fixed-timestep simulation ticks (60Hz)
+        let now = Instant::now();
+        let mut steps = 0;
+        while now >= next_tick && steps < 4 {
+            next_tick += tick_dur;
+            steps += 1;
+
+            for room in rooms.values_mut() {
+                let Some(rm) = room.running.as_mut() else {
+                    continue;
+                };
+                rm.tick = rm.tick.wrapping_add(1);
+
+                if !rm.ended {
+                    rm.battle.update_step(None, TICK_DT, true);
+                    rm.recent_sounds.extend(rm.battle.sound_events.drain(..));
+
+                    // Collect authoritative events into reliable ring buffer
+                    let destroyed: Vec<_> = rm.battle.destroyed_tiles.drain(..).collect();
+                    for tile in destroyed {
+                        rm.push_event(NetEventKind::TileDestroyed {
+                            x: tile.x as i16,
+                            y: tile.y as i16,
+                        });
+                    }
+
+                    let impacts: Vec<_> = rm.battle.impacts.drain(..).collect();
+                    for (att, tgt, units) in impacts {
+                        rm.push_event(NetEventKind::Damage {
+                            attacker: att as u8,
+                            target: tgt as u8,
+                            units,
+                        });
+                    }
+
+                    let world_cues: Vec<_> = rm.battle.world_cues.drain(..).collect();
+                    for wc in world_cues {
+                        match wc {
+                            SoundCue::FragExplode { pos } => {
+                                rm.push_event(NetEventKind::FragExplode { x: pos.x, y: pos.y });
+                            }
+                            SoundCue::SmokeDeploy { pos } => {
+                                rm.push_event(NetEventKind::SmokeDeploy { x: pos.x, y: pos.y });
+                            }
+                            SoundCue::FireIgnite { pos } => {
+                                rm.push_event(NetEventKind::FireIgnite { x: pos.x, y: pos.y });
+                            }
+                            SoundCue::GrenadeBounce { pos } => {
+                                rm.push_event(NetEventKind::GrenadeBounce { x: pos.x, y: pos.y });
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    let cues: Vec<_> = rm.battle.cues.drain(..).collect();
+                    for (slot, cue) in cues {
+                        let Some(f) = rm.battle.fighters[slot].as_ref() else {
+                            continue;
+                        };
+                        let pos = f.pos;
+                        let weapon = weapon_to_u8(f.slot.weapon);
+                        match cue {
+                            WeaponCue::Gun(CarbineSound::Shot)
+                            | WeaponCue::Action(SoundCue::ShotgunBlast | SoundCue::CrossbowFire) => {
+                                rm.push_event(NetEventKind::Shot {
+                                    slot: slot as u8,
+                                    weapon,
+                                    x: pos.x,
+                                    y: pos.y,
+                                });
+                            }
+                            WeaponCue::Gun(CarbineSound::ReloadStart)
+                            | WeaponCue::Action(
+                                SoundCue::ShotgunShellLoad | SoundCue::SniperRoundLoad,
+                            ) => {
+                                rm.push_event(NetEventKind::Reload {
+                                    slot: slot as u8,
+                                    x: pos.x,
+                                    y: pos.y,
+                                });
+                            }
+                            WeaponCue::Action(SoundCue::GrenadeThrow) => {
+                                rm.push_event(NetEventKind::GrenadeThrow {
+                                    slot: slot as u8,
+                                    x: pos.x,
+                                    y: pos.y,
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    let total_kills: usize = rm
+                        .battle
+                        .stats
+                        .iter()
+                        .map(|s| usize::from(s.eliminations))
+                        .sum();
+                    if total_kills > rm.prev_kill_count {
+                        let new_n = (total_kills - rm.prev_kill_count).min(rm.battle.kill_feed.len());
+                        let start = rm.battle.kill_feed.len().saturating_sub(new_n);
+                        let new_kills: Vec<_> = rm.battle.kill_feed[start..].to_vec();
+                        for ke in new_kills {
+                            let (tag, sub) = kill_cause_to_u8(ke.cause);
+                            rm.push_event(NetEventKind::Kill {
+                                killer: ke.killer as u8,
+                                victim: ke.victim as u8,
+                                cause_tag: tag,
+                                cause_sub: sub,
+                                time: ke.time,
+                            });
+                        }
+                        rm.prev_kill_count = total_kills;
+                    }
+
+                    if rm.battle.is_finished() {
+                        rm.ended = true;
+                        println!(
+                            "[room {}] match finished, winner team={:?}",
+                            room.code,
+                            rm.battle.winning_team()
+                        );
+                    }
+                }
+
+                // Broadcast snapshots at 30 Hz
+                let fog_on = room.config.fog_of_war;
+                if rm.tick.is_multiple_of(SNAPSHOT_EVERY_TICKS) {
+                    for h in &room.humans {
+                        let snap = build_snapshot_for_human(fog_on, rm, h);
+                        send_pkt(&socket, h.addr, &ServerPacket::Snapshot(snap));
+                    }
+                    rm.recent_sounds.clear();
+                }
+            }
+        }
+        if steps == 4 {
+            next_tick = Instant::now() + tick_dur;
+        }
+
+        // 3. Periodic disconnect cleanup (every 2s)
+        if last_cleanup.elapsed().as_secs_f32() >= 2.0 {
+            last_cleanup = Instant::now();
+            let mut stale: Vec<(String, SocketAddr)> = Vec::new();
+            for (code, room) in &rooms {
+                for h in &room.humans {
+                    if h.last_seen.elapsed().as_secs_f32() > CLIENT_TIMEOUT_SECS {
+                        stale.push((code.clone(), h.addr));
+                    }
+                }
+            }
+            for (code, addr) in stale {
+                addr_to_room.remove(&addr);
+                remove_human_from_room(&socket, &mut rooms, &code, addr);
+            }
+        }
+
+        // Sleep briefly to keep server CPU usage super low (<1% idle!)
+        let sleep_for = next_tick
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(2));
+        if !sleep_for.is_zero() {
+            std::thread::sleep(sleep_for);
+        }
+    }
+}
+
+fn remove_human_from_room(
+    socket: &UdpSocket,
+    rooms: &mut HashMap<String, Room>,
+    code: &str,
+    addr: SocketAddr,
+) {
+    let mut should_remove_room = false;
+    if let Some(room) = rooms.get_mut(code) {
+        if let Some(pos) = room.humans.iter().position(|h| h.addr == addr) {
+            let removed = room.humans.remove(pos);
+            println!("[room {code}] {} ({addr}) left", removed.name);
+        }
+        if room.humans.is_empty() {
+            should_remove_room = true;
+        } else {
+            if room.host_addr == addr {
+                room.host_addr = room.humans[0].addr;
+                println!(
+                    "[room {code}] host promoted to {}",
+                    room.humans[0].name
+                );
+            }
+            if room.running.is_none() {
+                broadcast_lobby(socket, room);
+            }
+        }
+    }
+    if should_remove_room {
+        rooms.remove(code);
+        println!("[room {code}] closed (empty)");
+    }
+}

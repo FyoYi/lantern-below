@@ -45,7 +45,7 @@ pub(crate) use crate::weapon::WeaponKind;
 #[allow(unused_imports)]
 pub(crate) use crate::weapon_settings::MeleeProfile;
 #[allow(unused_imports)]
-pub(crate) use macroquad::prelude::{IVec2, Rect, Vec2, ivec2, vec2};
+pub(crate) use crate::sim_math::{IVec2, Rect, Vec2, ivec2, vec2};
 
 use std::sync::{OnceLock, RwLock};
 
@@ -88,7 +88,7 @@ fn active_settings() -> &'static RwLock<(Tuning, crate::weapon_settings::WeaponP
     })
 }
 
-pub(crate) fn sync_weapon_specs(
+pub fn sync_weapon_specs(
     tuning: &Tuning,
     profiles: &crate::weapon_settings::WeaponProfiles,
 ) {

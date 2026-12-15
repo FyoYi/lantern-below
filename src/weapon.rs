@@ -1,5 +1,5 @@
 use crate::arena::Map;
-use macroquad::prelude::*;
+use crate::sim_math::*;
 
 pub const GRIP_HEIGHT: f32 = 10.0;
 pub const WEAPON_SCALE: f32 = 1.25;

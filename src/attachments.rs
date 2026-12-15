@@ -1,5 +1,5 @@
 use crate::localization::Language;
-use macroquad::prelude::Color;
+use crate::sim_math::Color;
 
 pub const ATTACHMENT_SLOTS: usize = 6;
 
