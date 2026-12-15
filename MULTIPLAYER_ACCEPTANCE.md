@@ -1,6 +1,49 @@
 # 《灯下遗迹》联机验收记录
 
-## 第二轮交付与最终验收
+## 第三轮验收（当前版本，协议 5）
+
+从 `e75e830545f7ee3b4118787a9003940d21159cbe` 继续，[本轮代码与测试](https://github.com/FyoYi/lantern-below/commit/51b29b188557228f475d51edb943ec13ca7c958a) 后仅更新本文。[交付分支](https://github.com/FyoYi/lantern-below/tree/codex/multiplayer-parity-20261215) 的原始 main 基点为 `73cb90ca1a108a956212260fece3f469af26ad61`。客户端、服务端须配套升级。下方前两轮为历史记录，第二轮的自动换槽、未拍矛与匕首、未跑整场占点等结论由本节更新。
+
+### 对照与修复
+
+- 单机 `Game::advance_throw_location` 用个人位置控制是否可用。联机在 `src/grenade.rs`、`src/editor/combat.rs` 用副武器占槽标志及带归属的飞行、落地对象表达相同状态。投出保留原槽和选择，手中为空，可换槽再选回，不会凭空出手。保持原投掷模块开关。落地、本人存活、距离和高度合规后原位取回，保持当前选择。死亡清掉在途及落地个人物件，复活重新部署。服务端快照 `local_thrown` 配合 `held`、`projectiles`、`landed` 驱动本人、远端和观战显示。
+- `src/game.rs`、`src/inventory_action.rs` 和 `src/inventory_ui.rs` 拒绝拖出、替换和快移占用槽，背包标注“已投出”。新增回归分别覆盖仅有矛或匕首、四槽满、满背包、换回后重复攻击、换至别槽拾回、飞行中或落地后死亡及复活。原有两人同点抢取、物件 ID 旁路及只能拾回一次的断言保留。
+- 960×540 的 `base/host-470.png`、`guest-434.png` 现能读清“物品名称”和“重量”。第一行从逻辑 y=43 下移至 52，绘制和命中共用八行区域，滚动按整行。回归检查 1、8、9、24 项时的表头、行间隙与末页索引。
+- `src/view.rs::match_floor` 曾按部署位置常驻绘制静态姓名及角框，独立于人物可见性。联机实战去掉该层，保留部署预览与角色动态名牌。对照 `base/watch-150.png` 两人各一处头顶名牌，`host-43.png` 视野外无来宾出生框及名牌。计分榜仍列对战者。单机和联机自由观战可见全场，锁人恢复该人物视野，保留 `watch-225.png`、`watch-265.png` 的迷雾。锁定 HUD 沿用单机 `Fighter::ammo` 的当前装量/容量（1/1、30/30），本人面板为装量/同口径备弹（弩箭 1/7、5.56 mm 30/55）。空手观战隐藏旧武器轮廓及读数。
+- 首次图形导入发现编辑器会把占点改回团竞并重开迷雾。`src/editor/ui.rs` 分开联机载入路径，保留占点、区域数和迷雾选择，保留单机载入规则。另修 `src/online.rs` 和 `src/view.rs` 的占点房间、榜单目标误用击杀数及结算按钮叠绘。只保留联机返房/退出操作。
+
+### 三端真实 UDP 及图形证据
+
+Windows 本机回环 17996，两个图形玩家和一个观战进程，零机器人。来宾走 17997，双向每程 42 ms，部分包 82 ms，并定期丢下行包。独立驱动替换输入采样、隔离存档、记录网络状态和渲染纹理，使用游戏客户端与原服务端实际运行。未改分、未改伤害或弹药。五局共 240 张 960×540 PNG，`audit.py`、`check.py` 对应 `audit.log`、`check5.log` 均通过。文件名是采样目标，精确时点见日志 capture 行，掉帧时相邻目标可共用一帧。
+
+|目录及房间|实测结果|
+|---|---|
+|cp UEHB，27 帧|联机编辑器载入 24×24 单区布置，经隔离预设 1 保存、读回、上传，种子 777。房主用移动输入进入占点区，来宾离开，约 77 秒从 0:0 到 150:0。三端分数单调增加，各记录超过 1200 种不同分值，均收到阵营 1 胜及同房返厅。见三端 3、2400、8000、9000 和 server.log。返厅由房主发真实返厅命令，未模拟点击该按钮。|
+|throw R3FD，69 帧|房主长矛、来宾匕首。三端各见两种飞行和落地状态、每人一次投出及一次拾回，副武器→手雷→副武器时仍已投出，再次攻击无复制，最终双人手持恢复且地面为空。看 watch-60、host-135、双方 177 背包、host-270 落地与 410 回收。|
+|base 6EJF，66 帧|十字弩与卡宾枪，三端各 6 次射击事件。来宾预测 4 次、权威补 1 次，房主 1 次。覆盖弩箭、上弦、弹匣阶段、切槽、I 与重绑 K、背包拖放及地面物资、暂停设置、自由镜头缩放移动与 Tab 跟随。|
+|pair1 QXWM、pair2 WUPV，各 39 帧|手枪与 V9 三端各 14 次射击，均见两者装填开始、退匣、插匣和就位。步枪与霰弹枪三端各 2 次射击，均见拉栓开合、逐发装入、泵动等事件。|
+
+### 命令和基线
+
+已重新构建无图形 release 服务端供回环使用，并恢复常规客户端构建。Windows 并发执行完整库测试时曾因测试程序占用导致链接失败，结束后串行重跑。下列为最终源代码结果。
+
+|命令|退出码及结果|
+|---|---|
+|`cargo check --bin lantern-below`|0，通过|
+|`cargo check --no-default-features --features server --bin lantern-server`|0，通过|
+|`cargo test --lib hero::tests`|0，2 通过|
+|`cargo test --lib server_authoritative`|0，15 通过，含本轮新增 4 项|
+|`cargo test --test online_loopback`|0，3 通过，原有公网 smoke 1 项 ignored|
+|`cargo test --lib crossbow::tests`、`cargo test --lib editor::preset::tests`、`cargo test --lib control_point`|各 0，依次 2、4、1 通过|
+|`cargo test --lib`|101，178 通过、1 失败、23 原有 ignored。唯一失败 `bots::harness::tests::sniper_json_matches_armor_tier_one_shot_breakpoints`，`src/bots/harness.rs:1669` 要求散布 ≤14.1，`config/weapons/shotgun.json` 为 18。两文件相对原 main 无差异，原基点复现日志 baseline.log 与本次 full5.log 随包提供。|
+
+### 仍有边界
+
+- 额外压力运行中，抓帧跨过短按窗口，出现未及时拾回、来宾预测 9 次而权威 8 次的样本（stress 目录）。预热并让驱动跨帧保留按键边沿后重测，主样本通过。过量预测可能留下短暂本地反馈，无法撤回已播放的效果，权威状态仍按服务端。不能据此保证任意卡顿下逐帧一致。
+- 三个进程同步采样，不代表迷雾外对手也能看到动作。仅有单件、满槽、死亡复活和同点争取以引擎回归为证。配件装卸、序列化有回归，本轮未录到三端自然掉落后装卸配件。地图使用编辑器与预设 API，未逐控件录制鼠标绘图。未做逐像素单机视频对拍。
+- 音频设备报 `GetDefaultAudioEndPoint failed`，验证了机械事件，未听音。未操作用户桌面，未实测物理设备或公网，未部署。
+
+## 第二轮交付与验收（历史，协议 4）
 
 此次从第一轮交付 `4b952d065e4f83b4ad8051ce205bf6a93464f9c2` 继续，原 main 基点为 `73cb90ca1a108a956212260fece3f469af26ad61`。第二轮[代码与测试](https://github.com/FyoYi/lantern-below/commit/abdf3b9b7361aa17ffcbf6a33d92f834d4b176a7) 后只提交本记录。[交付分支](https://github.com/FyoYi/lantern-below/tree/codex/multiplayer-parity-20261215) 的远端核对结果见本机副本。**协议已升至 4，客户端与服务端应成对使用。** 未部署、未操作生产或用户桌面。
 
