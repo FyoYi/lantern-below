@@ -102,6 +102,8 @@ struct InterpFighter {
     seen_tick: u32,
 }
 
+mod motion;
+
 struct OnlineMatchState {
     init: MatchInit,
     game: Box<Game>,
@@ -116,7 +118,7 @@ struct OnlineMatchState {
     fighters: [Option<InterpFighter>; MAX_SLOTS],
     local_pred_pos: Vec2,
     local_pred_height: f32,
-    local_initialized: bool,
+    motion: motion::Prediction,
     local_hurt_flash: f32,
     local_prev_hp: f32,
     aim_dir: Vec2,
@@ -127,6 +129,7 @@ struct OnlineMatchState {
     prev_fire_down: bool,
     prev_ads_down: bool,
     last_snapshot: Option<WorldSnapshot>,
+    snapshot_clock: f32,
 
     inventory: crate::inventory_ui::InventoryUi,
     inventory_seq: u32,
@@ -271,7 +274,7 @@ impl OnlineMatchState {
             fighters: std::array::from_fn(|_| None),
             local_pred_pos: world_mid,
             local_pred_height: 0.0,
-            local_initialized: false,
+            motion: Default::default(),
             local_hurt_flash: 0.0,
             local_prev_hp: HP,
             aim_dir: Vec2::X,
@@ -282,6 +285,7 @@ impl OnlineMatchState {
             prev_fire_down: false,
             prev_ads_down: false,
             last_snapshot: None,
+            snapshot_clock: 0.,
 
             inventory: Default::default(),
             inventory_seq: 0,
@@ -370,16 +374,13 @@ impl OnlineMatchState {
                     self.game.player.switch_timer = 0.;
                     self.game.player.weapon = None;
                 }
-                if deployed
-                    || !self.local_initialized
-                    || self.local_pred_pos.distance(pos) > 42.0
-                    || f.hp <= 0.0
-                {
-                    self.local_pred_pos = pos;
-                    self.local_initialized = true;
-                } else {
-                    self.local_pred_pos = self.local_pred_pos.lerp(pos, 0.28);
-                }
+                let map = self.game.live_map();
+                self.motion.reconcile(
+                    &mut self.game.player, map, pos, f.lift, snap.local_motion,
+                    snap.tick, snap.ack_input_seq, deployed || f.hp <= 0. || snap.prep_timer > 0.,
+                );
+                self.local_pred_pos = self.game.player.pos;
+                self.local_pred_height = self.game.player.height;
             }
             if let Some(existing) = self.fighters[idx].as_mut() {
                 if existing.render_pos.distance(pos) > 56.0 {
@@ -422,6 +423,7 @@ impl OnlineMatchState {
         }
 
         // Sync snapshot into shadow Game + Battle
+        self.snapshot_clock = now_clock;
         self.game.time = snap.time;
         if snap.match_ended {
             self.game.phase = if snap.winner_team == Some(my_team) {
@@ -805,7 +807,10 @@ impl OnlineMatchState {
                         if !self.predicted.confirm(shot_id, w)
                             && self.game.player.weapon == Some(w)
                         {
-                            self.predicted.observe_unpredicted(w, snap.time);
+                            let since = snap.tick.saturating_sub(snap.local_motion.last_shot_tick);
+                            self.predicted.observe_unpredicted(
+                                w, snap.time - since as f32 * crate::net::protocol::SIM_STEP,
+                            );
                             self.shot_feedback(w);
                         }
                         if w == WeaponKind::Shotgun {
@@ -950,6 +955,13 @@ struct FirePrediction {
 }
 
 impl FirePrediction {
+    // Fill only the gap between broadcasts. A stalled connection cannot
+    // continue to drive local repeats from the render clock.
+    fn repeat_clock(snapshot: f32, age: f32) -> f32 {
+        use crate::net::protocol::{SIM_STEP, SNAPSHOT_EVERY_TICKS};
+        snapshot + age.clamp(0., SIM_STEP * SNAPSHOT_EVERY_TICKS as f32)
+    }
+
     fn interrupt(&mut self) {
         self.control = None;
         // A delayed accepted shot must still consume its prediction. Once the
@@ -2131,6 +2143,24 @@ impl OnlineController {
         }
         ms.game.advance_feedback(dt);
 
+        // Sample once before the camera. An open menu stops local intent,
+        // not gravity or the authoritative match.
+        let controlling = is_alive && !ms.init.spectator && !ms.pause_open
+            && !ms.inventory.open && !match_ended;
+        let input = if controlling {
+            crate::client_app::combat_input(&settings.keybinds, false)
+        } else {
+            Default::default()
+        };
+        let (local_moved, movement_changed) = if is_alive && !ms.init.spectator && !match_ended {
+            let seq = self.client.as_ref().map_or(0, |c| c.input_seq.wrapping_add(1));
+            let map = ms.game.live_map();
+            let result = ms.motion.advance(&mut ms.game.player, map, input, seq, dt);
+            ms.local_pred_pos = ms.game.player.pos;
+            ms.local_pred_height = ms.game.player.height;
+            result
+        } else { (false, false) };
+
         // Interpolate remote fighters smoothly and sync them into shadow Battle
         let blend = 1.0 - (-18.0 * dt).exp();
         for (i, slot) in ms.fighters.iter_mut().enumerate() {
@@ -2225,14 +2255,8 @@ impl OnlineController {
             dt,
         );
 
-        if let Some(lf) = local_fighter {
-            ms.local_pred_height = ms.local_pred_height.lerp(lf.lift, 1.0 - (-26.0 * dt).exp());
-        }
-
-        // Sample local controls & predict movement when alive
         let mut ads_down = false;
         let mut run_down = false;
-        let mut local_moved = false;
         ms.game.grenade_preview = None;
         let raw_fire = settings.keybinds.get(BindAction::Attack).is_down();
         if !raw_fire {
@@ -2240,9 +2264,8 @@ impl OnlineController {
         } else if ms.pause_open || ms.inventory.open || !is_alive || ms.ping_wheel.open {
             ms.ui_holds_trigger = true;
         }
-        if is_alive && !ms.pause_open && !ms.inventory.open && !match_ended {
+        if controlling {
             let kb = &settings.keybinds;
-            let input = crate::client_app::combat_input(kb, false);
             let mv_n = input.movement;
             let run = input.run;
             let ads = kb.get(BindAction::Aim).is_down();
@@ -2270,7 +2293,7 @@ impl OnlineController {
             p.pos = ms.local_pred_pos;
             p.height = ms.local_pred_height;
             p.aim = ms.aim_dir;
-            local_moved = predict_local(&mut ms.game, input, world_pointer, dt);
+            p.track_pointer(world_pointer, dt, 1.);
             ms.local_pred_pos = ms.game.player.pos;
             ms.aim_dir = ms.game.player.aim;
 
@@ -2425,7 +2448,7 @@ impl OnlineController {
             };
 
             ms.input_accum += dt;
-            let has_edge = ads_pressed
+            let has_edge = movement_changed || ads_pressed
                 || fire_pressed
                 || fire_released
                 || reload
@@ -2437,7 +2460,7 @@ impl OnlineController {
                 || throw_now
                 || ping_out.is_some();
             if ms.input_accum >= 1.0 / 60.0 || has_edge {
-                ms.input_accum = 0.0;
+                ms.input_accum %= crate::net::protocol::SIM_STEP;
                 if let Some(c) = self.client.as_mut() {
                     let seq = c.send_input(NetInput {
                         seq: 0,
@@ -2455,6 +2478,7 @@ impl OnlineController {
                         ping_signal,
                         ping_x,
                         ping_y,
+                        jump_seq: 0,
                     });
                     if switch_slot != 255 || reload || cycle_mode || drop_spare || interact {
                         ms.predicted.wait_for_ack = seq;
@@ -2476,8 +2500,12 @@ impl OnlineController {
                         };
                         // The first press is immediate. Bound repeat cadence to simulated
                         // time even when multiple client frames share a stalled snapshot.
-                        if ms.predicted.trigger(seq, snap.time, w, mode, settings, snap.local_ammo,
+                        let clock = FirePrediction::repeat_clock(snap.time, now - ms.snapshot_clock);
+                        if ms.predicted.trigger(seq, clock, w, mode, settings, snap.local_ammo,
                                                 fire_down, fire_pressed) {
+                            if w.magazine_fed() {
+                                ms.motion.on_predicted_shot(ms.aim_dir);
+                            }
                             ms.shot_feedback(w);
                         }
                     } else {
@@ -2519,7 +2547,7 @@ impl OnlineController {
                         pos,
                         aim,
                         nf.hp,
-                        nf.lift,
+                        if i == ls_idx { ms.local_pred_height } else { nf.lift },
                         weapon_from_u8(nf.weapon),
                         thr,
                         arm,
@@ -2865,35 +2893,16 @@ fn lethal_damage_ids(events: &[crate::net::protocol::NetEvent]) -> Vec<u32> {
     lethal
 }
 
-// Begin with the reconciled pose. Prediction must not fire a second shot or
-// consume ammunition, so only movement, turning and animation run here.
-fn predict_local(game: &mut Game, input: crate::game::Controls, target: Vec2, dt: f32) -> bool {
-    let map = game.live_map();
-    let p = &mut game.player;
-    let (speed, running) = p.movement_speed(input.run, input.movement);
-    let before = p.pos;
-    p.pos = map.move_body(
-        before,
-        input.movement * speed * dt,
-        crate::arena::PLAYER_RADIUS,
-        p.height,
-    );
-    let step = p.pos - before;
-    let moving = step.length_squared() > 0.0001;
-    let facing_x = if p.facing_left { -1. } else { 1. };
-    p.animation.advance_with_motion(
-        dt,
-        moving,
-        running,
-        p.height > 0.,
-        moving && step.x * facing_x < -0.05,
-    );
-    p.track_pointer(target, dt, 1.);
-    moving
-}
-
 #[cfg(test)]
 mod parity_tests {
+    #[test]
+    fn unified_play_repeat_clock_never_extrapolates_past_next_snapshot() {
+        use crate::net::protocol::SIM_STEP;
+        assert_eq!(FirePrediction::repeat_clock(2., -1.), 2.);
+        assert_eq!(FirePrediction::repeat_clock(2., SIM_STEP), 2. + SIM_STEP);
+        assert_eq!(FirePrediction::repeat_clock(2., 10.), 2. + 2. * SIM_STEP);
+    }
+
     #[test]
     fn unified_play_prediction_tracks_server_time_across_render_stalls() {
         let w = WeaponKind::Carbine;
@@ -2933,6 +2942,7 @@ mod parity_tests {
         use crate::menu::config::ScaleMode;
         for size in [vec2(960., 540.), vec2(1280., 1024.), vec2(1920., 810.)] {
             let mut game = Game::for_map(Map::Combat);
+            let mut motion = motion::Prediction::default();
             let (origin, scale) = crate::client_app::fit_viewport(ScaleMode::FitNearest, size);
             let mouse = origin + vec2(389., 113.) * scale;
             let mut shake = CameraShake::default();
@@ -2955,7 +2965,8 @@ mod parity_tests {
                     movement: if tick < 48 { Vec2::ZERO } else { Vec2::X },
                     ..Default::default()
                 };
-                predict_local(&mut game, input, view.world_at(pointer), dt);
+                motion.advance(&mut game.player, Map::Combat, input, tick as u32 + 1, dt);
+                game.player.track_pointer(view.world_at(pointer), dt, 1.);
                 let p = &game.player;
                 let grip = view.screen_at(p.render_grip_origin());
                 let arc = grip + view.screen_direction(p.aim) * grip.distance(pointer);

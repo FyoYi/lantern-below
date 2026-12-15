@@ -58,9 +58,32 @@ pub struct CarbineStep {
     pub queued_reload_started: bool,
 }
 
-struct Recoil {
+pub(crate) struct Recoil {
     direction: Vec2,
     elapsed: f32,
+}
+
+impl Recoil {
+    pub(crate) fn new(direction: Vec2) -> Self {
+        Self { direction, elapsed: 0. }
+    }
+
+    pub(crate) fn step(state: &mut Option<Self>, dt: f32, distance: f32) -> Vec2 {
+        let mut delta = Vec2::ZERO;
+        if let Some(recoil) = state.as_mut() {
+            let travel = |time: f32| {
+                let progress = ((time - BODY_DELAY) / BODY_RECOVERY).clamp(0.0, 1.0);
+                1.0 - (1.0 - progress).powi(2)
+            };
+            let before = travel(recoil.elapsed);
+            recoil.elapsed += dt;
+            delta = -recoil.direction * (distance * (travel(recoil.elapsed) - before));
+            if recoil.elapsed >= GUN_RECOVERY.max(BODY_DELAY + BODY_RECOVERY) {
+                *state = None;
+            }
+        }
+        delta
+    }
 }
 
 impl Default for Carbine {
@@ -150,22 +173,11 @@ impl Carbine {
                 }
             }
         }
-        let mut delta = Vec2::ZERO;
-        if let Some(recoil) = &mut self.recoil {
-            let travel = |time: f32| {
-                let progress = ((time - BODY_DELAY) / BODY_RECOVERY).clamp(0.0, 1.0);
-                1.0 - (1.0 - progress).powi(2)
-            };
-            let before = travel(recoil.elapsed);
-            recoil.elapsed += dt;
-            delta = -recoil.direction
-                * (self.settings[Field::Recoil]
-                    * self.recoil_mult
-                    * (travel(recoil.elapsed) - before));
-            if recoil.elapsed >= GUN_RECOVERY.max(BODY_DELAY + BODY_RECOVERY) {
-                self.recoil = None;
-            }
-        }
+        let delta = Recoil::step(
+            &mut self.recoil,
+            dt,
+            self.settings[Field::Recoil] * self.recoil_mult,
+        );
         let queued_reload_started = if self.reload_queued && self.bolt_shot_interval == 0. {
             self.reload_queued = false;
             self.start_reload()
@@ -211,10 +223,7 @@ impl Carbine {
     pub fn trigger_shot_visual(&mut self, aim: Vec2) {
         let dir = aim.normalize_or_zero();
         if dir != Vec2::ZERO {
-            self.recoil = Some(Recoil {
-                direction: dir,
-                elapsed: 0.0,
-            });
+            self.recoil = Some(Recoil::new(dir));
         }
         self.aim.fired();
     }
@@ -310,10 +319,7 @@ impl Carbine {
         if self.group == "snipers" {
             self.bolt_shot_interval = self.cooldown;
         }
-        self.recoil = Some(Recoil {
-            direction: aim,
-            elapsed: 0.0,
-        });
+        self.recoil = Some(Recoil::new(aim));
         Some(shot)
     }
 

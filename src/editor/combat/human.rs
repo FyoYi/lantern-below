@@ -45,7 +45,8 @@ impl HumanSeat {
         }
         p.weapon = weapon;
         p.pos = f.pos;
-        p.last_clear_pos = f.pos;
+        // Never replace the landing fallback with the top of low cover.
+        p.remember_floor(map);
         p.height = f.lift;
         p.vertical_speed = f.vertical_speed;
         p.aim = f.facing;
@@ -211,6 +212,12 @@ impl HumanSeat {
 }
 
 impl Battle {
+    pub fn local_motion(&self, slot: usize) -> Option<(f32, Vec2)> {
+        let seat = self.seats.get(slot)?.as_ref()?;
+        let f = self.fighters.get(slot)?.as_ref()?;
+        Some((f.vertical_speed, if f.lift > 0. { seat.player.last_clear_pos } else { f.pos }))
+    }
+
     pub fn set_slot_pointer(&mut self, slot: usize, target: Option<Vec2>) {
         if let Some(seat) = self.seats.get_mut(slot).and_then(Option::as_mut) {
             seat.pointer = target.filter(|p| p.length_squared().is_finite());

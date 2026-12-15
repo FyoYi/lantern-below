@@ -44,7 +44,7 @@ use std::{
 };
 
 const TICK_DT: f32 = lantern_below::net::protocol::SIM_STEP;
-const SNAPSHOT_EVERY_TICKS: u32 = 2; // 30 Hz snapshots
+use lantern_below::net::protocol::SNAPSHOT_EVERY_TICKS;
 const CLIENT_TIMEOUT_SECS: f32 = 12.0;
 const MAX_RETAINED_EVENTS: usize = 64;
 
@@ -61,6 +61,8 @@ struct HumanMember {
     ping_ms: u16,
     inventory_seq: u32,
     last_input_seq: u32,
+    motion: lantern_below::net::protocol::LocalMotion,
+    pending_jump: u32,
     input_time: Instant,
     last_ack_event_id: u32,
 }
@@ -367,6 +369,8 @@ impl Room {
         for h in &mut self.humans {
             h.last_ack_event_id = 0;
             h.last_input_seq = 0;
+            h.motion = Default::default();
+            h.pending_jump = 0;
             h.inventory_seq = 0;
         }
 
@@ -839,6 +843,16 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         tick: rm.tick,
         local_shots: rm.shot_count[human.slot],
         ack_input_seq: human.last_input_seq,
+        local_motion: if human.spectator {
+            Default::default()
+        } else {
+            let (vertical_speed, clear) = b.local_motion(ls).unwrap_or_default();
+            lantern_below::net::protocol::LocalMotion {
+                vertical_speed,
+                last_clear: clear.to_array(),
+                ..human.motion
+            }
+        },
         inventory_ack: human.inventory_seq,
         time: b.time,
         prep_timer: b.prep_timer,
@@ -1016,6 +1030,8 @@ fn main() {
                                     spectator: false,
                                     inventory_seq: 0,
                                     last_input_seq: 0,
+                                    motion: Default::default(),
+                                    pending_jump: 0,
                                     input_time: now,
                                     last_ack_event_id: 0,
                                 }],
@@ -1089,6 +1105,8 @@ fn main() {
                                 spectator: false,
                                 inventory_seq: 0,
                                 last_input_seq: 0,
+                                motion: Default::default(),
+                                pending_jump: 0,
                                 input_time: now,
                                 last_ack_event_id: 0,
                             });
@@ -1269,6 +1287,13 @@ fn main() {
                                 if let Some(h) = room.humans.iter_mut().find(|h| h.addr == src) {
                                     if !h.spectator && ni.seq > h.last_input_seq {
                                         ni.filter_switch(h.last_input_seq);
+                                        ni.filter_jump(h.last_input_seq);
+                                        h.motion.ack_tick = room.running.as_ref().map_or(0, |rm| rm.tick + 1);
+                                        if ni.flags & lantern_below::net::protocol::INPUT_BLOCKED != 0 {
+                                            h.pending_jump = 0;
+                                        } else if ni.flags & INPUT_JUMP != 0 {
+                                            h.pending_jump = ni.jump_seq;
+                                        }
                                         h.last_input_seq = ni.seq;
                                         h.input_time = now;
                                         human_slot = Some(h.slot);
@@ -1398,6 +1423,15 @@ fn main() {
                     rm.battle
                         .0
                         .advance_frame(TICK_DT, Default::default(), |_| {});
+                    for h in &mut room.humans {
+                        let edge = std::mem::take(&mut h.pending_jump);
+                        if edge != 0 && rm.battle.cues.iter().any(|(slot, cue)| {
+                            *slot == h.slot && matches!(cue, WeaponCue::Action(SoundCue::Jump))
+                        }) {
+                            h.motion.jump_seq = edge;
+                            h.motion.jump_tick = rm.tick;
+                        }
+                    }
                     rm.recent_sounds.extend(rm.battle.sound_events.drain(..));
 
                     // Collect authoritative events into reliable ring buffer
@@ -1412,6 +1446,9 @@ fn main() {
                             WeaponCue::Gun(CarbineSound::Shot)
                             | WeaponCue::Action(SoundCue::ShotgunBlast | SoundCue::CrossbowFire) => {
                                 rm.shot_count[slot] += 1;
+                                if let Some(h) = room.humans.iter_mut().find(|h| h.slot == slot) {
+                                    h.motion.last_shot_tick = rm.tick;
+                                }
                                 rm.push_event(NetEventKind::Shot {
                                     shot_id: rm.shot_count[slot],
                                     slot: slot as u8,

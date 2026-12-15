@@ -26,6 +26,7 @@ pub struct NetClient {
     pub pending_return_lobby: bool,
     pub input_seq: u32,
     pending_switch: Option<(u32, u8)>,
+    pending_jump: Option<u32>,
     pub last_event_id: u32,
     pub new_events: Vec<NetEvent>,
     recv_buf: Vec<u8>,
@@ -63,6 +64,7 @@ impl NetClient {
             pending_return_lobby: false,
             input_seq: 0,
             pending_switch: None,
+            pending_jump: None,
             last_event_id: 0,
             new_events: Vec::new(),
             recv_buf: vec![0u8; MAX_PACKET_BYTES],
@@ -159,6 +161,17 @@ impl NetClient {
             input.switch_seq = seq;
             input.switch_slot = slot;
         }
+        use crate::net::protocol::{INPUT_BLOCKED, INPUT_JUMP};
+        if input.flags & INPUT_BLOCKED != 0 {
+            self.pending_jump = None;
+            input.flags &= !INPUT_JUMP;
+        } else if input.flags & INPUT_JUMP != 0 {
+            self.pending_jump = Some(input.seq);
+        }
+        if let Some(seq) = self.pending_jump {
+            input.flags |= INPUT_JUMP;
+            input.jump_seq = seq;
+        }
         input.ack_event_id = self.last_event_id;
         self.send(&ClientPacket::Input(input));
         self.input_seq
@@ -205,6 +218,7 @@ impl NetClient {
                             }
                             self.in_match = true;
                             self.pending_switch = None;
+                            self.pending_jump = None;
                             self.recover_at = Instant::now() + std::time::Duration::from_secs(2);
                             self.last_event_id = 0;
                             self.new_events.clear();
@@ -236,6 +250,9 @@ impl NetClient {
                                 }
                                 if self.pending_switch.is_some_and(|(seq, _)| seq <= snap.ack_input_seq) {
                                     self.pending_switch = None;
+                                }
+                                if self.pending_jump.is_some_and(|seq| seq <= snap.ack_input_seq) {
+                                    self.pending_jump = None;
                                 }
                                 self.latest_snapshot = Some(snap);
                             }

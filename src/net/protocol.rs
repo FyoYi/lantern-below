@@ -19,8 +19,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 7;
 pub const SIM_STEP: f32 = 1. / 60.;
+pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
 pub const MAX_PACKET_BYTES: usize = 60_000;
 pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 8;
 
@@ -321,6 +322,8 @@ pub struct NetInput {
     pub ping_signal: u8,
     pub ping_x: f32,
     pub ping_y: f32,
+    /// Original rising edge, repeated only until acknowledged.
+    pub jump_seq: u32,
 }
 
 impl Default for NetInput {
@@ -341,6 +344,7 @@ impl Default for NetInput {
             ping_signal: 0,
             ping_x: 0.,
             ping_y: 0.,
+            jump_seq: 0,
         }
     }
 }
@@ -354,6 +358,12 @@ impl NetInput {
 
     pub fn throw_target(self) -> Option<Vec2> {
         (self.flags & INPUT_HAS_THROW != 0).then_some(vec2(self.throw_tx, self.throw_ty))
+    }
+
+    pub fn filter_jump(&mut self, last: u32) {
+        if self.jump_seq <= last || self.jump_seq > self.seq {
+            self.flags &= !INPUT_JUMP;
+        }
     }
 
     pub fn filter_switch(&mut self, last_input: u32) {
@@ -836,6 +846,17 @@ pub fn team_signal_from_u8(v: u8) -> TeamSignal {
     }
 }
 
+/// Private to the receiving seat. No client motion state is accepted upstream.
+#[derive(Default, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct LocalMotion {
+    pub vertical_speed: f32,
+    pub last_clear: [f32; 2],
+    pub ack_tick: u32,
+    pub jump_seq: u32,
+    pub jump_tick: u32,
+    pub last_shot_tick: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorldSnapshot {
     pub landed: Vec<(u8, WeaponKind, [f32; 2], [f32; 2], f32)>,
@@ -851,6 +872,7 @@ pub struct WorldSnapshot {
     pub tick: u32,
     pub local_shots: u32,
     pub ack_input_seq: u32,
+    pub local_motion: LocalMotion,
     pub inventory_ack: u32,
     pub time: f32,
     pub prep_timer: f32,
@@ -1153,4 +1175,39 @@ mod parity_tests {
         map.cells = vec![(84, 1), (14, 5), (98, 1)];
         assert!(map.decode().is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn unified_play_jump_retries_are_edges_not_held_inputs() {
+    let mut packet = NetInput {
+        flags: INPUT_HELD | INPUT_JUMP | INPUT_HAS_THROW,
+        jump_seq: 7,
+        seq: 9,
+        ..Default::default()
+    };
+    packet.filter_jump(6);
+    assert_ne!(packet.flags & INPUT_JUMP, 0);
+    packet.filter_jump(7);
+    assert_eq!(packet.flags, INPUT_HELD | INPUT_HAS_THROW);
+    packet.jump_seq = 10;
+    packet.flags |= INPUT_JUMP;
+    packet.filter_jump(8);
+    assert_eq!(packet.flags, INPUT_HELD | INPUT_HAS_THROW);
+}
+
+#[cfg(test)]
+#[test]
+fn unified_play_motion_requires_matching_wire_versions() {
+    let old = WirePacket {
+        magic: PROTOCOL_MAGIC,
+        version: 6,
+        payload: ClientPacket::HostReturnLobby,
+    };
+    assert!(decode_packet::<ClientPacket>(&bincode::serialize(&old).unwrap()).is_none());
+    let bytes = encode_packet(&old.payload).unwrap();
+    assert!(matches!(
+        decode_packet::<ClientPacket>(&bytes),
+        Some(ClientPacket::HostReturnLobby)
+    ));
 }

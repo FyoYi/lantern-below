@@ -191,6 +191,41 @@ pub struct Player {
 }
 
 impl Player {
+    /// Pure locomotion shared by the authority and local input replay. Only the
+    /// authoritative caller consumes the returned edges as gameplay events.
+    pub(crate) fn step_vertical(&mut self, map: Map, jump: bool, dt: f32) -> (bool, bool) {
+        let was_airborne = self.height > 0.;
+        let jumped = jump && !was_airborne;
+        let bal = crate::balance::combat_balance();
+        if jumped {
+            self.vertical_speed = bal.jump_speed;
+        }
+        if was_airborne || self.vertical_speed > 0. {
+            self.height = (self.height + self.vertical_speed * dt).max(0.);
+            self.vertical_speed -= bal.gravity * dt;
+        }
+        if map.blocked(self.pos, PLAYER_RADIUS, self.height) {
+            self.pos = self.last_clear_pos;
+        }
+        let landed = was_airborne && self.height == 0.;
+        if landed {
+            self.vertical_speed = 0.;
+        }
+        (jumped, landed)
+    }
+
+    pub(crate) fn move_intent(&mut self, map: Map, velocity: Vec2, dt: f32) -> Vec2 {
+        let before = self.pos;
+        self.pos = map.move_body(before, velocity * dt, PLAYER_RADIUS, self.height);
+        self.pos - before
+    }
+
+    pub(crate) fn remember_floor(&mut self, map: Map) {
+        if !map.blocked(self.pos, PLAYER_RADIUS, 0.) {
+            self.last_clear_pos = self.pos;
+        }
+    }
+
     pub(crate) fn new(map: Map, tuning: Tuning, profiles: WeaponProfiles) -> Self {
         let entry = map.entry();
         let initial_loadout = if map == Map::Combat {
@@ -2259,21 +2294,10 @@ impl Game {
         }
         player.invulnerable = (player.invulnerable - dt).max(0.0);
 
-        let bal = crate::balance::combat_balance();
-        let was_airborne = player.height > 0.0;
-        if controls.jump && !was_airborne {
-            player.vertical_speed = bal.jump_speed;
+        let (jumped, landed) = player.step_vertical(map, controls.jump, dt);
+        if jumped {
             sounds.push(SoundCue::Jump);
         }
-        if was_airborne || player.vertical_speed > 0.0 {
-            player.height = (player.height + player.vertical_speed * dt).max(0.0);
-            player.vertical_speed -= bal.gravity * dt;
-        }
-        if map.blocked(player.pos, PLAYER_RADIUS, player.height) {
-            // Return to the last open spot if the jump falls short of clearing the rubble.
-            player.pos = player.last_clear_pos;
-        }
-
         let airborne = player.height > 0.0;
         let carbine_request = player.weapon.is_some_and(WeaponKind::magazine_fed)
             && controls.charge
@@ -2301,14 +2325,7 @@ impl Game {
             .aim
             .advance(dt, crossbow_request, airborne, crossbow_time);
         let (speed, running) = player.movement_speed(controls.run, controls.movement);
-        let before_move = player.pos;
-        player.pos = map.move_body(
-            player.pos,
-            controls.movement * speed * dt,
-            PLAYER_RADIUS,
-            player.height,
-        );
-        let step = player.pos - before_move;
+        let step = player.move_intent(map, controls.movement * speed, dt);
         let moving = step.length_squared() > 0.0001;
         let kit = player.loadout.active_attachments();
         let recoil_mult = kit.recoil_multiplier();
@@ -2370,11 +2387,8 @@ impl Game {
                 player.height,
             );
         }
-        if !map.blocked(player.pos, PLAYER_RADIUS, 0.0) {
-            player.last_clear_pos = player.pos;
-        }
-        if was_airborne && player.height == 0.0 {
-            player.vertical_speed = 0.0;
+        player.remember_floor(map);
+        if landed {
             burst(sparks, player.pos, SparkKind::Dust, 9);
             sounds.push(SoundCue::Land);
         }
