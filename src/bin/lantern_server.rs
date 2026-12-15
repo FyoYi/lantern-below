@@ -19,7 +19,7 @@ use lantern_below::{
         protocol::{
             ClientPacket, F_AIMING, F_BURNING, F_FACING_LEFT, F_IN_SMOKE, F_INVULN, F_RELOADING,
             F_RUNNING, INPUT_ADS, INPUT_CYCLE_MODE, INPUT_DROP_SPARE, INPUT_HAS_PING,
-            INPUT_HAS_THROW, INPUT_HELD, INPUT_INTERACT, INPUT_JUMP, INPUT_PRESSED, INPUT_RELOAD,
+            INPUT_HAS_THROW, INPUT_HELD, INPUT_POINTER, INPUT_INTERACT, INPUT_JUMP, INPUT_PRESSED, INPUT_RELOAD,
             INPUT_RUN, LobbySlotInfo, LobbySnapshot, MAX_HUMAN_PLAYERS_PER_ROOM, MAX_PACKET_BYTES,
             MatchInit, MatchSlotMeta, NetCrate, NetDamagedTile, NetDrop, NetEvent, NetEventKind,
             NetFighter, NetGrenade, NetInput, NetPrepAction, NetSlotEntry, NetSlotStats,
@@ -84,53 +84,6 @@ impl std::ops::DerefMut for MatchWorld {
         self.0.battle.as_deref_mut().unwrap()
     }
 }
-impl MatchWorld {
-    fn inventory(
-        &mut self,
-        slot: usize,
-        action: Option<lantern_below::inventory_action::InventoryAction>,
-    ) {
-        let game = &mut self.0;
-        let battle = game.battle.as_mut().unwrap();
-        let Some(f) = battle.fighters[slot].as_mut() else {
-            return;
-        };
-        if f.hp <= 0.
-            || f.slot.role != Role::Human
-            || battle.prep_timer > 0.
-            || f.grenade_hand.pin_pulled
-            || f.grenade_hand.pulling_pin
-        {
-            return;
-        }
-        game.player.pos = f.pos;
-        game.player.aim = f.facing;
-        game.player.armor = f.armor;
-        let old = f.loadout.active_item();
-        game.player.loadout = f.loadout;
-        game.player.inventory = std::mem::take(&mut f.inventory);
-        game.player.apply_active_slot(true);
-        battle.set_inventory_slot(Some(slot));
-        if let Some(action) = action {
-            action.apply(game)
-        } else {
-            game.pick_up_skirmish_item()
-        }
-        let battle = game.battle.as_mut().unwrap();
-        battle.sync_human_loadout(game.player.loadout);
-        let f = battle.fighters[slot].as_mut().unwrap();
-        if f.loadout.active_item() != old {
-            f.finish_inventory_switch();
-        }
-        f.inventory = std::mem::take(&mut game.player.inventory);
-        f.armor = game.player.armor;
-        battle.set_inventory_slot(None);
-        for cue in game.sounds.drain(..) {
-            battle.cues.push((slot, WeaponCue::Action(cue)));
-        }
-    }
-}
-
 struct RunningMatch {
     battle: MatchWorld,
     starts: Vec<(SocketAddr, MatchInit)>,
@@ -371,15 +324,21 @@ impl Room {
             crate_pool: deployment.map_or_else(default_crate_pool, |d| d.crate_pool),
         };
 
-        let mut battle = Battle::new_with_rules(
+        let setup = lantern_below::editor::Setup {
             board,
             slots,
             config,
             rules,
-            self.config.seed,
-            tuning,
-            profiles,
-        );
+            seed: self.config.seed,
+            fog_of_war: self.config.fog_of_war,
+        };
+        let mut world = Box::new(lantern_below::game::Game::with_tuning(
+            lantern_below::arena::Map::Skirmish(setup),
+            *tuning,
+            Default::default(),
+            profiles.clone(),
+        ));
+        let battle = world.battle.as_mut().expect("skirmish world");
         if self.custom_map.is_some() {
             battle.spawn_points = spawn_tiles;
         }
@@ -432,16 +391,7 @@ impl Room {
         self.running = Some(RunningMatch {
             starts: inits.clone(),
             shot_count: [0; MAX_SLOTS],
-            battle: {
-                let mut game = lantern_below::game::Game::with_tuning(
-                    lantern_below::arena::Map::Combat,
-                    *tuning,
-                    Default::default(),
-                    profiles.clone(),
-                );
-                game.battle = Some(Box::new(battle));
-                MatchWorld(Box::new(game))
-            },
+            battle: MatchWorld(world),
             tick: 0,
             next_event_id: 0,
             event_ring: VecDeque::with_capacity(MAX_RETAINED_EVENTS),
@@ -1299,7 +1249,7 @@ fn main() {
                                 && seq > h.inventory_seq
                             {
                                 h.inventory_seq = seq;
-                                rm.battle.inventory(h.slot, Some(action));
+                                rm.battle.0.slot_inventory(h.slot, Some(action));
                             }
                         }
                         ClientPacket::Input(mut ni) => {
@@ -1337,6 +1287,7 @@ fn main() {
                                 {
                                     if ni.flags & lantern_below::net::protocol::INPUT_BLOCKED != 0 {
                                         rm.battle.human_inputs[slot] = None;
+                                        rm.battle.set_slot_pointer(slot, None);
                                         rm.battle.fighters[slot].as_mut().unwrap().cancel_trigger();
                                         continue;
                                     }
@@ -1348,10 +1299,13 @@ fn main() {
                                     }
                                     let mut input = net_input_to_bot_input(ni);
                                     if input.interact {
-                                        rm.battle.inventory(slot, None);
+                                        rm.battle.0.slot_inventory(slot, None);
                                         input.interact = false;
                                     }
                                     rm.battle.set_slot_input(slot, input);
+                                    let pointer = (ni.flags & INPUT_POINTER != 0)
+                                        .then_some(vec2(ni.throw_tx, ni.throw_ty));
+                                    rm.battle.set_slot_pointer(slot, pointer);
                                 }
                             }
                         }
@@ -1441,12 +1395,15 @@ fn main() {
                     for h in &room.humans {
                         if h.input_time.elapsed() > Duration::from_millis(350) {
                             rm.battle.human_inputs[h.slot] = None;
+                            rm.battle.set_slot_pointer(h.slot, None);
                         }
                     }
                     // Input and inventory actions can emit cues between simulation ticks.
                     let mut cues = std::mem::take(&mut rm.battle.cues);
                     rm.recent_sounds.append(&mut rm.battle.sound_events);
-                    rm.battle.update_step(None, TICK_DT, true);
+                    rm.battle
+                        .0
+                        .advance_frame(TICK_DT, Default::default(), |_| {});
                     rm.recent_sounds.extend(rm.battle.sound_events.drain(..));
 
                     // Collect authoritative events into reliable ring buffer

@@ -840,57 +840,24 @@ pub async fn run_client() {
                 session.camera.zoom = session.spectator_zoom;
             } else {
                 session.camera.zoom = 1.0;
-                let mut target = MapView::follow(session.game.map, session.game.camera_subject());
-                if session.game.has_live_player()
-                    && (session.game.player.weapon.is_some_and(WeaponKind::magazine_fed)
-                        || session.game.player.weapon == Some(WeaponKind::Crossbow))
-                {
-                    let (progress, reach) =
-                        if session.game.player.weapon == Some(WeaponKind::Crossbow) {
-                            (
-                                session.game.player.crossbow.aim.pose_progress(),
-                                session.game.player.crossbow.settings[Field::AimLook],
-                            )
-                        } else {
-                            (
-                                session.game.player.carbine.aim.pose_progress(),
-                                session.game.player.carbine.settings[Field::AimLook],
-                            )
-                        };
-                    let lead = ((pointer - vec2(WIDTH, HEIGHT) * 0.5) * 0.8).clamp_length_max(reach)
-                        * progress;
-                    if session.game.map != Map::Training {
-                        target.offset += lead;
-                    } else {
-                        let floor = arena::TRAINING_FLOOR;
-                        let padding = Vec2::splat(6.0);
-                        target.offset = (target.offset + lead).clamp(
-                            vec2(floor.x, floor.y) - padding,
-                            vec2(floor.right() - WIDTH, floor.bottom() - HEIGHT) + padding,
-                        );
-                    }
-                }
-                if let Map::Skirmish(setup) = session.game.map {
-                    let world_size = setup.board.size();
-                    target.offset = vec2(
-                        arena::clamp_camera_axis(target.offset.x, world_size, WIDTH),
-                        arena::clamp_camera_axis(target.offset.y, world_size, HEIGHT),
-                    );
-                }
-                session.camera.ease_toward(target, session.game.map, dt);
+                follow_player(
+                    &mut session.camera,
+                    &session.game,
+                    session.game.camera_subject(),
+                    session.game.has_live_player(),
+                    pointer,
+                    dt,
+                );
             }
         } else {
             session.camera_shake = CameraShake::default();
         }
-        let world_view = MapView {
-            rotation: if settings.camera_rotation {
-                session.camera_shake.rotation()
-            } else {
-                0.0
-            },
-            ..session.camera.pixel_aligned()
-        };
-        session.camera_shake.advance(dt);
+        let world_view = frame_view(
+            session.camera,
+            &mut session.camera_shake,
+            settings.camera_rotation,
+            dt,
+        );
         let mouse_target = world_view.pointer_target(session.game.map, pointer);
         let mouse_in_arena = mouse_target.is_some();
         let equip = (session.game.map == Map::Combat)
@@ -1247,59 +1214,39 @@ pub async fn run_client() {
                 0
             };
             let input = Controls {
-                movement: movement(&settings.keybinds),
                 aim_at: aim_target,
-                run: settings.keybinds.is_down(BindAction::Run),
-                jump: settings.keybinds.is_pressed(BindAction::Jump),
                 attack: atk_held,
                 attack_pressed: atk_pressed,
                 attack_released: atk_released,
                 charge,
                 aim_pressed,
-                reload: !inv_open && settings.keybinds.is_pressed(BindAction::Reload),
-                cycle_fire_mode: !inv_open && settings.keybinds.is_pressed(BindAction::FireMode),
                 pick_up: !inv_open && interact,
                 equip: if inv_open { None } else { equip },
                 switch_slot,
                 scroll_slot,
+                ..combat_input(&settings.keybinds, inv_open)
             };
-            for (step_idx, (step, input)) in input.frame_steps(dt).enumerate() {
-                session.game.update_step(step, input, step_idx == 0, false);
-                if let Some(b) = &session.game.battle {
-                    let listener = session.game.camera_subject();
+            session.game.advance_frame(dt, input, |game| {
+                if let Some(b) = &game.battle {
+                    let listener = game.camera_subject();
                     for &(id, cue) in &b.cues {
                         let f = b.fighters[id].as_ref().unwrap();
-                        game_audio.play_rival(
-                            cue,
-                            f.slot.weapon,
-                            f.pos,
-                            listener,
-                            session.game.time,
-                        );
+                        game_audio.play_rival(cue, f.slot.weapon, f.pos, listener, game.time);
                     }
                 }
-                for &cue in &session.game.carbine_effects.sounds {
+                for &cue in &game.carbine_effects.sounds {
                     if matches!(cue, carbine::CarbineSound::Shot) {
-                        session.camera_shake.start(
-                            session.game.player.carbine.settings[Field::CameraShake],
-                            0.12,
-                        );
+                        if let Some(w) = game.player.weapon {
+                            shot_shake(&mut session.camera_shake, game, w);
+                        }
                     }
-                    game_audio.play_carbine(
-                        cue,
-                        session.game.player.weapon,
-                        session.game.player.pos,
-                        session.game.time,
-                    );
+                    game_audio.play_carbine(cue, game.player.weapon, game.player.pos, game.time);
                 }
-                let listener = session.game.camera_subject();
-                for &cue in &session.game.sounds {
+                let listener = game.camera_subject();
+                for &cue in &game.sounds {
                     match cue {
                         SoundCue::ShotgunBlast => {
-                            session.camera_shake.start(
-                                session.game.player.shotgun.settings[Field::CameraShake],
-                                0.16,
-                            );
+                            shot_shake(&mut session.camera_shake, game, WeaponKind::Shotgun);
                         }
                         SoundCue::FragExplode { pos } => {
                             let prox = (1.0 - pos.distance(listener) / 240.0).clamp(0.0, 1.0);
@@ -1309,10 +1256,9 @@ pub async fn run_client() {
                         }
                         _ => {}
                     }
-                    game_audio.play_cue(cue, listener, session.game.time);
+                    game_audio.play_cue(cue, listener, game.time);
                 }
-            }
-            session.game.refresh_fog();
+            });
         } else {
             session.ping_wheel.holding = false;
             session.ping_wheel.open = false;
@@ -1330,26 +1276,13 @@ pub async fn run_client() {
         show_mouse(cursor.is_none() && !session.ping_wheel.open);
 
         session.game.dev_overlay = gun_menu.overlay_options();
-        canvas_camera.zoom = base_zoom * world_view.zoom;
-        canvas_camera.target = canvas_center + world_view.offset;
-        canvas_camera.rotation = world_view.rotation;
-        set_camera(&canvas_camera);
-        view::draw_world(
-            &session.game,
+        view::draw_match(
+            &mut canvas_camera,
+            base_zoom,
+            canvas_center,
             &hero,
-            &weapons,
             &gear,
-            world_view.visible(),
-            settings.language,
             &mut fog_renderer,
-            free_cam_active,
-        );
-
-        canvas_camera.zoom = base_zoom;
-        canvas_camera.target = canvas_center;
-        canvas_camera.rotation = 0.0;
-        set_camera(&canvas_camera);
-        view::draw_ui(
             &session.game,
             &weapons,
             paused,
@@ -1468,6 +1401,66 @@ pub async fn run_client() {
     }
 }
 
+pub(crate) fn frame_view(
+    camera: MapView,
+    shake: &mut CameraShake,
+    rotation: bool,
+    dt: f32,
+) -> MapView {
+    let view = MapView {
+        rotation: if rotation { shake.rotation() } else { 0. },
+        ..camera.pixel_aligned()
+    };
+    shake.advance(dt);
+    view
+}
+
+pub(crate) fn follow_player(
+    camera: &mut MapView,
+    game: &Game,
+    focus: Vec2,
+    live: bool,
+    pointer: Vec2,
+    dt: f32,
+) {
+    let mut target = MapView::follow(game.map, focus);
+    if live
+        && (game.player.weapon.is_some_and(WeaponKind::magazine_fed)
+            || game.player.weapon == Some(WeaponKind::Crossbow))
+    {
+        let (progress, reach) = if game.player.weapon == Some(WeaponKind::Crossbow) {
+            (
+                game.player.crossbow.aim.pose_progress(),
+                game.player.crossbow.settings[Field::AimLook],
+            )
+        } else {
+            (
+                game.player.carbine.aim.pose_progress(),
+                game.player.carbine.settings[Field::AimLook],
+            )
+        };
+        let lead = ((pointer - vec2(WIDTH, HEIGHT) * 0.5) * 0.8).clamp_length_max(reach) * progress;
+        if game.map != Map::Training {
+            target.offset += lead;
+        } else {
+            let floor = arena::TRAINING_FLOOR;
+            let padding = Vec2::splat(6.0);
+            target.offset = (target.offset + lead).clamp(
+                vec2(floor.x, floor.y) - padding,
+                vec2(floor.right() - WIDTH, floor.bottom() - HEIGHT) + padding,
+            );
+        }
+    }
+    if let Map::Skirmish(setup) = game.map {
+        let world_size = setup.board.size();
+        target.offset = vec2(
+            arena::clamp_camera_axis(target.offset.x, world_size, WIDTH),
+            arena::clamp_camera_axis(target.offset.y, world_size, HEIGHT),
+        );
+    }
+    camera.ease_toward(target, game.map, dt);
+}
+
 fn present(
     canvas_camera: &Camera2D,
     origin: Vec2,
@@ -1518,6 +1511,26 @@ fn weapon_selection() -> Option<WeaponKind> {
         .find_map(|(key, kind)| is_key_pressed(key).then_some(kind))
 }
 
+pub(crate) fn combat_input(keys: &KeyBindings, inventory_open: bool) -> Controls {
+    Controls {
+        movement: movement(keys),
+        run: keys.is_down(BindAction::Run),
+        jump: keys.is_pressed(BindAction::Jump),
+        reload: !inventory_open && keys.is_pressed(BindAction::Reload),
+        cycle_fire_mode: !inventory_open && keys.is_pressed(BindAction::FireMode),
+        pick_up: !inventory_open && keys.is_pressed(BindAction::Interact),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn shot_shake(shake: &mut CameraShake, game: &Game, weapon: WeaponKind) {
+    if weapon == WeaponKind::Shotgun {
+        shake.start(game.player.shotgun.settings[Field::CameraShake], 0.16);
+    } else if weapon.magazine_fed() {
+        shake.start(game.player.carbine.settings[Field::CameraShake], 0.12);
+    }
+}
+
 fn movement(keybinds: &KeyBindings) -> Vec2 {
     let right = keybinds.is_down(BindAction::MoveRight);
     let left = keybinds.is_down(BindAction::MoveLeft);
@@ -1531,7 +1544,10 @@ fn movement(keybinds: &KeyBindings) -> Vec2 {
 }
 
 fn viewport(mode: ScaleMode) -> (Vec2, f32) {
-    let window_size = vec2(screen_width(), screen_height());
+    fit_viewport(mode, vec2(screen_width(), screen_height()))
+}
+
+pub(crate) fn fit_viewport(mode: ScaleMode, window_size: Vec2) -> (Vec2, f32) {
     let logical_size = vec2(WIDTH, HEIGHT);
     let fit = (window_size / logical_size).min_element().max(0.01);
     let scale = match mode {

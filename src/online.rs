@@ -2,7 +2,6 @@ use crate::{
     arena::{CameraShake, HEIGHT, Map, MapView, WIDTH},
     armor::{ArmorLevel, ArmorState},
     audio::{GameAudio, UiSfx},
-    balance::combat_balance,
     carbine::{CarbineSound, ShotOrigin},
     editor::{
         Level, MatchConfig, MatchMode, MatchRules, PlayMode, Role, Setup, Slot,
@@ -12,9 +11,7 @@ use crate::{
             GroundDrop, HP, KillEvent, SupplyCrate, TeamPreset, Trail, default_crate_pool,
         },
     },
-    game::{
-        DAMAGE_POPUP_TIME, DamagePopup, Game, HitMarker, KillBanner, KillVictim, MAX_HEALTH, Phase,
-    },
+    game::{DamagePopup, Game, HitMarker, KillBanner, KillVictim, MAX_HEALTH, Phase},
     gear_art::GearSprites,
     grenade::{
         ActiveGrenade, ExplosionBurst, FirePatch, FireZone, Loadout, SmokeCloud, SlotItem,
@@ -325,14 +322,12 @@ impl OnlineMatchState {
         }
         if w == WeaponKind::Shotgun {
             self.game.player.shotgun.trigger_shot_visual();
-            self.camera_shake
-                .start(self.game.player.shotgun.settings[Field::CameraShake], 0.16);
+            crate::client_app::shot_shake(&mut self.camera_shake, &self.game, w);
         } else if w == WeaponKind::Crossbow {
             self.game.player.crossbow.trigger_shot_visual();
         } else if w.magazine_fed() {
             self.game.player.carbine.trigger_shot_visual(aim);
-            self.camera_shake
-                .start(self.game.player.carbine.settings[Field::CameraShake], 0.12);
+            crate::client_app::shot_shake(&mut self.camera_shake, &self.game, w);
         } else if w == WeaponKind::Dagger {
             self.game.player.dagger.advance(0.0, true);
         }
@@ -2125,17 +2120,13 @@ impl OnlineController {
         // Advance visual FX inside shadow Game & Battle (100% single-player parity)
         ms.game.time += dt;
         ms.local_hurt_flash = (ms.local_hurt_flash - dt).max(0.0);
-        ms.camera_shake.advance(dt);
         ms.game.carbine_effects.advance(ms.game.map, dt);
         for cue in ms.game.carbine_effects.sounds.drain(..) {
             audio.play_carbine(cue, ms.game.player.weapon, ms.local_pred_pos, now);
         }
         advance_sound_prints(&mut ms.game.sound_prints, dt);
         ms.game.player.switch_timer = (ms.game.player.switch_timer - dt).max(0.0);
-        ms.game
-            .player
-            .crossbow
-            .advance(dt, ms.aim_dir, false, false, false);
+
         if let Some(b) = ms.game.battle.as_mut() {
             b.trails.retain_mut(|t| {
                 t.age += dt;
@@ -2146,24 +2137,7 @@ impl OnlineController {
                 e.remaining > 0.0
             });
         }
-        ms.game.damage_popups.retain_mut(|p| {
-            p.age += dt;
-            p.origin += p.velocity * dt;
-            p.velocity *= 0.92;
-            p.age < DAMAGE_POPUP_TIME
-        });
-        if let Some(hm) = ms.game.hit_marker.as_mut() {
-            hm.age += dt;
-            if hm.age >= hm.ttl {
-                ms.game.hit_marker = None;
-            }
-        }
-        if let Some(kb) = ms.game.kill_banner.as_mut() {
-            kb.age += dt;
-            if kb.age >= kb.ttl {
-                ms.game.kill_banner = None;
-            }
-        }
+        ms.game.advance_feedback(dt);
 
         // Interpolate remote fighters smoothly and sync them into shadow Battle
         let blend = 1.0 - (-18.0 * dt).exp();
@@ -2175,6 +2149,92 @@ impl OnlineController {
                     f.render_pos = f.render_pos.lerp(f.target_pos, blend);
                 }
             }
+        }
+
+        // Update camera smoothly toward local player (or spectate alive teammate while dead — exact single-player!)
+        let world_size = ms.game.battle.as_ref().map_or(WIDTH, |b| b.board.size());
+        let my_team = ms.slot_team(ls);
+        let cam_focus = if is_alive {
+            ms.local_pred_pos
+        } else {
+            ms.fighters
+                .iter()
+                .enumerate()
+                .find_map(|(i, slot)| {
+                    let f = slot.as_ref()?;
+                    (i != ls_idx && f.last.hp > 0.0 && ms.slot_team(i as u8) == my_team)
+                        .then_some(f.render_pos)
+                })
+                .unwrap_or(Vec2::splat(world_size * 0.5))
+        };
+        if ms.init.spectator {
+            if !ms.pause_open && !match_ended && !show_map {
+                if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::V) {
+                    ms.spectator_free = !ms.spectator_free;
+                }
+                if is_key_pressed(KeyCode::Tab) {
+                    if !ms.spectator_free
+                        && let Some(b) = ms.game.battle.as_mut()
+                    {
+                        b.next_observer();
+                    }
+                    ms.spectator_free = false;
+                }
+            }
+            if !ms.spectator_free {
+                ms.spectator_target_zoom = 1.;
+                ms.camera.zoom = 1.;
+                if let Some((_, f)) = ms.game.battle.as_ref().and_then(|b| b.observed()) {
+                    ms.camera = MapView::follow(ms.game.map, f.pos);
+                }
+            } else if !ms.pause_open && !match_ended && !show_map {
+                let down = |a| u8::from(settings.keybinds.get(a).is_down()) as f32;
+                let axis = vec2(
+                    down(BindAction::MoveRight) - down(BindAction::MoveLeft),
+                    down(BindAction::MoveDown) - down(BindAction::MoveUp),
+                );
+                let wheel = mouse_wheel().1;
+                let notch = if wheel.abs() > 10. {
+                    wheel / 120.
+                } else {
+                    wheel
+                };
+                ms.spectator_target_zoom = (ms.spectator_target_zoom
+                    * 1.08f32.powf(notch.clamp(-2., 2.)))
+                .clamp(0.35, 2.2);
+                ms.camera.zoom +=
+                    (ms.spectator_target_zoom - ms.camera.zoom) * (1. - (-10. * dt).exp());
+                let boost = if settings.keybinds.is_down(BindAction::Run) {
+                    1.8
+                } else {
+                    1.
+                };
+                let center = vec2(WIDTH, HEIGHT) * 0.5;
+                ms.camera.offset = (ms.camera.offset
+                    + center
+                    + axis.normalize_or_zero() * 220. * boost * dt / ms.camera.zoom)
+                    .clamp(Vec2::ZERO, Vec2::splat(world_size))
+                    - center;
+            }
+        } else {
+            crate::client_app::follow_player(
+                &mut ms.camera,
+                &ms.game,
+                cam_focus,
+                is_alive,
+                pointer,
+                dt,
+            );
+        }
+        let world_view = crate::client_app::frame_view(
+            ms.camera,
+            &mut ms.camera_shake,
+            settings.camera_rotation,
+            dt,
+        );
+
+        if let Some(lf) = local_fighter {
+            ms.local_pred_height = ms.local_pred_height.lerp(lf.lift, 1.0 - (-26.0 * dt).exp());
         }
 
         // Sample local controls & predict movement when alive
@@ -2190,13 +2250,9 @@ impl OnlineController {
         }
         if is_alive && !ms.pause_open && !ms.inventory.open && !match_ended {
             let kb = &settings.keybinds;
-            let mut mv = Vec2::ZERO;
-            if kb.get(BindAction::MoveUp).is_down() { mv.y -= 1.0; }
-            if kb.get(BindAction::MoveDown).is_down() { mv.y += 1.0; }
-            if kb.get(BindAction::MoveLeft).is_down() { mv.x -= 1.0; }
-            if kb.get(BindAction::MoveRight).is_down() { mv.x += 1.0; }
-            let mv_n = mv.normalize_or_zero();
-            let run = kb.get(BindAction::Run).is_down();
+            let input = crate::client_app::combat_input(kb, false);
+            let mv_n = input.movement;
+            let run = input.run;
             let ads = kb.get(BindAction::Aim).is_down();
             let ads_pressed = kb.is_pressed(BindAction::Aim) || (ads && !ms.prev_ads_down);
             ms.prev_ads_down = ads;
@@ -2208,59 +2264,23 @@ impl OnlineController {
                 && (kb.is_pressed(BindAction::Attack) || (fire_down && !ms.prev_fire_down));
             let fire_released = !fire_down && ms.prev_fire_down;
             ms.prev_fire_down = fire_down;
-            let reload = kb.get(BindAction::Reload).is_pressed();
-            let jump = kb.get(BindAction::Jump).is_pressed();
-            let interact = kb.get(BindAction::Interact).is_pressed()
+            let reload = input.reload;
+            let jump = input.jump;
+            let interact = input.pick_up
                 || default_alias(settings, BindAction::Interact, KeyCode::F, KeyCode::E);
-            let cycle_mode = kb.get(BindAction::FireMode).is_pressed();
+            let cycle_mode = input.cycle_fire_mode;
             let drop_spare = is_key_pressed(KeyCode::G);
 
             // Aim world position from screen pointer + camera
-            let world_pointer = ms.camera.world_at(pointer);
-            let aim_vec = (world_pointer - (ms.local_pred_pos - Vec2::Y * GRIP_HEIGHT)).normalize_or_zero();
-            if aim_vec.length_squared() > 0.01 {
-                ms.aim_dir = aim_vec;
-            }
+            let world_pointer = world_view.world_at(pointer);
 
-            // Local client-side movement prediction (0ms perceived input lag)
-            let bal = combat_balance();
-            let p = &ms.game.player;
-            let (weight, aiming) = match p.weapon {
-                Some(w) if w.magazine_fed() => {
-                    (p.carbine.settings.move_scale(), p.carbine.aim.ready())
-                }
-                Some(WeaponKind::Shotgun) => {
-                    (p.shotgun.settings.move_scale(), p.shotgun.aim.ready())
-                }
-                Some(WeaponKind::Crossbow) => {
-                    (p.crossbow.settings.move_scale(), p.crossbow.aim.ready())
-                }
-                _ => (1., false),
-            };
-            let speed = weight
-                * if aiming {
-                    bal.walk_speed * bal.aim_walk_scale
-                } else if run {
-                    bal.run_speed
-                } else {
-                    bal.walk_speed
-                };
-            let old = ms.local_pred_pos;
-            if let Some(b) = ms.game.battle.as_ref() {
-                ms.local_pred_pos = b.board.move_body(old, mv_n * speed * dt);
-            }
-            local_moved = ms.local_pred_pos.distance_squared(old) > 0.0001;
-            let facing_x = if ms.aim_dir.x < 0.0 { -1.0 } else { 1.0 };
-            let vel_x = (ms.local_pred_pos.x - old.x) / dt.max(0.001);
-            let backpedal = local_moved && vel_x * facing_x < -4.0;
-            let airborne = ms.local_pred_height > 0.2 || local_fighter.is_some_and(|f| f.lift > 0.2);
-            ms.game.player.animation.advance_with_motion(
-                dt,
-                local_moved,
-                run && !ads && local_moved,
-                airborne,
-                backpedal,
-            );
+            let p = &mut ms.game.player;
+            p.pos = ms.local_pred_pos;
+            p.height = ms.local_pred_height;
+            p.aim = ms.aim_dir;
+            local_moved = predict_local(&mut ms.game, input, world_pointer, dt);
+            ms.local_pred_pos = ms.game.player.pos;
+            ms.aim_dir = ms.game.player.aim;
 
             // Team Ping Wheel (Middle-Click) & Z/X/C tactical pings (100% single-player parity)
             let mut ping_out: Option<(TeamSignal, Vec2)> = None;
@@ -2375,7 +2395,7 @@ impl OnlineController {
                 ms.game.player.grenade_hand.reset();
             }
 
-            let mut flags = 0u16;
+            let mut flags = crate::net::protocol::INPUT_POINTER;
             // Don't fire gun while holding throwable slot!
             if active_throw.is_some() {
                 if fire_down {
@@ -2547,13 +2567,13 @@ impl OnlineController {
 
         // Sync shadow Player (exact single-player draw_player, HUD, aim pose, reload reticle, smoke veil)
         if let Some(lf) = local_fighter {
-            let h_blend = 1.0 - (-26.0 * dt).exp();
-            ms.local_pred_height = ms.local_pred_height.lerp(lf.lift, h_blend);
             let airborne = ms.local_pred_height > 0.2;
             let p = &mut ms.game.player;
             p.pos = ms.local_pred_pos;
             p.aim = ms.aim_dir;
-            p.facing_left = ms.aim_dir.x < 0.0;
+            if ms.aim_dir.x.abs() > 0.12 {
+                p.facing_left = ms.aim_dir.x < 0.0;
+            }
             p.height = ms.local_pred_height;
             p.health = ((lf.hp / HP).clamp(0.0, 1.0) * f32::from(MAX_HEALTH)).ceil() as u8;
             p.armor = ArmorState {
@@ -2625,112 +2645,7 @@ impl OnlineController {
         // Refresh exact single-player FogOfWar
         ms.game.refresh_fog();
 
-        // Update camera smoothly toward local player (or spectate alive teammate while dead — exact single-player!)
-        let world_size = ms.game.battle.as_ref().map_or(WIDTH, |b| b.board.size());
-        let my_team = ms.slot_team(ls);
-        let cam_focus = if is_alive {
-            ms.local_pred_pos
-        } else {
-            ms.fighters
-                .iter()
-                .enumerate()
-                .find_map(|(i, slot)| {
-                    let f = slot.as_ref()?;
-                    (i != ls_idx && f.last.hp > 0.0 && ms.slot_team(i as u8) == my_team)
-                        .then_some(f.render_pos)
-                })
-                .unwrap_or(Vec2::splat(world_size * 0.5))
-        };
-        let p = &ms.game.player;
-        let lead = if is_alive
-            && p.weapon
-                .is_some_and(|w| w.magazine_fed() || w == WeaponKind::Crossbow)
-        {
-            let (progress, reach) = if p.weapon == Some(WeaponKind::Crossbow) {
-                (
-                    p.crossbow.aim.pose_progress(),
-                    p.crossbow.settings[Field::AimLook],
-                )
-            } else {
-                (
-                    p.carbine.aim.pose_progress(),
-                    p.carbine.settings[Field::AimLook],
-                )
-            };
-            ((pointer - vec2(WIDTH, HEIGHT) * 0.5) * 0.8).clamp_length_max(reach) * progress
-        } else {
-            Vec2::ZERO
-        };
-        let cam_focus = cam_focus + lead;
-        let target_off = vec2(
-            crate::arena::clamp_camera_axis(cam_focus.x - WIDTH * 0.5, world_size, WIDTH),
-            crate::arena::clamp_camera_axis(cam_focus.y - HEIGHT * 0.5, world_size, HEIGHT),
-        );
-        if ms.init.spectator {
-            if !ms.pause_open && !match_ended && !show_map {
-                if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::V) {
-                    ms.spectator_free = !ms.spectator_free;
-                }
-                if is_key_pressed(KeyCode::Tab) {
-                    if !ms.spectator_free && let Some(b) = ms.game.battle.as_mut() {
-                        b.next_observer();
-                    }
-                    ms.spectator_free = false;
-                }
-            }
-            if !ms.spectator_free {
-                ms.spectator_target_zoom = 1.;
-                ms.camera.zoom = 1.;
-                if let Some((_, f)) = ms.game.battle.as_ref().and_then(|b| b.observed()) {
-                    ms.camera = MapView::follow(ms.game.map, f.pos);
-                }
-            } else if !ms.pause_open && !match_ended && !show_map {
-                let down = |a| u8::from(settings.keybinds.get(a).is_down()) as f32;
-                let axis = vec2(
-                    down(BindAction::MoveRight) - down(BindAction::MoveLeft),
-                    down(BindAction::MoveDown) - down(BindAction::MoveUp),
-                );
-                let wheel = mouse_wheel().1;
-                let notch = if wheel.abs() > 10. {
-                    wheel / 120.
-                } else {
-                    wheel
-                };
-                ms.spectator_target_zoom = (ms.spectator_target_zoom
-                    * 1.08f32.powf(notch.clamp(-2., 2.)))
-                .clamp(0.35, 2.2);
-                ms.camera.zoom +=
-                    (ms.spectator_target_zoom - ms.camera.zoom) * (1. - (-10. * dt).exp());
-                let boost = if settings.keybinds.is_down(BindAction::Run) {
-                    1.8
-                } else {
-                    1.
-                };
-                let center = vec2(WIDTH, HEIGHT) * 0.5;
-                ms.camera.offset = (ms.camera.offset
-                    + center
-                    + axis.normalize_or_zero() * 220. * boost * dt / ms.camera.zoom)
-                    .clamp(Vec2::ZERO, Vec2::splat(world_size))
-                    - center;
-            }
-        } else {
-            ms.camera.offset = ms.camera.offset.lerp(target_off, 1.0 - (-6.0 * dt).exp());
-        }
-        let world_view = MapView {
-            offset: ms.camera.offset.round(),
-            rotation: if settings.camera_rotation {
-                ms.camera_shake.rotation()
-            } else {
-                0.
-            },
-            zoom: ms.camera.zoom,
-        };
-
-        // === WORLD RENDER (100% identical to single-player view::draw_world) ===
-        canvas_camera.zoom = base_zoom * world_view.zoom;
-        canvas_camera.target = canvas_center + world_view.offset;
-        canvas_camera.rotation = world_view.rotation;
-        set_camera(canvas_camera);
+        // === WORLD RENDER and screen-space HUD ===
         let binds = settings.keybinds;
         use crate::menu::config::InputBind;
         let interact = binds.get(BindAction::Interact);
@@ -2745,29 +2660,18 @@ impl OnlineController {
                 interact.label(settings.language)
             },
         );
-        view::draw_world(
-            &ms.game,
-            hero,
-            weapons,
-            gear,
-            world_view.visible(),
-            settings.language,
-            fog_renderer,
-            ms.init.spectator && ms.spectator_free,
-        );
-
-        // === SCREEN-SPACE UI RENDER (100% identical to single-player view::draw_ui) ===
-        canvas_camera.zoom = base_zoom;
-        canvas_camera.target = canvas_center;
-        canvas_camera.rotation = 0.0;
-        set_camera(canvas_camera);
-
         let aiming_live =
             is_alive && !ms.pause_open && !ms.inventory.open && !match_ended && !show_map;
         let cursor = aiming_live.then_some(pointer);
         show_mouse(!aiming_live);
 
-        view::draw_ui(
+        view::draw_match(
+            canvas_camera,
+            base_zoom,
+            canvas_center,
+            hero,
+            gear,
+            fog_renderer,
             &ms.game,
             weapons,
             ms.pause_open,
@@ -2943,10 +2847,78 @@ fn draw_text_input_box(rect: Rect, text: &str, active: bool, now: f32) {
     label(&shown, rect.x + 5.0, rect.y + (rect.h - height("A", 0.56)) * 0.5, 0.56, IVORY);
 }
 
+// Begin with the reconciled pose. Prediction must not fire a second shot or
+// consume ammunition, so only movement, turning and animation run here.
+fn predict_local(game: &mut Game, input: crate::game::Controls, target: Vec2, dt: f32) -> bool {
+    let map = game.live_map();
+    let p = &mut game.player;
+    let (speed, running) = p.movement_speed(input.run, input.movement);
+    let before = p.pos;
+    p.pos = map.move_body(
+        before,
+        input.movement * speed * dt,
+        crate::arena::PLAYER_RADIUS,
+        p.height,
+    );
+    let step = p.pos - before;
+    let moving = step.length_squared() > 0.0001;
+    let facing_x = if p.facing_left { -1. } else { 1. };
+    p.animation.advance_with_motion(
+        dt,
+        moving,
+        running,
+        p.height > 0.,
+        moving && step.x * facing_x < -0.05,
+    );
+    p.track_pointer(target, dt, 1.);
+    moving
+}
+
 #[cfg(test)]
 mod parity_tests {
     use super::*;
     use crate::gun_settings::{FireMode, Gun, GunSettings};
+
+    #[test]
+    fn unified_play_reconciled_pointer_survives_lift_zoom_and_letterboxing() {
+        use crate::menu::config::ScaleMode;
+        for size in [vec2(960., 540.), vec2(1280., 1024.), vec2(1920., 810.)] {
+            let mut game = Game::for_map(Map::Combat);
+            let (origin, scale) = crate::client_app::fit_viewport(ScaleMode::FitNearest, size);
+            let mouse = origin + vec2(389., 113.) * scale;
+            let mut shake = CameraShake::default();
+            shake.start(1.5, 0.12);
+            game.player.aim = Vec2::X;
+            for tick in 0..96 {
+                let dt = 1. / 60.;
+                let camera = MapView {
+                    offset: vec2(0.31, 0.9),
+                    rotation: 0.,
+                    zoom: 1.25,
+                };
+                let view = crate::client_app::frame_view(camera, &mut shake, true, dt);
+                let pointer = (mouse - origin) / scale;
+                let p = &mut game.player;
+                p.pos = vec2(if tick < 48 { 230.3 } else { 238.6 }, 135.4);
+                let sample = [0., 5., 15., 22., 20., 12., 4., 0.][(tick / 6) % 8];
+                p.height = p.height.lerp(sample, 1. - (-26.0_f32 * dt).exp());
+                let input = crate::game::Controls {
+                    movement: if tick < 48 { Vec2::ZERO } else { Vec2::X },
+                    ..Default::default()
+                };
+                predict_local(&mut game, input, view.world_at(pointer), dt);
+                let p = &game.player;
+                let grip = view.screen_at(p.render_grip_origin());
+                let arc = grip + view.screen_direction(p.aim) * grip.distance(pointer);
+                if tick > 8 {
+                    assert!(
+                        (origin + arc * scale).distance(mouse) < 0.001,
+                        "{size:?} tick {tick}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn server_authoritative_prediction_tracks_real_fixed_step_under_stalls() {

@@ -1,3 +1,4 @@
+mod human;
 use super::{
     ai::{
         self, BotBrain, BotDropAction, BotInput, BotView, ControlZoneInfo, CrateInfo, DropInfo,
@@ -16,7 +17,7 @@ use crate::{
     carbine::{Carbine, ShotOrigin},
     grenade::{self, BurnState, CrateItem, GrenadeKind, GrenadeWorld, Loadout, SlotEntry, SlotItem},
     gun_settings::{Field, GunSettings, Tuning},
-    hero::{Footstep, HeroSkin, contour_hit_fraction_skin},
+    hero::{Footstep, HeroSkin},
     inventory::BackpackKind,
     shotgun::Shotgun,
     sound_print::{SoundEvent, SoundKind},
@@ -659,101 +660,6 @@ impl Fighter {
         self.dagger = Default::default();
         self.crossbow = None;
     }
-    fn trigger_special(
-        &mut self,
-        input: BotInput,
-        dt: f32,
-        cues: &mut Vec<(usize, WeaponCue)>,
-        slot: usize,
-    ) -> Option<FiredShot> {
-        use crate::{
-            crossbow::CrossbowSound,
-            weapon::{Attack, WeaponKind},
-        };
-        let mut sound = |s| cues.push((slot, WeaponCue::Action(s)));
-        if self.slot.weapon == WeaponKind::Crossbow {
-            let Arm::Magazine(g) = &mut self.arm else {
-                return None;
-            };
-            let cb = self.crossbow.get_or_insert_with(|| {
-                crate::crossbow::Crossbow::from_saved(g.settings, Some(g.rounds()), g.reserve)
-            });
-            cb.reserve = g.reserve;
-            cb.recoil_mult = g.recoil_mult;
-            cb.spread_mult = g.spread_mult;
-            cb.aim.set_movement(input.movement != Vec2::ZERO, input.run);
-            cb.aim
-                .advance(dt, input.ads, self.lift > 0., cb.settings[Field::AimTime]);
-            let (shot, sounds) =
-                cb.advance(dt, self.facing, input.held, input.pressed, input.reload);
-            for s in sounds {
-                match s {
-                    CrossbowSound::Draw => sound(SoundCue::CrossbowDraw),
-                    CrossbowSound::Latch => sound(SoundCue::CrossbowLatch),
-                    CrossbowSound::DryFire => sound(SoundCue::CarbineDryFire),
-                    CrossbowSound::Fire => {}
-                }
-            }
-            g.reserve = cb.reserve;
-            g.set_rounds(cb.rounds);
-            return shot.map(FiredShot::Gun);
-        }
-        let Arm::Blade {
-            profile, braced, ..
-        } = &mut self.arm
-        else {
-            return None;
-        };
-        let charge = self.melee.charge_fraction();
-        let attack = if self.slot.weapon == WeaponKind::Spear {
-            let a =
-                self.melee
-                    .advance_configured(dt, input.held, input.pressed, input.ads, *profile);
-            if !*braced && self.melee.is_braced() {
-                sound(SoundCue::SpearBrace);
-            }
-            *braced = self.melee.is_braced();
-            a
-        } else if let Some(a) = self.melee.advance_throw(
-            dt,
-            input.pressed,
-            input.ads,
-            *profile,
-            crate::weapon::DAGGER_TIP_FROM_GRIP,
-        ) {
-            self.dagger = Default::default();
-            a
-        } else {
-            (profile.enabled(Module::Thrust)
-                && self.dagger.advance(
-                    dt * 100. / profile.value(MeleeField::ThrustTime),
-                    input.held,
-                ))
-            .then(|| Attack::Thrust(profile.thrust()))
-        };
-        if charge.is_none() && self.melee.charge_fraction().is_some() {
-            sound(SoundCue::SpearChargeStart);
-        }
-        if charge.unwrap_or(0.) < 1. && self.melee.charge_fraction() == Some(1.) {
-            sound(SoundCue::SpearChargeFull);
-        }
-        match attack {
-            Some(Attack::Thrust(_)) => Some(FiredShot::BladeThrust(self.facing)),
-            Some(Attack::Throw(p)) => {
-                sound(SoundCue::SpearThrow {
-                    power: charge.unwrap_or(0.),
-                });
-                Some(FiredShot::BladeThrow {
-                    release_distance: (p.tip_distance - (crate::arena::PLAYER_RADIUS + 1.)).max(0.),
-                    dir: self.facing,
-                    speed: p.speed,
-                    range: p.range,
-                    damage: f32::from(p.damage),
-                })
-            }
-            _ => None,
-        }
-    }
     pub fn active_item(&self) -> Option<SlotItem> {
         if self.loadout.reserved(self.loadout.active) { return None; }
         self.loadout.active_item()
@@ -1151,6 +1057,7 @@ pub struct Battle {
     inventory_slot: Option<usize>,
     pub slot_skins: [HeroSkin; MAX_SLOTS],
     pub slot_names: [Option<String>; MAX_SLOTS],
+    seats: [Option<Box<human::HumanSeat>>; MAX_SLOTS],
     pub human_inputs: [Option<BotInput>; MAX_SLOTS],
     human_deploy_requested: bool,
     human_deploy_requested_slots: [bool; MAX_SLOTS],
@@ -1202,6 +1109,18 @@ impl Battle {
     ) -> Self {
         let rules = MatchRules::legacy(&slots, config);
         Self::new_with_rules(board, slots, config, rules, seed, tuning, profiles)
+    }
+
+    pub fn from_setup(setup: super::Setup, tuning: &Tuning, profiles: &WeaponProfiles) -> Self {
+        Self::new_with_rules(
+            setup.board,
+            setup.slots,
+            setup.config,
+            setup.rules,
+            setup.seed,
+            tuning,
+            profiles,
+        )
     }
 
     pub fn new_with_rules(
@@ -1437,6 +1356,7 @@ impl Battle {
             inventory_slot: None,
             slot_skins: std::array::from_fn(|i| HeroSkin::for_role(slots[i].role)),
             slot_names: std::array::from_fn(|_| None),
+            seats: std::array::from_fn(|_| None),
             human_inputs: [None; MAX_SLOTS],
             human_deploy_requested: false,
             human_deploy_requested_slots: [false; MAX_SLOTS],
@@ -2047,6 +1967,23 @@ impl Battle {
 
     pub fn enable_server_authoritative(&mut self) {
         self.server_authoritative = true;
+        for (i, f) in self.fighters.iter_mut().enumerate() {
+            if let Some(f) = f.as_mut().filter(|f| f.slot.role == Role::Human) {
+                if self.rules.play_mode == PlayMode::Legacy
+                    && self.seats[i].is_none()
+                    && let Some(caliber) = AmmoCaliber::for_weapon(f.slot.weapon)
+                {
+                    let _ = f.inventory.add_item(crate::inventory::InvItemKind::Ammo {
+                        caliber,
+                        count: caliber.starting_count(),
+                    });
+                }
+                self.seats[i] = Some(Box::new(human::HumanSeat::new(
+                    self.tuning,
+                    self.profiles.clone(),
+                )));
+            }
+        }
     }
 
     pub fn set_slot_skin(&mut self, slot: usize, skin: HeroSkin) {
@@ -4578,6 +4515,7 @@ impl Battle {
                         }
                         f.switch_cooldown = 0.;
                         self.human_inputs[i] = None;
+                        self.set_slot_pointer(i, None);
                     }
                     self.human_respawn_ammo_packs = self.pending_ammo_packs[i];
                     self.pending_ammo_packs[i] = 0;
@@ -4600,6 +4538,9 @@ impl Battle {
 
         #[derive(Clone, Copy)]
         struct Snap {
+            frame: crate::hero::HeroFrame,
+            skin: HeroSkin,
+            previous: Vec2,
             pos: Vec2,
             velocity: Vec2,
             facing: Vec2,
@@ -4617,6 +4558,9 @@ impl Battle {
                 .as_ref()
                 .filter(|f| f.hp > 0.)
                 .map(|f| Snap {
+                    frame: f.animation.frame(),
+                    skin: self.skin_of(i),
+                    previous: f.previous,
                     pos: f.pos,
                     velocity: f.velocity,
                     facing: f.facing,
@@ -4802,6 +4746,7 @@ impl Battle {
         };
         let mut frame_ai_us: u32 = 0;
 
+        let human_map = self.map_view();
         let (tail, head) = self.fighters.split_at_mut(rot);
         for (i, slot) in head
             .iter_mut()
@@ -5385,152 +5330,135 @@ impl Battle {
                 f.invuln_timer = 0.0;
             }
 
-            let bal = crate::balance::combat_balance();
-            let was_airborne = f.lift > 0.;
-            f.jump_cooldown = (f.jump_cooldown - dt).max(0.);
-            if input.jump && !was_airborne && f.jump_cooldown <= 0. {
-                f.vertical_speed = bal.jump_speed;
-                self.cues.push((i, WeaponCue::Action(SoundCue::Jump)));
-                push_sound(i, f.pos, SoundKind::JumpLand, SoundKind::JumpLand.max_dist());
-            }
-            if was_airborne || f.vertical_speed > 0. {
-                f.lift = (f.lift + f.vertical_speed * dt).max(0.);
-                f.vertical_speed -= bal.gravity * dt;
-            }
-            if was_airborne && f.lift == 0. {
-                f.vertical_speed = 0.;
-                f.jump_cooldown = 0.25;
-                self.cues.push((i, WeaponCue::Action(SoundCue::Land)));
-                push_sound(i, f.pos, SoundKind::JumpLand, SoundKind::JumpLand.max_dist());
-            }
-
-            let (walk_speed, run_speed) = if is_server_human {
-                (bal.walk_speed, bal.run_speed)
-            } else {
-                ai::move_speeds(level)
-            };
-            let weight_scale = if is_server_human && f.loadout.active_weapon().is_none() {
-                1.
-            } else {
-                f.arm.settings().map_or(1., |s| s.move_scale())
-            };
-            let aiming = if is_server_human {
-                f.loadout.active_weapon().is_some()
-                    && !matches!(f.arm, Arm::Blade { .. })
-                    && f.crossbow
-                        .as_ref()
-                        .map_or_else(|| f.arm.is_aiming(), |cb| cb.aim.ready())
-            } else {
-                input.ads
-            };
-            let running = input.run && !aiming && input.movement.length_squared() > 0.01;
-            let braced_now = matches!(&f.arm, Arm::Blade { braced: true, .. });
-            let move_speed = if running {
-                if braced_now
-                    && let Some(profile) = f.arm.melee_profile()
-                {
-                    run_speed * profile.value(MeleeField::ChargeSpeed) / 100.
-                } else {
-                    run_speed
-                }
-            } else if aiming {
-                walk_speed
-                    * if is_server_human {
-                        bal.aim_walk_scale
-                    } else {
-                        0.45
-                    }
-            } else {
-                walk_speed
-            } * weight_scale;
-
-            let old = f.pos;
-            f.previous = old;
-            let move_dir = input.movement.clamp_length_max(1.0);
-            f.pos = self.board.move_body(old, move_dir * move_speed * dt);
-            f.velocity = (f.pos - old) / dt;
-            f.running = running;
-            let moving = f.pos.distance_squared(old) > 0.0001;
-            let facing_x = if f.facing.x < 0.0 { -1.0 } else { 1.0 };
-            let backpedaling = moving && f.velocity.x * facing_x < -4.0;
-            match f.animation.advance_with_motion(
-                dt,
-                moving,
-                running,
-                f.lift > 0.,
-                backpedaling,
-            ) {
-                Some(Footstep::Run) => {
-                    push_sound(i, f.pos, SoundKind::RunStep, SoundKind::RunStep.max_dist())
-                }
-                Some(Footstep::Walk) => {
-                    push_sound(i, f.pos, SoundKind::WalkStep, SoundKind::WalkStep.max_dist())
-                }
-                None => {}
-            }
-            if input.aim.length_squared() > 0.1 {
-                f.facing = input.aim.normalize();
-            }
-            f.flash = (f.flash - dt).max(0.);
-
             let mut triggered_reload = false;
             let mut triggered_brace = false;
-            if is_server_human && (f.loadout.reserved(f.loadout.active) || f.loadout.active_weapon().is_none() || f.switch_cooldown > 0.) {
-                continue;
-            }
-            let kit = f.loadout.active_attachments();
-            let reserve = if is_server_human {
-                AmmoCaliber::for_weapon(f.slot.weapon).map(|cal| {
-                    let count = f.inventory.ammo_count(cal);
-                    macro_rules! configure {
-                        ($gun:expr) => {{
-                            $gun.reserve = Some(count);
-                            $gun.recoil_mult = kit.recoil_multiplier();
-                            $gun.spread_mult = kit.spread_multiplier();
-                        }};
-                    }
-                    match &mut f.arm {
-                        Arm::Magazine(g) => configure!(g),
-                        Arm::Shells(g) => configure!(g),
-                        _ => {}
-                    }
-                    (cal, count)
-                })
-            } else {
-                None
-            };
-            let shot = if is_server_human
-                && matches!(
-                    f.slot.weapon,
-                    WeaponKind::Spear | WeaponKind::Dagger | WeaponKind::Crossbow
-                ) {
-                f.trigger_special(input, dt, &mut self.cues, i)
-            } else {
-                f.arm.trigger(input, f.facing, f.lift > 0., dt, |cue| {
-                    if matches!(
-                        cue,
-                        WeaponCue::Gun(CarbineSound::ReloadStart)
-                            | WeaponCue::Action(
-                                SoundCue::ShotgunShellLoad | SoundCue::SniperRoundLoad
-                            )
-                    ) {
-                        triggered_reload = true;
-                    }
-                    if matches!(cue, WeaponCue::Action(SoundCue::SpearBrace)) {
-                        triggered_brace = true;
-                    }
-                    self.cues.push((i, cue));
-                })
-            };
-            if let Some((cal, before)) = reserve {
-                f.inventory.consume_ammo(
-                    cal,
-                    before.saturating_sub(f.reserve_ammo().unwrap_or(before)),
+            let mut emit = |cue| {
+                triggered_reload |= matches!(
+                    cue,
+                    WeaponCue::Gun(CarbineSound::ReloadStart)
+                        | WeaponCue::Action(SoundCue::ShotgunShellLoad | SoundCue::SniperRoundLoad)
                 );
-                if let Some(rounds) = f.arm.rounds() {
-                    f.loadout.set_active_ammo(rounds);
+                triggered_brace |= matches!(cue, WeaponCue::Action(SoundCue::SpearBrace));
+                self.cues.push((i, cue));
+            };
+            f.flash = (f.flash - dt).max(0.);
+            let shot = if is_server_human {
+                let seat = self.seats[i].as_mut().expect("authoritative human seat");
+                let pos = f.pos;
+                let point_blank = |from: Vec2, to: Vec2, height: f32| {
+                    snaps
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(other, snap)| {
+                            let target = (*snap)?;
+                            if other == i {
+                                return None;
+                            }
+                            crate::game::round_contact(
+                                from,
+                                to,
+                                height,
+                                target.previous,
+                                target.pos,
+                                RADIUS,
+                                Some((
+                                    target.frame,
+                                    target.skin,
+                                    target.facing.x < 0.,
+                                    target.lift,
+                                )),
+                            )
+                        })
+                        .min_by(f32::total_cmp)
+                };
+                seat.step(f, human_map, input, dt, point_blank, |cue| {
+                    let kind = match cue {
+                        WeaponCue::Action(SoundCue::Jump | SoundCue::Land) => Some(SoundKind::JumpLand),
+                        WeaponCue::Action(SoundCue::Footstep { running: true }) => Some(SoundKind::RunStep),
+                        WeaponCue::Action(SoundCue::Footstep { running: false }) => Some(SoundKind::WalkStep),
+                        _ => None,
+                    };
+                    if let Some(k) = kind {
+                        push_sound(i, pos, k, k.max_dist());
+                    }
+                    emit(cue);
+                })
+            } else {
+                let bal = crate::balance::combat_balance();
+                let was_airborne = f.lift > 0.;
+                f.jump_cooldown = (f.jump_cooldown - dt).max(0.);
+                if input.jump && !was_airborne && f.jump_cooldown <= 0. {
+                    f.vertical_speed = bal.jump_speed;
+                    emit(WeaponCue::Action(SoundCue::Jump));
+                    push_sound(
+                        i,
+                        f.pos,
+                        SoundKind::JumpLand,
+                        SoundKind::JumpLand.max_dist(),
+                    );
                 }
-            }
+                if was_airborne || f.vertical_speed > 0. {
+                    f.lift = (f.lift + f.vertical_speed * dt).max(0.);
+                    f.vertical_speed -= bal.gravity * dt;
+                }
+                if was_airborne && f.lift == 0. {
+                    f.vertical_speed = 0.;
+                    f.jump_cooldown = 0.25;
+                    emit(WeaponCue::Action(SoundCue::Land));
+                    push_sound(
+                        i,
+                        f.pos,
+                        SoundKind::JumpLand,
+                        SoundKind::JumpLand.max_dist(),
+                    );
+                }
+
+                let (walk_speed, run_speed) = ai::move_speeds(level);
+                let weight_scale = f.arm.settings().map_or(1., |s| s.move_scale());
+                let aiming = input.ads;
+                let running = input.run && !aiming && input.movement.length_squared() > 0.01;
+                let braced_now = matches!(&f.arm, Arm::Blade { braced: true, .. });
+                let move_speed = if running {
+                    if braced_now && let Some(profile) = f.arm.melee_profile() {
+                        run_speed * profile.value(MeleeField::ChargeSpeed) / 100.
+                    } else {
+                        run_speed
+                    }
+                } else if aiming {
+                    walk_speed * 0.45
+                } else {
+                    walk_speed
+                } * weight_scale;
+
+                let old = f.pos;
+                f.previous = old;
+                let move_dir = input.movement.clamp_length_max(1.0);
+                f.pos = self.board.move_body(old, move_dir * move_speed * dt);
+                f.velocity = (f.pos - old) / dt;
+                f.running = running;
+                let moving = f.pos.distance_squared(old) > 0.0001;
+                let facing_x = if f.facing.x < 0.0 { -1.0 } else { 1.0 };
+                let backpedaling = moving && f.velocity.x * facing_x < -4.0;
+                match f.animation.advance_with_motion(
+                    dt,
+                    moving,
+                    running,
+                    f.lift > 0.,
+                    backpedaling,
+                ) {
+                    Some(Footstep::Run) => {
+                        push_sound(i, f.pos, SoundKind::RunStep, SoundKind::RunStep.max_dist())
+                    }
+                    Some(Footstep::Walk) => {
+                        push_sound(i, f.pos, SoundKind::WalkStep, SoundKind::WalkStep.max_dist())
+                    }
+                    None => {}
+                }
+                if input.aim.length_squared() > 0.1 {
+                    f.facing = input.aim.normalize();
+                }
+                f.arm.trigger(input, f.facing, f.lift > 0., dt, emit)
+            };
             if triggered_reload {
                 push_sound(
                     i,
@@ -5571,6 +5499,7 @@ impl Battle {
             // Firing or attacking immediately removes spawn invulnerability!
             f.invuln_timer = 0.0;
             f.last_attack = self.time;
+            let kit = f.loadout.active_attachments();
             let shot_height = GRIP_HEIGHT + f.lift;
             let cadence = if is_server_human {
                 0.0
@@ -5606,6 +5535,41 @@ impl Battle {
                         self.profiles.attack_sound(f.slot.weapon),
                     );
                     let s = f.arm.settings().unwrap();
+                    // The bot convergence heuristic must never steer a human shot.
+                    if let Some(seat) = &mut self.seats[i] {
+                        if let Some(tile) = seat.blocked.take()
+                            && self.board.cell_kind(tile).destructible()
+                            && barrel_wood_count < barrel_wood_hits.len()
+                        {
+                            let units = (s[Field::Pellets]
+                                * s[Field::Damage]
+                                * f32::from(HEALTH_UNITS_PER_POINT))
+                            .round() as u32;
+                            barrel_wood_hits[barrel_wood_count] = (tile, units);
+                            barrel_wood_count += 1;
+                        }
+                        for (pos, dir, visible_after) in seat.rounds.drain(..) {
+                            self.bullets.push(Projectile {
+                                release_distance: 0.,
+                                special: (f.slot.weapon == WeaponKind::Crossbow)
+                                    .then_some(f.slot.weapon),
+                                owner: i,
+                                pos,
+                                dir,
+                                traveled: 0.,
+                                visible_after,
+                                owner_is_human: true,
+                                range: s[Field::Range],
+                                speed: s[Field::Speed],
+                                damage: s[Field::Damage],
+                                width: 0.,
+                                height: shot_height,
+                                settings: Some(s),
+                                source: DamageSource::Bullet,
+                            });
+                        }
+                        continue;
+                    }
                     let grip = (f.pos - Vec2::Y * shot_height).round();
                     let shot = ShotOrigin::for_weapon(
                         f.slot.weapon,
@@ -6000,7 +5964,14 @@ impl Battle {
             let step = (b.range - b.traveled).min(b.speed * dt + std::mem::take(&mut b.release_distance));
             let thrown = self.server_authoritative && b.owner_is_human
                 && matches!(b.special, Some(WeaponKind::Spear | WeaponKind::Dagger));
-            let (open, wall_tile) = if thrown {
+            let bolt = b.owner_is_human && b.special == Some(WeaponKind::Crossbow);
+            let mut bolt_blocked = false;
+            let (open, wall_tile) = if bolt {
+                let (distance, hit) =
+                    crate::game::bolt_clearance(throw_map, b.pos, b.dir, step, b.height);
+                bolt_blocked = hit.is_some();
+                (distance, hit.flatten())
+            } else if thrown {
                 // Same tip radius and two-pixel collision steps as Game::advance_thrown_weapon.
                 let steps = (step / 2.).ceil().max(1.) as usize;
                 let stride = step / steps as f32;
@@ -6014,6 +5985,8 @@ impl Battle {
                     }
                 }
                 result
+            } else if b.owner_is_human && b.special.is_none() && b.settings.is_some() {
+                crate::game::round_clearance(throw_map, b.pos, b.dir, step, b.height)
             } else {
                 self.board.clearance_with_hit(b.pos, b.dir, step, b.height)
             };
@@ -6035,6 +6008,10 @@ impl Battle {
                     if i == b.owner || (!allow_friendly_block && friendly) || f.hp <= 0. {
                         return None;
                     }
+                    if bolt {
+                        return contact_fraction(b.pos - f.previous, end - f.pos, RADIUS)
+                            .map(|t| (i, t));
+                    }
                     let target_end = f.previous.lerp(f.pos, tick_fraction);
                     if b.width > 0. {
                         if (!elevated && f.lift > 9.)
@@ -6043,12 +6020,6 @@ impl Battle {
                             return None;
                         }
                         contact_fraction(b.pos - f.previous, end - target_end, RADIUS + b.width)
-                            .map(|fraction| (i, fraction))
-                    } else if f.lift > 0. {
-                        if !elevated && f.lift > 9. {
-                            return None;
-                        }
-                        contact_fraction(b.pos - f.previous, end - target_end, RADIUS)
                             .map(|fraction| (i, fraction))
                     } else {
                         let skin = if f.slot.role == Role::Human {
@@ -6060,15 +6031,14 @@ impl Battle {
                         } else {
                             HeroSkin::for_role(f.slot.role)
                         };
-                        contour_hit_fraction_skin(
-                            skin,
-                            &f.animation,
-                            f.facing.x < 0.,
+                        crate::game::round_contact(
+                            b.pos,
+                            end,
+                            b.height,
                             f.previous,
                             target_end,
-                            b.pos - Vec2::Y * b.height,
-                            end - Vec2::Y * b.height,
-                            0.75,
+                            RADIUS,
+                            Some((f.animation.frame(), skin, f.facing.x < 0., f.lift)),
                         )
                         .map(|fraction| (i, fraction))
                     }
@@ -6114,7 +6084,7 @@ impl Battle {
                         hit_count += 1;
                     }
                 }
-            } else if open < step
+            } else if (open < step || bolt_blocked)
                 && let Some(tile) = wall_tile
                 && self.board.cell_kind(tile).destructible()
             {
@@ -6124,7 +6094,8 @@ impl Battle {
                 let units = (amount * f32::from(HEALTH_UNITS_PER_POINT)).round() as u32;
                 wood_hits.push((tile, units));
             }
-            let flying = hit.is_none() && open >= step && b.traveled + 0.001 < b.range;
+            let flying =
+                hit.is_none() && !bolt_blocked && open >= step && b.traveled + 0.001 < b.range;
             if !flying
                 && self.server_authoritative
                 && b.owner_is_human

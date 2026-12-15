@@ -299,6 +299,8 @@ pub const INPUT_HAS_THROW: u16 = 1 << 7;
 pub const INPUT_CYCLE_MODE: u16 = 1 << 8;
 pub const INPUT_DROP_SPARE: u16 = 1 << 9;
 pub const INPUT_HAS_PING: u16 = 1 << 10;
+// v6 already sends the projected pointer in throw_tx/ty. Legacy clients send direction only.
+pub const INPUT_POINTER: u16 = 1 << 12;
 pub const INPUT_BLOCKED: u16 = 1 << 11;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

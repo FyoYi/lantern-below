@@ -7102,3 +7102,58 @@ mod tests {
         );
     }
 }
+
+// Keep world projection and the screen-space HUD in one pass for every session.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_match(
+    camera: &mut Camera2D,
+    base_zoom: Vec2,
+    canvas_center: Vec2,
+    hero: &HeroArt,
+    gear: &GearSprites,
+    fog_renderer: &mut FogRenderer,
+    game: &Game,
+    weapons: &WeaponSprites,
+    paused: bool,
+    pointer_ui: (Option<Vec2>, Vec2),
+    world_view: MapView,
+    language: Language,
+    hud_binds: (bool, &KeyBindings),
+    ping_wheel: &PingWheelUi,
+    spectator_ui: (bool, f32),
+    minimap_cache: &mut MinimapCache,
+    result_ui: ResultScreenState,
+) {
+    camera.zoom = base_zoom * world_view.zoom;
+    camera.target = canvas_center + world_view.offset;
+    camera.rotation = world_view.rotation;
+    set_camera(camera);
+    draw_world(
+        game,
+        hero,
+        weapons,
+        gear,
+        world_view.visible(),
+        language,
+        fog_renderer,
+        spectator_ui.0,
+    );
+
+    camera.zoom = base_zoom;
+    camera.target = canvas_center;
+    camera.rotation = 0.;
+    set_camera(camera);
+    draw_ui(
+        game,
+        weapons,
+        paused,
+        pointer_ui,
+        world_view,
+        language,
+        hud_binds,
+        ping_wheel,
+        spectator_ui,
+        minimap_cache,
+        result_ui,
+    );
+}
