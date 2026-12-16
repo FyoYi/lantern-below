@@ -176,7 +176,8 @@ pub struct Player {
     pub animation: HeroAnimation,
     pub(crate) last_clear_pos: Vec2,
     last_hurt_time: f32,
-    regen_accum: f32,
+    // Fraction missing from the last displayed heart in legacy combat.
+    heart_debt: f32,
     pub loadout: Loadout,
     pub grenade_hand: GrenadeHandState,
     pub burn: BurnState,
@@ -276,7 +277,7 @@ impl Player {
             animation: HeroAnimation::default(),
             last_clear_pos: entry,
             last_hurt_time: -100.0,
-            regen_accum: 0.0,
+            heart_debt: 0.0,
             loadout: initial_loadout,
             grenade_hand: GrenadeHandState::default(),
             burn: BurnState::default(),
@@ -323,6 +324,20 @@ impl Player {
 
     pub fn active_throwable(&self) -> Option<(GrenadeKind, u8)> {
         self.loadout.active_throwable()
+    }
+
+    // Also used during predicted slot changes, before the next authority snapshot.
+    pub(crate) fn sync_inventory_reserve(&mut self) -> Option<(AmmoCaliber, u16)> {
+        let weapon = self.weapon?;
+        let cal = AmmoCaliber::for_weapon(weapon)?;
+        let count = self.inventory.ammo_count(cal);
+        match weapon {
+            WeaponKind::Shotgun => self.shotgun.reserve = Some(count),
+            WeaponKind::Crossbow => self.crossbow.reserve = Some(count),
+            _ if weapon.magazine_fed() => self.carbine.reserve = Some(count),
+            _ => return None,
+        }
+        Some((cal, count))
     }
 
     pub fn save_active_ammo(&mut self) {
@@ -1421,9 +1436,11 @@ impl Game {
         if let Some(b) = &self.battle {
             b.human().is_some_and(|f| f.is_regenerating(b.time))
         } else {
+            let b = crate::balance::combat_balance();
             self.player.health > 0
-                && self.player.health < MAX_HEALTH
-                && self.time - self.player.last_hurt_time >= crate::editor::combat::REGEN_DELAY
+                && b.regen_rate > 0.
+                && self.player_health_ratio() < b.regen_cap / 100.
+                && self.time - self.player.last_hurt_time >= b.regen_delay
         }
     }
 
@@ -1432,7 +1449,8 @@ impl Game {
             b.human()
                 .map_or(0.0, |f| (f.hp / crate::editor::combat::max_hp()).clamp(0.0, 1.0))
         } else {
-            (f32::from(self.player.health) / f32::from(MAX_HEALTH)).clamp(0.0, 1.0)
+            ((f32::from(self.player.health) - self.player.heart_debt) / f32::from(MAX_HEALTH))
+                .clamp(0.0, 1.0)
         }
     }
     pub fn camera_subject(&self) -> Vec2 {
@@ -1869,17 +1887,6 @@ impl Game {
                 self.player.health =
                     (f.hp * f32::from(MAX_HEALTH) / crate::editor::combat::max_hp()).ceil() as u8;
             }
-        } else if self.player.health > 0
-            && self.player.health < MAX_HEALTH
-            && self.time - self.player.last_hurt_time >= crate::editor::combat::REGEN_DELAY
-        {
-            self.player.regen_accum += dt;
-            while self.player.regen_accum >= 3.0 && self.player.health < MAX_HEALTH {
-                self.player.regen_accum -= 3.0;
-                self.player.health += 1;
-            }
-        } else {
-            self.player.regen_accum = 0.0;
         }
         if let Some((victim, total_kills)) = skirmish_kill_feedback {
             self.trigger_hit_marker(true);
@@ -2143,10 +2150,19 @@ impl Game {
                                 push_hit(id, units, recoil, true);
                             }
                         }
+                        let distance = self.player.pos.distance(det.pos);
                         if active
                             && self.map == Map::Combat
-                            && self.player.pos.distance(det.pos) <= bal.frag_radius + PLAYER_RADIUS
-                            && damage_player(&mut self.player, &mut self.sparks, self.time)
+                            && distance <= bal.frag_radius + PLAYER_RADIUS
+                            && damage_points(
+                                &mut self.player,
+                                &mut self.sparks,
+                                self.time,
+                                bal.frag_min_damage
+                                    + (bal.frag_max_damage - bal.frag_min_damage)
+                                        * (1. - distance / bal.frag_radius).clamp(0., 1.),
+                                true,
+                            )
                         {
                             self.sounds.push(SoundCue::PlayerHurt);
                         }
@@ -2200,7 +2216,15 @@ impl Game {
                 let in_fire = self.player.height <= 8.0
                     && self.grenades.point_in_fire(self.player.pos, PLAYER_RADIUS).is_some();
                 let (punits, _) = self.player.burn.step_fire_damage(dt, in_fire, None);
-                if punits > 0 && damage_player(&mut self.player, &mut self.sparks, self.time) {
+                if punits > 0
+                    && damage_points(
+                        &mut self.player,
+                        &mut self.sparks,
+                        self.time,
+                        punits as f32 / f32::from(crate::weapon::HEALTH_UNITS_PER_POINT),
+                        false,
+                    )
+                {
                     self.sounds.push(SoundCue::PlayerHurt);
                 }
             }
@@ -2246,6 +2270,20 @@ impl Game {
             self.smoke_veil = (self.smoke_veil - max_step).max(target_veil);
         }
 
+        // Resolve contact, projectiles and fire before healing. A lethal hit
+        // cannot be rescued by the fractional recovery of the same tick.
+        if self.map == Map::Combat && self.is_player_regenerating() {
+            let bal = crate::balance::combat_balance();
+            let active_dt =
+                (self.time - self.player.last_hurt_time - bal.regen_delay).clamp(0., dt);
+            let hp = self.player_health_ratio() * bal.max_hp;
+            let healed = (hp + bal.regen_rate * active_dt).min(bal.regen_limit());
+            set_hearts(
+                &mut self.player,
+                healed / bal.max_hp * f32::from(MAX_HEALTH),
+            );
+        }
+
         if let (Map::Skirmish(setup), Some(b)) = (self.map, &self.battle) {
             if b.is_finished() {
                 let won = match b.winning_team() {
@@ -2270,7 +2308,8 @@ impl Game {
                 self.countdown = 2.3;
                 self.phase = Phase::Incoming;
                 self.wave_announced = false;
-                self.player.health = (self.player.health + 1).min(MAX_HEALTH);
+                let bonus = f32::from(self.player.health) - self.player.heart_debt + 1.;
+                set_hearts(&mut self.player, bonus);
                 let prev_active = self.player.loadout.active;
                 if self.player.loadout.slots.iter().any(|s| s.is_none())
                     || self.player.loadout.has_throwable(GrenadeKind::Frag)
@@ -2393,22 +2432,10 @@ impl Game {
         player.crossbow.recoil_mult = recoil_mult;
         player.crossbow.spread_mult = spread_mult;
 
-        let active_cal = (map != Map::Combat)
-            .then(|| player.weapon.and_then(AmmoCaliber::for_weapon))
+        let inv_before = (map != Map::Combat)
+            .then(|| player.sync_inventory_reserve())
             .flatten();
-        let inv_before = if let Some(cal) = active_cal {
-            let cnt = player.inventory.ammo_count(cal);
-            if player.weapon.is_some_and(WeaponKind::magazine_fed) {
-                player.carbine.reserve = Some(cnt);
-            } else if player.weapon == Some(WeaponKind::Shotgun) {
-                player.shotgun.reserve = Some(cnt);
-            } else if player.weapon == Some(WeaponKind::Crossbow) {
-                player.crossbow.reserve = Some(cnt);
-            }
-            Some((cal, cnt))
-        } else {
-            None
-        };
+        let active_cal = inv_before.map(|(cal, _)| cal);
 
         player.carbine.aim.set_movement(moving, running);
         let carbine_step = player.carbine.advance(dt);
@@ -2536,11 +2563,11 @@ impl Game {
                     controls.attack_pressed,
                     controls.reload,
                 );
-                if map != Map::Combat
+                if let Some(cal) = active_cal
                     && let (Some(b), Some(a)) = (cb_before, player.crossbow.reserve)
                     && b > a
                 {
-                    player.inventory.consume_ammo(AmmoCaliber::Bolt, b - a);
+                    player.inventory.consume_ammo(cal, b - a);
                 }
                 for cs in cb_sounds {
                     sounds.push(match cs {
@@ -4392,14 +4419,44 @@ fn turn_toward(current: Vec2, desired: Vec2, max_turn: f32) -> Vec2 {
     }
 }
 
+fn set_hearts(player: &mut Player, hearts: f32) {
+    let value = hearts.clamp(0., f32::from(MAX_HEALTH));
+    player.health = value.ceil() as u8;
+    player.heart_debt = f32::from(player.health) - value;
+}
+
 fn damage_player(player: &mut Player, sparks: &mut Vec<Spark>, time: f32) -> bool {
-    if player.height >= 9.0 || player.invulnerable > 0.0 || player.health == 0 {
+    damage_points(
+        player,
+        sparks,
+        time,
+        crate::balance::combat_balance().max_hp / f32::from(MAX_HEALTH),
+        true,
+    )
+}
+
+fn damage_points(
+    player: &mut Player,
+    sparks: &mut Vec<Spark>,
+    time: f32,
+    points: f32,
+    impact: bool,
+) -> bool {
+    if points <= 0.
+        || player.height >= 9.0
+        || (impact && player.invulnerable > 0.)
+        || player.health == 0
+    {
         return false;
     }
-    player.health -= 1;
-    player.invulnerable = 0.95;
+    let remaining = f32::from(player.health)
+        - player.heart_debt
+        - points * f32::from(MAX_HEALTH) / crate::balance::combat_balance().max_hp;
+    set_hearts(player, remaining);
+    if impact {
+        player.invulnerable = 0.95;
+    }
     player.last_hurt_time = time;
-    player.regen_accum = 0.0;
     burst(
         sparks,
         player.pos - Vec2::Y * (10.0 + player.height),
@@ -6175,7 +6232,111 @@ mod tests {
     }
 
     #[test]
+    fn repair_legacy_fire_and_burn() {
+        let mut p = crate::profile::Profile::legacy();
+        p.combat.max_hp = 100.;
+        p.combat.regen_rate = 0.;
+        p.combat.fire_dps = 20.;
+        p.combat.burn_dps = 10.;
+        p.combat.fire_tick_interval = 0.05;
+        p.combat.burn_duration = 2.;
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
+        let mut g = Game::for_map(Map::Combat);
+        g.phase = Phase::Incoming;
+        g.countdown = 30.;
+        g.grenades
+            .detonate_immediate(GrenadeKind::Incendiary, g.player.pos, None, g.map);
+        for expected in [0.90, 0.85] {
+            for _ in 0..30 {
+                g.update(1. / 60., Controls::default());
+            }
+            assert!((g.player_health_ratio() - expected).abs() < 0.01);
+            g.grenades.fires.clear();
+        }
+    }
+
+    #[test]
+    fn repair_legacy_frag_damage() {
+        let mut p = crate::profile::Profile::legacy();
+        p.combat.max_hp = 100.;
+        p.combat.frag_max_damage = 21.;
+        p.combat.frag_min_damage = 21.;
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
+        let mut g = Game::for_map(Map::Combat);
+        g.phase = Phase::Incoming;
+        g.countdown = 30.;
+        let pos = g.player.pos;
+        g.grenades
+            .spawn_throw_with_fuse(None, GrenadeKind::Frag, pos, pos, Vec2::ZERO, Some(0.05));
+        for _ in 0..12 {
+            g.update(1. / 60., Controls::default());
+        }
+        assert!((g.player_health_ratio() - 0.79).abs() < 0.001);
+    }
+
+    #[test]
+    fn repair_legacy_damage_delay_cap_and_reset() {
+        let mut p = crate::profile::Profile::legacy();
+        p.combat.max_hp = 100.;
+        p.combat.regen_delay = 1.;
+        p.combat.regen_rate = 10.;
+        p.combat.regen_cap = 83.;
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
+        let mut g = Game::for_map(Map::Combat);
+        g.phase = Phase::Incoming;
+        g.countdown = 30.;
+        assert!(damage_points(
+            &mut g.player,
+            &mut g.sparks,
+            g.time,
+            21.,
+            true
+        ));
+        let advance = |g: &mut Game, ticks| {
+            for _ in 0..ticks {
+                g.update(1. / 60., Controls::default());
+            }
+        };
+        advance(&mut g, 72);
+        assert!((g.player_health_ratio() - 0.81).abs() < 0.001);
+        assert!(damage_points(
+            &mut g.player,
+            &mut g.sparks,
+            g.time,
+            3.,
+            false
+        ));
+        advance(&mut g, 55);
+        assert!(!g.is_player_regenerating());
+        assert!((g.player_health_ratio() - 0.78).abs() < 0.001);
+        advance(&mut g, 60);
+        assert!((g.player_health_ratio() - 0.83).abs() < 0.001);
+        assert!(!g.is_player_regenerating());
+    }
+
+    #[test]
+    fn repair_zero_regen_legacy_combat() {
+        let mut p = crate::profile::Profile::legacy();
+        p.combat.regen_rate = 0.;
+        p.combat.regen_cap = 10.;
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
+        let mut g = Game::for_map(Map::Combat);
+        g.phase = Phase::Incoming;
+        g.countdown = 30.;
+        assert!(damage_player(&mut g.player, &mut g.sparks, g.time));
+        for _ in 0..510 {
+            g.update(1. / 60., Controls::default());
+        }
+        assert_eq!(g.player.health, 4);
+        assert!(!g.is_player_regenerating());
+    }
+
+    #[test]
     fn combat_player_regenerates_health_after_five_seconds_out_of_combat() {
+        let mut p = crate::profile::Profile::legacy();
+        p.combat.regen_delay = 5.;
+        p.combat.regen_rate = p.combat.max_hp / 15.;
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
         let mut game = Game::for_map(Map::Combat);
         game.phase = Phase::Incoming;
         game.countdown = 30.0;
@@ -6194,6 +6355,7 @@ mod tests {
             game.update(1.0 / 60.0, Controls::default());
         }
         assert_eq!(game.player.health, MAX_HEALTH);
+        assert!((game.player_health_ratio() - 1.).abs() < 0.001);
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 const PART: usize = 900;
+const PUBLISH_WAIT: Duration = Duration::from_secs(10);
 const MAGIC: &[u8] = b"LBC9";
 fn packet(op: u8, crc: u32, body: &[u8]) -> Vec<u8> {
     [MAGIC, &[op], &crc.to_le_bytes(), body].concat()
@@ -178,7 +179,7 @@ impl Service {
             self.window = Instant::now();
             self.budget = 256;
             self.uploads.retain(|_, (t, _)| t.elapsed().as_secs() < 6);
-            self.attempts.retain(|_, t| t.elapsed().as_secs() < 10);
+            self.attempts.retain(|_, t| t.elapsed() < PUBLISH_WAIT);
             self.challenges
                 .retain(|_, (t, _)| t.elapsed().as_secs() < 6);
         }
@@ -220,10 +221,19 @@ impl Service {
                     reply(9, id, n);
                 }
             }
-            8 if self.key.is_some()
-                && self.attempts.len() < 64
-                && !self.attempts.contains_key(&a.ip()) =>
-            {
+            8 if self.key.is_some() => {
+                if let Some(last) = self.attempts.get(&a.ip()) {
+                    let remaining = PUBLISH_WAIT.saturating_sub(last.elapsed());
+                    if !remaining.is_zero() {
+                        // Optional v9 response. Older clients ignore this opcode.
+                        reply(13, id, &(remaining.as_millis().max(1) as u16).to_le_bytes());
+                        return true;
+                    }
+                }
+                if self.attempts.len() >= 64 && !self.attempts.contains_key(&a.ip()) {
+                    reply(14, id, &[]);
+                    return true;
+                }
                 let mut nonce = [0; 32];
                 if SystemRandom::new().fill(&mut nonce).is_ok() {
                     self.attempts.insert(a.ip(), Instant::now());
@@ -266,6 +276,9 @@ pub enum ResultMsg {
     Version(u32),
     Apply(Profile),
     Published,
+    Limited(Instant),
+    Rejected,
+    Busy,
     Failed,
 }
 pub fn cloud(action: Action) -> ResultMsg {
@@ -325,7 +338,16 @@ fn request_to(action: Action, addr: SocketAddr) -> Option<ResultMsg> {
                 (Action::Publish(..), 11) if retry.is_some() && c == id => {
                     return Some(ResultMsg::Published);
                 }
-                (_, 12) => return None,
+                (Action::Publish(..), 13) if retry.is_none() && c == id && b.len() == 2 => {
+                    let ms = u16::from_le_bytes([b[0], b[1]]);
+                    if (1..=10000).contains(&ms) {
+                        return Some(ResultMsg::Limited(
+                            Instant::now() + Duration::from_millis(ms.into()),
+                        ));
+                    }
+                }
+                (Action::Publish(..), 14) if c == id => return Some(ResultMsg::Busy),
+                (Action::Publish(..), 12) if c == id => return Some(ResultMsg::Rejected),
                 _ => {}
             }
         }
@@ -356,6 +378,17 @@ mod tests {
         assert!(Profile::unpack(&[1; WIRE + 1], 0).is_none());
     }
     #[test]
+    fn repair_cloud_timeout() {
+        let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+        assert!(
+            request_to(
+                Action::Publish(Profile::legacy(), "fixture".into()),
+                silent.local_addr().unwrap()
+            )
+            .is_none()
+        );
+    }
+    #[test]
     fn balance_cloud_udp_publish_pull_and_replay() {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let addr = socket.local_addr().unwrap();
@@ -382,22 +415,38 @@ mod tests {
                         if svc.official.is_some() {
                             svc.handle(&socket, a, &b[..n], None);
                             replay = true;
-                        } else {
-                            svc.attempts.clear();
+                            assert!(svc.challenges.is_empty());
                         }
                     }
                 }
             }
             replay
         });
-        assert!(request_to(Action::Publish(p.clone(), "invalid".into()), addr).is_none());
-        assert!(!path.exists());
         assert!(matches!(
-            request_to(Action::Publish(p, "fixture".into()), addr),
-            Some(ResultMsg::Published)
+            request_to(Action::Publish(p.clone(), "invalid".into()), addr),
+            Some(ResultMsg::Rejected)
         ));
-        assert!(matches!(request_to(Action::Check,addr),Some(ResultMsg::Version(v)) if v==id));
-        assert!(matches!(request_to(Action::Pull,addr),Some(ResultMsg::Apply(v)) if v.crc()==id));
+        assert!(!path.exists());
+        let publish = || request_to(Action::Publish(p.clone(), "fixture".into()), addr);
+        for round in 0..2 {
+            let Some(ResultMsg::Limited(until)) = publish() else {
+                panic!("missing retry time")
+            };
+            let wait = until.saturating_duration_since(Instant::now());
+            assert!(wait > Duration::from_secs(5) && wait <= PUBLISH_WAIT);
+            if round == 1 {
+                assert!(
+                    matches!(request_to(Action::Check,addr),Some(ResultMsg::Version(v)) if v==id)
+                );
+                assert!(
+                    matches!(request_to(Action::Pull,addr),Some(ResultMsg::Apply(v)) if v.crc()==id)
+                );
+            }
+            std::thread::sleep(
+                until.saturating_duration_since(Instant::now()) + Duration::from_millis(25),
+            );
+            assert!(matches!(publish(), Some(ResultMsg::Published)));
+        }
         stop.send(()).unwrap();
         assert!(worker.join().unwrap());
         assert_eq!(Profile::read(&path).unwrap().crc(), id);

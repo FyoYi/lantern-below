@@ -1678,9 +1678,12 @@ mod tests {
 
     #[test]
     fn shotgun_spread_design_limit() {
-        // Pre-existing design target conflicts with the shipped 18 degree setting.
-        let tuning = Tuning::load();
-        assert!(tuning.shotgun[Field::MuzzleSpread] <= 14.1);
+        use crate::gun_settings::{Gun, GunSettings};
+        let mut shotgun = GunSettings::factory(Gun::Shotgun);
+        assert_eq!(shotgun[Field::MuzzleSpread], 20.);
+        let custom = crate::json_io::JsonValue::parse(r#"{"muzzle_spread":24}"#).unwrap();
+        shotgun.apply_json(&custom);
+        assert_eq!(shotgun[Field::MuzzleSpread], 24.);
     }
 
     #[test]

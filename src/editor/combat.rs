@@ -485,6 +485,7 @@ impl Arm {
         dir: Vec2,
         airborne: bool,
         dt: f32,
+        saber: Option<&mut crate::weapon::Dagger>,
         mut emit: impl FnMut(WeaponCue),
     ) -> Option<FiredShot> {
         match self {
@@ -498,6 +499,12 @@ impl Arm {
                 brace_hit_cooldown,
                 ..
             } => {
+                if let Some(blade) = saber {
+                    let step = dt * 100. / profile.value(MeleeField::ThrustTime);
+                    return (profile.enabled(Module::Thrust)
+                        && blade.advance_blade(step, input.held, true))
+                    .then_some(FiredShot::BladeThrust(dir));
+                }
                 *cooldown = (*cooldown - dt).max(0.);
                 *throw_cooldown = (*throw_cooldown - dt).max(0.);
                 *brace_hit_cooldown = (*brace_hit_cooldown - dt).max(0.);
@@ -812,6 +819,7 @@ impl Fighter {
     }
     pub fn is_regenerating(&self, now: f32) -> bool {
         self.hp > 0.
+            && crate::balance::combat_balance().regen_rate > 0.
             && self.hp < crate::balance::combat_balance().regen_limit()
             && now - self.last_hurt >= crate::balance::combat_balance().regen_delay
     }
@@ -855,6 +863,7 @@ impl Fighter {
 
     #[cfg(feature = "client")]
     pub(crate) fn sync_remote_arm(&mut self, state: &crate::net::protocol::NetFighter) {
+        self.dagger = state.dagger;
         self.crossbow = None;
         match &mut self.arm {
             Arm::Magazine(g) => {
@@ -904,6 +913,9 @@ impl Fighter {
         let idle = kind.pose(self.facing, left, &Default::default(), 0.);
         if let Some(cb) = &self.crossbow {
             return cb.pose(idle, left);
+        }
+        if kind == WeaponKind::Saber && self.dagger.is_thrusting() {
+            return kind.pose(self.facing, left, &self.dagger, self.arm.range());
         }
         if self.slot.role == Role::Human
             && let Arm::Blade { profile, .. } = &self.arm
@@ -4528,6 +4540,7 @@ impl Battle {
                     f.burn.clear();
                     f.in_smoke = false;
                     f.smoke_blind = 0.0;
+                    f.dagger = Default::default();
                     f.arm = Arm::new(next_weapon, &self.tuning, &self.profiles);
                     match play_mode {
                         PlayMode::TeamDeathmatch => {
@@ -5322,6 +5335,7 @@ impl Battle {
                     f.loadout.set_active_ammo(rounds);
                 }
                 if f.loadout.select_slot(target_slot) {
+                    f.reset_special();
                     f.slot.weapon = next_w;
                     f.arm = Arm::new_with_ammo(next_w, next_ammo, &self.tuning, &self.profiles);
                     f.switch_cooldown = 0.35;
@@ -5553,7 +5567,8 @@ impl Battle {
                 if input.aim.length_squared() > 0.1 {
                     f.facing = input.aim.normalize();
                 }
-                f.arm.trigger(input, f.facing, f.lift > 0., dt, emit)
+                let saber = (f.slot.weapon == WeaponKind::Saber).then_some(&mut f.dagger);
+                f.arm.trigger(input, f.facing, f.lift > 0., dt, saber, emit)
             };
             if triggered_reload {
                 push_sound(

@@ -65,7 +65,7 @@ fn density_of(board: &Board) -> f32 {
 
 /// Fraction of pellets that actually connect at `dist`.
 ///
-/// The balance pass moved shotguns to 8 small pellets with an 18° cone: raw `pellets * damage`
+/// The balance pass moved shotguns to 8 small pellets with a default 20° cone: raw `pellets * damage`
 /// looks like the best dps in the game, but at 200px the cone is already ~60px wide, so only a
 /// third of the pellets land on a body. Modelling that is the difference between "always pick
 /// the shotgun" and picking the right barrel for the map.

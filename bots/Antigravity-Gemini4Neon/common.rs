@@ -1492,7 +1492,7 @@ impl NeonBot {
         let (mut min_r, mut max_r): (f32, f32) = if ev.is_melee {
             (10.0, spec.range * 0.85)
         } else if ev.is_shotgun_like {
-            // Shotgun: 8 pellets in 18° cone => < 48px lands ALL pellets for instant 1-shot kill!
+            // Shotgun: 8 pellets in a default 20° cone. Prefer close range for pellet overlap.
             (18.0, 48.0)
         } else if ev.is_sniper_like {
             (120.0, obs.range.min(320.0))

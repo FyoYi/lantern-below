@@ -145,6 +145,11 @@ mod browser {
                 .collect();
             Self::init(Ipv4Addr::UNSPECIFIED, PORT, nets)
         }
+        #[cfg(test)]
+        pub(crate) fn loopback(port: u16) -> Self {
+            Self::init(Ipv4Addr::LOCALHOST, port, vec![])
+        }
+
         fn init(bind: Ipv4Addr, port: u16, nets: Vec<Network>) -> Self {
             Self {
                 bind,

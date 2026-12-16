@@ -32,6 +32,7 @@ pub struct Hub {
     confirm: bool,
     cloud: Option<Receiver<ResultMsg>>,
     official: Option<u32>,
+    retry_at: Option<std::time::Instant>,
     updates: Receiver<Option<update::Manifest>>,
     manifest: Option<update::Manifest>,
     install: Option<Receiver<bool>>,
@@ -66,6 +67,7 @@ impl Hub {
             confirm: false,
             cloud: Some(job(|| crate::transfer::cloud(Action::Check))),
             official: None,
+            retry_at: None,
             updates: job(update::check),
             manifest: None,
             install: None,
@@ -231,6 +233,10 @@ impl Hub {
         let n = self.input.clone();
         let selected = self.names.get(self.index).cloned().unwrap_or_default();
         let mut out = None;
+        if matches!(i, 6 | 7) && self.cloud.is_some() {
+            self.notice = "正在处理云端请求，请稍候".into();
+            return Ok(None);
+        }
         match i {
             0 => out = Some(self.store.select(&selected)?),
             1 => out = Some(self.apply_new(&n, p)?),
@@ -278,6 +284,9 @@ impl Hub {
                 return Ok(None);
             }
             7 => {
+                if self.retry_at.is_some_and(|t| t > std::time::Instant::now()) {
+                    return Ok(None);
+                }
                 self.password = Some(String::new());
                 return Ok(None);
             }
@@ -321,10 +330,18 @@ impl Hub {
                         Err(_) => self.notice = "保存失败".into(),
                     }
                 }
+                ResultMsg::Limited(until) => {
+                    self.retry_at = Some(until);
+                    self.notice = "发布过于频繁".into();
+                }
+                ResultMsg::Rejected => {
+                    self.notice = "发布未通过，请检查授权或服务器写入权限".into()
+                }
+                ResultMsg::Busy => self.notice = "服务器繁忙，请稍后重试".into(),
                 ResultMsg::Published => self.notice = "官方方案发布成功".into(),
                 ResultMsg::Failed => {
                     if self.open {
-                        self.notice = "云端请求失败，请稍后重试".into()
+                        self.notice = "云端无响应，请检查网络后重试".into()
                     }
                 }
             }
@@ -510,6 +527,20 @@ impl Hub {
         }
         text("导出选中方案 · 导入完整 JSON 配置包", 45., 165.);
         text(&self.notice, 45., 190.);
+        if let Some(until) = self.retry_at {
+            let seconds = until
+                .saturating_duration_since(std::time::Instant::now())
+                .as_secs_f32()
+                .ceil() as u32;
+            if seconds == 0 {
+                self.retry_at = None;
+                if self.notice == "发布过于频繁" {
+                    self.notice = "可重新发布，请再次输入授权密码".into();
+                }
+            } else {
+                text(&format!("还需等待 {seconds} 秒才能再次发布"), 45., 216.);
+            }
+        }
         if self.btn(p, 20, 322., 215., 110., "返回") {
             self.cancel_layer()
         }
@@ -565,6 +596,7 @@ fn offline(store: Store) -> Hub {
         confirm: false,
         cloud: None,
         official: None,
+        retry_at: None,
         updates: mpsc::channel().1,
         manifest: None,
         install: None,
@@ -673,4 +705,23 @@ fn balance_share_cancel_collision_and_failure() {
     assert_eq!(hub.store.startup().crc(), custom.crc());
     assert_eq!(hub.store.active().as_deref(), Some("好友 分享"));
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn repair_publish_retry_state() {
+    let mut hub = offline(Store(std::path::PathBuf::new()));
+    let p = Profile::legacy();
+    let (tx, rx) = mpsc::channel();
+    hub.cloud = Some(rx);
+    hub.open = true;
+    tx.send(ResultMsg::Limited(
+        std::time::Instant::now() + std::time::Duration::from_secs(10),
+    ))
+    .unwrap();
+    hub.poll(&p);
+    hub.action(7, &p).unwrap();
+    assert!(hub.password.is_none());
+    hub.retry_at = Some(std::time::Instant::now());
+    hub.action(7, &p).unwrap();
+    assert!(hub.password.is_some());
 }

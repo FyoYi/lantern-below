@@ -1138,8 +1138,16 @@ impl OnlineController {
         self.match_state.is_none()
     }
     pub fn poll_overlay(&mut self) {
+        // Poll network
         if let Some(c) = self.client.as_mut() {
             c.poll();
+        }
+        if let Some(lan) = &mut self.lan
+            && let Err(reason) = lan.update(&mut self.client)
+        {
+            lan.cancel(&mut self.client, &reason);
+            self.match_state = None;
+            self.map_editor = None;
         }
     }
     pub fn paused(&self) -> bool {
@@ -1339,17 +1347,7 @@ impl OnlineController {
             targets,
             combat: crate::balance::combat_balance(),
         })));
-        // Poll network
-        if let Some(c) = self.client.as_mut() {
-            c.poll();
-        }
-        if let Some(lan) = &mut self.lan
-            && let Err(reason) = lan.update(&mut self.client)
-        {
-            lan.cancel(&mut self.client, &reason);
-            self.match_state = None;
-            self.map_editor = None;
-        }
+        self.poll_overlay();
         let remote = self
             .client
             .as_ref()
@@ -2507,6 +2505,7 @@ impl OnlineController {
                 p.save_active_ammo();
                 if p.loadout.select_slot(switch_slot as usize) {
                     p.apply_active_slot(false);
+                    p.sync_inventory_reserve();
                     p.start_switch();
                     p.grenade_hand.reset();
                     ms.predicted.interrupt();
@@ -3445,4 +3444,66 @@ mod parity_tests {
         pred.interrupt();
         assert!(!pred.trigger(90, 1.6, w, FireMode::Burst, settings, 3, false, false));
     }
+}
+
+#[test]
+fn navigation_lan_loopback_overlay() {
+    use crate::net::lan::Lan;
+    use std::time::{Duration, Instant};
+    let port = std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut host = OnlineController::new(HeroSkin::Default);
+    let mut guest = OnlineController::new(HeroSkin::Default);
+    host.lan = Some(Lan::loopback(port));
+    guest.lan = Some(Lan::loopback(port));
+    host.client = Some(host.lan.as_mut().unwrap().host(1).unwrap());
+    for join in [false, true] {
+        let start = Instant::now();
+        loop {
+            host.poll_overlay();
+            guest.poll_overlay();
+            if join {
+                if guest.client.as_ref().unwrap().lobby.is_some() {
+                    break;
+                }
+            } else if !host.lan.as_ref().unwrap().busy()
+                && !guest.lan.as_ref().unwrap().rooms.is_empty()
+            {
+                let lan = guest.lan.as_mut().unwrap();
+                let entry = lan.rooms[0].clone();
+                assert_eq!(
+                    entry.code,
+                    host.client.as_ref().unwrap().lobby.as_ref().unwrap().code
+                );
+                guest.client = Some(lan.join(&entry, 2).unwrap());
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(
+        host.client
+            .as_ref()
+            .unwrap()
+            .lobby
+            .as_ref()
+            .unwrap()
+            .is_host
+    );
+    assert!(
+        !guest
+            .client
+            .as_ref()
+            .unwrap()
+            .lobby
+            .as_ref()
+            .unwrap()
+            .is_host
+    );
+    guest.leave_all();
+    host.leave_all();
 }

@@ -106,7 +106,7 @@ impl WeaponKind {
                 direction,
             };
         }
-        if matches!(self, Self::Dagger | Self::Saber) {
+        if self == Self::Dagger {
             dagger.thrust_pose(idle, aim, dagger_reach)
         } else {
             idle
@@ -177,7 +177,8 @@ impl Dagger {
     }
 
     pub fn slash_phase(&self) -> Option<f32> {
-        self.thrust_elapsed.map(|t| (t / 0.22).min(1.))
+        // Recovery may be much longer than the visible sweep.
+        self.thrust_elapsed.filter(|&t| t <= 0.22).map(|t| t / 0.22)
     }
     pub fn is_thrusting(&self) -> bool {
         self.thrust_elapsed.is_some()

@@ -533,6 +533,80 @@ fn fighter_visible_to_team(battle: &Battle, viewer_slot: usize, target_slot: usi
     false
 }
 
+pub(crate) fn snapshot_fighter(i: usize, f: &crate::editor::combat::Fighter) -> NetFighter {
+    let frame = f.animation.frame();
+    let mut flags = 0u8;
+    if f.is_running() {
+        flags |= F_RUNNING;
+    }
+    if f.is_reloading() {
+        flags |= F_RELOADING;
+    }
+    if f.aim_pose_val() > 0.25 {
+        flags |= F_AIMING;
+    }
+    if f.burn.is_burning() {
+        flags |= F_BURNING;
+    }
+    if f.invuln_timer > 0.0 {
+        flags |= F_INVULN;
+    }
+    if f.in_smoke {
+        flags |= F_IN_SMOKE;
+    }
+    if f.facing.x < 0.0 {
+        flags |= F_FACING_LEFT;
+    }
+    let (throw_kind, throw_count) = match f.loadout.slots[SLOT_THROWABLE] {
+        Some(entry) => match entry.item {
+            SlotItem::Throwable(g) => (grenade_to_u8(g), entry.count),
+            _ => (255, 0),
+        },
+        None => (255, 0),
+    };
+    let vel = f.velocity();
+    let pose = f.pose();
+    NetFighter {
+        rounds: f.ammo_and_cap().0 as u8,
+        reload: f.reload_phase(),
+        bolt: f.gun().and_then(|g| g.bolt_progress()),
+        single_load: f.gun().is_some_and(|g| g.loading_singly),
+        bow_anim: f.bow().map_or(0., |cb| cb.fire_anim),
+        held: f.active_item(),
+        held_attachments: if matches!(f.active_item(), Some(SlotItem::Weapon(_))) {
+            f.loadout.active_attachments()
+        } else {
+            Default::default()
+        },
+        melee: f.melee,
+        dagger: f.dagger,
+        pose: [
+            pose.offset.x,
+            pose.offset.y,
+            pose.direction.x,
+            pose.direction.y,
+        ],
+        slot: i as u8,
+        x: f.pos.x,
+        y: f.pos.y,
+        vx: vel.x,
+        vy: vel.y,
+        aim_x: f.facing.x,
+        aim_y: f.facing.y,
+        hp: f.hp,
+        armor_lv: armor_to_u8(f.armor.level),
+        armor_hp: f.armor.durability_units as f32,
+        lift: f.lift(),
+        weapon: weapon_to_u8(f.slot.weapon),
+        anim_row: frame.row as u8,
+        anim_col: frame.column,
+        flash: (f.flash.clamp(0.0, 1.0) * 255.0) as u8,
+        flags,
+        throwable_kind: throw_kind,
+        throwable_count: throw_count,
+    }
+}
+
 fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMember) -> WorldSnapshot {
     let b = &rm.battle;
     let ls = human.slot;
@@ -608,77 +682,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         if !visible {
             continue;
         }
-        let frame = f.animation.frame();
-        let mut flags = 0u8;
-        if f.is_running() {
-            flags |= F_RUNNING;
-        }
-        if f.is_reloading() {
-            flags |= F_RELOADING;
-        }
-        if f.aim_pose_val() > 0.25 {
-            flags |= F_AIMING;
-        }
-        if f.burn.is_burning() {
-            flags |= F_BURNING;
-        }
-        if f.invuln_timer > 0.0 {
-            flags |= F_INVULN;
-        }
-        if f.in_smoke {
-            flags |= F_IN_SMOKE;
-        }
-        if f.facing.x < 0.0 {
-            flags |= F_FACING_LEFT;
-        }
-        let (throw_kind, throw_count) = match f.loadout.slots[SLOT_THROWABLE] {
-            Some(entry) => match entry.item {
-                SlotItem::Throwable(g) => (grenade_to_u8(g), entry.count),
-                _ => (255, 0),
-            },
-            None => (255, 0),
-        };
-        let vel = f.velocity();
-        let pose = f.pose();
-        fighters.push(NetFighter {
-            rounds: f.ammo_and_cap().0 as u8,
-            reload: f.reload_phase(),
-            bolt: f.gun().and_then(|g| g.bolt_progress()),
-            single_load: f.gun().is_some_and(|g| g.loading_singly),
-            bow_anim: f.bow().map_or(0., |cb| cb.fire_anim),
-            held: f.active_item(),
-            held_attachments: if matches!(f.active_item(), Some(SlotItem::Weapon(_))) {
-                f.loadout.active_attachments()
-            } else {
-                Default::default()
-            },
-            melee: f.melee,
-            dagger: f.dagger,
-            pose: [
-                pose.offset.x,
-                pose.offset.y,
-                pose.direction.x,
-                pose.direction.y,
-            ],
-            slot: i as u8,
-            x: f.pos.x,
-            y: f.pos.y,
-            vx: vel.x,
-            vy: vel.y,
-            aim_x: f.facing.x,
-            aim_y: f.facing.y,
-            hp: f.hp,
-            armor_lv: armor_to_u8(f.armor.level),
-            armor_hp: f.armor.durability_units as f32,
-            lift: f.lift(),
-            weapon: weapon_to_u8(f.slot.weapon),
-            anim_row: frame.row as u8,
-            anim_col: frame.column,
-            flash: (f.flash.clamp(0.0, 1.0) * 255.0) as u8,
-            flags,
-            throwable_kind: throw_kind,
-            throwable_count: throw_count,
-        });
+        fighters.push(snapshot_fighter(i, f));
     }
 
     let local_pos = b.fighters[ls]

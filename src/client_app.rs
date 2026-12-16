@@ -22,6 +22,45 @@ enum AppScreen {
     Online,
 }
 
+// Rules temporarily reuses the editor. Keep its outer return path untouched.
+struct RulesReturn {
+    origin: AppScreen,
+    pages: menu::MenuStack,
+    draft: Menu,
+}
+
+impl RulesReturn {
+    fn restore(mut self, stack: &mut menu::MenuStack, menu: &mut Menu) -> (AppScreen, bool) {
+        *stack = self.pages;
+        self.draft.resume_draft();
+        *menu = self.draft;
+        (self.origin, self.origin == AppScreen::Editor)
+    }
+}
+
+async fn startup_frame(label: &str, progress: f32) {
+    clear_background(color_u8!(9, 14, 22, 255));
+    let scale = (screen_width() / WIDTH).min(screen_height() / HEIGHT);
+    let x = screen_width() * 0.5 - 86. * scale;
+    let y = screen_height() * 0.5;
+    pixel_text::label_shadow(label, x, y - 18. * scale, scale * 0.85, menu::widgets::GOLD);
+    draw_rectangle(
+        x,
+        y + 9. * scale,
+        172. * scale,
+        2. * scale,
+        menu::widgets::HAIRLINE,
+    );
+    draw_rectangle(
+        x,
+        y + 9. * scale,
+        172. * scale * progress,
+        2. * scale,
+        menu::widgets::GOLD,
+    );
+    next_frame().await;
+}
+
 pub fn client_window() -> Conf {
     Conf {
         window_title: "灯下遗迹 · Lantern Below".to_owned(),
@@ -174,10 +213,12 @@ pub async fn run_client() {
     let mut stats = CareerStats::load();
     let mut stats_dirty = false;
 
+    startup_frame("正在加载角色与装备…", 0.15).await;
     let hero = hero::HeroArt::load();
     let weapons = weapon_art::WeaponSprites::load();
     let gear = gear_art::GearSprites::load();
     let mut fog_renderer = view::FogRenderer::new();
+    startup_frame("正在加载声音…", 0.55).await;
     let mut game_audio = audio::GameAudio::load().await;
     game_audio.apply_settings(settings.master_volume, settings.sfx_volume, settings.muted);
 
@@ -188,6 +229,7 @@ pub async fn run_client() {
     let base_zoom = canvas_camera.zoom;
     let canvas_center = canvas_camera.target;
 
+    startup_frame("正在准备方案与地图…", 0.8).await;
     let mut hub = crate::hub::Hub::new();
     let startup = hub.store.startup();
     balance::set_combat_balance(startup.combat);
@@ -347,7 +389,8 @@ pub async fn run_client() {
         }
         // Global UI overlay (Developer weapon settings / Target console).
         menu_sys.settings_state.online = screen == AppScreen::Online;
-        gun_menu.allow_rules = screen == AppScreen::MainMenu;
+        gun_menu.allow_rules = rules_return.is_none()
+            && (screen == AppScreen::MainMenu || (screen == AppScreen::Editor && overlay));
         let dev_open_before = gun_menu.open();
         let dev_event = if screen == AppScreen::Online {
             Event::None
@@ -410,11 +453,12 @@ pub async fn run_client() {
                 game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
             }
             Event::Rules => {
-                rules_return = Some(std::mem::replace(
-                    &mut gun_menu,
-                    Menu::new(tuning, settings.language),
-                ));
-                editor_return = Some(std::mem::take(&mut menu_sys.stack));
+                rules_return = Some(RulesReturn {
+                    origin: screen,
+                    pages: std::mem::take(&mut menu_sys.stack),
+                    draft: std::mem::replace(&mut gun_menu, Menu::new(tuning, settings.language)),
+                });
+                overlay = false;
                 loading!("正在打开对局规则…");
                 screen = AppScreen::Editor;
                 menu_sys.stack.clear();
@@ -605,12 +649,12 @@ pub async fn run_client() {
             };
             match act {
                 editor::Action::Menu => {
-                    menu_sys.stack = editor_return.take().unwrap_or_default();
                     if let Some(saved) = rules_return.take() {
-                        gun_menu = saved;
-                        gun_menu.resume_draft();
+                        (screen, overlay) = saved.restore(&mut menu_sys.stack, &mut gun_menu);
+                    } else {
+                        menu_sys.stack = editor_return.take().unwrap_or_default();
+                        screen = AppScreen::MainMenu;
                     }
-                    screen = AppScreen::MainMenu;
                     game_audio.play_ui_sfx(UiSfx::Cancel, now_clock);
                 }
                 editor::Action::Training => {
@@ -882,7 +926,8 @@ pub async fn run_client() {
             menu_sys.stack.replace(MenuPage::Pause(PauseContext {
                 online: false,
                 is_skirmish: session.game.battle.is_some()
-                    || (training_from_editor && session.game.map == Map::Training),
+                    || (training_from_editor
+                        && matches!(session.game.map, Map::Training | Map::Combat)),
             }));
             game_audio.play_ui_sfx(UiSfx::Click, now_clock);
             just_opened_pause = true;
@@ -949,6 +994,7 @@ pub async fn run_client() {
                 Map::Combat
             };
             let weapon = session.game.player.weapon.unwrap_or_default();
+            loading!("正在切换训练与战斗地图…");
             session = PlaySession::launch(map, tuning, targets, &profiles, &settings.keybinds);
             if map == Map::Combat {
                 session.game.player.equip(weapon);
@@ -1605,6 +1651,7 @@ pub async fn run_client() {
                 stats_dirty = false;
                 let _ = stats.save();
             }
+            loading!("正在重新准备对局…");
             session = PlaySession::launch(
                 session.game.map,
                 tuning,
@@ -1782,4 +1829,39 @@ pub(crate) fn fit_viewport(mode: ScaleMode, window_size: Vec2) -> (Vec2, f32) {
             .floor(),
         scale,
     )
+}
+
+#[test]
+fn navigation_rules_restore_editor_or_main() {
+    for origin in [AppScreen::Editor, AppScreen::MainMenu] {
+        let tuning = Tuning::default();
+        let mut draft = Menu::new(tuning, Language::SimplifiedChinese);
+        draft.open_developer(
+            tuning,
+            &WeaponProfiles::factory(),
+            TargetSettings::default(),
+        );
+        draft.close();
+        let mut pages = menu::MenuStack::default();
+        if origin == AppScreen::Editor {
+            pages.clear();
+        }
+        pages.push(MenuPage::Settings);
+        let saved = RulesReturn {
+            origin,
+            pages,
+            draft,
+        };
+        let mut stack = menu::MenuStack::default();
+        let mut active = Menu::new(tuning, Language::SimplifiedChinese);
+        let (screen, overlay) = saved.restore(&mut stack, &mut active);
+        assert!(active.developer() && screen == origin);
+        assert_eq!(overlay, origin == AppScreen::Editor);
+        active.close();
+        assert_eq!(stack.pop(), Some(MenuPage::Settings));
+        assert_eq!(
+            stack.top(),
+            (origin == AppScreen::MainMenu).then_some(MenuPage::MainMenu)
+        );
+    }
 }

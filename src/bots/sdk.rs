@@ -172,7 +172,13 @@ fn spec_from(
 
     let profile = profiles.melee(kind);
     let hit = profile.thrust();
-    let interval = (0.30 * profile.value(crate::weapon_settings::MeleeField::ThrustTime) / 100.0)
+    let recovery = if kind == WeaponKind::Saber {
+        crate::balance::combat_balance().slash_cooldown
+    } else {
+        0.30
+    };
+    let interval = (recovery * profile.value(crate::weapon_settings::MeleeField::ThrustTime)
+        / 100.0)
         .max(0.05);
     let dmg = f32::from(hit.damage);
     WeaponSpec {

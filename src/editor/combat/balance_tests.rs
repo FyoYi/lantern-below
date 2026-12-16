@@ -248,7 +248,10 @@ fn balance_bot_and_custom_intervals() {
             held: true,
             ..Default::default()
         };
-        let mut fire = |dt| arm.trigger(input, Vec2::X, false, dt, |_| {}).is_some();
+        let mut fire = |dt| {
+            arm.trigger(input, Vec2::X, false, dt, None, |_| {})
+                .is_some()
+        };
         assert!(fire(0.));
         for i in 1..=ticks {
             assert_eq!(fire(1. / 60.), i == ticks, "gap={gap}, tick={i}");
@@ -377,4 +380,280 @@ fn server_authoritative_balance_saber_human_seat() {
     }
     assert_eq!(impacts, 1);
     assert_eq!(b.fighters[1].as_ref().unwrap().hp, hp - 10.);
+}
+
+#[test]
+fn repair_crossbow_configured_inventory_and_hud() {
+    use crate::ammo::AmmoCaliber::{Bolt, Mm9};
+    for (cal, nine, bolts, expected) in [
+        (Mm9, 3, 3, (2, 3, 1)),
+        (Mm9, 3, 0, (2, 0, 1)),
+        (Mm9, 0, 3, (0, 3, 0)),
+        (Bolt, 3, 3, (3, 2, 1)),
+    ] {
+        let mut p = crate::profile::Profile::legacy();
+        p.combat.crossbow_caliber = cal.index() as f32;
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
+        let mut b = network_duel();
+        let f = b.fighters[0].as_mut().unwrap();
+        let w = WeaponKind::Crossbow;
+        f.loadout = Loadout::single_weapon(w);
+        f.slot.weapon = w;
+        f.arm = Arm::new_with_ammo(w, Some(0), &b.tuning, &b.profiles);
+        f.inventory.clear();
+        for (caliber, count) in [(Mm9, nine), (Bolt, bolts)] {
+            if count > 0 {
+                assert!(
+                    f.inventory
+                        .add_item(crate::inventory::InvItemKind::Ammo { caliber, count })
+                        .is_none()
+                );
+            }
+        }
+        b.set_slot_input(
+            0,
+            BotInput {
+                reload: true,
+                aim: Vec2::X,
+                ..Default::default()
+            },
+        );
+        for _ in 0..480 {
+            b.update(None, 1. / 60.);
+        }
+        let f = b.fighters[0].as_ref().unwrap();
+        assert_eq!(
+            (
+                f.inventory.ammo_count(Mm9),
+                f.inventory.ammo_count(Bolt),
+                f.arm.rounds().unwrap()
+            ),
+            expected
+        );
+        assert_eq!(f.reserve_ammo(), Some(f.inventory.ammo_count(cal)));
+    }
+}
+
+#[test]
+fn repair_bot_saber_clock() {
+    for cooldown in [0.2, 1.2] {
+        let mut p = crate::profile::Profile::legacy();
+        p.combat.slash_cooldown = cooldown;
+        let mut arm = Arm::new(WeaponKind::Saber, &p.tuning, &p.weapons);
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
+        let interval = crate::bots::sdk::weapon_spec(WeaponKind::Saber).fire_interval;
+        assert!((interval - cooldown).abs() < 0.0001);
+        let mut human = crate::weapon::Dagger::default();
+        let mut bot = crate::weapon::Dagger::default();
+        let mut hits = 0;
+        for tick in 0..120 {
+            let hit = arm
+                .trigger(
+                    BotInput {
+                        held: true,
+                        ..Default::default()
+                    },
+                    Vec2::X,
+                    false,
+                    1. / 60.,
+                    Some(&mut bot),
+                    |_| {},
+                )
+                .is_some();
+            assert_eq!(
+                hit,
+                human.advance_blade(1. / 60., true, true),
+                "tick {tick}"
+            );
+            assert_eq!(bot.slash_phase(), human.slash_phase());
+            if tick == 30 && cooldown > 1. {
+                assert!(bot.is_thrusting());
+                assert!(bot.slash_phase().is_none());
+            }
+            hits += usize::from(hit);
+        }
+        assert_eq!(hits, if cooldown < 1. { 10 } else { 2 });
+    }
+}
+
+#[test]
+fn server_authoritative_repair_bot_saber_hit_and_pose() {
+    struct Hold(Vec2);
+    impl crate::bots::sdk::BotController for Hold {
+        fn name(&self) -> &'static str {
+            "hold"
+        }
+        fn drive(&mut self, _: &BotView<'_>) -> BotInput {
+            BotInput {
+                held: true,
+                aim: self.0,
+                ..Default::default()
+            }
+        }
+    }
+    for dir in [Vec2::X, -Vec2::X] {
+        let mut b = network_duel();
+        let origin = center(ivec2(10, 10));
+        let f = b.fighters[0].as_mut().unwrap();
+        f.slot.role = Role::Bot(Level::Easy);
+        f.slot.weapon = WeaponKind::Saber;
+        f.pos = origin;
+        f.previous = origin;
+        f.facing = dir;
+        f.loadout = Loadout::single_weapon(WeaponKind::Saber);
+        f.arm = Arm::new(WeaponKind::Saber, &b.tuning, &b.profiles);
+        b.set_custom_bot(0, Box::new(Hold(dir)));
+        let t = b.fighters[1].as_mut().unwrap();
+        t.pos = origin + dir * 24. + Vec2::Y * 22.;
+        t.previous = t.pos;
+        t.invuln_timer = 0.;
+        t.armor = ArmorState::default();
+        let before = t.hp;
+        let mut impacts = 0;
+        for tick in 0..16 {
+            b.update(None, 1. / 60.);
+            let bot = b.fighters[0].as_ref().unwrap();
+            if tick == 2 {
+                let state =
+                    bincode::serialize(&crate::authority::snapshot_fighter(0, bot)).unwrap();
+                let remote: crate::net::protocol::NetFighter =
+                    bincode::deserialize(&state).unwrap();
+                assert!(remote.dagger.slash_phase().is_some());
+                let visual =
+                    WeaponKind::Saber.pose(dir, dir.x < 0., &remote.dagger, bot.arm.range());
+                assert_eq!(
+                    [remote.pose[2], remote.pose[3]],
+                    [visual.direction.x, visual.direction.y]
+                );
+                #[cfg(feature = "client")]
+                {
+                    let mut replica = network_duel();
+                    let f = replica.fighters[0].as_mut().unwrap();
+                    f.sync_remote_arm(&remote);
+                    assert_eq!(f.dagger.slash_phase(), bot.dagger.slash_phase());
+                }
+                assert_eq!(bot.pose().direction, visual.direction);
+                assert!(visual.direction.y.abs() > 0.1);
+            }
+            impacts += b.impacts.len();
+        }
+        assert_eq!(impacts, 1);
+        assert_eq!(b.fighters[1].as_ref().unwrap().hp, before - 10.);
+    }
+}
+
+#[test]
+fn repair_saber_never_hits_allies() {
+    let mut b = network_duel();
+    b.rules.play_mode = PlayMode::TeamDeathmatch;
+    b.rules.teams[1] = b.rules.teams[0];
+    let pos = center(ivec2(6, 10));
+    let target = b.fighters[1].as_mut().unwrap();
+    target.pos = pos + Vec2::X * 20.;
+    target.invuln_timer = 0.;
+    let before = target.hp;
+    b.slash(0, pos, Vec2::X, 10., b.profiles.saber.thrust());
+    assert_eq!(b.fighters[1].as_ref().unwrap().hp, before);
+}
+#[test]
+fn repair_shared_caliber_spawn_and_box() {
+    use crate::ammo::AmmoCaliber;
+    let mut p = crate::profile::Profile::legacy();
+    p.combat.carbine_caliber = 0.;
+    p.combat.shotgun_caliber = 0.;
+    p.combat.crossbow_caliber = 0.;
+    p.combat.rifle_caliber = 0.;
+    p.combat.pistol_caliber = 0.;
+    p.combat.catalog2_caliber = 0.;
+    p.combat.carbine_starting_ammo = 11.;
+    p.combat.shotgun_starting_ammo = 12.;
+    p.combat.crossbow_starting_ammo = 13.;
+    p.combat.rifle_starting_ammo = 14.;
+    p.combat.pistol_starting_ammo = 15.;
+    p.combat.catalog2_starting_ammo = 16.;
+    p.combat.ammo_box_9 = 7;
+    let _scope = crate::profile::enter(Some(std::sync::Arc::new(p.clone())));
+    for w in [
+        WeaponKind::Carbine,
+        WeaponKind::Shotgun,
+        WeaponKind::Crossbow,
+        WeaponKind::Rifle,
+        WeaponKind::Pistol,
+        WeaponKind::Catalog2,
+    ] {
+        let mut slots = test_slots();
+        slots[0].role = Role::Human;
+        slots[0].weapon = w;
+        slots[1].role = Role::Bot(Level::Easy);
+        let setup = crate::editor::Setup {
+            seed: 124,
+            board: Board::blank(),
+            slots,
+            fog_of_war: false,
+            config: MatchConfig::default(),
+            rules: MatchRules::default(),
+        };
+        let mut g = crate::game::Game::with_tuning(
+            crate::arena::Map::Skirmish(setup),
+            p.tuning,
+            p.targets,
+            p.weapons.clone(),
+        );
+        let cal = AmmoCaliber::for_weapon(w).unwrap();
+        let before = g.player.inventory.ammo_count(cal);
+        let _ = g
+            .player
+            .inventory
+            .add_item(crate::inventory::InvItemKind::Ammo {
+                caliber: cal,
+                count: cal.pickup_box_count(),
+            });
+        let after = g.player.inventory.ammo_count(cal);
+        assert_eq!(before, AmmoCaliber::reserve(w));
+        assert_eq!(after, before + 7);
+        if w == WeaponKind::Carbine {
+            g.player.loadout.slots[crate::grenade::SLOT_SIDEARM] =
+                Some(crate::grenade::SlotEntry::weapon(WeaponKind::Pistol));
+            g.player.loadout.active = crate::grenade::SLOT_SIDEARM;
+            g.player.apply_active_slot(false);
+            let shared = AmmoCaliber::for_weapon(g.player.weapon.unwrap()).unwrap();
+            assert_eq!(g.player.inventory.ammo_count(shared), after);
+            assert_eq!(g.player.weapon, Some(WeaponKind::Pistol));
+            g.player.sync_inventory_reserve();
+            assert_eq!(g.player.carbine.reserve, Some(after));
+            g.player.equip(WeaponKind::Crossbow);
+            g.player.crossbow.rounds = 0;
+            g.player.crossbow.reserve = Some(0);
+            assert_eq!(g.player.sync_inventory_reserve(), Some((cal, after)));
+            assert!(g.player.crossbow.begin_reload());
+            g.player.crossbow.advance(8., Vec2::X, false, false, false);
+            assert_eq!(g.player.crossbow.reserve, Some(after - 1));
+        }
+    }
+}
+
+#[test]
+fn repair_bot_crossbow_keeps_virtual_reserve() {
+    use crate::ammo::AmmoCaliber::{Bolt, Mm9};
+    for cal in [Bolt, Mm9] {
+        let mut p = crate::profile::Profile::legacy();
+        p.combat.crossbow_caliber = cal.index() as f32;
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(p.clone())));
+        let mut arm = Arm::new_with_ammo(WeaponKind::Crossbow, Some(0), &p.tuning, &p.weapons);
+        for tick in 0..480 {
+            arm.trigger(
+                BotInput {
+                    reload: tick == 0,
+                    ..Default::default()
+                },
+                Vec2::X,
+                false,
+                1. / 60.,
+                None,
+                |_| {},
+            );
+        }
+        assert_eq!(arm.rounds(), Some(p.tuning.crossbow.capacity()));
+        assert!(matches!(arm, Arm::Magazine(g) if g.reserve.is_none()));
+    }
 }
