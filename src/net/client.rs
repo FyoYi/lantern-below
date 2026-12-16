@@ -50,6 +50,8 @@ impl Edges {
 }
 
 pub struct NetClient {
+    pub download:crate::transfer::Download,
+    upload:Option<(Instant,ClientPacket,u32,Vec<u8>)>,
     pub(crate) socket: UdpSocket,
     server_addr: SocketAddr,
     pub server_label: String,
@@ -90,7 +92,7 @@ impl NetClient {
             .set_nonblocking(true)
             .map_err(|e| format!("设置非阻塞失败: {e}"))?;
         let now = Instant::now();
-        let mut client = Self {
+        let mut client = Self {download:Default::default(),upload:None,
             socket,
             server_addr: resolved,
             server_label: trimmed.to_owned(),
@@ -154,28 +156,31 @@ impl NetClient {
     pub fn join_listed(&mut self, code: &str, nickname: String, skin: u8) -> bool {
         if !self.connected || self.entering_room() || self.lobby.is_some() || self.in_match
             || !matches!(self.browser.status, Status::Ready | Status::Loading)
-            || !self.rooms.iter().any(|r| r.code == code && r.state == State::Open)
+            || !self.rooms.iter().any(|r| r.code == code && matches!(r.state,State::Open|State::Playing))
         {
             return false;
         }
-        self.join_room(code.to_owned(), nickname, skin);
+        self.join_as(code.to_owned(),nickname,skin,self.rooms.iter().any(|r|r.code==code&&r.state==State::Playing));
         true
     }
 
     pub fn create_room(&mut self, nickname: String, skin: u8, config: RoomConfig) {
         self.last_error = None;
         if self.lobby.is_none() { self.entering = Some((Instant::now(), None)); }
-        self.send(&ClientPacket::CreateRoom {
-            nickname,
-            skin,
-            config,
-        });
+        let p=crate::profile::current(Clone::clone).unwrap_or_else(crate::profile::Profile::legacy);
+        let profile_crc=p.crc();
+        let pkt=ClientPacket::CreateRoom{nickname,skin,config,profile_crc};
+        let wire=p.compress();
+        crate::transfer::send(&self.socket,self.server_addr,1,profile_crc,&wire);
+        self.send(&pkt); self.upload=Some((Instant::now(),pkt,profile_crc,wire));
     }
 
-    pub fn join_room(&mut self, code: String, nickname: String, skin: u8) {
+    pub fn join_room(&mut self, code: String, nickname: String, skin: u8) {self.join_as(code,nickname,skin,false)}
+    pub fn join_as(&mut self,code:String,nickname:String,skin:u8,spectate:bool){
+        self.download=Default::default();
         self.last_error = None;
         self.entering = Some((Instant::now(), Some(super::protocol::sanitize_room_code(&code))));
-        self.send(&ClientPacket::JoinRoom {
+        self.send(&ClientPacket::JoinRoom {spectate,
             code,
             nickname,
             skin,
@@ -183,6 +188,7 @@ impl NetClient {
     }
 
     pub fn leave_room(&mut self) {
+        self.download=Default::default();self.upload=None;
         self.send(&ClientPacket::LeaveRoom);
         self.entering = None;
         self.browser = Browser::default();
@@ -244,6 +250,7 @@ impl NetClient {
                         continue;
                     }
                     let bytes = &self.recv_buf[..len];
+                    if self.download.receive(bytes,self.lobby.as_ref().map(|l|l.profile_crc)){continue}
                     if Browser::reply(bytes) {
                         if let Some(entries) = self.browser.accept(bytes) {
                             self.rooms = entries;
@@ -344,6 +351,10 @@ impl NetClient {
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(_) => break,
             }
+        }
+        if let Some(l)=&self.lobby{self.upload=None;self.download.poll(&self.socket,self.server_addr,l.profile_crc);}
+        else if self.entering.is_some()&&let Some((t,pkt,id,wire))=&self.upload && t.elapsed().as_millis()>450{
+          crate::transfer::send(&self.socket,self.server_addr,1,*id,wire);self.send(pkt);self.upload.as_mut().unwrap().0=Instant::now();
         }
         if self.in_match && Instant::now() >= self.recover_at {
             self.recover_at = Instant::now() + std::time::Duration::from_secs(2);

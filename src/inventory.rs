@@ -2,7 +2,7 @@ use crate::ammo::AmmoCaliber;
 use crate::armor::{ArmorLevel, ArmorState};
 use crate::attachments::{AttachmentKind, WeaponAttachments};
 use crate::editor::combat::DropItem;
-use crate::grenade::{GrenadeKind, MAX_THROWABLE_STACK, SlotEntry, SlotItem};
+use crate::grenade::{GrenadeKind, SlotEntry, SlotItem};
 use crate::localization::Language;
 use crate::weapon::WeaponKind;
 
@@ -53,11 +53,11 @@ impl BackpackKind {
         }
     }
 
-    pub const fn capacity_bonus(self) -> u16 {
+    pub fn capacity_bonus(self) -> u16 {
         match self {
-            Self::Lv1 => 150,
-            Self::Lv2 => 200,
-            Self::Lv3 => 250,
+            Self::Lv1 => crate::balance::combat_balance().pack1 as u16,
+            Self::Lv2 => crate::balance::combat_balance().pack2 as u16,
+            Self::Lv3 => crate::balance::combat_balance().pack3 as u16,
         }
     }
 
@@ -142,7 +142,7 @@ impl InvItemKind {
             },
             SlotItem::Throwable(kind) => Self::Throwable {
                 kind,
-                count: entry.count.clamp(1, MAX_THROWABLE_STACK),
+                count: entry.count.clamp(1, (crate::balance::combat_balance().stack_limit as u8)),
             },
         }
     }
@@ -254,16 +254,16 @@ impl PlayerInventory {
                     count: ec,
                 } = &mut entry.kind
                     && *eg == kind
-                    && *ec < MAX_THROWABLE_STACK
+                    && *ec < (crate::balance::combat_balance().stack_limit as u8)
                 {
-                    let take = budget.min(MAX_THROWABLE_STACK - *ec);
+                    let take = budget.min((crate::balance::combat_balance().stack_limit as u8) - *ec);
                     *ec += take;
                     budget -= take;
                     left -= take;
                 }
             }
             if budget > 0 {
-                let take = budget.min(left).min(MAX_THROWABLE_STACK);
+                let take = budget.min(left).min((crate::balance::combat_balance().stack_limit as u8));
                 if take > 0 {
                     let id = self.next_id;
                     self.next_id += 1;

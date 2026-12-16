@@ -223,12 +223,18 @@ pub fn skirmish_weapons() -> Vec<WeaponKind> {
                     WeaponKind::Shotgun
                         | WeaponKind::Crossbow
                         | WeaponKind::Dagger
+                        | WeaponKind::Saber
                         | WeaponKind::Spear
                 )
         })
         .collect()
 }
 
+// Preserve the original AI choice pool and seeded loot order. A designer
+// may explicitly place a saber, including on a bot slot.
+pub fn bot_weapons()->Vec<WeaponKind>{
+    skirmish_weapons().into_iter().filter(|&w|w!=WeaponKind::Saber).collect()
+}
 pub fn skirmish_crate_items() -> Vec<CrateItem> {
     let mut items: Vec<CrateItem> = skirmish_weapons()
         .into_iter()
@@ -258,7 +264,7 @@ pub fn pool_contains_item(pool: u64, item: CrateItem) -> bool {
 pub fn default_crate_pool() -> u64 {
     let mut mask = 0u64;
     for kind in skirmish_weapons() {
-        if kind != WeaponKind::Dagger {
+        if !matches!(kind,WeaponKind::Dagger|WeaponKind::Saber) {
             mask |= weapon_bit(kind);
         }
     }
@@ -803,7 +809,7 @@ impl Fighter {
     }
     pub fn is_regenerating(&self, now: f32) -> bool {
         self.hp > 0.
-            && self.hp < max_hp()
+            && self.hp < crate::balance::combat_balance().regen_limit()
             && now - self.last_hurt >= crate::balance::combat_balance().regen_delay
     }
     #[cfg(test)]
@@ -1046,6 +1052,7 @@ pub struct Battle {
     pub obstacle_hp: Vec<u16>,
     pub destroyed_tiles: Vec<IVec2>,
     pub stats: [MatchStats; MAX_SLOTS],
+    streak:[u16;MAX_SLOTS],
     pub kill_feed: Vec<KillEvent>,
     pub fighters: [Option<Fighter>; MAX_SLOTS],
     pub drops: Vec<GroundDrop>,
@@ -1347,6 +1354,7 @@ impl Battle {
             destroyed_tiles: Vec::new(),
             fighters,
             stats: [MatchStats::default(); MAX_SLOTS],
+            streak:[0;MAX_SLOTS],
             kill_feed: Vec::new(),
             drops: Vec::new(),
             crates: Vec::new(),
@@ -1625,7 +1633,7 @@ impl Battle {
     }
 
     pub fn unlocked_weapons_for(&self, slot: usize) -> Vec<WeaponKind> {
-        let all = skirmish_weapons();
+        let all = if self.fighters.get(slot).and_then(Option::as_ref).is_some_and(|f|f.slot.role.is_bot()){bot_weapons()}else{skirmish_weapons()};
         if self.rules.play_mode != PlayMode::TeamDeathmatch || slot >= MAX_SLOTS {
             return all;
         }
@@ -1894,7 +1902,7 @@ impl Battle {
         if f.custom_bot.is_none() {
             return;
         }
-        let available = skirmish_weapons();
+        let available = bot_weapons();
         let fallback = f.slot.weapon;
         let chosen_weapon = if choose_weapon {
             let pick = f
@@ -1991,7 +1999,7 @@ impl Battle {
                 {
                     let _ = f.inventory.add_item(crate::inventory::InvItemKind::Ammo {
                         caliber,
-                        count: caliber.starting_count(),
+                        count: AmmoCaliber::reserve(f.slot.weapon),
                     });
                 }
                 self.seats[i] = Some(Box::new(human::HumanSeat::new(
@@ -2725,7 +2733,7 @@ impl Battle {
             .filter(|&item| pool_contains_item(self.config.crate_pool, item))
             .collect();
         if pool.is_empty() {
-            pool = skirmish_weapons()
+            pool = bot_weapons()
                 .into_iter()
                 .map(CrateItem::Weapon)
                 .collect();
@@ -3288,7 +3296,7 @@ impl Battle {
                             item: SlotItem::Throwable(eg),
                             count: ec,
                             ..
-                        }) if eg == g && ec + count <= grenade::MAX_THROWABLE_STACK
+                        }) if eg == g && ec + count <= (crate::balance::combat_balance().stack_limit as u8)
                     )
             })
             && let DropItem::Slot(entry) = &mut existing.item
@@ -3800,6 +3808,27 @@ impl Battle {
         }
     }
 
+    pub fn slash_push(&mut self,i:usize,delta:Vec2){
+        let map=self.map_view();
+        if let Some(f)=&mut self.fighters[i] && f.invuln_timer<=0. && f.hp>0.{
+            f.pos=map.move_body(f.pos,delta,RADIUS,f.lift);
+        }
+    }
+    fn slash(&mut self,owner:usize,pos:Vec2,aim:Vec2,height:f32,hit:crate::weapon::MeleeHit){
+        let map=self.map_view();
+        let tiles=crate::weapon::slash_tiles(map,pos,aim,height,hit.reach);
+        let damage=u32::from(crate::weapon::health_units(hit.damage));
+        for i in 0..self.fighters.len(){
+            if i==owner||self.same_team(owner,i){continue}
+            let Some(f)=&self.fighters[i] else{continue};
+            let target=f.pos;
+            if f.hp>0. && crate::weapon::slash_hits(map,pos,aim,height,hit.reach,target)
+            && self.human_hit(owner,i,damage,DamageSource::Melee)>0{
+                self.slash_push(i,(target-pos).normalize_or_zero()*hit.recoil);
+            }
+        }
+        for t in tiles{self.damage_obstacle(t,damage);}
+    }
     pub fn player_hit(&mut self, target: usize, damage: u32, source: DamageSource) -> u32 {
         let Some(owner) = self
             .fighters
@@ -3858,10 +3887,11 @@ impl Battle {
         explicit_cause: Option<KillCause>,
         apply_window: bool,
     ) -> u32 {
-        if owner != target && self.same_team(owner, target) && !matches!(source, DamageSource::Throwable) {
-            return 0;
-        }
         let bal = crate::balance::combat_balance();
+        let units=if owner!=target&&self.same_team(owner,target){
+            let pct=match source{DamageSource::Throwable=>bal.friendly_throw,DamageSource::Melee=>bal.friendly_melee,_=>bal.friendly_bullet};
+            (units as f32*pct/100.).round()as u32
+        }else{units};
         let (dealt, health, victim_pos, victim_slots, victim_armor) = {
             let Some(f) = self.fighters[target].as_mut() else {
                 return 0;
@@ -3929,11 +3959,13 @@ impl Battle {
             }
             if dealt == health {
                 if owner != target && !self.same_team(owner, target) {
+                    self.streak[owner]=self.streak[owner].saturating_add(1);
                     self.stats[owner].eliminations += 1;
                     if self.rules.play_mode == PlayMode::ControlPoint {
-                        self.gold[owner] = self.gold[owner].saturating_add(bal.cp_kill_gold);
+                        self.gold[owner] = self.gold[owner].saturating_add(bal.cp_kill_gold).saturating_add(u32::from(self.streak[owner]-1)*bal.streak_gold as u32);
                     }
                 }
+                self.streak[target]=0;
                 self.stats[target].deaths += 1;
                 self.stats[target].eliminated_by = Some((owner, self.time));
                 let killer_weapon = self.fighters[owner]
@@ -4253,8 +4285,8 @@ impl Battle {
                     if f.damage_window_timer <= 0.0 {
                         f.damage_window_max = 0;
                     }
-                    if f.hp < bal.max_hp && self.time - f.last_hurt >= bal.regen_delay {
-                        f.hp = (f.hp + bal.regen_rate * dt).min(bal.max_hp);
+                    if f.hp < bal.regen_limit() && self.time - f.last_hurt >= bal.regen_delay {
+                        f.hp = (f.hp + bal.regen_rate * dt).min(bal.regen_limit());
                     }
                     false
                 } else if dm {
@@ -4530,7 +4562,7 @@ impl Battle {
                             f.inventory.equip_backpack(BackpackKind::Lv1);
                         }
                         if let Some(caliber) = AmmoCaliber::for_weapon(f.slot.weapon) {
-                            let count = caliber.starting_count()
+                            let count = AmmoCaliber::reserve(f.slot.weapon)
                                 + u16::from(self.pending_ammo_packs[i])
                                     * caliber.pickup_box_count();
                             f.inventory
@@ -4615,6 +4647,7 @@ impl Battle {
         let mut brace_attacks: [(usize, f32, f32, f32); MAX_SLOTS] =
             [(usize::MAX, 0., 0., 0.); MAX_SLOTS];
         let mut brace_count = 0usize;
+        let mut slashes=Vec::new();
         let mut hand_detonations = Vec::new();
         let mut bot_interactions: [Option<(usize, Option<usize>)>; MAX_SLOTS] = [None; MAX_SLOTS];
         let mut interact_count = 0usize;
@@ -5841,6 +5874,12 @@ impl Battle {
                     }
                 }
                 FiredShot::BladeThrust(base) => {
+                    if f.slot.weapon==WeaponKind::Saber && let Arm::Blade{profile,..}=&f.arm{
+                        slashes.push((i,f.pos,base,shot_height,profile.thrust()));
+                        self.cues.push((i,WeaponCue::Action(SoundCue::DaggerSwing)));
+                        push_sound(i,f.pos,SoundKind::Melee,SoundKind::Melee.max_dist());
+                        continue
+                    }
                     if let Arm::Blade {
                         interval,
                         damage,
@@ -5916,6 +5955,9 @@ impl Battle {
             }
         }
 
+        for (owner,pos,aim,height,hit) in slashes{
+            self.slash(owner,pos,aim,height,hit);
+        }
         for (slot, kind, pos) in hand_detonations {
             let det = self
                 .grenades
@@ -6021,7 +6063,7 @@ impl Battle {
                         .copied()
                         .unwrap_or(false);
                     let allow_friendly_block = matches!(b.source, DamageSource::Bullet | DamageSource::Bolt);
-                    if i == b.owner || (!allow_friendly_block && friendly) || f.hp <= 0. {
+                    if i == b.owner || (!allow_friendly_block && friendly && crate::balance::combat_balance().friendly_melee==0.) || f.hp <= 0. {
                         return None;
                     }
                     let target_end = f.previous.lerp(f.pos, tick_fraction);
@@ -6078,7 +6120,7 @@ impl Battle {
                     .and_then(|row| row.get(i))
                     .copied()
                     .unwrap_or(false);
-                if !friendly {
+                if !friendly || crate::balance::combat_balance().friendly_bullet>0. || crate::balance::combat_balance().friendly_melee>0. {
                     let amount = b.damage
                         * b.settings
                             .map_or(1., |s| s.curve.sample(b.traveled / b.range));
@@ -6190,17 +6232,17 @@ impl Battle {
             GrenadeKind::Frag => {
                 self.world_cues.push(SoundCue::FragExplode { pos });
                 self.notify_sound_event(SoundEvent::new(owner, pos, SoundKind::Explosion));
-                let min_t = crate::editor::board::cell(pos - Vec2::splat(grenade::FRAG_WOOD_RADIUS))
+                let min_t = crate::editor::board::cell(pos - Vec2::splat((crate::balance::combat_balance().frag_wood_radius)))
                     .max(IVec2::ZERO);
-                let max_t = crate::editor::board::cell(pos + Vec2::splat(grenade::FRAG_WOOD_RADIUS))
+                let max_t = crate::editor::board::cell(pos + Vec2::splat((crate::balance::combat_balance().frag_wood_radius)))
                     .min(IVec2::splat(self.board.side() as i32 - 1));
                 for ty in min_t.y..=max_t.y {
                     for tx in min_t.x..=max_t.x {
                         let tile = ivec2(tx, ty);
                         if self.board.cell_kind(tile).destructible()
-                            && center(tile).distance(pos) <= grenade::FRAG_WOOD_RADIUS
+                            && center(tile).distance(pos) <= (crate::balance::combat_balance().frag_wood_radius)
                         {
-                            self.damage_obstacle(tile, grenade::FRAG_WOOD_DAMAGE);
+                            self.damage_obstacle(tile, (crate::balance::combat_balance().frag_wood_damage as u32));
                         }
                     }
                 }
@@ -8382,10 +8424,7 @@ mod tests {
             assert_eq!(NetSlotEntry::from_engine(entry).to_engine(), entry);
             let drop = NetDrop::from_item(1, 0., 0., 0., 30., DropItem::Slot(entry));
             assert!(matches!(drop.to_item(),DropItem::Slot(e) if e==entry));
-            if !skirmish_weapons().contains(&w) {
-                assert_eq!(w, WeaponKind::Saber);
-                continue;
-            }
+            assert!(skirmish_weapons().contains(&w));
             let f = battle.fighters[0].as_mut().unwrap();
             f.loadout = Loadout::single_weapon(w);
             let idx = f.loadout.active;

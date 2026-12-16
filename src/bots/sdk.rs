@@ -99,6 +99,7 @@ pub fn sync_weapon_specs(
 }
 
 pub(crate) fn active_tuning_and_profiles() -> (Tuning, crate::weapon_settings::WeaponProfiles) {
+    if let Some(pair)=crate::profile::current(|p|(p.tuning,p.weapons.clone())){return pair;}
     let guard = active_settings()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -112,9 +113,7 @@ pub(crate) fn weapon_class(kind: WeaponKind) -> WeaponClass {
 
 /// Returns data-driven ballistic/handling stats for any `WeaponKind` (safe for future catalog weapons).
 pub(crate) fn weapon_spec(kind: WeaponKind) -> WeaponSpec {
-    let guard = active_settings()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = active_tuning_and_profiles();
     let tuning = &guard.0;
     let profiles = &guard.1;
     let sound_radius = profiles.attack_sound(kind);
@@ -187,7 +186,7 @@ pub(crate) fn weapon_spec(kind: WeaponKind) -> WeaponSpec {
 
 /// Returns `WeaponSpec` descriptors for every playable Skirmish weapon (auto-updates if new guns are added).
 pub(crate) fn available_weapon_specs() -> Vec<WeaponSpec> {
-    skirmish_weapons().into_iter().map(weapon_spec).collect()
+    crate::editor::combat::bot_weapons().into_iter().map(weapon_spec).collect()
 }
 
 /// Live gold price for a Control Point shop item (mirrors `combat.json` / Dev Mode).

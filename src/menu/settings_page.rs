@@ -13,6 +13,7 @@ use crate::pixel_text::{height, label};
 use macroquad::prelude::*;
 
 pub struct SettingsState {
+    pub online:bool,
     pub tab: SettingsTab,
     pub bind_scroll: usize,
     pub listening: Option<BindAction>,
@@ -23,6 +24,7 @@ pub struct SettingsState {
 impl Default for SettingsState {
     fn default() -> Self {
         Self {
+            online:false,
             tab: SettingsTab::Audio,
             bind_scroll: 0,
             listening: None,
@@ -38,6 +40,7 @@ pub struct SettingsOutcome {
     pub settings_changed: bool,
     pub resolution_changed: bool,
     pub fullscreen_changed: bool,
+    pub open_hub:bool,
     pub open_dev_weapons: bool,
     pub request_reset: bool,
     pub back: bool,
@@ -432,10 +435,13 @@ impl SettingsState {
                     MUTED,
                 );
 
-                let dev_r = Rect::new(body.x + 14.0, body.y + 78.0, 210.0, 24.0);
+                let dev_r = Rect::new(body.x + 14.0, body.y + 78.0, 148.0, 24.0);
+                if !self.online{
+                    out.open_hub=rpg_button(Rect::new(dev_r.right()+4.,dev_r.y,body.w-180.,24.),lang.text("PROFILES","配置中心"),ButtonStyle::Normal,false,pointer,row_click,hover,273).0;
+                }
                 let (dev_hit, sfx1) = rpg_button(
                     dev_r,
-                    lang.text("DEVELOPER MODE", "开发者模式"),
+                    if self.online{lang.text("HOST PROFILE ACTIVE","联机使用房主配置")}else{lang.text("DEVELOPER MODE", "开发者模式")},
                     ButtonStyle::Primary,
                     false,
                     pointer,
@@ -444,7 +450,7 @@ impl SettingsState {
                     272,
                 );
                 out.sfx = out.sfx.or(sfx0).or(sfx1);
-                if dev_hit {
+                if dev_hit && !self.online {
                     out.open_dev_weapons = true;
                 }
             }

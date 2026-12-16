@@ -132,7 +132,7 @@ impl SlotEntry {
     pub fn throwable(kind: GrenadeKind, count: u8) -> Self {
         Self {
             item: SlotItem::Throwable(kind),
-            count: count.clamp(1, MAX_THROWABLE_STACK),
+            count: count.clamp(1, (crate::balance::combat_balance().stack_limit as u8)),
             ammo: None,
             attachments: WeaponAttachments::new(),
         }
@@ -330,7 +330,7 @@ impl Loadout {
                 if let Some(existing) = &mut self.slots[SLOT_THROWABLE]
                     && existing.item == SlotItem::Throwable(kind)
                 {
-                    let space = MAX_THROWABLE_STACK.saturating_sub(existing.count);
+                    let space = (crate::balance::combat_balance().stack_limit as u8).saturating_sub(existing.count);
                     if space == 0 {
                         return PickupResult {
                             picked_up: false,
@@ -419,7 +419,7 @@ impl Loadout {
                 if let Some(existing) = &mut self.slots[SLOT_THROWABLE]
                     && existing.item == SlotItem::Throwable(kind)
                 {
-                    let space = MAX_THROWABLE_STACK.saturating_sub(existing.count);
+                    let space = (crate::balance::combat_balance().stack_limit as u8).saturating_sub(existing.count);
                     if space == 0 {
                         return PickupResult {
                             picked_up: false,
@@ -563,9 +563,9 @@ impl GrenadeHandState {
 
         if self.pulling_pin {
             self.pin_progress += dt;
-            if self.pin_progress >= PIN_PULL_TIME {
+            if self.pin_progress >= (crate::balance::combat_balance().pin_pull_time) {
                 self.pulling_pin = false;
-                self.pin_progress = PIN_PULL_TIME;
+                self.pin_progress = (crate::balance::combat_balance().pin_pull_time);
                 self.pin_pulled = true;
                 self.fuse_remaining = kind.cook_duration();
             }
@@ -647,7 +647,7 @@ impl BurnState {
         self.tick_timer -= dt;
 
         if self.tick_timer <= 0.0 || self.remaining <= 0.0 {
-            self.tick_timer = (self.tick_timer + FIRE_TICK_INTERVAL).max(0.05);
+            self.tick_timer = (self.tick_timer + (crate::balance::combat_balance().fire_tick_interval)).max(0.05);
             let units = self.accum_units.floor() as u32;
             self.accum_units -= units as f32;
             let owner = self.owner;
@@ -956,11 +956,11 @@ pub fn launch_kinematics(from: Vec2, target: Vec2, bonus_vel: Vec2) -> (Vec2, f3
     let mut delta = target - from;
     let raw_dist = delta.length();
     if raw_dist < 0.001 {
-        delta = Vec2::X * MIN_THROW_RANGE;
-    } else if raw_dist > MAX_THROW_RANGE {
-        delta *= MAX_THROW_RANGE / raw_dist;
-    } else if raw_dist < MIN_THROW_RANGE {
-        delta *= MIN_THROW_RANGE / raw_dist;
+        delta = Vec2::X * (crate::balance::combat_balance().min_throw_range);
+    } else if raw_dist > (crate::balance::combat_balance().max_throw_range) {
+        delta *= (crate::balance::combat_balance().max_throw_range) / raw_dist;
+    } else if raw_dist < (crate::balance::combat_balance().min_throw_range) {
+        delta *= (crate::balance::combat_balance().min_throw_range) / raw_dist;
     }
     let clamped_target = from + delta;
     let dist = delta.length();
@@ -1150,8 +1150,8 @@ pub fn build_terrain_fire_patches(origin: Vec2, map: Map) -> Vec<FirePatch> {
     }
 
     let seed_center = cell_center(seed_cell);
-    let mut patches = Vec::with_capacity(FIRE_MAX_PATCHES);
-    let mut visited = Vec::with_capacity(FIRE_MAX_PATCHES * 2);
+    let mut patches = Vec::with_capacity((crate::balance::combat_balance().fire_max_patches as usize));
+    let mut visited = Vec::with_capacity((crate::balance::combat_balance().fire_max_patches as usize) * 2);
     let mut queue = VecDeque::new();
 
     visited.push(seed_cell);
@@ -1161,12 +1161,12 @@ pub fn build_terrain_fire_patches(origin: Vec2, map: Map) -> Vec<FirePatch> {
     while let Some((cell, hops)) = queue.pop_front() {
         let pos = cell_center(cell);
         let dist = pos.distance(seed_center);
-        if dist > spread_radius || patches.len() >= FIRE_MAX_PATCHES {
+        if dist > spread_radius || patches.len() >= (crate::balance::combat_balance().fire_max_patches as usize) {
             continue;
         }
 
         let hash = ((cell.x.wrapping_mul(73856093)) ^ (cell.y.wrapping_mul(19349663))) as u8;
-        let delay = hops as f32 * FIRE_STEP_DELAY;
+        let delay = hops as f32 * (crate::balance::combat_balance().fire_step_delay);
         patches.push(FirePatch {
             pos,
             radius: FIRE_CELL * 0.62 + (hash % 3) as f32 * 0.7,
@@ -1192,7 +1192,7 @@ pub fn build_terrain_fire_patches(origin: Vec2, map: Map) -> Vec<FirePatch> {
                 continue;
             }
             let next_pos = cell_center(next);
-            if next_pos.distance(seed_center) > FIRE_SPREAD_RADIUS || !fire_cell_open(next_pos, map)
+            if next_pos.distance(seed_center) > (crate::balance::combat_balance().fire_spread_radius) || !fire_cell_open(next_pos, map)
             {
                 continue;
             }
@@ -1301,7 +1301,7 @@ mod tests {
             }
         }
         assert!(detonated);
-        assert!((elapsed - (PIN_PULL_TIME + FRAG_FUSE)).abs() < 0.12);
+        assert!((elapsed - ((crate::balance::combat_balance().pin_pull_time) + FRAG_FUSE)).abs() < 0.12);
     }
 
     #[test]

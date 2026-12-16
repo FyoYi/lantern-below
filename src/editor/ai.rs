@@ -919,7 +919,7 @@ impl BotBrain {
         fallback: WeaponKind,
         stats: &[MatchStats; MAX_SLOTS],
     ) -> WeaponKind {
-        let available = skirmish_weapons();
+        let available = crate::editor::combat::bot_weapons();
         if available.is_empty() || level == Level::Easy {
             return fallback;
         }

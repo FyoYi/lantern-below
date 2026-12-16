@@ -1203,7 +1203,7 @@ mod tests {
                 .expect("baseline must resolve for every mode");
             assert_eq!(bot.sdk_version(), BOT_SDK_VERSION);
             let board = Board::blank();
-            let weapons = skirmish_weapons();
+            let weapons = crate::editor::combat::bot_weapons();
             let pick = bot.choose_initial_weapon(&board, mode, &weapons, WeaponKind::Carbine);
             assert!(weapons.contains(&pick));
         }

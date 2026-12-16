@@ -42,7 +42,7 @@ fn details(r: &Entry) -> (String, String, &'static str) {
         State::Open => "等待 · 加入",
         State::Full => "席位已满",
         State::HumanLimit => "真人已满",
-        State::Playing => "对战中",
+        State::Playing => "对战 · 观战",
         State::Finished => "结算中",
     };
     (title, counts, tag)
@@ -85,7 +85,7 @@ impl RoomPage {
         }
         let code = self.visible.get(hovered?)?;
         let room = find(rooms, code)?;
-        (click && room.state == State::Open).then(|| code.clone())
+        (click && matches!(room.state,State::Open|State::Playing)).then(|| code.clone())
     }
 
     pub fn draw(

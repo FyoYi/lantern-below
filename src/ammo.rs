@@ -1,5 +1,5 @@
 use crate::localization::Language;
-use crate::weapon::{FIREARMS, WeaponKind};
+use crate::weapon::WeaponKind;
 use crate::sim_math::Color;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,22 +27,14 @@ impl AmmoCaliber {
     }
 
     pub fn for_weapon(kind: WeaponKind) -> Option<Self> {
-        match kind {
-            WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear => None,
-            WeaponKind::Crossbow => Some(Self::Bolt),
-            WeaponKind::Pistol => Some(Self::Mm9),
-            WeaponKind::Carbine => Some(Self::Mm556),
-            WeaponKind::Rifle => Some(Self::Mm762),
-            WeaponKind::Shotgun => Some(Self::Gauge12),
-            other => match other.asset_index().map(|idx| FIREARMS[idx].group) {
-                Some("pistols" | "smgs") => Some(Self::Mm9),
-                Some("rifles") => Some(Self::Mm556),
-                Some("snipers") => Some(Self::Mm762),
-                _ => Some(Self::Mm9),
-            },
-        }
+        let b=crate::balance::combat_balance();
+        let index=match kind {WeaponKind::Carbine=>b.carbine_caliber,WeaponKind::Shotgun=>b.shotgun_caliber,WeaponKind::Crossbow=>b.crossbow_caliber,WeaponKind::Pistol=>b.pistol_caliber,WeaponKind::Rifle=>b.rifle_caliber,WeaponKind::Catalog2=>b.catalog2_caliber,_=>return None};
+        Self::ALL.get(index.round() as usize).copied()
     }
-
+    pub fn reserve(kind:WeaponKind)->u16{
+        let b=crate::balance::combat_balance();
+        (match kind {WeaponKind::Carbine=>b.carbine_starting_ammo,WeaponKind::Shotgun=>b.shotgun_starting_ammo,WeaponKind::Crossbow=>b.crossbow_starting_ammo,WeaponKind::Pistol=>b.pistol_starting_ammo,WeaponKind::Rifle=>b.rifle_starting_ammo,WeaponKind::Catalog2=>b.catalog2_starting_ammo,_=>0.}).round() as u16
+    }
     pub const fn name(self, lang: Language) -> &'static str {
         match (self, lang) {
             (Self::Mm9, Language::English) => "9x19mm PARABELLUM",

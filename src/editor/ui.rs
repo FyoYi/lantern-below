@@ -819,7 +819,7 @@ impl Editor {
                 if self.rules.play_mode == PlayMode::ControlPoint || s.role.is_bot() {
                     return true;
                 }
-                if matches!(s.weapon, WeaponKind::Dagger | WeaponKind::Spear) {
+                if matches!(s.weapon, WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear) {
                     let melee = profiles.melee(s.weapon);
                     return Module::ALL.into_iter().any(|m| melee.enabled(m));
                 }

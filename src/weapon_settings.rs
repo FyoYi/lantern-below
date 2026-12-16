@@ -479,7 +479,7 @@ impl WeaponProfiles {
         self.attachment_slots[idx] = defaults.attachment_slots[idx];
     }
 
-    fn apply_melee_json(settings: &mut Self, root: &JsonValue) {
+    pub(crate) fn apply_melee_json(settings: &mut Self, root: &JsonValue) {
         if let Some(obj) = root.get("dagger") {
             apply_melee_profile_json(&mut settings.dagger, obj, false);
         }
@@ -615,7 +615,7 @@ impl WeaponProfiles {
         self.to_json().save_changes(&dir.join("melee.json"), &Self::load().to_json())
     }
 
-    fn to_json(&self) -> JsonValue {
+    pub(crate) fn to_json(&self) -> JsonValue {
         let names = WeaponKind::ALL
             .into_iter()
             .filter_map(|kind| {

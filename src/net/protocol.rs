@@ -19,7 +19,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-pub const PROTOCOL_VERSION: u16 = 8;
+pub const PROTOCOL_VERSION: u16 = 9;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -219,7 +219,9 @@ pub fn encode_packet<T: Serialize>(payload: &T) -> Option<Vec<u8>> {
 }
 
 pub fn decode_packet<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
-    let env: WirePacket<T> = bincode::deserialize(bytes).ok()?;
+    use bincode::Options;
+    if bytes.len()>MAX_PACKET_BYTES || bytes.len()<6 || bytes[..4]!=PROTOCOL_MAGIC.to_le_bytes() || bytes[4..6]!=PROTOCOL_VERSION.to_le_bytes(){return None}
+    let env: WirePacket<T> = bincode::DefaultOptions::new().with_fixint_encoding().with_limit(MAX_PACKET_BYTES as u64).reject_trailing_bytes().deserialize(bytes).ok()?;
     if env.magic != PROTOCOL_MAGIC || env.version != PROTOCOL_VERSION {
         return None;
     }
@@ -280,6 +282,7 @@ pub struct LobbySlotInfo {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LobbySnapshot {
+    pub profile_crc:u32,
     pub custom_map: Option<CustomMap>,
     pub code: String,
     pub your_slot: u8,
@@ -447,11 +450,13 @@ pub enum ClientPacket {
     },
     ListRooms,
     CreateRoom {
+        profile_crc:u32,
         nickname: String,
         skin: u8,
         config: RoomConfig,
     },
     JoinRoom {
+        spectate:bool,
         code: String,
         nickname: String,
         skin: u8,
@@ -999,7 +1004,7 @@ impl CustomMap {
         if let Some(d) = &self.deployment
             && (d.positions.len() != self.spawns.len()
                 || !(1..=3).contains(&d.zone_count)
-                || d.positions.iter().any(|(w, _, t)| *w == WeaponKind::Saber || *t as usize >= MAX_SLOTS))
+                || d.positions.iter().any(|(_, _, t)| *t as usize >= MAX_SLOTS))
         {
             return None;
         }

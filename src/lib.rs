@@ -1,3 +1,7 @@
+#[cfg(feature="client")] mod hub;
+#[cfg(feature="client")] pub mod update;
+pub mod transfer;
+pub mod profile;
 pub mod authority;
 pub mod ammo;
 pub mod arena;

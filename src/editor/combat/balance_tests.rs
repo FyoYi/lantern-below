@@ -110,7 +110,7 @@ fn balance_distance_and_cadence() {
         assert!(ticks.len() >= 2);
         assert_eq!(ticks[1], match gap {
             0.10 => 6, 0.45 => 27, 1.8 => 108, 1.9 => 114,
-            0.08 => 5, 0.18 => 11, _ => panic!("unexpected {gun:?} gap {gap}"),
+            0.08 => 5, 0.18 => 11,0.11=>7,0.48=>29,0.07=>5,0.21=>13, _ => panic!("unexpected {gun:?} gap {gap}"),
         });
         assert!(ticks[1] as f32 * dt + 0.00001 >= gap);
         if gun == Gun::Crossbow {
@@ -213,9 +213,9 @@ fn developer_balance_rescales_live_health_and_armor() {
     assert_eq!(game.training.as_ref().unwrap().targets[0].armor, f.armor);
     assert_eq!(b.fighters[1].as_ref().unwrap().hp, 0.);
     let profiles = WeaponProfiles::factory();
-    assert_eq!(profiles.dagger.thrust().damage, 8);
+    assert_eq!(profiles.dagger.thrust().damage, 11);
     assert_eq!(profiles.saber.thrust().damage, 10);
-    assert_eq!(profiles.spear.thrust().damage, 12);
+    assert_eq!(profiles.spear.thrust().damage, 16);
     assert_eq!(profiles.spear.value(MeleeField::BraceBase), 6.);
 }
 
@@ -247,4 +247,43 @@ fn balance_bot_and_custom_intervals() {
         assert!(!fire(gap * 0.749));
         assert!(fire(gap * 0.002));
     }
+}
+
+#[test]
+fn balance_saber_single_swing_cover_and_crate(){
+ let mut b=network_duel();let origin=center(ivec2(6,10));
+ let hit=WeaponProfiles::factory().saber.thrust();
+ let target=b.fighters[1].as_mut().unwrap();
+ target.pos=origin+vec2(22.,22.);target.invuln_timer=0.;target.armor=ArmorState::default();
+ let before=target.hp;
+ b.slash(0,origin,Vec2::X,10.,hit);
+ assert_eq!(b.fighters[1].as_ref().unwrap().hp,before-f32::from(hit.damage));
+ let tile=ivec2(7,10);b.board.set_cell(tile,CellKind::StoneHigh);
+ let f=b.fighters[1].as_mut().unwrap();f.pos=origin+Vec2::X*38.;f.damage_window_timer=0.;
+ b.slash(0,origin,Vec2::X,10.,hit);
+ assert_eq!(b.fighters[1].as_ref().unwrap().hp,before-f32::from(hit.damage));
+ b.board.set_cell(tile,CellKind::WoodHigh);
+ assert_eq!(crate::weapon::slash_tiles(b.map_view(),origin,Vec2::X,10.,hit.reach),vec![tile]);
+}
+#[test]
+fn balance_profile_runtime(){
+ use crate::{profile::{Profile,enter},ammo::AmmoCaliber};
+ let mut p=Profile::legacy();p.combat.pistol_caliber=3.;p.combat.pistol_starting_ammo=9.;p.combat.catalog2_starting_ammo=24.;
+ p.combat.regen_delay=0.5;p.combat.regen_rate=8.;p.combat.regen_cap=75.;
+ p.combat.fire_dps=8.;p.combat.burn_dps=3.;p.combat.fire_tick_interval=0.25;p.combat.frag_max_damage=34.;
+ let _scope=enter(Some(std::sync::Arc::new(p)));
+ assert_eq!(AmmoCaliber::for_weapon(WeaponKind::Pistol),Some(AmmoCaliber::Gauge12));
+ assert_eq!(AmmoCaliber::reserve(WeaponKind::Pistol),9);
+ assert_eq!(AmmoCaliber::reserve(WeaponKind::Catalog2),24);
+ let mut burn=grenade::BurnState::default();assert_eq!(burn.step_fire_damage(0.25,true,Some(0)).0,200);
+ assert_eq!(burn.step_fire_damage(0.25,false,None).0,75);
+ let mut b=network_duel();let f=b.fighters[1].as_mut().unwrap();f.invuln_timer=0.;f.armor=ArmorState::default();let pos=f.pos;
+ b.resolve_detonation(&grenade::GrenadeDetonation{owner:Some(0),kind:GrenadeKind::Frag,pos});
+ assert_eq!(b.fighters[1].as_ref().unwrap().hp,66.);
+ for _ in 0..24{b.update(None,1./60.);}
+ assert_eq!(b.fighters[1].as_ref().unwrap().hp,66.);
+ for _ in 0..36{b.update(None,1./60.);}
+ assert!((b.fighters[1].as_ref().unwrap().hp-70.).abs()<0.3);
+ for _ in 0..90{b.update(None,1./60.);}
+ assert_eq!(b.fighters[1].as_ref().unwrap().hp,75.);
 }

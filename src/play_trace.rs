@@ -281,6 +281,7 @@ impl crate::bots::sdk::BotController for Stationary {
 
 #[test]
 fn server_authoritative_balance_continuous_duel() {
+    for (damage_per_hit,step,count,legacy) in [(550,6,19,true),(825,7,13,false)]{
     for server in [false, true] {
         let mut s = fixture();
         s.slots[0].tile = ivec2(0, 10);
@@ -292,7 +293,7 @@ fn server_authoritative_balance_continuous_duel() {
         s.rules = MatchRules::legacy(&s.slots, s.config);
         let mut g = Game::with_tuning(
             Map::Skirmish(s),
-            Tuning::load(),
+            {let mut t=Tuning::load();if legacy{t.carbine.set(Field::Damage,10.);t.carbine.set(Field::AutoInterval,0.1);}t},
             TargetSettings::default(),
             WeaponProfiles::factory(),
         );
@@ -350,21 +351,21 @@ fn server_authoritative_balance_continuous_duel() {
             if b.stats[0].damage > damage {
                 hits.push(tick);
                 damage = b.stats[0].damage;
-                assert_eq!(damage, (550 * hits.len() as u32).min(10000));
+                assert_eq!(damage, (damage_per_hit * hits.len() as u32).min(10000));
             }
             if b.stats[0].eliminations == 1 {
                 break;
             }
         }
         println!("DUEL server={server} shots={shots:?} hits={hits:?} damage={damage}");
-        assert_eq!(shots, (0..=108).step_by(6).collect::<Vec<_>>());
-        assert_eq!(hits.len(), 19);
-        assert_eq!(hits, (2..=110).step_by(6).collect::<Vec<_>>());
-        assert_eq!(hits[18] - hits[0], 108);
+        assert_eq!(shots, (0..).step_by(step).take(count).collect::<Vec<_>>());
+        assert_eq!(hits.len(), count);
+        assert_eq!(hits, (2..).step_by(step).take(count).collect::<Vec<_>>());
+        assert_eq!(hits[count-1] - hits[0], (step*(count-1)) as i32);
         assert_eq!(damage, 10000);
         assert_eq!(g.battle.as_ref().unwrap().stats[0].eliminations, 1);
     }
-}
+}}
 
 fn target_game() -> Game {
     let mut s = fixture();

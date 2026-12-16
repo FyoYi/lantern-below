@@ -6,3 +6,8 @@
 *.bak
 .DS_Store
 Thumbs.db
+
+/config/profiles/
+/official_config.json
+*.pk8
+*.pending

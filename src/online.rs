@@ -330,7 +330,7 @@ impl OnlineMatchState {
         } else if w.magazine_fed() {
             self.game.player.carbine.trigger_shot_visual(aim);
             crate::client_app::shot_shake(&mut self.camera_shake, &self.game, w);
-        } else if w == WeaponKind::Dagger {
+        } else if matches!(w,WeaponKind::Dagger|WeaponKind::Saber) {
             self.game.player.dagger.advance(0.0, true);
         }
     }
@@ -1133,6 +1133,8 @@ pub struct OnlineController {
 }
 
 impl OnlineController {
+    pub fn in_lobby(&self)->bool{self.match_state.is_none()}
+    pub fn poll_overlay(&mut self){if let Some(c)=self.client.as_mut(){c.poll();}}
     pub fn paused(&self) -> bool {
         self.match_state.as_ref().is_some_and(|m| m.pause_open)
     }
@@ -1322,6 +1324,7 @@ impl OnlineController {
         self.hover.begin_frame();
         self.preview_anim.advance(dt, false, false, false);
 
+        let _local=crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile{tuning,weapons:profiles.clone(),targets,combat:crate::balance::combat_balance()})));
         // Poll network
         if let Some(c) = self.client.as_mut() {
             c.poll();
@@ -1333,6 +1336,9 @@ impl OnlineController {
             self.match_state = None;
             self.map_editor = None;
         }
+        let remote=self.client.as_ref().and_then(|c|c.download.profile.clone());
+        let _remote=remote.as_ref().map(|p|crate::profile::enter(Some(p.clone())));
+        let (tuning,targets,profiles)=remote.as_ref().map_or((tuning,targets,profiles),|p|(p.tuning,p.targets,&p.weapons));
         if let Some(c) = self.client.as_mut() {
             if !c.connected && (c.lobby.is_some() || self.match_state.is_some()) {
                 c.leave_room();
@@ -1340,7 +1346,7 @@ impl OnlineController {
                 self.map_editor = None;
                 c.last_error = Some("连接超时，请重新连接".into());
             }
-            if let Some(init) = c.pending_match_start.take() {
+            if remote.is_some() && let Some(init) = c.pending_match_start.take() {
                 self.editing = TextField::None;
                 self.map_editor = None;
                 self.match_state =
@@ -1675,7 +1681,7 @@ impl OnlineController {
 
         let leave_r = Rect::new(panel.right() - 62.0, panel.y + 7.0, 52.0, 16.0);
         let (hit_leave, _) = rpg_button(leave_r, "离开房间", ButtonStyle::Danger, false, pointer, click, &mut self.hover, 9101);
-        if hit_leave {
+        if hit_leave || is_key_pressed(KeyCode::Escape) {
             if let Some(lan) = &mut self.lan {
                 lan.cancel(&mut self.client, "");
             } else if let Some(c) = self.client.as_mut() {
@@ -2567,19 +2573,19 @@ impl OnlineController {
             } else if let Some(w) = p.weapon {
                 // Only advance the held pose. Discard any returned attack:
                 // projectiles, possession and contact belong to the server.
-                if matches!(w, WeaponKind::Dagger | WeaponKind::Spear) {
+                if matches!(w, WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear) {
                     use crate::weapon_settings::{Module, MeleeField};
                     if fire_down || fire_pressed || ads {
                         ms.predicted.melee_until = now + 0.35;
                     }
-                    let swing = if w == WeaponKind::Dagger {
-                        let profile = p.profiles.dagger;
+                    let swing = if matches!(w,WeaponKind::Dagger|WeaponKind::Saber) {
+                        let profile = p.profiles.melee(w);
                         let was = p.dagger.is_thrusting();
                         if p.dagger_throw.advance_throw(dt, fire_pressed, ads, profile,
                             crate::weapon::DAGGER_TIP_FROM_GRIP).is_some() {
                             p.dagger = Default::default();
                         } else if profile.enabled(Module::Thrust) {
-                            p.dagger.advance(dt * 100. / profile.value(MeleeField::ThrustTime), fire_down);
+                            p.dagger.advance_blade(dt * 100. / profile.value(MeleeField::ThrustTime), fire_down,w==WeaponKind::Saber);
                         }
                         (!was && p.dagger.is_thrusting()).then_some((MechanicalCue::DaggerSwing, SoundCue::DaggerSwing))
                     } else {

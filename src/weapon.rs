@@ -95,6 +95,10 @@ impl WeaponKind {
             offset: vec2(offset.x * side, offset.y),
             direction,
         };
+        if self==Self::Saber && let Some(t)=dagger.slash_phase(){
+            let direction=aim.rotate(Vec2::from_angle((t-0.5)*side*crate::balance::combat_balance().slash_arc_deg.to_radians()));
+            return HeldPose{offset:direction*10.,direction};
+        }
         if matches!(self, Self::Dagger | Self::Saber) {
             dagger.thrust_pose(idle, aim, dagger_reach)
         } else {
@@ -143,6 +147,9 @@ pub struct ThrowPower {
 
 impl Dagger {
     pub fn advance(&mut self, dt: f32, attack: bool) -> bool {
+        self.advance_blade(dt,attack,false)
+    }
+    pub fn advance_blade(&mut self,dt:f32,attack:bool,saber:bool)->bool{
         if attack && self.thrust_elapsed.is_none() {
             self.thrust_elapsed = Some(0.0);
         }
@@ -152,10 +159,11 @@ impl Dagger {
         };
         let elapsed = before + dt;
         let strike = before < THRUST_END && elapsed >= THRUST_END;
-        self.thrust_elapsed = (elapsed < RECOVERY_END).then_some(elapsed);
+        self.thrust_elapsed = (elapsed < if saber{crate::balance::combat_balance().slash_cooldown}else{RECOVERY_END}).then_some(elapsed);
         strike
     }
 
+    pub fn slash_phase(&self)->Option<f32>{self.thrust_elapsed.map(|t|(t/0.22).min(1.))}
     pub fn is_thrusting(&self) -> bool {
         self.thrust_elapsed.is_some()
     }
@@ -213,4 +221,31 @@ pub fn weapon_path_clear(map: Map, from: Vec2, to: Vec2, height: f32, width: f32
         map.blocked_projectile(from.lerp(to, step as f32 / steps as f32), width, height)
             .is_none()
     })
+}
+
+pub fn in_arc(aim:Vec2,delta:Vec2,reach:f32,arc:f32)->bool{
+ delta.length_squared()<=reach*reach && (delta==Vec2::ZERO||aim.normalize_or_zero().dot(delta.normalize())+1e-6 >= (arc*0.5).to_radians().cos())
+}
+pub fn slash_hits(map:Map,origin:Vec2,aim:Vec2,height:f32,reach:f32,pos:Vec2)->bool{
+ in_arc(aim,pos-origin,reach,crate::balance::combat_balance().slash_arc_deg)&&weapon_path_clear(map,origin,pos,height,0.5)
+}
+pub fn slash_tiles(map:Map,origin:Vec2,aim:Vec2,height:f32,reach:f32)->Vec<IVec2>{
+ use crate::editor::board::{cell,center};
+ let mut out=Vec::new();
+ if let Map::Skirmish(s)=map{
+ let lo=cell(origin-Vec2::splat(reach)).max(IVec2::ZERO);
+ let hi=cell(origin+Vec2::splat(reach)).min(IVec2::splat(crate::editor::board::SIDE as i32-1));
+ for x in lo.x..=hi.x{for y in lo.y..=hi.y{
+ let tile=ivec2(x,y);let delta=center(tile)-origin;
+ if !s.board.cell_kind(tile).destructible()||!in_arc(aim,delta,reach,crate::balance::combat_balance().slash_arc_deg){continue}
+ let steps=delta.length().ceil() as usize;
+ if (1..=steps).find_map(|i|map.blocked_projectile(origin+delta*(i as f32/steps as f32),0.5,height))==Some(tile){out.push(tile)}
+ }}
+ }out
+}
+#[test] fn balance_slash_edges(){
+ for angle in [-60f32,0.,60.,61.,180.]{
+ assert_eq!(in_arc(Vec2::X,Vec2::from_angle(angle.to_radians())*20.,40.,120.),angle.abs()<=60.);
+ }
+ assert!(!in_arc(Vec2::X,Vec2::X*41.,40.,120.));
 }
