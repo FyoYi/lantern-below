@@ -1,3 +1,4 @@
+mod lan_page;
 use crate::{
     arena::{CameraShake, HEIGHT, Map, MapView, WIDTH},
     armor::{ArmorLevel, ArmorState},
@@ -89,6 +90,7 @@ fn team_color(team: u8) -> Color {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TextField {
     None,
+    LanAddr,
     ServerAddr,
     Nickname,
     RoomCode,
@@ -1111,6 +1113,7 @@ pub enum OnlineOutcome {
 }
 
 pub struct OnlineController {
+    lan: Option<crate::net::lan::Lan>,
     client: Option<NetClient>,
     pub server_addr_text: String,
     pub nickname_text: String,
@@ -1182,6 +1185,7 @@ impl OnlineController {
             .map(|s| sanitize_nickname(&s))
             .unwrap_or_else(|_| "Player".to_owned());
         Self {
+            lan: None,
             client: None,
             server_addr_text: DEFAULT_SERVER_ADDR.to_owned(),
             nickname_text: default_nick,
@@ -1214,10 +1218,19 @@ impl OnlineController {
         }
     }
 
+    pub fn enter_lan(&mut self, skin: HeroSkin) {
+        self.leave_all();
+        self.selected_skin = skin;
+        self.lan = Some(crate::net::lan::Lan::new());
+    }
+
     pub fn leave_all(&mut self) {
         if let Some(c) = self.client.as_mut() {
             c.leave_room();
         }
+        self.client = None;
+        self.lan = None;
+        self.map_editor = None;
         self.match_state = None;
         self.editing = TextField::None;
     }
@@ -1240,12 +1253,14 @@ impl OnlineController {
             return;
         }
         let target = match self.editing {
+            TextField::LanAddr => &mut self.lan.as_mut().unwrap().input,
             TextField::ServerAddr => &mut self.server_addr_text,
             TextField::Nickname => &mut self.nickname_text,
             TextField::RoomCode => &mut self.room_code_text,
             TextField::None => return,
         };
         let max_len = match self.editing {
+            TextField::LanAddr => 21,
             TextField::ServerAddr => 36,
             TextField::Nickname => 16,
             TextField::RoomCode => 6,
@@ -1263,6 +1278,9 @@ impl OnlineController {
                         if ch.is_ascii_alphanumeric() {
                             target.push(ch.to_ascii_uppercase());
                         }
+                    }
+                    TextField::LanAddr => {
+                        if ch.is_ascii_digit() || matches!(ch, '.' | ':') { target.push(ch); }
                     }
                     TextField::ServerAddr => {
                         if ch.is_ascii_graphic() {
@@ -1307,6 +1325,15 @@ impl OnlineController {
         // Poll network
         if let Some(c) = self.client.as_mut() {
             c.poll();
+        }
+        if let Some(lan) = &mut self.lan
+            && let Err(reason) = lan.update(&mut self.client)
+        {
+            lan.cancel(&mut self.client, &reason);
+            self.match_state = None;
+            self.map_editor = None;
+        }
+        if let Some(c) = self.client.as_mut() {
             if !c.connected && (c.lobby.is_some() || self.match_state.is_some()) {
                 c.leave_room();
                 self.match_state = None;
@@ -1379,6 +1406,8 @@ impl OnlineController {
                 OnlineOutcome::Stay
             } else if in_room {
                 self.draw_room_lobby(pointer, now, settings.language, hero, audio)
+            } else if self.lan.is_some() {
+                self.draw_lan(pointer, now, audio)
             } else {
                 self.draw_browser(pointer, now, settings.language, hero, audio)
             }
@@ -1676,15 +1705,25 @@ impl OnlineController {
         draw_corner_ticks(panel, 4.0, GOLD);
 
         // Room header
-        let title = format!("房间号: {}   (发给好友输入即可加入)", lobby.code);
-        label_shadow(&title, panel.x + 12.0, panel.y + 8.0, 0.86, GOLD);
+        if let Some(lan) = &mut self.lan {
+            let addr = if lobby.is_host { lan.address() } else { self.client.as_ref().unwrap().server_label.clone() };
+            label_shadow(&format!("灯下 {}   {addr}", lobby.code), 23., 22., 0.55, GOLD);
+            if lobby.is_host && rpg_button(Rect::new(267., 19., 62., 16.), "切换显示", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9199).0 {
+                lan.card += 1;
+            }
+        } else {
+            let title = format!("房间号: {}   (发给好友输入即可加入)", lobby.code);
+            label_shadow(&title, panel.x + 12.0, panel.y + 8.0, 0.86, GOLD);
+        }
         let ptxt = format!("Ping: {ping_ms}ms");
         label(&ptxt, panel.right() - 122.0, panel.y + 11.0, 0.58, AQUA);
 
         let leave_r = Rect::new(panel.right() - 62.0, panel.y + 7.0, 52.0, 16.0);
         let (hit_leave, _) = rpg_button(leave_r, "离开房间", ButtonStyle::Danger, false, pointer, click, &mut self.hover, 9101);
         if hit_leave {
-            if let Some(c) = self.client.as_mut() {
+            if let Some(lan) = &mut self.lan {
+                lan.cancel(&mut self.client, "");
+            } else if let Some(c) = self.client.as_mut() {
                 c.leave_room();
                 c.request_room_list();
             }
@@ -1764,6 +1803,7 @@ impl OnlineController {
         draw_hairline_rect(me_box, HAIRLINE);
         let my_slot_info = lobby.slots.iter().find(|s| s.slot == lobby.your_slot);
         let my_team = my_slot_info.map_or(0, |s| s.team);
+        let ready = self.lan.is_none() || my_slot_info.is_some_and(|s| s.ready);
         hero.draw_skin(
             self.selected_skin,
             &self.preview_anim,
@@ -1779,7 +1819,7 @@ impl OnlineController {
         if hp || hn {
             self.selected_skin = if hp { self.selected_skin.prev() } else { self.selected_skin.next() };
             if let Some(c) = &self.client {
-                c.update_player(skin_to_u8(self.selected_skin), Some(my_team), true);
+                c.update_player(skin_to_u8(self.selected_skin), Some(my_team), ready);
             }
             audio.play_ui_sfx(UiSfx::Click, now);
         }
@@ -1789,7 +1829,7 @@ impl OnlineController {
         if ht {
             let next_t = (my_team + 1) % 4;
             if let Some(c) = &self.client {
-                c.update_player(skin_to_u8(self.selected_skin), Some(next_t), true);
+                c.update_player(skin_to_u8(self.selected_skin), Some(next_t), ready);
             }
             audio.play_ui_sfx(UiSfx::Click, now);
         }
@@ -1843,6 +1883,10 @@ impl OnlineController {
             let line = format!("{badge}{disp_name}·{}队", s.team + 1);
             label(&line, row.x + 5.0, row.y + 4.0, 0.46, if s.is_human { IVORY } else { MUTED });
 
+            if self.lan.is_some() && s.is_human && !s.spectator {
+                let (state, color) = if s.ready { ("已准备", AQUA) } else { ("未准备", GOLD) };
+                label(state, row.right() - 32., row.y + 4., 0.48, color);
+            }
             if lobby.is_host && !s.is_human {
                 let del_r = Rect::new(row.right() - 18.0, row.y + 1.5, 16.0, 12.5);
                 let (hdel, _) = rpg_button(del_r, "×", ButtonStyle::Danger, false, pointer, click, &mut self.hover, 9200 + u64::from(s.slot));
@@ -2099,10 +2143,23 @@ impl OnlineController {
             if let Some(s) = sfx {
                 audio.play_ui_sfx(s, now);
             }
+            if self.lan.is_some() && lobby.slots.iter().all(|s| s.spectator || s.ready)
+                && let Some(c) = &mut self.client
+                && c.last_error.as_deref() == Some("请等待来宾准备")
+            {
+                c.last_error = None;
+            }
             if hit_start {
                 if let Some(c) = &self.client {
                     c.host_start_match();
                 }
+            }
+        } else if self.lan.is_some() && !watching {
+            let caption = if ready { "取消准备" } else { "准备" };
+            if rpg_button(start_r, caption, ButtonStyle::Hero, false, pointer, click, &mut self.hover, 9160).0
+                && let Some(c) = &self.client
+            {
+                c.update_player(skin_to_u8(self.selected_skin), None, !ready);
             }
         } else {
             draw_vgrad_rect(start_r, color_u8!(18, 26, 38, 200), color_u8!(12, 18, 28, 220));
@@ -2939,7 +2996,9 @@ impl OnlineController {
             c.host_return_lobby();
         }
         if exit_to_menu {
-            if let Some(c) = self.client.as_mut() {
+            if let Some(lan) = &mut self.lan {
+                lan.cancel(&mut self.client, "");
+            } else if let Some(c) = self.client.as_mut() {
                 c.leave_room();
                 c.request_room_list();
             }

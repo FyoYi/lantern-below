@@ -76,6 +76,7 @@ pub enum ConfirmAction {
 pub enum MenuCommand {
     None,
     OpenOnline,
+    OpenLan,
     OpenEditor(Option<Setup>),
     StartTraining,
     Resume,
@@ -546,13 +547,14 @@ impl MenuSystem {
             with_alpha(BORDER_GOLD, 0.72),
         );
 
-        let nav_items: [(&str, &str, ButtonStyle, usize, f32, f32); 9] = [
-            ("ONLINE TDM", "在线联机", ButtonStyle::Hero, 0, 50.0, 21.0),
-            ("ARENA EDITOR", "进入编辑模式", ButtonStyle::Primary, 1, 74.0, 19.0),
-            ("TRAINING RANGE", "进入训练场", ButtonStyle::Primary, 2, 96.0, 18.0),
-            ("DEPLOYMENTS", "布置存档管理", ButtonStyle::Ghost, 3, 121.0, 17.0),
-            ("WEAPON CODEX", "武器图鉴", ButtonStyle::Ghost, 4, 140.0, 17.0),
-            ("CAREER STATS", "战绩统计", ButtonStyle::Ghost, 5, 159.0, 17.0),
+        let nav_items: [(&str, &str, ButtonStyle, usize, f32, f32); 10] = [
+            ("LAN PLAY", "局域网联机", ButtonStyle::Hero, 9, 48.0, 18.0),
+            ("ONLINE TDM", "在线联机", ButtonStyle::Primary, 0, 68.0, 17.0),
+            ("ARENA EDITOR", "进入编辑模式", ButtonStyle::Primary, 1, 87.0, 16.0),
+            ("TRAINING RANGE", "进入训练场", ButtonStyle::Primary, 2, 105.0, 16.0),
+            ("DEPLOYMENTS", "布置存档管理", ButtonStyle::Ghost, 3, 125.0, 16.0),
+            ("WEAPON CODEX", "武器图鉴", ButtonStyle::Ghost, 4, 143.0, 16.0),
+            ("CAREER STATS", "战绩统计", ButtonStyle::Ghost, 5, 161.0, 16.0),
             ("CONTROLS", "操作说明", ButtonStyle::Ghost, 6, 183.0, 17.0),
             ("SETTINGS", "系统设置", ButtonStyle::Ghost, 7, 202.0, 17.0),
             ("QUIT GAME", "退出游戏", ButtonStyle::Danger, 8, 224.0, 17.0),
@@ -560,7 +562,7 @@ impl MenuSystem {
 
         draw_accent_divider(
             rail.x + 14.0,
-            rail.y + 117.0,
+            rail.y + 123.0,
             rail.w - 28.0,
             with_alpha(HAIRLINE, 1.2),
         );
@@ -588,6 +590,7 @@ impl MenuSystem {
             }
             if hit {
                 match idx {
+                    9 => return MenuCommand::OpenLan,
                     0 => return MenuCommand::OpenOnline,
                     1 => return MenuCommand::OpenEditor(None),
                     2 => return MenuCommand::StartTraining,

@@ -1,0 +1,677 @@
+//! Discovery runs on the game port. A reply never carries a destination or player name.
+use super::protocol::{PROTOCOL_VERSION, RoomSummary};
+use std::net::{Ipv4Addr, SocketAddr};
+
+pub const CLOSED: &str = "房主已离开，局域网房间已关闭";
+type Network = (Ipv4Addr, Ipv4Addr);
+
+pub(crate) fn allowed(src: SocketAddr, nets: &[Network]) -> bool {
+    let SocketAddr::V4(a) = src else { return false };
+    let ip = *a.ip();
+    a.port() != 0
+        && (ip.is_loopback()
+            || (ip.is_private()
+                && nets.iter().any(|&(local, mask)| {
+                    let mask = u32::from(mask);
+                    let host = u32::from(ip) & !mask;
+                    mask != 0
+                        && host != 0
+                        && host != !mask
+                        && u32::from(ip) & mask == u32::from(local) & mask
+                })))
+}
+
+// LBL1 + 64 bit challenge + version + six reserved bytes. Same size response.
+type Frame = [u8; 20];
+pub(crate) fn query(bytes: &[u8]) -> Option<Frame> {
+    let f: Frame = bytes.try_into().ok()?;
+    (&f[..4] == b"LBL1" && f[12..14] != [0; 2] && f[14..] == [0; 6]).then_some(f)
+}
+pub(crate) fn reply(mut f: Frame, r: &RoomSummary) -> Frame {
+    f[..4].copy_from_slice(b"LBR1");
+    f[12..14].copy_from_slice(&PROTOCOL_VERSION.to_le_bytes());
+    f[14..18].copy_from_slice(r.code.as_bytes());
+    f[18] = r.humans;
+    f[19] = r.max_humans | ((r.in_match as u8) << 7);
+    f
+}
+
+#[cfg(feature = "client")]
+pub use browser::*;
+
+#[cfg(feature = "client")]
+mod browser {
+    use super::*;
+    use crate::{
+        authority,
+        net::{client::NetClient, protocol::RoomConfig},
+    };
+    use std::{
+        hash::{BuildHasher, RandomState},
+        net::UdpSocket,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    pub const PORT: u16 = 7778;
+
+    fn broadcasts(nets: &[Network]) -> Vec<Ipv4Addr> {
+        let mut out = Vec::new();
+        for &(ip, mask) in nets {
+            let dst = Ipv4Addr::from(ip.to_bits() | !mask.to_bits());
+            if ip.is_private() && dst.is_private() && !out.contains(&dst) {
+                out.push(dst);
+                if out.len() == 8 {
+                    break;
+                }
+            }
+        }
+        out
+    }
+    const INTERVAL: Duration = Duration::from_secs(2);
+    const TIMEOUT: Duration = Duration::from_secs(6);
+
+    #[derive(Clone)]
+    pub struct Entry {
+        pub addr: SocketAddr,
+        pub code: String,
+        pub humans: u8,
+        pub capacity: u8,
+        pub playing: bool,
+        pub compatible: bool,
+        seen: Instant,
+    }
+    impl Entry {
+        pub fn issue(&self) -> Option<&'static str> {
+            if !self.compatible {
+                Some("版本不一致，请使用同一版游戏")
+            } else if self.playing {
+                Some("对局进行中，请等待房主返回房间")
+            } else if self.humans >= self.capacity {
+                Some("房间已满")
+            } else {
+                None
+            }
+        }
+    }
+    struct Host {
+        stop: mpsc::Sender<()>,
+        thread: Option<thread::JoinHandle<()>>,
+    }
+    impl Drop for Host {
+        fn drop(&mut self) {
+            let _ = self.stop.send(());
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+        }
+    }
+    struct Attempt {
+        start: Instant,
+        last: Instant,
+        target: SocketAddr,
+        code: Option<String>,
+        skin: u8,
+    }
+    pub struct Lan {
+        nets: Vec<Network>,
+        bind: Ipv4Addr,
+        port: u16,
+        socket: Option<UdpSocket>,
+        frame: Frame,
+        last_scan: Option<Instant>,
+        attempt: Option<Attempt>,
+        host: Option<Host>,
+        pub rooms: Vec<Entry>,
+        pub message: String,
+        pub input: String,
+        pub page: usize,
+        pub card: usize,
+    }
+    impl Lan {
+        pub fn new() -> Self {
+            let nets = if_addrs::get_if_addrs()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|i| i.is_oper_up() && !i.is_p2p())
+                .filter_map(|i| match i.addr {
+                    if_addrs::IfAddr::V4(v)
+                        if v.ip.is_private()
+                            && (8..=30).contains(&v.netmask.to_bits().count_ones()) =>
+                    {
+                        Some((v.ip, v.netmask))
+                    }
+                    _ => None,
+                })
+                .collect();
+            Self::init(Ipv4Addr::UNSPECIFIED, PORT, nets)
+        }
+        fn init(bind: Ipv4Addr, port: u16, nets: Vec<Network>) -> Self {
+            Self {
+                bind,
+                port,
+                nets,
+                socket: None,
+                frame: [0; 20],
+                last_scan: None,
+                attempt: None,
+                host: None,
+                rooms: vec![],
+                message: String::new(),
+                input: String::new(),
+                page: 0,
+                card: 0,
+            }
+        }
+        pub fn busy(&self) -> bool {
+            self.attempt.is_some()
+        }
+        pub fn address(&self) -> String {
+            if self.nets.is_empty() {
+                return "未找到私有 IPv4，请检查网络".into();
+            }
+            let i = self.card % self.nets.len();
+            format!(
+                "{}:{}  网卡 {}/{}",
+                self.nets[i].0,
+                self.port,
+                i + 1,
+                self.nets.len()
+            )
+        }
+        fn probe(&mut self, direct: Option<SocketAddr>) -> Result<(), String> {
+            let sock = match &self.socket {
+                Some(s) => s,
+                None => {
+                    let s = UdpSocket::bind((self.bind, 0)).map_err(|_| "无法绑定发现端口")?;
+                    s.set_nonblocking(true).map_err(|_| "无法初始化发现")?;
+                    self.socket.insert(s)
+                }
+            };
+            let mut f = [0; 20];
+            f[..4].copy_from_slice(b"LBL1");
+            f[4..12].copy_from_slice(&RandomState::new().hash_one(Instant::now()).to_le_bytes());
+            f[12..14].copy_from_slice(&PROTOCOL_VERSION.to_le_bytes());
+            self.frame = f;
+            if let Some(addr) = direct {
+                sock.send_to(&f, addr).map_err(|_| "无法发送，请检查地址")?;
+            } else if self.bind.is_loopback() {
+                sock.send_to(&f, (self.bind, self.port))
+                    .map_err(|_| "回环失败")?;
+            } else {
+                sock.set_broadcast(true)
+                    .map_err(|_| "广播不可用，请直接加入")?;
+                let mut sent = false;
+                for dst in broadcasts(&self.nets) {
+                    sent |= sock.send_to(&f, (dst, self.port)).is_ok();
+                }
+                if !sent {
+                    return Err("无可用广播，请检查私有网络或直接加入".into());
+                }
+            }
+            Ok(())
+        }
+        pub fn scan(&mut self, manual: bool) {
+            if self.busy()
+                || self.last_scan.is_some_and(|t| {
+                    t.elapsed()
+                        < if manual {
+                            Duration::from_secs(1)
+                        } else {
+                            INTERVAL
+                        }
+                })
+            {
+                return;
+            }
+            self.last_scan = Some(Instant::now());
+            if let Err(e) = self.probe(None) {
+                self.message = e
+            } else if manual {
+                self.message.clear()
+            }
+        }
+        pub fn host(&mut self, skin: u8) -> Result<NetClient, String> {
+            if self.nets.is_empty() && !self.bind.is_loopback() {
+                return Err("未找到私有 IPv4，请连接路由器后重新进入".into());
+            }
+            let socket = UdpSocket::bind((self.bind, self.port))
+                .map_err(|_| format!("UDP {} 端口被占用或无法绑定，请释放后重试", self.port))?;
+            socket.set_nonblocking(true).map_err(|_| "无法启动房间")?;
+            let target = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+            let mut c = NetClient::connect(&target.to_string())?;
+            let (tx, stop) = mpsc::channel();
+            let local = authority::Local {
+                owner: c.socket.local_addr().map_err(|_| "无法获取房主地址")?,
+                stop,
+                addresses: self.nets.clone(),
+            };
+            let thread = thread::Builder::new()
+                .name("lan".into())
+                .stack_size(8 << 20)
+                .spawn(move || authority::serve(socket, Some(local)))
+                .map_err(|_| "无法启动房间线程")?;
+            self.host = Some(Host {
+                stop: tx,
+                thread: Some(thread),
+            });
+            self.begin(target, None, skin);
+            self.socket = None;
+            c.create_room("Host".into(), skin, RoomConfig::default());
+            Ok(c)
+        }
+        fn begin(&mut self, target: SocketAddr, code: Option<String>, skin: u8) {
+            let start = Instant::now();
+            self.message.clear();
+            self.attempt = Some(Attempt {
+                start,
+                last: start,
+                target,
+                code,
+                skin,
+            });
+        }
+        pub fn direct(&mut self, skin: u8) -> Result<(), String> {
+            let s = self.input.trim();
+            let addr = s
+                .parse::<SocketAddr>()
+                .or_else(|_| s.parse::<Ipv4Addr>().map(|ip| (ip, self.port).into()))
+                .map_err(|_| "请输入房主 IPv4 或 IPv4:端口")?;
+            if !allowed(addr, &self.nets) {
+                return Err("请使用同网段的私有 IPv4 和有效端口".into());
+            }
+            self.probe(Some(addr))?;
+            self.begin(addr, None, skin);
+            Ok(())
+        }
+        pub fn join(&mut self, r: &Entry, skin: u8) -> Result<NetClient, String> {
+            if let Some(e) = r.issue() {
+                return Err(e.into());
+            }
+            let mut c = NetClient::connect(&r.addr.to_string())?;
+            self.begin(r.addr, Some(r.code.clone()), skin);
+            self.socket = None;
+            c.join_room(r.code.clone(), "Guest".into(), skin);
+            Ok(c)
+        }
+        fn parse(&self, bytes: &[u8], addr: SocketAddr) -> Option<Entry> {
+            if bytes.len() != 20
+                || &bytes[..4] != b"LBR1"
+                || self.frame[..4] != *b"LBL1"
+                || bytes[4..12] != self.frame[4..12]
+                || !allowed(addr, &self.nets)
+                || self
+                    .attempt
+                    .as_ref()
+                    .map_or(addr.port() != self.port, |a| addr != a.target)
+                || !bytes[14..18]
+                    .iter()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            {
+                return None;
+            }
+            let capacity = bytes[19] & 127;
+            if bytes[18] == 0 || bytes[18] > capacity || capacity > 8 {
+                return None;
+            }
+            Some(Entry {
+                addr,
+                code: String::from_utf8(bytes[14..18].into()).ok()?,
+                humans: bytes[18],
+                capacity,
+                playing: bytes[19] & 128 != 0,
+                compatible: bytes[12..14] == PROTOCOL_VERSION.to_le_bytes(),
+                seen: Instant::now(),
+            })
+        }
+        pub fn cancel(&mut self, c: &mut Option<NetClient>, reason: &str) {
+            if let Some(mut c) = c.take() {
+                c.leave_room()
+            }
+            self.host = None;
+            self.socket = None;
+            self.attempt = None;
+            self.rooms.clear();
+            self.message = reason.into();
+        }
+        // Called immediately after NetClient::poll, including during a match.
+        pub fn update(&mut self, c: &mut Option<NetClient>) -> Result<(), String> {
+            if self
+                .host
+                .as_ref()
+                .and_then(|h| h.thread.as_ref())
+                .is_some_and(|t| t.is_finished())
+            {
+                return Err("房间服务已停止，请重新创建".into());
+            }
+            if let Some(client) = c {
+                if client.last_error.as_deref() == Some(CLOSED) {
+                    return Err(CLOSED.into());
+                }
+                if client.lobby.is_some() {
+                    self.attempt = None;
+                    if !client.connected {
+                        return Err("房主连接中断，请重新加入".into());
+                    }
+                    return Ok(());
+                }
+                if let Some(err) = client.last_error.take() {
+                    return Err(err);
+                }
+            }
+            self.rooms.retain(|r| r.seen.elapsed() < TIMEOUT);
+            if self.attempt.is_none() {
+                self.scan(false)
+            }
+            let mut buf = [0; 21];
+            for _ in 0..32 {
+                let Some((n, src)) = self
+                    .socket
+                    .as_ref()
+                    .and_then(|s| s.recv_from(&mut buf).ok())
+                else {
+                    break;
+                };
+                let Some(r) = self.parse(&buf[..n], src) else {
+                    continue;
+                };
+                if let Some(a) = &self.attempt {
+                    *c = Some(self.join(&r, a.skin)?);
+                    return Ok(());
+                }
+                if let Some(old) = self.rooms.iter_mut().find(|o| o.addr == src) {
+                    *old = r
+                } else if self.rooms.len() < 64 {
+                    self.rooms.push(r)
+                }
+            }
+            if let Some(a) = &mut self.attempt {
+                if a.start.elapsed() > TIMEOUT {
+                    return Err("连接超时，请检查地址、版本和防火墙".into());
+                }
+                if a.last.elapsed() > Duration::from_millis(600) {
+                    a.last = Instant::now();
+                    if let Some(c) = c {
+                        if let Some(code) = &a.code {
+                            c.join_room(code.clone(), "Guest".into(), a.skin)
+                        } else {
+                            c.create_room("Host".into(), a.skin, RoomConfig::default())
+                        }
+                    } else {
+                        let addr = a.target;
+                        self.probe(Some(addr))?
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::net::protocol::NetPrepAction;
+
+        fn wait(mut condition: impl FnMut() -> bool) {
+            let start = Instant::now();
+            while !condition() {
+                assert!(start.elapsed() < Duration::from_secs(5), "LAN timeout");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        fn local(port: u16) -> Lan {
+            Lan::init(Ipv4Addr::LOCALHOST, port, vec![])
+        }
+        fn unused() -> u16 {
+            UdpSocket::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port()
+        }
+        fn pump(lan: &mut Lan, c: &mut Option<NetClient>) {
+            if let Some(c) = c {
+                c.poll()
+            }
+            lan.update(c).unwrap()
+        }
+        #[test]
+        fn lan_loopback() {
+            play(false)
+        }
+
+        #[test]
+        #[ignore = "runs a full real-time match with bots"]
+        fn lan_settlement() {
+            play(true)
+        }
+
+        fn play(settle: bool) {
+            let port = unused();
+            let mut server = local(port);
+            let mut browser = local(port);
+            let mut h = Some(server.host(1).unwrap());
+            assert!(browser.host(2).is_err());
+            wait(|| {
+                pump(&mut server, &mut h);
+                !server.busy()
+            });
+            let host = h.as_mut().unwrap();
+            assert!(host.lobby.as_ref().unwrap().is_host);
+            let mut g = None;
+            wait(|| {
+                pump(&mut browser, &mut g);
+                !browser.rooms.is_empty()
+            });
+            let r = browser.rooms[0].clone();
+            assert_eq!(r.code, host.lobby.as_ref().unwrap().code);
+            assert_eq!(r.humans, 1);
+            browser.rooms[0].seen -= Duration::from_secs(3);
+            browser.probe(None).unwrap();
+            wait(|| {
+                pump(&mut browser, &mut g);
+                browser.rooms[0].seen.elapsed() < INTERVAL
+            });
+            assert_eq!(browser.rooms.len(), 1);
+            browser.rooms[0].seen -= TIMEOUT;
+            pump(&mut browser, &mut g);
+            assert!(browser.rooms.is_empty());
+            g = Some(browser.join(&r, 2).unwrap());
+            wait(|| {
+                pump(&mut browser, &mut g);
+                !browser.busy()
+            });
+            assert!(!g.as_ref().unwrap().lobby.as_ref().unwrap().is_host);
+            browser.cancel(&mut g, "");
+            wait(|| {
+                host.poll();
+                host.lobby
+                    .as_ref()
+                    .unwrap()
+                    .slots
+                    .iter()
+                    .filter(|s| s.is_human)
+                    .count()
+                    == 1
+            });
+            browser.input = "127.0.0.1".into();
+            browser.direct(2).unwrap();
+            browser.cancel(&mut g, "");
+            browser.input = r.addr.to_string();
+            browser.direct(2).unwrap();
+            wait(|| {
+                pump(&mut browser, &mut g);
+                !browser.busy()
+            });
+            let guest = g.as_mut().unwrap();
+            guest.create_room("unexpected".into(), 0, RoomConfig::default());
+            guest.host_start_match();
+            guest.update_player(2, Some(1), false);
+            wait(|| {
+                host.poll();
+                host.lobby.as_ref().unwrap().slots.iter().any(|s| !s.ready)
+            });
+            assert!(host.pending_match_start.is_none());
+            host.host_start_match();
+            wait(|| {
+                host.poll();
+                host.last_error.as_deref() == Some("请等待来宾准备")
+            });
+            guest.update_player(2, Some(1), true);
+            host.update_player(1, Some(0), true);
+            wait(|| {
+                host.poll();
+                host.lobby.as_ref().unwrap().slots.iter().all(|s| s.ready)
+            });
+            if settle {
+                use crate::net::protocol::{ClientPacket, CustomMap, encode_board_rle};
+                let (side, cells) =
+                    encode_board_rle(&crate::editor::board::Board::blank_with_side(24));
+                host.host_set_config(RoomConfig {
+                    target_kills: 5,
+                    team_preset: 1,
+                    ..Default::default()
+                });
+                for i in 0..4 {
+                    host.host_add_bot(i, i % 2)
+                }
+                host.send(&ClientPacket::HostSetCustomMap(CustomMap {
+                    side,
+                    cells,
+                    deployment: None,
+                    spawns: vec![
+                        (3, 3),
+                        (19, 19),
+                        (3, 19),
+                        (19, 3),
+                        (3, 11),
+                        (19, 11),
+                        (11, 3),
+                        (11, 19),
+                    ],
+                }));
+                wait(|| {
+                    host.poll();
+                    host.lobby.as_ref().unwrap().custom_map.is_some()
+                });
+            }
+            let mut prev = 0;
+            for round in 0..2 {
+                guest.update_player(2, Some(1), true);
+                wait(|| {
+                    host.poll();
+                    host.lobby.as_ref().unwrap().slots.iter().all(|s| s.ready)
+                });
+                host.host_start_match();
+                wait(|| {
+                    host.poll();
+                    guest.poll();
+                    host.pending_match_start.is_some() && guest.pending_match_start.is_some()
+                });
+                let a = host.pending_match_start.take().unwrap();
+                let b = guest.pending_match_start.take().unwrap();
+                assert_ne!(a.local_slot, b.local_slot);
+                assert_eq!(a.match_id, b.match_id);
+                assert!(a.match_id > prev);
+                prev = a.match_id;
+                for c in [&*host, &*guest] {
+                    c.send_prep_action(NetPrepAction::RequestDeploy)
+                }
+                wait(|| {
+                    host.poll();
+                    guest.poll();
+                    [(a.local_slot, &*host), (b.local_slot, &*guest)]
+                        .iter()
+                        .all(|(slot, c)| {
+                            c.latest_snapshot.as_ref().is_some_and(|s| {
+                                s.tick > 2
+                                    && s.match_id == prev
+                                    && s.fighters.iter().any(|f| f.slot == *slot && f.hp > 0.)
+                            })
+                        })
+                });
+                println!("LAN round {prev} synchronized");
+                if settle && round == 0 {
+                    let deadline = Instant::now() + Duration::from_secs(150);
+                    loop {
+                        thread::sleep(Duration::from_millis(20));
+                        host.poll();
+                        guest.poll();
+                        let a = host.latest_snapshot.as_ref().unwrap();
+                        let b = guest.latest_snapshot.as_ref().unwrap();
+                        if a.match_ended && b.match_ended {
+                            assert!(a.winner_team.is_some());
+                            assert_eq!(a.winner_team, b.winner_team);
+                            println!("LAN result at tick {} winner {:?}", a.tick, a.winner_team);
+                            break;
+                        }
+                        assert!(Instant::now() < deadline);
+                    }
+                }
+                host.host_return_lobby();
+                wait(|| {
+                    host.poll();
+                    guest.poll();
+                    host.pending_return_lobby && guest.pending_return_lobby
+                });
+            }
+            server.cancel(&mut h, "");
+            wait(|| {
+                guest.poll();
+                guest.last_error.as_deref() == Some(CLOSED)
+            });
+            assert_eq!(browser.update(&mut g).unwrap_err(), CLOSED);
+            let mut again = Some(server.host(1).unwrap());
+            wait(|| {
+                pump(&mut server, &mut again);
+                !server.busy()
+            });
+            server.cancel(&mut again, "");
+            UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        }
+
+        #[test]
+        fn lan_validation() {
+            let mut l = local(unused());
+            let addr = (Ipv4Addr::LOCALHOST, l.port).into();
+            l.input = "example.org".into();
+            assert!(l.direct(0).is_err());
+            l.input = "127.0.0.1:0".into();
+            assert!(l.direct(0).is_err());
+            l.input = "127.0.0.1".into();
+            l.direct(0).unwrap();
+            let mut f = query(&l.frame).unwrap();
+            assert!(query(&f[..19]).is_none());
+            f[19] = 1;
+            assert!(query(&f).is_none());
+            f[..4].copy_from_slice(b"LBR1");
+            f[14..18].copy_from_slice(b"ABCD");
+            f[18] = 1;
+            assert_eq!(l.parse(&f, addr).unwrap().issue(), Some("房间已满"));
+            f[19] = 8;
+            assert!(l.parse(&f, addr).unwrap().issue().is_none());
+            assert!(l.parse(&f[..19], addr).is_none());
+            assert!(l.parse(&[0; 21], addr).is_none());
+            assert!(l.parse(&f, (Ipv4Addr::LOCALHOST, 0).into()).is_none());
+            f[12] ^= 1;
+            assert!(!l.parse(&f, addr).unwrap().compatible);
+            f[4] ^= 1;
+            assert!(l.parse(&f, addr).is_none());
+            l.attempt.as_mut().unwrap().start -= TIMEOUT;
+            assert!(l.update(&mut None).is_err());
+            let nets = [(
+                "192.168.1.3".parse().unwrap(),
+                "255.255.255.0".parse().unwrap(),
+            )];
+            assert_eq!(
+                broadcasts(&[nets[0], nets[0]]),
+                vec![Ipv4Addr::new(192, 168, 1, 255)]
+            );
+            assert!(allowed("192.168.1.5:7778".parse().unwrap(), &nets));
+            for a in ["192.168.2.5:7778", "192.168.1.255:7778", "8.8.8.8:7778"] {
+                assert!(!allowed(a.parse().unwrap(), &nets))
+            }
+        }
+    }
+}

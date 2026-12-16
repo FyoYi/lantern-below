@@ -373,7 +373,6 @@ pub async fn run_client() {
                         online.resume();
                     }
                     MenuCommand::ReturnToMainMenu => {
-                        online.leave_all();
                         outcome = crate::online::OnlineOutcome::ExitToMainMenu;
                     }
                     MenuCommand::SettingsChanged {
@@ -397,6 +396,7 @@ pub async fn run_client() {
                 menu_sys.stack.clear();
             }
             if matches!(outcome, crate::online::OnlineOutcome::ExitToMainMenu) {
+                online.leave_all();
                 selected_player_skin = online.selected_skin;
                 session.game.player_skin = selected_player_skin;
                 menu_sys.stack.replace(MenuPage::MainMenu);
@@ -495,6 +495,11 @@ pub async fn run_client() {
                     game_audio.play_ui_sfx(sfx, now_clock);
                 }
                 match cmd {
+                    MenuCommand::OpenLan => {
+                        online.enter_lan(selected_player_skin);
+                        screen = AppScreen::Online;
+                        menu_sys.stack.clear();
+                    }
                     MenuCommand::OpenOnline => {
                         online.enter(selected_player_skin);
                         screen = AppScreen::Online;

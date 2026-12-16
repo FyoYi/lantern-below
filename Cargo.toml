@@ -6,7 +6,7 @@ default-run = "lantern-below"
 
 [features]
 default = ["client"]
-client = ["dep:macroquad"]
+client = ["dep:macroquad", "dep:if-addrs"]
 server = ["dep:glam"]
 
 [[bin]]
@@ -26,3 +26,4 @@ glam = { version = "0.27", optional = true }
 png = "0.17"
 serde = { version = "1", features = ["derive"] }
 bincode = "1.3"
+if-addrs = { version = "0.16.0", optional = true }

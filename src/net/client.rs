@@ -49,7 +49,7 @@ impl Edges {
 }
 
 pub struct NetClient {
-    socket: UdpSocket,
+    pub(crate) socket: UdpSocket,
     server_addr: SocketAddr,
     pub server_label: String,
     started_at: Instant,
@@ -206,7 +206,7 @@ impl NetClient {
         if self.last_ping_sent.elapsed().as_secs_f32() >= 1.5 {
             self.send_ping();
         }
-        loop {
+        for _ in 0..128 {
             match self.socket.recv_from(&mut self.recv_buf) {
                 Ok((len, from)) => {
                     if from != self.server_addr {

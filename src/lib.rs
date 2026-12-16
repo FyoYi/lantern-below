@@ -1,3 +1,4 @@
+pub mod authority;
 pub mod ammo;
 pub mod arena;
 pub mod armor;
