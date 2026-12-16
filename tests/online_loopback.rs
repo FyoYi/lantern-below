@@ -701,20 +701,36 @@ mod server_rooms;
 fn udp_profile_two_simultaneous_rooms_restore() {
     use lantern_below::gun_settings::Field;
     use lantern_below::profile::{Profile, enter};
-    let child = server_command("target/release/lantern-server.exe")
+    // Give both the client and server a real but isolated config root.
+    let Some(exe) = std::env::var_os("LANTERN_PROFILE_TEST_SERVER") else {
+        let temp=std::env::temp_dir().join(format!("lb-personal-{}",std::process::id()));
+        std::fs::create_dir(&temp).unwrap();
+        std::fs::create_dir(temp.join("config")).unwrap();
+        let status=server_command(std::env::current_exe().unwrap())
+            .env("LOCALAPPDATA",&temp).env("APPDATA",&temp)
+            .env("LANTERN_PROFILE_TEST_SERVER",std::fs::canonicalize("target/release/lantern-server.exe").unwrap())
+            .current_dir(&temp)
+            .args(["--exact","udp_profile_two_simultaneous_rooms_restore","--nocapture"])
+            .status().unwrap();
+        std::fs::remove_dir_all(temp).unwrap();
+        assert!(status.success());
+        return;
+    };
+    let child = server_command(&exe)
         .args(["--loopback", "--port", "17885"])
         .spawn()
         .unwrap();
-    let _guard = ServerGuard(child);
+    let guard = ServerGuard(child);
     thread::sleep(Duration::from_millis(250));
     let connect = || NetClient::connect("127.0.0.1:17885").unwrap();
     let mut hosts = [connect(), connect()];
     let wait = Duration::from_secs(5);
     let base = Profile::legacy();
     let values = [135., 213.];
-    let dir = std::env::temp_dir().join(format!("lb-personal-{}", std::process::id()));
+    let dir = lantern_below::balance::config_root().join("profiles");
     let store = lantern_below::profile::Store(dir.clone());
     store.save("Mine", &base, true).unwrap();
+    store.select("Mine").unwrap();
     let path = store.path("Mine").unwrap();
     let personal = std::fs::read(&path).unwrap();
     let mut codes = Vec::new();
@@ -779,5 +795,21 @@ fn udp_profile_two_simultaneous_rooms_restore() {
         assert_eq!(lantern_below::editor::combat::max_hp(), base.combat.max_hp);
         assert_eq!(std::fs::read(&path).unwrap(), personal);
     }
-    std::fs::remove_dir_all(dir).unwrap();
+    drop(guard);
+    assert!(wait_until(Duration::from_secs(11),||{
+        hosts[0].poll();
+        !hosts[0].connected && hosts[0].download.profile.is_none()
+    }));
+    let other=server_command(&exe).args(["--loopback","--port","17886"]).spawn().unwrap();
+    let _other=ServerGuard(other);
+    thread::sleep(Duration::from_millis(250));
+    let mut fresh=NetClient::connect("127.0.0.1:17886").unwrap();
+    fresh.create_room("New".into(),0,RoomConfig::default());
+    assert!(wait_until(wait,||{fresh.poll();fresh.download.profile.is_some()}));
+    assert_eq!(fresh.download.profile.as_ref().unwrap().bytes(),personal);
+    fresh.leave_room();
+    assert_eq!(store.startup().bytes(),personal);
+    assert_eq!(std::fs::read(&path).unwrap(),personal);
+    assert_eq!(std::fs::read(dir.join("active.txt")).unwrap(),b"Mine");
+    assert_eq!(std::fs::read_dir(dir).unwrap().count(),2);
 }
