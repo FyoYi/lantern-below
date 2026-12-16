@@ -748,6 +748,52 @@ impl Tuning {
     }
 }
 
+/// Accumulate elapsed time at higher precision and round only the comparison
+/// to the precision of the editable interval. Starting a shot discards any
+/// overshoot, including time spent idle or stalled.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ShotClock {
+    elapsed: f64,
+    interval: f32,
+}
+
+impl ShotClock {
+    pub fn start(&mut self, interval: f32) {
+        self.interval = interval;
+        self.elapsed = 0.;
+    }
+
+    pub fn advance(&mut self, dt: f32) {
+        // A fixed simulation step represents exactly 1 / SIM_HZ. Repeated
+        // f32 subtraction leaves a positive residue even after six 60 Hz ticks.
+        self.elapsed += if dt == crate::net::protocol::SIM_STEP {
+            1. / f64::from(crate::net::protocol::SIM_HZ)
+        } else {
+            f64::from(dt)
+        };
+    }
+
+    pub fn remaining(self) -> f32 {
+        self.interval - self.elapsed as f32
+    }
+
+    pub fn ready(self) -> bool {
+        self.remaining() <= 0.
+    }
+
+    #[cfg(feature = "client")]
+    pub fn fixed_interval(interval: f32) -> f32 {
+        use crate::net::protocol::SIM_HZ;
+        let ticks = (f64::from(interval) * f64::from(SIM_HZ)).floor() as u32;
+        let elapsed = ticks as f32 / SIM_HZ;
+        if elapsed >= interval {
+            elapsed
+        } else {
+            (ticks + 1) as f32 / SIM_HZ
+        }
+    }
+}
+
 pub struct FireControl {
     mode: Option<FireMode>,
     burst_remaining: u8,

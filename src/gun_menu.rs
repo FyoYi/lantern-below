@@ -988,14 +988,7 @@ impl Menu {
             }
             if let Some(i) = self.dragged {
                 if is_mouse_button_down(MouseButton::Left) {
-                    self.draft.gun_mut(gun).curve.move_point(
-                        i,
-                        vec2(
-                            (pointer.x - PLOT.x) / PLOT.w,
-                            (PLOT.bottom() - pointer.y) / PLOT.h,
-                        ),
-                    );
-                    self.notice = "";
+                    self.drag_curve_point(gun, i, pointer);
                     return Event::None;
                 }
                 self.dragged = None;
@@ -1093,6 +1086,17 @@ impl Menu {
         }
 
         Event::None
+    }
+
+    fn drag_curve_point(&mut self, gun: Gun, index: usize, pointer: Vec2) {
+        self.draft.gun_mut(gun).curve.move_point(
+            index,
+            vec2(
+                (pointer.x - PLOT.x) / PLOT.w,
+                (PLOT.bottom() - pointer.y) / PLOT.h,
+            ),
+        );
+        self.notice = "";
     }
 
     fn handle_developer_click(&mut self, pointer: Vec2) -> Event {
@@ -2170,6 +2174,8 @@ mod tests {
         fs::create_dir("config/weapons").unwrap();
         fs::write(file, r#"{"damage":7.2,"rate":5,"muzzle_spread":0.6123456789,"custom":47}"#).unwrap();
         fs::write("config/combat.json", r#"{"smoke_blind_duration":0.8754321}"#).unwrap();
+        let shotgun = crate::balance::embedded_weapon_json("shotgun.json").unwrap();
+        fs::write("config/weapons/shotgun.json", shotgun).unwrap();
         let tuning = Tuning::load();
         assert_eq!(tuning.carbine[Field::AutoInterval], 0.2);
         assert_eq!(tuning.carbine[Field::Damage], 7.2);
@@ -2199,6 +2205,11 @@ mod tests {
                     let original = menu.value(field);
                     menu.handle_developer_click(plus.center());
                     assert!(menu.value(field) >= original);
+                    if menu.value(field) == original {
+                        let minus = menu.detail_controls(index, field).0;
+                        menu.handle_developer_click(minus.center());
+                        assert!(menu.value(field) < original, "unresponsive field {tab}/{index}");
+                    }
                     menu.set_value(field,original);
                 }
             }
@@ -2247,6 +2258,51 @@ mod tests {
         assert_eq!(menu.balance_draft.max_hp, 150.);
         let raw = fs::read_to_string(file).unwrap();
         assert!(raw.contains("0.6123456789") && raw.contains("custom"));
+        assert_eq!(fs::read_to_string("config/weapons/shotgun.json").unwrap(), shotgun);
+        let before = Tuning::load();
+        assert_eq!(before.carbine.curve.points, tuning.carbine.curve.points);
+        for field in [Field::Capacity, Field::Pellets, Field::MuzzleSpread] {
+            assert_eq!(before.carbine[field], tuning.carbine[field]);
+        }
+
+        menu.category = 0;
+        menu.weapon = WeaponKind::Carbine;
+        menu.scroll_detail = 0.;
+        for (section, field) in [
+            (Section::Handling, Field::Capacity),
+            (Section::Ballistics, Field::Pellets),
+            (Section::RecoilSpread, Field::MuzzleSpread),
+        ] {
+            menu.section = section;
+            let setting = Setting::Gun(field);
+            let index = menu.detail_fields().iter().position(|&f| f == setting).unwrap();
+            let plus = menu.detail_controls(index, setting).2;
+            menu.handle_developer_click(plus.center());
+            assert!(menu.value(setting) > before.carbine[field]);
+        }
+        menu.section = Section::Modes;
+        assert!(menu.detail_fields().contains(&Setting::Gun(Field::AutoInterval)));
+        menu.edit = Some(Edit {field: Setting::Gun(Field::AutoInterval),
+            input: "0.1001".into(), replace: false});
+        menu.finish_edit();
+        menu.section = Section::Curve;
+        menu.drag_curve_point(Gun::Carbine, 2, plot_point(vec2(0.4, 0.51)));
+        let Event::Apply(changed, ..) = menu.handle_developer_click(APPLY.center()) else {panic!()};
+        assert_ne!(changed.carbine.curve.points, before.carbine.curve.points);
+        changed.save().unwrap();
+        let after = Tuning::load();
+        assert_eq!(after.carbine[Field::AutoInterval], 0.1001);
+        assert_eq!(after.carbine.curve.points, changed.carbine.curve.points);
+        for field in [Field::Capacity, Field::Pellets, Field::MuzzleSpread] {
+            assert_eq!(after.carbine[field], changed.carbine[field]);
+        }
+        assert_eq!(after.carbine[Field::Damage], 7.2);
+        assert_eq!(fs::read_to_string("config/weapons/shotgun.json").unwrap(), shotgun);
+        menu.handle_developer_click(DEFAULTS.center());
+        assert_eq!(menu.draft.carbine.curve.points, GunSettings::factory(Gun::Carbine).curve.points);
+        assert_eq!(menu.draft.carbine.capacity(), after.carbine.capacity());
+        menu.handle_developer_click(BACK.center());
+        assert_eq!(Tuning::load().carbine.curve.points, after.carbine.curve.points);
     }
 
     #[test]

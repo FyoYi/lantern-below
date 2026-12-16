@@ -614,6 +614,7 @@ pub struct Fighter {
     velocity: Vec2,
     arm: Arm,
     next_trigger: f32,
+    gun_trigger: Option<crate::gun_settings::ShotClock>,
     grenade_cooldown: f32,
     switch_cooldown: f32,
     drop_cooldown: f32,
@@ -1309,6 +1310,7 @@ impl Battle {
                 running: false,
                 arm: Arm::new(slot.weapon, tuning, profiles),
                 next_trigger: 0.,
+                gun_trigger: None,
                 grenade_cooldown: 0.,
                 switch_cooldown: 0.,
                 drop_cooldown: 0.,
@@ -4437,7 +4439,8 @@ impl Battle {
                     f.respawn_timer = 0.0;
                     f.invuln_timer = bal.spawn_invuln;
                     f.camera_offset = initial_camera_offset(spawn, world_size);
-                    f.next_trigger = 0.0;
+                    f.next_trigger = 0.;
+                    f.gun_trigger = None;
                     f.grenade_cooldown = 0.0;
                     f.switch_cooldown = 0.0;
                     f.drop_cooldown = 0.0;
@@ -4820,7 +4823,12 @@ impl Battle {
                 frame_ai_us >= FRAME_AI_BUDGET_US
             };
 
-            f.next_trigger = (f.next_trigger - dt).max(-1.0);
+            if let Some(clock) = &mut f.gun_trigger {
+                clock.advance(dt);
+                f.next_trigger = clock.remaining().max(-1.);
+            } else {
+                f.next_trigger = (f.next_trigger - dt).max(-1.0);
+            }
             f.grenade_cooldown = (f.grenade_cooldown - dt).max(0.0);
             f.switch_cooldown = (f.switch_cooldown - dt).max(0.0);
             f.drop_cooldown = (f.drop_cooldown - dt).max(0.0);
@@ -5540,6 +5548,7 @@ impl Battle {
                         Arm::Blade { .. } => 0.,
                     };
                     f.next_trigger = recovery * (1. + cadence) + cadence;
+                    f.gun_trigger.get_or_insert_default().start(f.next_trigger);
                     let cue = if f.slot.weapon == WeaponKind::Shotgun {
                         WeaponCue::Action(SoundCue::ShotgunBlast)
                     } else if f.slot.weapon == WeaponKind::Crossbow {
@@ -5840,6 +5849,7 @@ impl Battle {
                         ..
                     } = &f.arm
                     {
+                        f.gun_trigger = None;
                         f.next_trigger = *interval * (1. + cadence) + cadence;
                         let cue = WeaponCue::Action(if f.slot.weapon == WeaponKind::Dagger {
                             SoundCue::DaggerSwing
@@ -5875,6 +5885,7 @@ impl Battle {
                     range,
                     damage,
                 } => {
+                    f.gun_trigger = None;
                     f.next_trigger = 0.22;
                     push_sound(i, f.pos, SoundKind::Melee, SoundKind::Melee.max_dist());
                     self.bullets.push(Projectile {

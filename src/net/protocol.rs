@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 pub const PROTOCOL_VERSION: u16 = 8;
-pub const SIM_STEP: f32 = 1. / 60.;
+pub const SIM_HZ: f32 = 60.;
+pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
 pub const MAX_PACKET_BYTES: usize = 60_000;
 pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 8;

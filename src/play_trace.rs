@@ -279,6 +279,93 @@ impl crate::bots::sdk::BotController for Stationary {
     }
 }
 
+#[test]
+fn server_authoritative_balance_continuous_duel() {
+    for server in [false, true] {
+        let mut s = fixture();
+        s.slots[0].tile = ivec2(0, 10);
+        s.slots[1].role = Role::Bot(crate::editor::Level::Easy);
+        s.slots[1].tile = ivec2(2, 10);
+        s.slots[1].armor = ArmorLevel::Lv2;
+        s.config.mode = crate::editor::combat::MatchMode::LoadoutDeathmatch;
+        s.config.target_kills = 5;
+        s.rules = MatchRules::legacy(&s.slots, s.config);
+        let mut g = Game::with_tuning(
+            Map::Skirmish(s),
+            Tuning::load(),
+            TargetSettings::default(),
+            WeaponProfiles::factory(),
+        );
+        let b = g.battle.as_mut().unwrap();
+        b.set_custom_bot(1, Box::new(Stationary));
+        // Back against the arena edge so recoil cannot lengthen the flight.
+        g.player.pos.x = 6.;
+        g.player.last_clear_pos = g.player.pos;
+        let shooter = b.fighters[0].as_mut().unwrap();
+        shooter.pos = g.player.pos;
+        shooter.previous = shooter.pos;
+        if server {
+            b.enable_server_authoritative();
+        }
+        let target = b.fighters[1].as_ref().unwrap();
+        assert_eq!(
+            (target.hp, target.armor.level, target.armor.durability_units),
+            (100., ArmorLevel::Lv2, 10000)
+        );
+        let aim = target.pos;
+        let mut shots = Vec::new();
+        let mut hits = Vec::new();
+        let mut ammo = 30;
+        let mut damage = 0;
+        for tick in 0..150 {
+            let mut controls = Controls::default();
+            if server {
+                let b = g.battle.as_mut().unwrap();
+                b.set_slot_input(
+                    0,
+                    crate::editor::ai::BotInput {
+                        held: true,
+                        pressed: tick == 0,
+                        aim: Vec2::X,
+                        ..Default::default()
+                    },
+                );
+                b.set_slot_pointer(0, Some(aim));
+            } else {
+                controls.attack = true;
+                controls.attack_pressed = tick == 0;
+                controls.aim_at = Some(AimTarget::Pointer(aim));
+            }
+            g.advance_frame(DT, controls, |_| {});
+            let b = g.battle.as_ref().unwrap();
+            let rounds = if server {
+                b.fighters[0].as_ref().unwrap().ammo_and_cap().0
+            } else {
+                u16::from(g.player.carbine.rounds())
+            };
+            if rounds < ammo {
+                shots.push(tick);
+                ammo = rounds;
+            }
+            if b.stats[0].damage > damage {
+                hits.push(tick);
+                damage = b.stats[0].damage;
+                assert_eq!(damage, (550 * hits.len() as u32).min(10000));
+            }
+            if b.stats[0].eliminations == 1 {
+                break;
+            }
+        }
+        println!("DUEL server={server} shots={shots:?} hits={hits:?} damage={damage}");
+        assert_eq!(shots, (0..=108).step_by(6).collect::<Vec<_>>());
+        assert_eq!(hits.len(), 19);
+        assert_eq!(hits, (2..=110).step_by(6).collect::<Vec<_>>());
+        assert_eq!(hits[18] - hits[0], 108);
+        assert_eq!(damage, 10000);
+        assert_eq!(g.battle.as_ref().unwrap().stats[0].eliminations, 1);
+    }
+}
+
 fn target_game() -> Game {
     let mut s = fixture();
     s.slots[1].role = Role::Bot(crate::editor::Level::Easy);

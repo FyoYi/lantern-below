@@ -1,3 +1,4 @@
+use crate::gun_settings::ShotClock;
 use crate::carbine::shouldered_pose;
 use crate::gun_settings::{Aim, Field, FireControl, FireMode, Gun, GunSettings, random_direction};
 use crate::weapon::HeldPose;
@@ -19,7 +20,7 @@ pub struct Crossbow {
     pub rounds: u8,
     pub fire_control: FireControl,
     pub reserve: Option<u16>,
-    cooldown: f32,
+    cooldown: ShotClock,
     reload_elapsed: Option<f32>,
     draw_cued: bool,
     pub fire_anim: f32,
@@ -43,7 +44,7 @@ impl Crossbow {
             rounds: rounds.unwrap_or(cap).min(cap),
             fire_control: FireControl::new(FireMode::Single, settings),
             reserve,
-            cooldown: 0.0,
+            cooldown: ShotClock::default(),
             reload_elapsed: None,
             draw_cued: false,
             fire_anim: 0.0,
@@ -151,7 +152,7 @@ impl Crossbow {
         reload_pressed: bool,
     ) -> (Option<Vec2>, Vec<CrossbowSound>) {
         let mut sounds = Vec::new();
-        self.cooldown = (self.cooldown - dt).max(0.0);
+        self.cooldown.advance(dt);
         self.fire_anim = (self.fire_anim - dt).max(0.0);
         self.recoil_offset = (self.recoil_offset - dt * 16.0).max(0.0);
 
@@ -192,13 +193,12 @@ impl Crossbow {
         if wants {
             if self.rounds > 0 {
                 if let Some(mode) = self.fire_control.mode()
-                    && self.cooldown <= 0.0
+                    && self.cooldown.ready()
                 {
                     self.rounds -= 1;
                     self.trigger_shot_visual();
-                    self.cooldown =
-                        self.fire_control
-                            .after_shot(mode, self.settings, self.rounds);
+                    let interval = self.fire_control.after_shot(mode, self.settings, self.rounds);
+                    self.cooldown.start(interval);
                     let half = self.aim.half_angle(self.settings) * self.spread_mult.clamp(0.4, 1.5);
                     let dir = random_direction(aim_dir.normalize_or_zero(), half);
                     sounds.push(CrossbowSound::Fire);

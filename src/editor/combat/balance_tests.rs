@@ -108,6 +108,10 @@ fn balance_distance_and_cadence() {
             }
         }
         assert!(ticks.len() >= 2);
+        assert_eq!(ticks[1], match gap {
+            0.10 => 6, 0.45 => 27, 1.8 => 108, 1.9 => 114,
+            0.08 => 5, 0.18 => 11, _ => panic!("unexpected {gun:?} gap {gap}"),
+        });
         assert!(ticks[1] as f32 * dt + 0.00001 >= gap);
         if gun == Gun::Crossbow {
             assert_eq!(
@@ -213,4 +217,34 @@ fn developer_balance_rescales_live_health_and_armor() {
     assert_eq!(profiles.saber.thrust().damage, 10);
     assert_eq!(profiles.spear.thrust().damage, 12);
     assert_eq!(profiles.spear.value(MeleeField::BraceBase), 6.);
+}
+
+#[test]
+fn balance_bot_and_custom_intervals() {
+    let mut tuning = Tuning::load();
+    for (gap, ticks) in [
+        (0.1, 6),
+        (0.08, 5),
+        (0.18, 11),
+        (0.1001, 7),
+        (0.1_f32.next_up(), 7),
+        (0.45_f32.next_up(), 28),
+    ] {
+        tuning.carbine.set(Field::AutoInterval, gap);
+        let mut arm = Arm::new(WeaponKind::Carbine, &tuning, &WeaponProfiles::factory());
+        let input = BotInput {
+            held: true,
+            ..Default::default()
+        };
+        let mut fire = |dt| arm.trigger(input, Vec2::X, false, dt, |_| {}).is_some();
+        assert!(fire(0.));
+        for i in 1..=ticks {
+            assert_eq!(fire(1. / 60.), i == ticks, "gap={gap}, tick={i}");
+        }
+        assert!(fire(2.));
+        assert!(!fire(0.));
+        assert!(!fire(gap * 0.25));
+        assert!(!fire(gap * 0.749));
+        assert!(fire(gap * 0.002));
+    }
 }

@@ -1028,21 +1028,18 @@ impl FirePrediction {
             fc.cancel_burst();
             return false;
         }
-        if now + 0.00001 < self.ready_at || fc.mode() != Some(mode) || !fc.wants_shot(held, pressed) {
+        // Use the same render timestamp precision at both boundaries so a
+        // whole missed tick cannot round down into a sub-tick carry.
+        const TIME_EPS: f32 = 0.00001;
+        if now + TIME_EPS < self.ready_at || fc.mode() != Some(mode) || !fc.wants_shot(held, pressed) {
             return false;
         }
-        // Match Carbine::advance and the other authoritative arms exactly.
-        // e.g. 0.1f32 still has a positive remainder after six 60 Hz steps.
-        let mut remaining = fc.after_shot(mode, settings, (rounds - 1).min(255) as u8);
-        let mut ticks = 0;
-        while remaining > 0. && ticks < 60 * 60 {
-            remaining -= crate::net::protocol::SIM_STEP;
-            ticks += 1;
-        }
-        self.interval = ticks as f32 * crate::net::protocol::SIM_STEP;
-        // Carry sub-frame scheduling error for held fire, never repay a stall.
-        let late = (now - self.ready_at).clamp(0., self.interval.min(0.016));
-        self.ready_at = now + self.interval - if held && !pressed { late } else { 0. };
+        let gap = fc.after_shot(mode, settings, (rounds - 1).min(255) as u8);
+        self.interval = crate::gun_settings::ShotClock::fixed_interval(gap);
+        // Only carry sub-tick render jitter. Never repay missed simulation ticks.
+        let late = (now - self.ready_at).max(0.);
+        let carry = held && !pressed && late + TIME_EPS < crate::net::protocol::SIM_STEP;
+        self.ready_at = now + self.interval - if carry { late } else { 0. };
         self.last_feedback = Some(now);
         self.pending.push_back((self.confirmed + self.pending.len() as u32 + 1, seq, w));
         true
@@ -2617,7 +2614,9 @@ impl OnlineController {
                 }
                 let (settings, mode, rounds, blocked) = match w {
                     WeaponKind::Shotgun => (p.shotgun.settings, p.shotgun.fire_control.mode(),
-                        p.shotgun.rounds, p.shotgun.cycling()),
+                        // The fixed-duration pump animation is cosmetic. FirePrediction
+                        // already enforces the configured shot interval.
+                        p.shotgun.rounds, false),
                     WeaponKind::Crossbow => (p.crossbow.settings, p.crossbow.fire_control.mode(),
                         p.crossbow.rounds, p.crossbow.reload_progress().is_some()),
                     _ => (p.carbine.settings, p.carbine.fire_control.mode(), p.carbine.rounds(),
@@ -3120,11 +3119,16 @@ mod parity_tests {
 
     #[test]
     fn server_authoritative_prediction_tracks_real_fixed_step_under_stalls() {
+        check_prediction_stalls(0.10);
+        check_prediction_stalls(0.1001);
+    }
+
+    fn check_prediction_stalls(gap: f32) {
         use crate::carbine::Carbine;
         let w = WeaponKind::Carbine;
         let mut settings = GunSettings::defaults(Gun::Carbine);
         settings.set(Field::AutoEnabled, 1.);
-        settings.set(Field::AutoInterval, 0.1);
+        settings.set(Field::AutoInterval, gap);
         let mut gun = Carbine::new(settings, None, Some(30));
         gun.set_fire_mode(FireMode::Auto);
         let mut pred = FirePrediction::default();
@@ -3162,6 +3166,19 @@ mod parity_tests {
             }
         }
         println!("server={shots:?} feedback={feedback:?} rounds={}", gun.rounds());
+        if gap == 0.10 {
+            assert_eq!(shots, [0, 6, 12, 18, 24, 30, 36, 42, 48, 54]);
+            assert_eq!(gun.rounds(), 20);
+            assert_eq!(confirmed, 10);
+            assert_eq!(feedback.len(), shots.len());
+            assert!(pred.pending.is_empty());
+            pred.interrupt();
+            assert!(pred.trigger(81, 1.4, w, FireMode::Auto, settings, 20, true, true));
+            assert!(pred.confirm(11, w));
+            pred.reconcile(11, 81);
+            assert!(pred.pending.is_empty());
+            return;
+        }
         assert_eq!(shots, [0, 7, 14, 21, 28, 35, 42, 49]);
         assert_eq!(gun.rounds(), 22);
         assert_eq!(feedback.first(), Some(&0));
@@ -3180,7 +3197,8 @@ mod parity_tests {
         let mut pred = FirePrediction::default();
         let mut settings = GunSettings::defaults(Gun::Carbine);
         settings.set(Field::AutoEnabled, 1.);
-        settings.set(Field::AutoInterval, 0.1);
+        // Preserve the original seven-tick loss/reordering fixture.
+        settings.set(Field::AutoInterval, 0.1001);
         let w = WeaponKind::Carbine;
         let mut played = 0;
         for seq in 1..=60 {
@@ -3215,6 +3233,80 @@ mod parity_tests {
     }
 
     #[test]
+    fn server_authoritative_balance_prediction_boundaries() {
+        for (gap, ticks) in [
+            (0.1, 6),
+            (0.45, 27),
+            (1.8, 108),
+            (1.9, 114),
+            (0.08, 5),
+            (0.18, 11),
+            (0.1_f32.next_up(), 7),
+            (0.1001, 7),
+        ] {
+            let mut pred = FirePrediction::default();
+            let mut settings = GunSettings::factory(Gun::Carbine);
+            settings.set(Field::AutoInterval, gap);
+            let mut trigger = |t: u32| {
+                pred.trigger(
+                    t + 1,
+                    t as f32 / 60.,
+                    WeaponKind::Carbine,
+                    FireMode::Auto,
+                    settings,
+                    30,
+                    true,
+                    t == 0,
+                )
+            };
+            assert!(trigger(0));
+            for t in 1..=ticks {
+                assert_eq!(trigger(t), t == ticks, "gap={gap} tick={t}");
+            }
+            assert!(trigger(600));
+            assert!(!trigger(600 + ticks - 1));
+            assert!(trigger(600 + ticks));
+            let delayed = 601 + 2 * ticks;
+            assert!(trigger(delayed));
+            assert!(!trigger(delayed + ticks - 1));
+            assert!(trigger(delayed + ticks));
+        }
+    }
+
+    #[test]
+    fn server_authoritative_balance_burst_spacing() {
+        let mut settings = GunSettings::factory(Gun::Carbine);
+        settings.set(Field::BurstEnabled, 1.);
+        settings.set(Field::BurstSpacing, 0.1);
+        settings.set(Field::BurstInterval, 0.18);
+        let mut rifle = crate::carbine::Carbine::new(settings, None, Some(30));
+        rifle.set_fire_mode(FireMode::Burst);
+        let mut pred = FirePrediction::default();
+        let mut shots = Vec::new();
+        for t in 0..40 {
+            rifle.advance(1. / 60.);
+            let pressed = matches!(t, 0 | 22 | 23);
+            let feedback = pred.trigger(
+                t + 1,
+                t as f32 / 60.,
+                WeaponKind::Carbine,
+                FireMode::Burst,
+                settings,
+                rifle.rounds().into(),
+                pressed,
+                pressed,
+            );
+            let fired =
+                rifle.fire_control.wants_shot(pressed, pressed) && rifle.fire(Vec2::X).is_some();
+            assert_eq!(feedback, fired, "tick={t}");
+            if fired {
+                shots.push(t);
+            }
+        }
+        assert_eq!(shots, [0, 6, 12, 23, 29, 35]);
+    }
+
+    #[test]
     fn server_authoritative_fire_prediction_100ms_loss_and_reordering() {
         let mut pred = FirePrediction::default();
         let mut settings = GunSettings::defaults(Gun::Carbine);
@@ -3242,6 +3334,7 @@ mod parity_tests {
             }
         }
         assert_eq!(predicted.len(), 5);
+        assert_eq!(predicted, [1, 7, 13, 19, 25]);
         assert!(predicted.windows(2).all(|p| (6..=7).contains(&(p[1]-p[0]))));
         assert_eq!(delivered, 5);
         assert!(pred.pending.is_empty());

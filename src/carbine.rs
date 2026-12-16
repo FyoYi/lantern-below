@@ -1,3 +1,4 @@
+use crate::gun_settings::ShotClock;
 use crate::arena::Map;
 use crate::gun_settings::{Aim, Field, FireControl, FireMode, Gun, GunSettings, random_direction};
 use crate::weapon::{HeldPose, WEAPON_SCALE, WeaponKind};
@@ -31,7 +32,7 @@ const BODY_DISPLACEMENT: f32 = 2.5;
 
 pub struct Carbine {
     pub group: &'static str,
-    cooldown: f32,
+    cooldown: ShotClock,
     bolt_shot_interval: f32,
     reload_queued: bool,
     recoil: Option<Recoil>,
@@ -96,7 +97,7 @@ impl Carbine {
     pub fn new(settings: GunSettings, reserve: Option<u16>, rounds: Option<u8>) -> Self {
         Self {
             group: "rifles",
-            cooldown: 0.0,
+            cooldown: ShotClock::default(),
             bolt_shot_interval: 0.,
             reload_queued: false,
             recoil: None,
@@ -127,7 +128,7 @@ impl Carbine {
 
     pub fn advance(&mut self, dt: f32) -> CarbineStep {
         let before_bolt = self.bolt_progress();
-        self.cooldown = (self.cooldown - dt).max(0.0);
+        self.cooldown.advance(dt);
         let after_bolt = self.bolt_progress().unwrap_or(1.);
         let crossed =
             |phase| before_bolt.is_some_and(|before| before < phase && after_bolt >= phase);
@@ -230,7 +231,7 @@ impl Carbine {
 
     pub fn bolt_progress(&self) -> Option<f32> {
         (self.bolt_shot_interval > 0.).then(|| {
-            ((self.bolt_shot_interval - self.cooldown) / self.bolt_shot_interval).clamp(0., 1.)
+            ((self.bolt_shot_interval - self.cooldown.remaining()) / self.bolt_shot_interval).clamp(0., 1.)
         })
     }
 
@@ -274,7 +275,7 @@ impl Carbine {
         self.reload_duration = self.settings[if singly { Field::RoundLoadTime } else { Field::ReloadTime }];
         self.reload_remaining = (1. - phase.unwrap_or(1.)) * self.reload_duration;
         self.bolt_shot_interval = if bolt.is_some() { self.settings[Field::SingleInterval] } else { 0. };
-        self.cooldown = (1. - bolt.unwrap_or(1.)) * self.bolt_shot_interval;
+        self.cooldown.start((1. - bolt.unwrap_or(1.)) * self.bolt_shot_interval);
     }
 
     pub fn cancel_reload(&mut self) {
@@ -301,7 +302,7 @@ impl Carbine {
 
     pub fn fire(&mut self, aim: Vec2) -> Option<Vec2> {
         let mode = self.fire_control.mode()?;
-        if self.cooldown > 0. || self.rounds == 0 {
+        if !self.cooldown.ready() || self.rounds == 0 {
             return None;
         }
         if self.loading_singly {
@@ -313,11 +314,10 @@ impl Carbine {
         let shot = random_direction(aim, self.spread_angle() * 0.5);
         self.rounds -= 1;
         self.aim.fired();
-        self.cooldown = self
-            .fire_control
-            .after_shot(mode, self.settings, self.rounds);
+        let interval = self.fire_control.after_shot(mode, self.settings, self.rounds);
+        self.cooldown.start(interval);
         if self.group == "snipers" {
-            self.bolt_shot_interval = self.cooldown;
+            self.bolt_shot_interval = interval;
         }
         self.recoil = Some(Recoil::new(aim));
         Some(shot)

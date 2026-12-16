@@ -1,3 +1,4 @@
+use crate::gun_settings::ShotClock;
 use crate::carbine::shouldered_pose;
 use crate::gun_settings::{Aim, Field, FireControl, FireMode, GunSettings, random_direction};
 use crate::weapon::HeldPose;
@@ -9,7 +10,7 @@ pub const MUZZLE: Vec2 = Vec2::new(38.5, 2.5);
 
 enum Action {
     Ready,
-    Cycling { elapsed: f32, duration: f32 },
+    Cycling { elapsed: f64, duration: f32 },
     Loading { remaining: f32, duration: f32 },
 }
 
@@ -24,7 +25,7 @@ pub struct Shotgun {
     pub recoil_mult: f32,
     pub spread_mult: f32,
     action: Action,
-    cooldown: f32,
+    cooldown: ShotClock,
     pub fire_control: FireControl,
     pub settings: GunSettings,
     pub aim: Aim,
@@ -40,7 +41,7 @@ impl Shotgun {
             recoil_mult: 1.0,
             spread_mult: 1.0,
             action: Action::Ready,
-            cooldown: 0.0,
+            cooldown: ShotClock::default(),
             fire_control: FireControl::new(FireMode::Single, settings),
             settings,
             aim: Aim::default(),
@@ -61,12 +62,12 @@ impl Shotgun {
     }
 
     pub fn advance(&mut self, dt: f32) -> Option<Cue> {
-        self.cooldown = (self.cooldown - dt).max(0.0);
+        self.cooldown.advance(dt);
         match self.action {
             Action::Cycling { elapsed, duration } => {
-                let after = elapsed + dt;
+                let after = elapsed + f64::from(dt);
                 let pump = (duration * 0.26).min(0.17);
-                self.action = if after < duration {
+                self.action = if (after as f32) < duration {
                     Action::Cycling {
                         elapsed: after,
                         duration,
@@ -74,7 +75,7 @@ impl Shotgun {
                 } else {
                     Action::Ready
                 };
-                (elapsed < pump && after >= pump).then_some(Cue::Pump)
+                ((elapsed as f32) < pump && after as f32 >= pump).then_some(Cue::Pump)
             }
             Action::Loading { remaining, .. } if dt >= remaining => {
                 self.rounds += 1;
@@ -144,18 +145,17 @@ impl Shotgun {
 
     pub fn fire(&mut self, aim: Vec2) -> Option<Vec2> {
         let mode = self.fire_control.mode()?;
-        if self.rounds == 0 || self.cycling() || self.cooldown > 0.0 {
+        if self.rounds == 0 || self.cycling() || !self.cooldown.ready() {
             return None;
         }
         let baseline = random_direction(aim, self.aim.half_angle(self.settings) * self.spread_mult);
         self.rounds -= 1;
         self.aim.fired();
-        self.cooldown = self
-            .fire_control
-            .after_shot(mode, self.settings, self.rounds);
+        let interval = self.fire_control.after_shot(mode, self.settings, self.rounds);
+        self.cooldown.start(interval);
         self.action = Action::Cycling {
             elapsed: 0.0,
-            duration: self.cooldown.min(0.65),
+            duration: interval.min(0.65),
         };
         Some(baseline)
     }
@@ -197,6 +197,7 @@ impl Shotgun {
         pose = shouldered_pose(pose, facing_left, self.aim.pose_progress());
         match self.action {
             Action::Cycling { elapsed, .. } => {
+                let elapsed = elapsed as f32;
                 let kick = (1.0 - elapsed / 0.14).max(0.0);
                 let pump = (1.0 - ((elapsed - 0.28) / 0.12).abs()).max(0.0);
                 let recoil = self.settings[Field::Recoil] * self.recoil_mult;
