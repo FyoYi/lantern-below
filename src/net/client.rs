@@ -7,6 +7,47 @@ use std::{
     time::Instant,
 };
 
+#[derive(Default)]
+struct Edges {
+    // jump, reload, trigger press and selection share a short real-time TTL.
+    pending: [Option<(u32, Instant)>; 4],
+    slot: u8,
+}
+
+impl Edges {
+    fn carry(&mut self, input: &mut NetInput, now: Instant) {
+        use crate::net::protocol::{INPUT_BLOCKED, INPUT_JUMP, INPUT_RELOAD, INPUT_PRESSED};
+        if input.flags & INPUT_BLOCKED != 0 {
+            *self = Self::default();
+            input.flags &= !(INPUT_JUMP | INPUT_RELOAD | INPUT_PRESSED);
+            input.switch_slot = 255;
+            return;
+        }
+        if input.switch_slot < 4 {
+            self.slot = input.switch_slot;
+            self.pending[1] = None;
+            self.pending[2] = None;
+        }
+        for (i, (flag, id)) in [(INPUT_JUMP, &mut input.jump_seq),
+            (INPUT_RELOAD, &mut input.reload_seq), (INPUT_PRESSED, &mut input.press_seq),
+            (0, &mut input.switch_seq)].into_iter().enumerate() {
+            let edge = &mut self.pending[i];
+            if input.flags & flag != 0 || (i == 3 && input.switch_slot < 4) {
+                *edge = Some((input.seq, now));
+            }
+            if let Some((seq, at)) = *edge {
+                if now.duration_since(at).as_millis() >= 250 {
+                    *edge = None;
+                    continue;
+                }
+                *id = seq;
+                input.flags |= flag;
+                if i == 3 { input.switch_slot = self.slot; }
+            }
+        }
+    }
+}
+
 pub struct NetClient {
     socket: UdpSocket,
     server_addr: SocketAddr,
@@ -25,8 +66,8 @@ pub struct NetClient {
     pub latest_snapshot: Option<WorldSnapshot>,
     pub pending_return_lobby: bool,
     pub input_seq: u32,
-    pending_switch: Option<(u32, u8)>,
-    pending_jump: Option<u32>,
+    match_id: u64,
+    edges: Edges,
     pub last_event_id: u32,
     pub new_events: Vec<NetEvent>,
     recv_buf: Vec<u8>,
@@ -40,7 +81,8 @@ impl NetClient {
             .map_err(|e| format!("无法解析服务器地址 {trimmed}: {e}"))?
             .find(|a| a.is_ipv4())
             .ok_or_else(|| format!("未找到 IPv4 地址: {trimmed}"))?;
-        let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("UDP 绑定失败: {e}"))?;
+        let bind = if resolved.ip().is_loopback() { "127.0.0.1:0" } else { "0.0.0.0:0" };
+        let socket = UdpSocket::bind(bind).map_err(|e| format!("UDP 绑定失败: {e}"))?;
         socket
             .set_nonblocking(true)
             .map_err(|e| format!("设置非阻塞失败: {e}"))?;
@@ -63,8 +105,8 @@ impl NetClient {
             latest_snapshot: None,
             pending_return_lobby: false,
             input_seq: 0,
-            pending_switch: None,
-            pending_jump: None,
+            match_id: 0,
+            edges: Edges::default(),
             last_event_id: 0,
             new_events: Vec::new(),
             recv_buf: vec![0u8; MAX_PACKET_BYTES],
@@ -149,29 +191,8 @@ impl NetClient {
     pub fn send_input(&mut self, mut input: NetInput) -> u32 {
         self.input_seq = self.input_seq.wrapping_add(1);
         input.seq = self.input_seq;
-        // A newer movement sample can overtake the selection packet. Carry
-        // the newest selection until a snapshot acknowledges that sequence.
-        if input.flags & crate::net::protocol::INPUT_BLOCKED != 0 {
-            self.pending_switch = None;
-            input.switch_slot = 255;
-        } else if input.switch_slot < 4 {
-            self.pending_switch = Some((input.seq, input.switch_slot));
-        }
-        if let Some((seq, slot)) = self.pending_switch {
-            input.switch_seq = seq;
-            input.switch_slot = slot;
-        }
-        use crate::net::protocol::{INPUT_BLOCKED, INPUT_JUMP};
-        if input.flags & INPUT_BLOCKED != 0 {
-            self.pending_jump = None;
-            input.flags &= !INPUT_JUMP;
-        } else if input.flags & INPUT_JUMP != 0 {
-            self.pending_jump = Some(input.seq);
-        }
-        if let Some(seq) = self.pending_jump {
-            input.flags |= INPUT_JUMP;
-            input.jump_seq = seq;
-        }
+        input.match_id = self.match_id;
+        self.edges.carry(&mut input, Instant::now());
         input.ack_event_id = self.last_event_id;
         self.send(&ClientPacket::Input(input));
         self.input_seq
@@ -211,14 +232,14 @@ impl NetClient {
                             self.lobby = Some(snap);
                         }
                         ServerPacket::MatchStart(init) => {
-                            if self.in_match
+                            if self.in_match || init.match_id <= self.match_id
                                 || self.lobby.as_ref().is_none_or(|l| l.code != init.room_code)
                             {
                                 continue;
                             }
                             self.in_match = true;
-                            self.pending_switch = None;
-                            self.pending_jump = None;
+                            self.match_id = init.match_id;
+                            self.edges = Edges::default();
                             self.recover_at = Instant::now() + std::time::Duration::from_secs(2);
                             self.last_event_id = 0;
                             self.new_events.clear();
@@ -235,6 +256,7 @@ impl NetClient {
                                 }
                                 continue;
                             }
+                            if snap.match_id != self.match_id { continue; }
                             let accept = self
                                 .latest_snapshot
                                 .as_ref()
@@ -248,11 +270,15 @@ impl NetClient {
                                         self.new_events.push(*ev);
                                     }
                                 }
-                                if self.pending_switch.is_some_and(|(seq, _)| seq <= snap.ack_input_seq) {
-                                    self.pending_switch = None;
+                                if snap.prep_timer > 0. || !snap.fighters.iter().any(|f| f.slot == snap.local_slot && f.hp > 0.) {
+                                    self.edges = Edges::default();
                                 }
-                                if self.pending_jump.is_some_and(|seq| seq <= snap.ack_input_seq) {
-                                    self.pending_jump = None;
+                                // Transport acknowledgement only. Action outcomes come from
+                                // local_motion, active slot, reload phase and shot counter.
+                                for edge in &mut self.edges.pending {
+                                    if edge.is_some_and(|(seq, _)| seq <= snap.ack_input_seq) {
+                                        *edge = None;
+                                    }
                                 }
                                 self.latest_snapshot = Some(snap);
                             }
@@ -283,4 +309,24 @@ impl NetClient {
     pub fn take_events(&mut self) -> Vec<NetEvent> {
         std::mem::take(&mut self.new_events)
     }
+}
+
+
+#[test]
+fn server_authoritative_edges_expire_without_ack_and_survive_reordering() {
+    use crate::net::protocol::{INPUT_RELOAD, INPUT_JUMP, INPUT_PRESSED};
+    let mut edges = Edges::default();
+    let now = Instant::now();
+    let flags = INPUT_RELOAD | INPUT_JUMP | INPUT_PRESSED;
+    let mut first = NetInput { seq: 3, flags, switch_slot: 1, ..Default::default() };
+    edges.carry(&mut first, now);
+    let mut retry = NetInput { seq: 5, ..Default::default() };
+    edges.carry(&mut retry, now + std::time::Duration::from_millis(210));
+    retry.filter_edges(2);
+    assert_eq!((retry.flags, retry.switch_slot), (flags, 1));
+    retry.filter_edges(3);
+    assert_eq!((retry.flags, retry.switch_slot), (0, 255));
+    let mut expired = NetInput { seq: 6, ..Default::default() };
+    edges.carry(&mut expired, now + std::time::Duration::from_millis(251));
+    assert_eq!((expired.flags, expired.switch_slot), (0, 255));
 }

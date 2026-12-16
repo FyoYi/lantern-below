@@ -10,6 +10,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn server_command(path: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    command
+}
+
 struct ServerGuard(Child);
 impl Drop for ServerGuard {
     fn drop(&mut self) {
@@ -73,7 +83,7 @@ fn udp_two_clients_plus_bot_full_match_loop() {
     );
 
     let port = 17877u16;
-    let child = Command::new(exe)
+    let child = server_command(exe)
         .arg("--loopback")
         .arg("--port")
         .arg(port.to_string())
@@ -206,6 +216,22 @@ fn udp_two_clients_plus_bot_full_match_loop() {
     assert_eq!(s.inventory.ammo_count(cal), cal.starting_count());
     assert_eq!(s.local_reserve_ammo, cal.starting_count());
     let initial = s.local_ammo;
+    // A received request is not proof of a reload. The full initial
+    // magazine must remain unchanged, including the reserve and phase.
+    let rejected = host.send_input(NetInput {
+        flags: lantern_below::net::protocol::INPUT_RELOAD,
+        ..Default::default()
+    });
+    assert!(wait_until(Duration::from_secs(1), || {
+        host.poll();
+        guest.poll();
+        host.latest_snapshot.as_ref().is_some_and(|s| {
+            s.ack_input_seq >= rejected
+                && s.local_ammo == initial
+                && s.local_reserve_ammo == cal.starting_count()
+                && s.fighters.iter().any(|f| f.slot == s.local_slot && f.reload.is_none())
+        })
+    }));
     for target in [3, active] {
         host.send_input(NetInput {
             switch_slot: target,
@@ -450,7 +476,7 @@ fn udp_custom_control_and_spectator() {
         editor::{board::Board, combat::ShopItem},
         net::protocol::{ClientPacket, CustomMap, encode_board_rle},
     };
-    let child = Command::new("target/release/lantern-server.exe")
+    let child = server_command("target/release/lantern-server.exe")
         .args(["--loopback", "--port", "17878"])
         .spawn()
         .unwrap();
@@ -584,6 +610,7 @@ fn udp_custom_control_and_spectator() {
         guest.pending_match_start.is_some()
     }));
     let next = guest.pending_match_start.as_ref().unwrap();
+    assert_ne!(next.match_id, init.match_id);
     assert_eq!(next.seed, init.seed);
     assert_eq!(next.board_rle, init.board_rle);
     assert_eq!(next.spawn_points, init.spawn_points);
@@ -594,7 +621,7 @@ fn udp_custom_control_and_spectator() {
 fn udp_recover_lost_start_and_ignore_reordered_snapshots() {
     use lantern_below::net::protocol::{ServerPacket, decode_packet};
     use std::net::{SocketAddr, UdpSocket};
-    let _server = ServerGuard(Command::new("target/release/lantern-server.exe")
+    let _server = ServerGuard(server_command("target/release/lantern-server.exe")
         .args(["--loopback", "--port", "17879"]).spawn().unwrap());
     thread::sleep(Duration::from_millis(220));
     let server: SocketAddr = "127.0.0.1:17879".parse().unwrap();

@@ -39,6 +39,10 @@ pub(super) struct Prediction {
     steps: VecDeque<Step>,
     remainder: f32,
     correction: Vec2,
+    sample: Vec2,
+    camera_offset: Vec2,
+    recovery: Vec2,
+    last_tick: Option<u32>,
     last_movement: Vec2,
     recoil: Option<Recoil>,
 }
@@ -61,7 +65,9 @@ impl Prediction {
         ack: u32,
         reset: bool,
     ) {
-        let shown = p.pos;
+        let previous_sample = std::mem::take(&mut self.sample);
+        let shown = p.pos - previous_sample;
+        let gap = self.last_tick.replace(tick).is_some_and(|t| tick.saturating_sub(t) > 120);
         p.pos = pos;
         p.height = lift;
         p.vertical_speed = state.vertical_speed;
@@ -71,7 +77,18 @@ impl Prediction {
             pos
         };
         if reset {
-            *self = Self::default();
+            *self = Self { last_tick: Some(tick), ..Self::default() };
+            return;
+        }
+        if gap {
+            // The server has outrun the whole replay window. In particular an
+            // old unacknowledged jump must not become a new rising edge.
+            *self = Self {
+                last_tick: Some(tick),
+                camera_offset: shown - pos,
+                recovery: map.move_body(pos, shown - pos, PLAYER_RADIUS, lift) - pos,
+                ..Self::default()
+            };
             return;
         }
 
@@ -118,8 +135,24 @@ impl Prediction {
         // Smooth only the traversable part. move_body sweeps the whole path,
         // so neither large corrections nor a rejected jump can cross a wall.
         let corrected = p.pos;
-        p.pos = map.move_body(corrected, shown - corrected, PLAYER_RADIUS, p.height);
+        let error = shown - corrected;
+        if error.length() > 36. {
+            self.camera_offset += error;
+            self.recovery = map.move_body(corrected, error, PLAYER_RADIUS, lift) - corrected;
+            self.correction = Vec2::ZERO;
+            return;
+        }
+        p.pos = map.move_body(corrected, error, PLAYER_RADIUS, p.height);
         self.correction = p.pos - corrected;
+        // A snapshot and release can arrive together. Preserve the previous
+        // sample until advance sees this frame's direction change.
+        self.sample = map.move_body(p.pos, previous_sample, PLAYER_RADIUS, p.height) - p.pos;
+        p.pos += self.sample;
+    }
+
+    pub fn camera_focus(&mut self, pos: Vec2, dt: f32) -> Vec2 {
+        self.camera_offset *= (-8. * dt).exp();
+        pos - self.recovery + self.camera_offset
     }
 
     pub fn advance(
@@ -130,7 +163,16 @@ impl Prediction {
         seq: u32,
         dt: f32,
     ) -> (bool, bool) {
+        // Remove the render-only fractional displacement before integrating.
         let changed = self.last_movement != input.movement;
+        if changed && self.recovery == Vec2::ZERO {
+            // Keep the last displayed fraction at a stop, instead of stepping
+            // backwards by a fraction of the old velocity on release.
+            self.correction += self.sample;
+            self.sample = Vec2::ZERO;
+            self.remainder = self.remainder.min(0.);
+        }
+        p.pos -= std::mem::take(&mut self.sample);
         self.last_movement = input.movement;
         let (speed, running) = p.movement_speed(input.run, input.movement);
         let mut intent = Step {
@@ -162,17 +204,38 @@ impl Prediction {
             intent.jump = false;
             first = false;
         }
-        let portion = self.correction * (1. - (-18. * dt).exp());
+        // Large coalesced movement errors need to settle even at rest.
+        // Slow down for the final few units and finish subpixel residuals.
+        let (rate, decay) = if self.correction.length_squared() > 16. {
+            (120., 24.)
+        } else {
+            (32., 16.)
+        };
+        let mut portion = (self.correction * (1. - (-decay * dt).exp())).clamp_length_max(rate * dt);
+        if self.correction.length_squared() < 0.0001 {
+            portion = self.correction;
+        }
+        if changed || (input.movement.dot(portion) > 0. && portion.length() > speed * dt * 0.4) {
+            portion = Vec2::ZERO;
+        }
         p.pos = map.move_body(p.pos, -portion, PLAYER_RADIUS, p.height);
         self.correction -= portion;
-        let moving = total.length_squared() > 0.0001;
+        let sampled = map.move_body(p.pos, intent.velocity * self.remainder.max(0.), PLAYER_RADIUS, p.height);
+        let moving = total.length_squared() > 0.0001 || sampled.distance_squared(p.pos) > 0.0001;
+        // Simulation is already on the server floor. Only bridge the visible
+        // distance when the full path remains traversable at the new height.
+        self.recovery -= self.recovery.clamp_length_max(180. * dt);
+        let visible = map.move_body(sampled, self.recovery, PLAYER_RADIUS, p.height);
+        self.recovery = visible - sampled;
+        self.sample = visible - p.pos;
+        p.pos = visible;
         let facing = if p.facing_left { -1. } else { 1. };
         p.animation.advance_with_motion(
             dt,
             moving,
             running,
             p.height > 0.,
-            moving && total.x * facing < -0.05,
+            moving && intent.velocity.x * facing < -0.05,
         );
         (moving, changed)
     }
@@ -346,5 +409,59 @@ mod tests {
         pred.advance(p, map, Controls::default(), 10, SIM_STEP);
         assert_eq!((p.pos, p.height, p.vertical_speed), (start, 0., 0.));
         assert_eq!(pred.steps.len(), 1);
+    }
+
+    #[test]
+    fn server_authoritative_gap_discards_jump_and_separates_camera() {
+        let map = Map::Combat;
+        let mut game = Game::for_map(map);
+        let p = &mut game.player;
+        let origin = p.pos;
+        let mut pred = Prediction::default();
+        pred.reconcile(p, map, origin, 0., LocalMotion::default(), 1, 0, true);
+        pred.advance(p, map, Controls { jump: true, ..Default::default() }, 1, SIM_STEP);
+        p.pos.x += 46.;
+        pred.reconcile(p, map, origin, 0., LocalMotion::default(), 183, 0, false);
+        assert_eq!((p.pos, p.height), (origin, 0.));
+        assert!(pred.camera_focus(origin + pred.recovery, SIM_STEP).x > origin.x + 35.);
+        let mut last = origin + pred.recovery;
+        for seq in 2..62 {
+            pred.advance(p, map, Controls::default(), seq, SIM_STEP);
+            assert_eq!(p.height, 0.);
+            assert!(last.distance(p.pos) <= 3.01);
+            last = p.pos;
+            pred.camera_focus(p.pos, SIM_STEP);
+        }
+        assert!(pred.camera_offset.length() < 0.1);
+    }
+
+    #[test]
+    fn server_authoritative_fractional_motion_stops_and_reverses_at_render_rate() {
+        for hz in [60, 120, 144] {
+            let map = Map::Combat;
+            let mut game = Game::for_map(map);
+            let p = &mut game.player;
+            let mut pred = Prediction::default();
+            for seq in 1..=15 {
+                let movement = match seq {
+                    1..=7 => Vec2::X,
+                    8 => Vec2::ZERO,
+                    _ => -Vec2::X,
+                };
+                let x = p.pos.x;
+                if seq == 8 {
+                    let server = p.pos - pred.sample;
+                    pred.reconcile(p, map, server, 0., LocalMotion::default(), seq, seq - 1, false);
+                }
+                let (moving, _) = pred.advance(p, map, Controls { movement, ..Default::default() },
+                    seq, 1. / hz as f32);
+                if seq == 8 {
+                    assert_eq!(x, p.pos.x);
+                    assert!(!moving);
+                } else {
+                    assert!(moving && (p.pos.x - x) * movement.x > 0., "hz={hz}, seq={seq}");
+                }
+            }
+        }
     }
 }

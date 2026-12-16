@@ -87,6 +87,7 @@ impl std::ops::DerefMut for MatchWorld {
     }
 }
 struct RunningMatch {
+    match_id: u64,
     battle: MatchWorld,
     starts: Vec<(SocketAddr, MatchInit)>,
     shot_count: [u32; MAX_SLOTS],
@@ -374,11 +375,14 @@ impl Room {
             h.inventory_seq = 0;
         }
 
+        static NEXT_MATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let match_id = NEXT_MATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut inits = Vec::with_capacity(self.humans.len());
         for h in &self.humans {
             inits.push((
                 h.addr,
                 MatchInit {
+                    match_id,
                     spectator: h.spectator,
                     room_code: self.code.clone(),
                     local_slot: h.slot as u8,
@@ -393,6 +397,7 @@ impl Room {
         }
 
         self.running = Some(RunningMatch {
+            match_id,
             starts: inits.clone(),
             shot_count: [0; MAX_SLOTS],
             battle: MatchWorld(world),
@@ -804,6 +809,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         .collect();
 
     WorldSnapshot {
+        match_id: rm.match_id,
         landed: b.drops.iter().filter_map(|d| {
             let (owner, dir, height) = d.landing?;
             if fog_of_war && d.pos.distance(local_pos) > 420. { return None; }
@@ -1283,11 +1289,13 @@ fn main() {
                             if let Some(code) = addr_to_room.get(&src)
                                 && let Some(room) = rooms.get_mut(code)
                             {
+                                if room.running.as_ref().is_none_or(|rm| rm.match_id != ni.match_id) {
+                                    continue;
+                                }
                                 let mut human_slot = None;
                                 if let Some(h) = room.humans.iter_mut().find(|h| h.addr == src) {
                                     if !h.spectator && ni.seq > h.last_input_seq {
-                                        ni.filter_switch(h.last_input_seq);
-                                        ni.filter_jump(h.last_input_seq);
+                                        ni.filter_edges(h.last_input_seq);
                                         h.motion.ack_tick = room.running.as_ref().map_or(0, |rm| rm.tick + 1);
                                         if ni.flags & lantern_below::net::protocol::INPUT_BLOCKED != 0 {
                                             h.pending_jump = 0;
@@ -1425,6 +1433,10 @@ fn main() {
                         .advance_frame(TICK_DT, Default::default(), |_| {});
                     for h in &mut room.humans {
                         let edge = std::mem::take(&mut h.pending_jump);
+                        if rm.battle.fighters[h.slot].as_ref().is_none_or(|f| f.hp <= 0. || f.lift() <= 0.) {
+                            h.motion.jump_seq = 0;
+                            h.motion.jump_tick = 0;
+                        }
                         if edge != 0 && rm.battle.cues.iter().any(|(slot, cue)| {
                             *slot == h.slot && matches!(cue, WeaponCue::Action(SoundCue::Jump))
                         }) {
@@ -1470,6 +1482,7 @@ fn main() {
                                 {
                                     let weapon = f.slot.weapon;
                                     rm.push_event(NetEventKind::Mechanical {
+                                        tick: rm.tick,
                                         slot: slot as u8,
                                         weapon,
                                         at: pos.to_array(),

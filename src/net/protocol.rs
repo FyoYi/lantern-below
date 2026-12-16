@@ -19,7 +19,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
 pub const SIM_STEP: f32 = 1. / 60.;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
 pub const MAX_PACKET_BYTES: usize = 60_000;
@@ -306,6 +306,7 @@ pub const INPUT_BLOCKED: u16 = 1 << 11;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetInput {
+    pub match_id: u64,
     pub seq: u32,
     pub ack_event_id: u32,
     pub move_x: i8, // -100..100
@@ -323,6 +324,8 @@ pub struct NetInput {
     pub ping_x: f32,
     pub ping_y: f32,
     /// Original rising edge, repeated only until acknowledged.
+    pub reload_seq: u32,
+    pub press_seq: u32,
     pub jump_seq: u32,
 }
 
@@ -344,6 +347,9 @@ impl Default for NetInput {
             ping_signal: 0,
             ping_x: 0.,
             ping_y: 0.,
+            match_id: 0,
+            reload_seq: 0,
+            press_seq: 0,
             jump_seq: 0,
         }
     }
@@ -358,6 +364,20 @@ impl NetInput {
 
     pub fn throw_target(self) -> Option<Vec2> {
         (self.flags & INPUT_HAS_THROW != 0).then_some(vec2(self.throw_tx, self.throw_ty))
+    }
+
+    // Retries keep the original sequence. A newer sample can carry an
+    // edge once, but cannot revive it after it has been consumed.
+    pub fn filter_edges(&mut self, last: u32) {
+        let last = last.max(self.seq.saturating_sub(24));
+        self.filter_jump(last);
+        self.filter_switch(last);
+        if self.reload_seq <= last || self.reload_seq > self.seq {
+            self.flags &= !INPUT_RELOAD;
+        }
+        if self.press_seq <= last || self.press_seq > self.seq {
+            self.flags &= !INPUT_PRESSED;
+        }
     }
 
     pub fn filter_jump(&mut self, last: u32) {
@@ -469,6 +489,7 @@ pub struct MatchSlotMeta {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MatchInit {
+    pub match_id: u64,
     pub spectator: bool,
     pub room_code: String,
     pub local_slot: u8,
@@ -568,6 +589,7 @@ pub struct NetSlotStats {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum NetEventKind {
     Mechanical {
+        tick: u32,
         slot: u8,
         weapon: WeaponKind,
         at: [f32; 2],
@@ -859,6 +881,7 @@ pub struct LocalMotion {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorldSnapshot {
+    pub match_id: u64,
     pub landed: Vec<(u8, WeaponKind, [f32; 2], [f32; 2], f32)>,
     pub projectiles: Vec<(WeaponKind, [f32; 2], [f32; 2], f32)>,
     pub control_zones: Vec<NetControlZone>,
@@ -1004,7 +1027,7 @@ pub struct NetControlZone {
     pub team_counts: [u8; 2],
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MechanicalCue {
     BoltOpen,
     BoltClose,
@@ -1201,7 +1224,7 @@ fn unified_play_jump_retries_are_edges_not_held_inputs() {
 fn unified_play_motion_requires_matching_wire_versions() {
     let old = WirePacket {
         magic: PROTOCOL_MAGIC,
-        version: 6,
+        version: PROTOCOL_VERSION - 1,
         payload: ClientPacket::HostReturnLobby,
     };
     assert!(decode_packet::<ClientPacket>(&bincode::serialize(&old).unwrap()).is_none());

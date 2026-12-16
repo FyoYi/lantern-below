@@ -364,6 +364,10 @@ impl OnlineMatchState {
                     && self.fighters[idx]
                         .as_ref()
                         .is_none_or(|prev| prev.last.hp <= 0.);
+                if deployed || f.hp <= 0. || snap.prep_timer > 0. {
+                    self.predicted = FirePrediction { confirmed: snap.local_shots, ..Default::default() };
+                    self.prev_fire_down = false;
+                }
                 if deployed {
                     self.camera = MapView::follow(self.game.map, pos);
                     self.camera_shake = CameraShake::default();
@@ -423,7 +427,7 @@ impl OnlineMatchState {
         }
 
         // Sync snapshot into shadow Game + Battle
-        self.snapshot_clock = now_clock;
+
         self.game.time = snap.time;
         if snap.match_ended {
             self.game.phase = if snap.winner_team == Some(my_team) {
@@ -647,77 +651,95 @@ impl OnlineMatchState {
             }
             self.local_prev_hp = lf.hp;
 
-            let mut loadout = Loadout::empty();
-            for s_idx in 0..4 {
-                loadout.slots[s_idx] = snap.local_loadout[s_idx].map(|e| e.to_engine());
-            }
-            loadout.thrown = snap.local_thrown;
-            loadout.active = usize::from(snap.local_active_slot).min(3);
-            let changed = self.game.player.loadout.active != loadout.active
-                || self.game.player.loadout.active_item() != loadout.active_item();
-            self.game.player.loadout = loadout;
+            // Keep the selected replica until the server has processed that input.
+            // Only the returned slot and phase decide acceptance.
+            let selecting = self.predicted.selection > snap.ack_input_seq;
             self.game.player.inventory = snap.inventory.clone();
-            if changed {
-                self.game.player.apply_active_slot(false);
-                self.game.player.start_switch();
-                self.game.player.grenade_hand.reset();
-            }
+            if !selecting {
+                let mut loadout = Loadout::empty();
+                for s_idx in 0..4 {
+                    loadout.slots[s_idx] = snap.local_loadout[s_idx].map(|e| e.to_engine());
+                }
+                loadout.thrown = snap.local_thrown;
+                loadout.active = usize::from(snap.local_active_slot).min(3);
+                let changed = self.game.player.loadout.active != loadout.active
+                    || self.game.player.loadout.active_item() != loadout.active_item();
+                self.game.player.loadout = loadout;
+                if changed {
+                    self.predicted.local_reload = false;
+                    self.predicted.reload = 0;
+                    self.predicted.interrupt();
+                    self.game.player.apply_active_slot(false);
+                    self.game.player.start_switch();
+                    self.game.player.grenade_hand.reset();
+                }
 
-            let active_weapon = match loadout.active_item() {
-                Some(SlotItem::Weapon(w)) => Some(w),
-                Some(SlotItem::Throwable(_)) => None,
-                None => None,
-            };
-            if let Some(wk) = active_weapon {
-                if self.game.player.weapon != Some(wk) {
-                    self.game.player.equip_fresh(wk);
-                    self.game.player.weapon = Some(wk);
-                }
-                let reserve = (snap.local_reserve_ammo != u16::MAX).then_some(snap.local_reserve_ammo);
-                if wk.magazine_fed() {
-                    self.game.player.carbine.set_rounds(snap.local_ammo.min(255) as u8);
-                    self.game.player.carbine.set_reserve(reserve);
-                    if let Some(fm) = fire_mode_from_u8(snap.local_fire_mode) {
-                        self.game.player.carbine.set_fire_mode(fm);
+                let active_weapon = match loadout.active_item() {
+                    Some(SlotItem::Weapon(w)) => Some(w),
+                    Some(SlotItem::Throwable(_)) => None,
+                    None => None,
+                };
+                if let Some(wk) = active_weapon {
+                    if self.game.player.weapon != Some(wk) {
+                        self.game.player.equip_fresh(wk);
+                        self.game.player.weapon = Some(wk);
                     }
-                } else if wk == WeaponKind::Shotgun {
-                    self.game.player.shotgun.set_rounds(snap.local_ammo.min(255) as u8);
-                    self.game.player.shotgun.set_reserve(reserve);
-                }
-                if wk == WeaponKind::Crossbow {
-                    let cb = &mut self.game.player.crossbow;
-                    cb.rounds = snap.local_ammo.min(255) as u8;
-                    cb.reserve = reserve;
-                    cb.sync_reload(lf.reload);
-                }
-                if let Some(fm) = fire_mode_from_u8(snap.local_fire_mode) {
-                    let p = &mut self.game.player;
-                    if wk == WeaponKind::Shotgun {
-                        p.shotgun.fire_control.set_mode(fm, p.shotgun.settings);
+                    let reserve = (snap.local_reserve_ammo != u16::MAX).then_some(snap.local_reserve_ammo);
+                    let keep_phase = self.predicted.reload > snap.ack_input_seq
+                        || (self.predicted.local_reload && lf.reload.is_some());
+                    if !keep_phase { self.predicted.local_reload = false; }
+                    let debit = self.predicted.pending.iter().filter(|&&(id, seq, kind)|
+                        kind == wk && id > snap.local_shots && seq > snap.ack_input_seq).count();
+                    let ammo = snap.local_ammo.saturating_sub(debit as u16).min(255) as u8;
+                    if !keep_phase {
+                        if wk.magazine_fed() {
+                            self.game.player.carbine.set_rounds(ammo);
+                            self.game.player.carbine.set_reserve(reserve);
+                            if let Some(fm) = fire_mode_from_u8(snap.local_fire_mode) {
+                                self.game.player.carbine.set_fire_mode(fm);
+                            }
+                        } else if wk == WeaponKind::Shotgun {
+                            self.game.player.shotgun.set_rounds(ammo);
+                            self.game.player.shotgun.set_reserve(reserve);
+                        }
+                        if wk == WeaponKind::Crossbow {
+                            let cb = &mut self.game.player.crossbow;
+                            cb.rounds = ammo;
+                            cb.reserve = reserve;
+                            cb.sync_reload(lf.reload);
+                        }
+                        if let Some(fm) = fire_mode_from_u8(snap.local_fire_mode) {
+                            let p = &mut self.game.player;
+                            if wk == WeaponKind::Shotgun {
+                                p.shotgun.fire_control.set_mode(fm, p.shotgun.settings);
+                            }
+                            if wk == WeaponKind::Crossbow {
+                                p.crossbow.fire_control.set_mode(fm, p.crossbow.settings);
+                            }
+                        }
+                        if now_clock >= self.predicted.melee_until {
+                            self.game.player.dagger = lf.dagger;
+                            self.game.player.spear = lf.melee;
+                            self.game.player.dagger_throw = lf.melee;
+                        }
+                        if wk.magazine_fed() {
+                            self.game.player.carbine.sync_action(lf.reload, lf.single_load, lf.bolt);
+                        } else if wk == WeaponKind::Shotgun {
+                            self.game.player.shotgun.sync_reload(lf.reload);
+                        }
                     }
-                    if wk == WeaponKind::Crossbow {
-                        p.crossbow.fire_control.set_mode(fm, p.crossbow.settings);
-                    }
+                } else {
+                    self.game.player.weapon = None;
                 }
-                self.game.player.dagger = lf.dagger;
-                self.game.player.spear = lf.melee;
-                self.game.player.dagger_throw = lf.melee;
-                if wk.magazine_fed() {
-                    self.game.player.carbine.sync_action(lf.reload, lf.single_load, lf.bolt);
-                } else if wk == WeaponKind::Shotgun {
-                    self.game.player.shotgun.sync_reload(lf.reload);
-                }
-            } else {
-                self.game.player.weapon = None;
+                // Clear the previous weapon modifiers on empty and throwable slots too.
+                let kit = loadout.active_attachments();
+                self.game.player.carbine.recoil_mult = kit.recoil_multiplier();
+                self.game.player.carbine.spread_mult = kit.spread_multiplier();
+                self.game.player.shotgun.recoil_mult = kit.recoil_multiplier();
+                self.game.player.shotgun.spread_mult = kit.spread_multiplier();
+                self.game.player.crossbow.recoil_mult = kit.recoil_multiplier();
+                self.game.player.crossbow.spread_mult = kit.spread_multiplier();
             }
-            // Clear the previous weapon modifiers on empty and throwable slots too.
-            let kit = loadout.active_attachments();
-            self.game.player.carbine.recoil_mult = kit.recoil_multiplier();
-            self.game.player.carbine.spread_mult = kit.spread_multiplier();
-            self.game.player.shotgun.recoil_mult = kit.recoil_multiplier();
-            self.game.player.shotgun.spread_mult = kit.spread_multiplier();
-            self.game.player.crossbow.recoil_mult = kit.recoil_multiplier();
-            self.game.player.crossbow.spread_mult = kit.spread_multiplier();
         }
 
         // Process reliable events (audio + muzzle flash + casings + recoil + kill feed + popups + wall destruction)
@@ -803,22 +825,20 @@ impl OnlineMatchState {
                 } => {
                     let w = weapon_from_u8(weapon);
                     let pos = vec2(x, y);
-                    if slot == ls {
-                        if !self.predicted.confirm(shot_id, w)
-                            && self.game.player.weapon == Some(w)
+                    if slot == ls && !self.init.spectator {
+                        // The counter also covers missing events. Never play a backlog
+                        // or a delayed echo after release. Only fill a fresh gap while held.
+                        let fresh = shot_id == snap.local_shots
+                            && snap.tick.saturating_sub(snap.local_motion.last_shot_tick) <= 2
+                            && now_clock - self.snapshot_clock < 0.2;
+                        if !self.predicted.confirm(shot_id, w) && fresh && self.prev_fire_down
+                            && self.predicted.last_feedback.is_none_or(|t| now_clock - t > self.predicted.interval + 0.05)
+                            && self.game.player.weapon == Some(w) && !self.game.player.is_switching()
                         {
-                            let since = snap.tick.saturating_sub(snap.local_motion.last_shot_tick);
-                            self.predicted.observe_unpredicted(
-                                w, snap.time - since as f32 * crate::net::protocol::SIM_STEP,
-                            );
+                            self.predicted.observe_unpredicted(w, now_clock);
+                            self.predicted.last_feedback = Some(now_clock);
                             self.shot_feedback(w);
-                        }
-                        if w == WeaponKind::Shotgun {
-                            audio.play_cue(SoundCue::ShotgunBlast, listener, now_clock);
-                        } else if w == WeaponKind::Crossbow {
-                            audio.play_cue(SoundCue::CrossbowFire, listener, now_clock);
-                        } else {
-                            audio.play_carbine(CarbineSound::Shot, Some(w), listener, now_clock);
+                            play_local_shot(audio, w, listener, now_clock);
                         }
                     } else {
                         // Spawn muzzle flash + shell casing on visible rivals too!
@@ -853,6 +873,7 @@ impl OnlineMatchState {
                     }
                 }
                 NetEventKind::Mechanical {
+                    tick,
                     slot,
                     weapon,
                     at,
@@ -860,6 +881,10 @@ impl OnlineMatchState {
                 } => {
                     use crate::editor::combat::WeaponCue;
                     let pos = Vec2::from_array(at);
+                    if slot == ls && !self.init.spectator && (snap.tick.saturating_sub(tick) > 12
+                        || self.predicted.echoed(cue, now_clock)) {
+                        continue;
+                    }
                     let event = cue.decode(weapon);
                     if matches!(event, WeaponCue::Gun(CarbineSound::MagazineRelease))
                         && let Some(f) = self.fighters[slot as usize].as_ref()
@@ -936,6 +961,7 @@ impl OnlineMatchState {
         }
 
         self.predicted.reconcile(snap.local_shots, snap.ack_input_seq);
+        self.snapshot_clock = now_clock;
         self.last_snapshot = Some(snap);
     }
 }
@@ -950,16 +976,27 @@ struct FirePrediction {
     last_weapon: Option<WeaponKind>,
     interrupted_through: u32,
     confirmed: u32,
-    wait_for_ack: u32,
+    selection: u32,
+    reload: u32,
+    local_reload: bool,
+    last_feedback: Option<f32>,
+    melee_until: f32,
+    cues: std::collections::VecDeque<(crate::net::protocol::MechanicalCue, f32)>,
     pending: std::collections::VecDeque<(u32, u32, WeaponKind)>,
 }
 
 impl FirePrediction {
-    // Fill only the gap between broadcasts. A stalled connection cannot
-    // continue to drive local repeats from the render clock.
-    fn repeat_clock(snapshot: f32, age: f32) -> f32 {
-        use crate::net::protocol::{SIM_STEP, SNAPSHOT_EVERY_TICKS};
-        snapshot + age.clamp(0., SIM_STEP * SNAPSHOT_EVERY_TICKS as f32)
+    fn cue(&mut self, cue: crate::net::protocol::MechanicalCue, now: f32) {
+        self.cues.retain(|(_, t)| now - *t < 0.75);
+        self.cues.push_back((cue, now));
+    }
+
+    fn echoed(&mut self, cue: crate::net::protocol::MechanicalCue, now: f32) -> bool {
+        if let Some(i) = self.cues.iter().position(|&(other, t)| other == cue && now - t < 0.75) {
+            self.cues.remove(i);
+            return true;
+        }
+        false
     }
 
     fn interrupt(&mut self) {
@@ -983,14 +1020,13 @@ impl FirePrediction {
             self.control = Some((w, FireControl::new(mode, settings)));
         }
         let fc = &mut self.control.as_mut().unwrap().1;
-        let rounds = ammo.saturating_sub(self.pending.iter().filter(|p| p.2 == w).count() as u16);
+        // The shadow magazine already includes the speculative debit.
+        let rounds = ammo;
         if rounds == 0 {
             fc.cancel_burst();
             return false;
         }
-        // Only speculate a bounded number of shots during a network stall.
-        // Further authoritative events still play through confirm().
-        if self.pending.len() >= 2 || now + 0.00001 < self.ready_at || fc.mode() != Some(mode) || !fc.wants_shot(held, pressed) {
+        if now + 0.00001 < self.ready_at || fc.mode() != Some(mode) || !fc.wants_shot(held, pressed) {
             return false;
         }
         // Match Carbine::advance and the other authoritative arms exactly.
@@ -1002,7 +1038,10 @@ impl FirePrediction {
             ticks += 1;
         }
         self.interval = ticks as f32 * crate::net::protocol::SIM_STEP;
-        self.ready_at = now + self.interval;
+        // Carry sub-frame scheduling error for held fire, never repay a stall.
+        let late = (now - self.ready_at).clamp(0., self.interval.min(0.016));
+        self.ready_at = now + self.interval - if held && !pressed { late } else { 0. };
+        self.last_feedback = Some(now);
         self.pending.push_back((self.confirmed + self.pending.len() as u32 + 1, seq, w));
         true
     }
@@ -1039,7 +1078,8 @@ impl FirePrediction {
     fn reconcile(&mut self, count: u32, ack: u32) {
         if count < self.confirmed { return; }
         self.confirmed = count;
-        if ack >= self.wait_for_ack { self.wait_for_ack = 0; }
+        if ack >= self.selection { self.selection = 0; }
+        if ack >= self.reload { self.reload = 0; }
         self.pending.retain(|p| p.0 > count);
         // Allow a few server ticks for fire cadence rounding and reordered inputs.
         let rejected = |seq| (seq <= self.interrupted_through && seq <= ack)
@@ -1054,6 +1094,14 @@ impl FirePrediction {
         for (index, p) in self.pending.iter_mut().enumerate() {
             p.0 = count + index as u32 + 1;
         }
+    }
+}
+
+fn play_local_shot(audio: &mut GameAudio, w: WeaponKind, listener: Vec2, now: f32) {
+    match w {
+        WeaponKind::Shotgun => audio.play_cue(SoundCue::ShotgunBlast, listener, now),
+        WeaponKind::Crossbow => audio.play_cue(SoundCue::CrossbowFire, listener, now),
+        _ => audio.play_carbine(CarbineSound::Shot, Some(w), listener, now),
     }
 }
 
@@ -2177,7 +2225,7 @@ impl OnlineController {
         let world_size = ms.game.battle.as_ref().map_or(WIDTH, |b| b.board.size());
         let my_team = ms.slot_team(ls);
         let cam_focus = if is_alive {
-            ms.local_pred_pos
+            ms.motion.camera_focus(ms.local_pred_pos, dt)
         } else {
             ms.fighters
                 .iter()
@@ -2383,6 +2431,20 @@ impl OnlineController {
                     }
                 }
             }
+            let action_seq = self.client.as_ref().map_or(0, |c| c.input_seq.wrapping_add(1));
+            let p = &mut ms.game.player;
+            if switch_slot < 4 {
+                p.save_active_ammo();
+                if p.loadout.select_slot(switch_slot as usize) {
+                    p.apply_active_slot(false);
+                    p.start_switch();
+                    p.grenade_hand.reset();
+                    ms.predicted.interrupt();
+                    ms.predicted.selection = action_seq;
+                    ms.predicted.reload = 0;
+                    ms.predicted.local_reload = false;
+                }
+            }
             // Exact single-player grenade in-hand aiming, pin-pull, cooking & parabolic arc preview!
             let active_throw = ms.game.player.active_throwable().map(|(gk, _)| gk);
             let mut throw_now = false;
@@ -2462,7 +2524,7 @@ impl OnlineController {
             if ms.input_accum >= 1.0 / 60.0 || has_edge {
                 ms.input_accum %= crate::net::protocol::SIM_STEP;
                 if let Some(c) = self.client.as_mut() {
-                    let seq = c.send_input(NetInput {
+                    c.send_input(NetInput {
                         seq: 0,
                         ack_event_id: 0,
                         move_x: (mv_n.x * 100.0).round().clamp(-100.0, 100.0) as i8,
@@ -2479,37 +2541,92 @@ impl OnlineController {
                         ping_x,
                         ping_y,
                         jump_seq: 0,
+                        ..Default::default()
                     });
-                    if switch_slot != 255 || reload || cycle_mode || drop_spare || interact {
-                        ms.predicted.wait_for_ack = seq;
+                }
+            }
+
+            use crate::net::protocol::MechanicalCue;
+            // Local frame clock, independent of UDP cadence and snapshot age.
+            let p = &mut ms.game.player;
+            if p.is_switching() || ms.ping_wheel.open || ms.ui_holds_trigger
+                || cycle_mode || drop_spare || interact {
+                ms.predicted.interrupt();
+            } else if let Some(w) = p.weapon {
+                // Only advance the held pose. Discard any returned attack:
+                // projectiles, possession and contact belong to the server.
+                if matches!(w, WeaponKind::Dagger | WeaponKind::Spear) {
+                    use crate::weapon_settings::{Module, MeleeField};
+                    if fire_down || fire_pressed || ads {
+                        ms.predicted.melee_until = now + 0.35;
                     }
-                    if ms.predicted.wait_for_ack != 0 || ms.game.player.is_switching()
-                        || ms.ping_wheel.open || ms.ui_holds_trigger
-                        || !local_fighter.is_some_and(|f| f.flags & F_RELOADING == 0)
-                    {
+                    let swing = if w == WeaponKind::Dagger {
+                        let profile = p.profiles.dagger;
+                        let was = p.dagger.is_thrusting();
+                        if p.dagger_throw.advance_throw(dt, fire_pressed, ads, profile,
+                            crate::weapon::DAGGER_TIP_FROM_GRIP).is_some() {
+                            p.dagger = Default::default();
+                        } else if profile.enabled(Module::Thrust) {
+                            p.dagger.advance(dt * 100. / profile.value(MeleeField::ThrustTime), fire_down);
+                        }
+                        (!was && p.dagger.is_thrusting()).then_some((MechanicalCue::DaggerSwing, SoundCue::DaggerSwing))
+                    } else {
+                        let was = p.spear.is_thrusting();
+                        let _ = p.spear.advance_configured(dt, fire_down, fire_pressed, ads, p.profiles.spear);
+                        (!was && p.spear.is_thrusting()).then_some((MechanicalCue::SpearThrust, SoundCue::SpearThrust))
+                    };
+                    if let Some((cue, sound)) = swing {
+                        ms.predicted.cue(cue, now);
+                        audio.play_cue(sound, p.pos, now);
+                    }
+                }
+                if reload {
+                    let started = match w {
+                        WeaponKind::Shotgun => {
+                            p.shotgun.start_reload();
+                            p.shotgun.loading()
+                        }
+                        WeaponKind::Crossbow => p.crossbow.begin_reload(),
+                        _ if w.magazine_fed() => p.carbine.start_reload(),
+                        _ => false,
+                    };
+                    if started {
                         ms.predicted.interrupt();
-                    } else if let (Some(w), Some(snap)) = (ms.game.player.weapon, snap_opt.as_ref())
-                        && let Some(mode) = fire_mode_from_u8(snap.local_fire_mode)
-                        && (w.magazine_fed() || matches!(w, WeaponKind::Shotgun | WeaponKind::Crossbow))
-                    {
-                        let p = &ms.game.player;
-                        let settings = match w {
-                            WeaponKind::Shotgun => p.shotgun.settings,
-                            WeaponKind::Crossbow => p.crossbow.settings,
-                            _ => p.carbine.settings,
-                        };
-                        // The first press is immediate. Bound repeat cadence to simulated
-                        // time even when multiple client frames share a stalled snapshot.
-                        let clock = FirePrediction::repeat_clock(snap.time, now - ms.snapshot_clock);
-                        if ms.predicted.trigger(seq, clock, w, mode, settings, snap.local_ammo,
-                                                fire_down, fire_pressed) {
-                            if w.magazine_fed() {
+                        ms.predicted.reload = action_seq;
+                        ms.predicted.local_reload = true;
+                        if w.magazine_fed() {
+                            ms.predicted.cue(MechanicalCue::ReloadStart, now);
+                            audio.play_carbine(CarbineSound::ReloadStart, Some(w), p.pos, now);
+                        }
+                    }
+                }
+                let (settings, mode, rounds, blocked) = match w {
+                    WeaponKind::Shotgun => (p.shotgun.settings, p.shotgun.fire_control.mode(),
+                        p.shotgun.rounds, p.shotgun.cycling()),
+                    WeaponKind::Crossbow => (p.crossbow.settings, p.crossbow.fire_control.mode(),
+                        p.crossbow.rounds, p.crossbow.reload_progress().is_some()),
+                    _ => (p.carbine.settings, p.carbine.fire_control.mode(), p.carbine.rounds(),
+                        p.carbine.reload_progress().is_some() && !p.carbine.loading_singly),
+                };
+                if !blocked && (w.magazine_fed() || matches!(w, WeaponKind::Shotgun | WeaponKind::Crossbow))
+                    && let Some(mode) = mode {
+                    if rounds == 0 && fire_pressed && w.magazine_fed() {
+                        ms.predicted.cue(MechanicalCue::CarbineDryFire, now);
+                        audio.play_cue(SoundCue::CarbineDryFire, p.pos, now);
+                    }
+                    if ms.predicted.trigger(action_seq, now, w, mode, settings, rounds.into(),
+                                            fire_down, fire_pressed) {
+                        match w {
+                            WeaponKind::Shotgun => p.shotgun.rounds -= 1,
+                            WeaponKind::Crossbow => p.crossbow.rounds -= 1,
+                            _ => {
+                                p.carbine.cancel_reload();
+                                p.carbine.set_rounds(rounds - 1);
                                 ms.motion.on_predicted_shot(ms.aim_dir);
                             }
-                            ms.shot_feedback(w);
                         }
-                    } else {
-                        ms.predicted.interrupt();
+                        ms.shot_feedback(w);
+                        play_local_shot(audio, w, ms.local_pred_pos, now);
                     }
                 }
             }
@@ -2622,13 +2739,7 @@ impl OnlineController {
                     airborne,
                     aim_time,
                 );
-                let ammo = (p.carbine.rounds(), p.carbine.reserve);
                 let _ = p.carbine.advance(dt);
-                p.carbine.set_rounds(ammo.0);
-                p.carbine.set_reserve(ammo.1);
-                if lf.flags & F_RELOADING == 0 && p.carbine.reload_progress().is_some() {
-                    p.carbine.holster();
-                }
             } else if p.weapon == Some(WeaponKind::Crossbow) {
                 p.crossbow.aim.set_movement(moving, run_down && !ads_down);
                 p.crossbow.aim.advance(
@@ -2637,11 +2748,7 @@ impl OnlineController {
                     airborne,
                     p.crossbow.settings[Field::AimTime],
                 );
-                // Animate the replica without locally issuing shots or changing authoritative ammo.
-                let cb = &mut p.crossbow;
-                let ammo = (cb.rounds, cb.reserve);
-                let _ = cb.advance(dt, ms.aim_dir, false, false, false);
-                (cb.rounds, cb.reserve) = ammo;
+                let _ = p.crossbow.advance(dt, ms.aim_dir, false, false, false);
             } else if p.weapon == Some(WeaponKind::Shotgun) {
                 p.shotgun.aim.set_movement(moving, run_down && !ads_down);
                 let aim_time = p.shotgun.settings[Field::AimTime];
@@ -2651,12 +2758,7 @@ impl OnlineController {
                     airborne,
                     aim_time,
                 );
-                if lf.flags & F_RELOADING == 0 && p.shotgun.loading() {
-                    p.shotgun.holster();
-                }
-                let ammo = (p.shotgun.rounds, p.shotgun.reserve);
                 let _ = p.shotgun.advance(dt);
-                (p.shotgun.rounds, p.shotgun.reserve) = ammo;
             }
             ms.game.health_trail = ms
                 .game
@@ -2896,11 +2998,27 @@ fn lethal_damage_ids(events: &[crate::net::protocol::NetEvent]) -> Vec<u32> {
 #[cfg(test)]
 mod parity_tests {
     #[test]
-    fn unified_play_repeat_clock_never_extrapolates_past_next_snapshot() {
-        use crate::net::protocol::SIM_STEP;
-        assert_eq!(FirePrediction::repeat_clock(2., -1.), 2.);
-        assert_eq!(FirePrediction::repeat_clock(2., SIM_STEP), 2. + SIM_STEP);
-        assert_eq!(FirePrediction::repeat_clock(2., 10.), 2. + 2. * SIM_STEP);
+    fn server_authoritative_offline_cadence_and_empty_magazine() {
+        for hz in [60, 120, 144] {
+            let mut pred = FirePrediction::default();
+            let mut settings = GunSettings::defaults(Gun::Carbine);
+            settings.set(Field::AutoEnabled, 1.);
+            settings.set(Field::AutoInterval, 0.1);
+            let mut rounds = 12;
+            for frame in 0..3*hz {
+                let held = frame < hz*2;
+                if pred.trigger(frame+1, frame as f32 / hz as f32, WeaponKind::Carbine,
+                    FireMode::Auto, settings, rounds, held, frame == 0) {
+                    assert!(held);
+                    rounds -= 1;
+                }
+            }
+            assert_eq!(rounds, 0);
+            assert_eq!(pred.pending.len(), 12);
+            pred.reconcile(0, 3*hz);
+            assert!(pred.pending.is_empty());
+            assert_eq!(pred.confirmed, 0);
+        }
     }
 
     #[test]
@@ -3050,12 +3168,12 @@ mod parity_tests {
                 played += 1;
             }
         }
-        assert_eq!(played, 2);
-        assert_eq!(pred.pending.len(), 2);
+        assert_eq!(played, 9);
+        assert_eq!(pred.pending.len(), 9);
         pred.interrupt();
         assert!(pred.confirm(1, w));
         pred.reconcile(1, 5);
-        assert_eq!(pred.pending.len(), 1);
+        assert_eq!(pred.pending.len(), 8);
         pred.reconcile(1, 60);
         assert!(pred.pending.is_empty());
         assert!(!pred.confirm(2, w));
