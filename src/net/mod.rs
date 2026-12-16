@@ -1,3 +1,4 @@
+pub mod directory;
 pub mod lan;
 pub mod client;
 pub mod protocol;

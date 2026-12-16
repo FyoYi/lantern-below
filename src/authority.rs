@@ -192,6 +192,30 @@ impl Room {
         }
     }
 
+    fn directory_entry(&self) -> crate::net::directory::Entry {
+        use crate::net::directory::{Entry, State};
+        let spectators = self.humans.iter().filter(|h| h.spectator).count();
+        let players = self.humans.len() - spectators;
+        Entry {
+            code: self.code.clone(),
+            players: players as u8,
+            spectators: spectators as u8,
+            capacity: MAX_HUMAN_PLAYERS_PER_ROOM as u8,
+            bots: self.bots.len() as u8,
+            control_point: self.config.control_point,
+            custom: self.custom_map.is_some(),
+            map_players: usize::from(self.config.map_players)
+                .max(players + self.bots.len()).clamp(4, MAX_SLOTS) as u8,
+            state: match &self.running {
+                Some(m) if m.ended => State::Finished,
+                Some(_) => State::Playing,
+                None if self.humans.len() >= MAX_HUMAN_PLAYERS_PER_ROOM => State::HumanLimit,
+                None if self.first_free_slot().is_none() => State::Full,
+                None => State::Open,
+            },
+        }
+    }
+
     fn summary(&self) -> RoomSummary {
         let host_name = self
             .humans
@@ -953,6 +977,8 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
     let tuning = Tuning::load();
     let profiles = WeaponProfiles::load();
     bots::sdk::sync_weapon_specs(&tuning, &profiles);
+    use crate::net::directory::Index;
+    let mut directory = Index::default();
     let mut budget = 32;
     let mut window = Instant::now();
     let mut rooms: HashMap<String, Room> = HashMap::new();
@@ -995,6 +1021,14 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                             }
                             continue;
                         }
+                    }
+                    if Index::query(&recv_buf[..len]) {
+                        if local.is_none() && let Some(reply) = directory.answer(src, &recv_buf[..len], || {
+                            rooms.values().map(Room::directory_entry).collect()
+                        }) {
+                            let _ = socket.send_to(&reply, src);
+                        }
+                        continue;
                     }
                     let Some(pkt) = decode_packet::<ClientPacket>(&recv_buf[..len]) else {
                         continue;
@@ -1054,10 +1088,22 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                             send_pkt(&socket, src, &ServerPacket::Pong { client_time_ms });
                         }
                         ClientPacket::ListRooms => {
-                            let mut list: Vec<RoomSummary> =
-                                rooms.values().map(Room::summary).collect();
-                            list.sort_by(|a, b| a.code.cmp(&b.code));
-                            send_pkt(&socket, src, &ServerPacket::RoomList(list));
+                            // Old v8 renders only the first seven. Keep that preview
+                            // available without sending a fragmented directory.
+                            if !directory.allow(src, 16) { continue; }
+                            let mut ordered: Vec<_> = rooms.values().collect();
+                            ordered.sort_unstable_by_key(|r| &r.code);
+                            let mut list: Vec<_> = ordered.into_iter().take(40).map(Room::summary).collect();
+                            if list.len() == rooms.len() && let Some(bytes) =
+                                encode_packet(&ServerPacket::RoomList(list.clone()))
+                                && bytes.len() <= 1024 {
+                                let _ = socket.send_to(&bytes, src);
+                            } else {
+                                list.truncate(7);
+                                send_pkt(&socket, src, &ServerPacket::RoomList(list));
+                                send_pkt(&socket, src, &ServerPacket::Error(
+                                    "旧版仅预览前七间，请更新客户端查看全部".into()));
+                            }
                         }
                         ClientPacket::CreateRoom {
                             nickname,

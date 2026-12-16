@@ -1,7 +1,8 @@
 use crate::net::protocol::{
     ClientPacket, LobbySnapshot, MAX_PACKET_BYTES, MatchInit, NetEvent, NetInput, NetPrepAction,
-    RoomConfig, RoomSummary, ServerPacket, WorldSnapshot, decode_packet, encode_packet,
+    RoomConfig, ServerPacket, WorldSnapshot, decode_packet, encode_packet,
 };
+use super::directory::{Browser, Entry, Status, State};
 use std::{
     net::{SocketAddr, ToSocketAddrs, UdpSocket},
     time::Instant,
@@ -60,7 +61,9 @@ pub struct NetClient {
     pub ping_ms: u16,
     pub connected: bool,
     pub last_error: Option<String>,
-    pub rooms: Vec<RoomSummary>,
+    pub rooms: Vec<Entry>,
+    browser: Browser,
+    entering: Option<(Instant, Option<String>)>,
     pub lobby: Option<LobbySnapshot>,
     pub pending_match_start: Option<MatchInit>,
     pub latest_snapshot: Option<WorldSnapshot>,
@@ -100,6 +103,8 @@ impl NetClient {
             connected: false,
             last_error: None,
             rooms: Vec::new(),
+            browser: Browser::default(),
+            entering: None,
             lobby: None,
             pending_match_start: None,
             latest_snapshot: None,
@@ -112,7 +117,6 @@ impl NetClient {
             recv_buf: vec![0u8; MAX_PACKET_BYTES],
         };
         client.send_ping();
-        client.request_room_list();
         Ok(client)
     }
 
@@ -133,12 +137,34 @@ impl NetClient {
         });
     }
 
-    pub fn request_room_list(&self) {
-        self.send(&ClientPacket::ListRooms);
+    pub fn request_room_list(&mut self) {
+        if self.connected && self.lobby.is_none() && !self.in_match {
+            self.browser.refresh_after_change();
+        }
+    }
+
+    pub fn directory_status(&self) -> Status {
+        self.browser.status
+    }
+
+    pub fn entering_room(&self) -> bool {
+        self.entering.is_some()
+    }
+
+    pub fn join_listed(&mut self, code: &str, nickname: String, skin: u8) -> bool {
+        if !self.connected || self.entering_room() || self.lobby.is_some() || self.in_match
+            || !matches!(self.browser.status, Status::Ready | Status::Loading)
+            || !self.rooms.iter().any(|r| r.code == code && r.state == State::Open)
+        {
+            return false;
+        }
+        self.join_room(code.to_owned(), nickname, skin);
+        true
     }
 
     pub fn create_room(&mut self, nickname: String, skin: u8, config: RoomConfig) {
         self.last_error = None;
+        if self.lobby.is_none() { self.entering = Some((Instant::now(), None)); }
         self.send(&ClientPacket::CreateRoom {
             nickname,
             skin,
@@ -148,6 +174,7 @@ impl NetClient {
 
     pub fn join_room(&mut self, code: String, nickname: String, skin: u8) {
         self.last_error = None;
+        self.entering = Some((Instant::now(), Some(super::protocol::sanitize_room_code(&code))));
         self.send(&ClientPacket::JoinRoom {
             code,
             nickname,
@@ -157,10 +184,14 @@ impl NetClient {
 
     pub fn leave_room(&mut self) {
         self.send(&ClientPacket::LeaveRoom);
+        self.entering = None;
+        self.browser = Browser::default();
+        self.rooms.clear();
         self.in_match = false;
         self.lobby = None;
         self.latest_snapshot = None;
         self.pending_match_start = None;
+        self.pending_return_lobby = false;
         self.last_event_id = 0;
     }
 
@@ -212,9 +243,17 @@ impl NetClient {
                     if from != self.server_addr {
                         continue;
                     }
+                    let bytes = &self.recv_buf[..len];
+                    if Browser::reply(bytes) {
+                        if let Some(entries) = self.browser.accept(bytes) {
+                            self.rooms = entries;
+                        }
+                        continue;
+                    }
                     let Some(pkt) = decode_packet::<ServerPacket>(&self.recv_buf[..len]) else {
                         continue;
                     };
+                    if matches!(pkt, ServerPacket::RoomList(_)) { continue; }
                     self.last_recv_at = Instant::now();
                     self.connected = true;
                     match pkt {
@@ -222,13 +261,21 @@ impl NetClient {
                             let rtt = self.now_ms().wrapping_sub(client_time_ms);
                             self.ping_ms = rtt.min(9999) as u16;
                         }
-                        ServerPacket::RoomList(list) => {
-                            self.rooms = list;
-                        }
+                        ServerPacket::RoomList(_) => continue,
                         ServerPacket::Error(msg) => {
+                            if self.entering.take().is_some() {
+                                self.browser.refresh_after_change();
+                            }
                             self.last_error = Some(msg);
                         }
                         ServerPacket::Lobby(snap) => {
+                            if self.entering.as_ref().map_or_else(
+                                || self.lobby.as_ref().is_none_or(|l| l.code != snap.code),
+                                |(_, expected)| expected.as_ref().is_some_and(|code| *code != snap.code)
+                            ) { continue; }
+                            self.entering = None;
+                            self.browser = Browser::default();
+                            self.rooms.clear();
                             self.lobby = Some(snap);
                         }
                         ServerPacket::MatchStart(init) => {
@@ -284,6 +331,7 @@ impl NetClient {
                             }
                         }
                         ServerPacket::ReturnedToLobby(snap) => {
+                            if self.lobby.as_ref().is_none_or(|l| l.code != snap.code) { continue; }
                             self.in_match = false;
                             self.pending_match_start = None;
                             self.new_events.clear();
@@ -301,8 +349,25 @@ impl NetClient {
             self.recover_at = Instant::now() + std::time::Duration::from_secs(2);
             self.send(&ClientPacket::RecoverMatch);
         }
-        if self.connected && self.last_recv_at.elapsed().as_secs_f32() > 8.0 {
+        if self.last_recv_at.elapsed().as_secs_f32() > 8.0 {
             self.connected = false;
+            self.entering = None;
+            self.rooms.clear();
+            self.browser = Browser::default();
+            self.browser.status = Status::Offline;
+        }
+        if self.entering.as_ref().is_some_and(|(t, _)| t.elapsed().as_secs() >= 4) {
+            self.leave_room();
+            self.last_error = Some("进入房间超时，请重试".into());
+        }
+        if self.connected && self.lobby.is_none() && !self.in_match && self.entering.is_none()
+            && let Some(query) = self.browser.tick()
+        {
+            let _ = self.socket.send_to(&query, self.server_addr);
+        }
+        if self.browser.status == Status::Timeout {
+            // A later retry must not make the last failed view actionable.
+            self.rooms.clear();
         }
     }
 

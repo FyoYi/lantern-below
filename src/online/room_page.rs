@@ -1,0 +1,293 @@
+use super::*;
+use crate::net::directory::{Entry, State};
+
+const ROWS: usize = 5;
+#[derive(Default)]
+pub(super) struct RoomPage {
+    pub invalid: bool,
+    page: usize,
+    visible: Vec<String>,
+}
+
+fn row(panel: Rect, i: usize) -> Rect {
+    Rect::new(
+        panel.x + 6.,
+        panel.y + 25. + i as f32 * 27.,
+        panel.w - 12.,
+        25.,
+    )
+}
+
+fn details(r: &Entry) -> (String, String, &'static str) {
+    let mode = if r.control_point {
+        "据点"
+    } else {
+        "团队死斗"
+    };
+    let map = if r.custom {
+        "自定义".to_owned()
+    } else {
+        format!("随机{}人图", r.map_players)
+    };
+    let title = format!("{}    {}  ·  {}", r.code, mode, map);
+    let counts = format!(
+        "真人 {}/{}   玩家 {}   观战 {}   AI {}",
+        u16::from(r.players) + u16::from(r.spectators),
+        r.capacity,
+        r.players,
+        r.spectators,
+        r.bots
+    );
+    let tag = match r.state {
+        State::Open => "等待 · 加入",
+        State::Full => "席位已满",
+        State::HumanLimit => "真人已满",
+        State::Playing => "对战中",
+        State::Finished => "结算中",
+    };
+    (title, counts, tag)
+}
+
+fn fit(text: &str, x: f32, y: f32, space: f32, size: f32, color: Color) {
+    let scale = size.min(size * space / width(text, size).max(1.));
+    label(text, x, y, scale, color);
+}
+
+fn find<'a>(rooms: &'a [Entry], code: &str) -> Option<&'a Entry> {
+    rooms
+        .binary_search_by(|r| r.code.as_str().cmp(code))
+        .ok()
+        .map(|i| &rooms[i])
+}
+
+impl RoomPage {
+    // Pin codes while hovering. Keep updating their availability, and
+    // leave a closed row in place until the pointer moves off the list.
+    fn select(
+        &mut self,
+        rooms: &[Entry],
+        panel: Rect,
+        pointer: Vec2,
+        click: bool,
+    ) -> Option<String> {
+        self.page = self.page.min(rooms.len().saturating_sub(1) / ROWS);
+        let hovered = (0..ROWS).find(|&i| row(panel, i).contains(pointer));
+        if rooms.is_empty() || hovered.is_none() || self.visible.is_empty() {
+            let codes = rooms
+                .iter()
+                .skip(self.page * ROWS)
+                .take(ROWS)
+                .map(|r| &r.code);
+            if !self.visible.iter().eq(codes.clone()) {
+                self.visible = codes.cloned().collect();
+            }
+            return None;
+        }
+        let code = self.visible.get(hovered?)?;
+        let room = find(rooms, code)?;
+        (click && room.state == State::Open).then(|| code.clone())
+    }
+
+    pub fn draw(
+        &mut self,
+        c: &NetClient,
+        panel: Rect,
+        pointer: Vec2,
+        click: bool,
+        hover: &mut UiHoverTracker,
+    ) -> Option<String> {
+        let x = panel.x + 8.;
+        let y = panel.bottom() - 34.;
+        let status = c.directory_status();
+        let pages = c.rooms.len().div_ceil(ROWS).max(1);
+        let available = matches!(status, Status::Ready | Status::Loading);
+        let rooms = if available { &c.rooms[..] } else { &[] };
+        if pages > 1 && available {
+            for (i, txt) in ["<", ">"].into_iter().enumerate() {
+                let rect = Rect::new(panel.right() - 100. + i as f32 * 72., y, 22., 14.);
+                if rpg_button(
+                    rect,
+                    txt,
+                    ButtonStyle::Ghost,
+                    false,
+                    pointer,
+                    click,
+                    hover,
+                    9008 + i as u64,
+                )
+                .0
+                {
+                    self.page = if i == 0 {
+                        (self.page + pages - 1) % pages
+                    } else {
+                        (self.page + 1) % pages
+                    };
+                }
+            }
+        }
+        let target = self.select(rooms, panel, pointer, click);
+        draw_accent_divider(x, panel.y + 21., panel.w - 16., HAIRLINE);
+        if rooms.is_empty() {
+            let msg = match status {
+                Status::Connecting => "正在连接服务器…",
+                Status::Offline => "连接已断开，正在重试",
+                Status::Loading => "正在查询房间…",
+                Status::Ready => "当前没有房间，可在左侧创建",
+                Status::Timeout => "列表超时，服务器可能不支持房间列表",
+            };
+            label(
+                msg,
+                x,
+                panel.y + 55.,
+                0.66,
+                if status == Status::Timeout {
+                    CORAL
+                } else {
+                    IVORY
+                },
+            );
+            if status == Status::Timeout {
+                label("仍可创建房间或用房间号加入", x, panel.y + 71., 0.58, MUTED);
+            }
+        } else {
+            for (i, code) in self.visible.iter().enumerate() {
+                let rect = row(panel, i);
+                let hot = rect.contains(pointer);
+                draw_vgrad_rect(
+                    rect,
+                    if hot {
+                        color_u8!(26, 40, 62, 240)
+                    } else {
+                        color_u8!(16, 24, 38, 220)
+                    },
+                    color_u8!(12, 18, 28, 235),
+                );
+                draw_hairline_rect(rect, if hot { GOLD } else { HAIRLINE });
+                let Some(r) = find(rooms, code) else {
+                    label(
+                        &format!("{code}    房间已关闭 · 移开指针更新"),
+                        x + 3.,
+                        rect.y + 9.,
+                        0.59,
+                        MUTED,
+                    );
+                    continue;
+                };
+                let (title, counts, tag) = details(r);
+                fit(&title, x + 3., rect.y + 4., rect.w - 65., 0.64, IVORY);
+                fit(&counts, x + 3., rect.y + 15., rect.w - 65., 0.56, MUTED);
+                label(
+                    tag,
+                    rect.right() - width(tag, 0.59) - 5.,
+                    rect.y + 9.,
+                    0.59,
+                    if r.state == State::Open { AQUA } else { CORAL },
+                );
+            }
+            let suffix = if status == Status::Loading {
+                " · 刷新中"
+            } else {
+                ""
+            };
+            label(
+                &format!("共 {} 间{}", rooms.len(), suffix),
+                x,
+                y + 4.,
+                0.56,
+                AQUA,
+            );
+            if pages > 1 {
+                fit(
+                    &format!("{}/{}", self.page + 1, pages),
+                    panel.right() - 75.,
+                    y + 4.,
+                    44.,
+                    0.53,
+                    IVORY,
+                );
+            }
+        }
+        if c.entering_room() {
+            label("正在进入房间…", x, y + 20., 0.58, GOLD);
+        } else if let Some(err) = &c.last_error {
+            fit(err, x, y + 20., panel.w - 16., 0.56, CORAL);
+        }
+        target
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn server_rooms_menu_layout_and_pinned_selection() {
+        let panel = Rect::new(236., 46., 218., 200.);
+        let mut rooms: Vec<_> = (0..13)
+            .map(|i| Entry {
+                code: format!("{i:04}"),
+                players: 7,
+                spectators: 1,
+                bots: 24,
+                capacity: 8,
+                control_point: false,
+                custom: false,
+                map_players: 32,
+                state: State::Open,
+            })
+            .collect();
+        for scale in [1., 1.5, 2., 3., 4.] {
+            let mut page = RoomPage::default();
+            for n in 0..3 {
+                page.page = n;
+                page.select(&rooms, panel, Vec2::ZERO, false);
+                for i in 0..ROWS {
+                    let rect = row(panel, i);
+                    assert!(
+                        rect.x >= panel.x
+                            && rect.right() <= panel.right()
+                            && rect.y >= panel.y + 22.
+                            && rect.bottom() < panel.bottom() - 34.
+                    );
+                    let pt = vec2((rect.x + 3.) * scale, (rect.y + 8.) * scale) / scale;
+                    assert_eq!(
+                        page.select(&rooms, panel, pt, true),
+                        rooms.get(n * ROWS + i).map(|r| r.code.clone())
+                    );
+                }
+            }
+        }
+        let mut page = RoomPage::default();
+        page.select(&rooms, panel, Vec2::ZERO, false);
+        let cursor = vec2(250., row(panel, 2).y + 3.);
+        rooms.remove(0);
+        assert_eq!(
+            page.select(&rooms, panel, cursor, true).as_deref(),
+            Some("0002")
+        );
+        rooms[1].state = State::Finished;
+        assert!(page.select(&rooms, panel, cursor, true).is_none());
+        assert_eq!(details(&rooms[1]).2, "结算中");
+        rooms.remove(1);
+        assert!(page.select(&rooms, panel, cursor, true).is_none());
+        page.select(&rooms, panel, Vec2::ZERO, false);
+        assert_eq!(
+            page.select(&rooms, panel, cursor, true).as_deref(),
+            Some("0004")
+        );
+    }
+    #[test]
+    fn server_rooms_menu_switch_and_exit() {
+        let mut controller = OnlineController::new(HeroSkin::default());
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        controller.server_addr_text = socket.local_addr().unwrap().to_string();
+        controller.reconnect();
+        assert!(controller.client.is_some());
+        controller.browser_page.page = 4;
+        controller.server_addr_text = String::new();
+        controller.reconnect();
+        assert!(controller.client.is_none() && controller.browser_page.invalid);
+        assert_eq!(controller.browser_page.page, 0);
+        controller.leave_all();
+        assert!(!controller.browser_page.invalid);
+    }
+}

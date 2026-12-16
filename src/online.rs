@@ -1112,6 +1112,10 @@ pub enum OnlineOutcome {
     ExitToMainMenu,
 }
 
+mod room_page;
+use room_page::RoomPage;
+use crate::net::directory::Status;
+
 pub struct OnlineController {
     lan: Option<crate::net::lan::Lan>,
     client: Option<NetClient>,
@@ -1128,7 +1132,7 @@ pub struct OnlineController {
     map_editor: Option<Box<crate::editor::Editor>>,
     preset: usize,
     match_state: Option<OnlineMatchState>,
-    last_refresh: f32,
+    browser_page: RoomPage,
 }
 
 impl OnlineController {
@@ -1200,7 +1204,7 @@ impl OnlineController {
             map_editor: None,
             preset: 0,
             match_state: None,
-            last_refresh: -10.0,
+            browser_page: RoomPage::default(),
         }
     }
 
@@ -1213,7 +1217,7 @@ impl OnlineController {
         self.editing = TextField::None;
         if self.client.is_none() {
             self.reconnect();
-        } else if let Some(c) = &self.client {
+        } else if let Some(c) = &mut self.client {
             c.request_room_list();
         }
     }
@@ -1229,6 +1233,7 @@ impl OnlineController {
             c.leave_room();
         }
         self.client = None;
+        self.browser_page = RoomPage::default();
         self.lan = None;
         self.map_editor = None;
         self.match_state = None;
@@ -1236,15 +1241,13 @@ impl OnlineController {
     }
 
     fn reconnect(&mut self) {
+        if let Some(mut c) = self.client.take() {
+            c.leave_room();
+        }
+        self.browser_page = RoomPage::default();
         match NetClient::connect(&self.server_addr_text) {
-            Ok(c) => {
-                self.client = Some(c);
-            }
-            Err(err) => {
-                if let Some(c) = self.client.as_mut() {
-                    c.last_error = Some(err);
-                }
-            }
+            Ok(c) => self.client = Some(c),
+            Err(_) => self.browser_page.invalid = true,
         }
     }
 
@@ -1386,7 +1389,9 @@ impl OnlineController {
             self.handle_text_input();
 
             let in_room = self.client.as_ref().is_some_and(|c| c.lobby.is_some());
-            if !in_room {
+            if in_room {
+                self.browser_page = RoomPage::default();
+            } else {
                 self.map_editor = None;
             }
             if let Some(editor) = self.map_editor.as_mut() {
@@ -1429,13 +1434,15 @@ impl OnlineController {
             audio.play_ui_sfx(UiSfx::Cancel, now);
             return OnlineOutcome::ExitToMainMenu;
         }
-        if now - self.last_refresh >= 2.5 {
-            self.last_refresh = now;
-            if let Some(c) = &self.client {
-                c.request_room_list();
+        // Never let a room action target the previous address after editing.
+        if self.client.as_ref().is_some_and(|c| c.server_label != self.server_addr_text.trim()) {
+            if let Some(mut c) = self.client.take() {
+                c.leave_room();
             }
+            self.browser_page = RoomPage::default();
         }
-
+        let busy = self.client.as_ref().is_some_and(NetClient::entering_room);
+        let status = self.client.as_ref().map_or(Status::Offline, NetClient::directory_status);
         clear_background(color_u8!(10, 14, 22, 255));
         let panel = Rect::new(14.0, 12.0, WIDTH - 28.0, HEIGHT - 24.0);
         draw_soft_shadow(panel, 5.0, 0.45);
@@ -1458,7 +1465,10 @@ impl OnlineController {
         let status_txt = if connected {
             format!("已连接 · {ping_ms}ms")
         } else {
-            "连接服务器中...".to_owned()
+            if self.browser_page.invalid { "服务器地址无效" }
+            else if self.client.is_none() { "请点击连接" }
+            else if status == Status::Offline { "连接超时，正在重试" }
+            else { "连接服务器中..." }.to_owned()
         };
         let status_col = if connected { AQUA } else { CORAL };
         let sw = width(&status_txt, 0.62);
@@ -1569,7 +1579,7 @@ impl OnlineController {
         if let Some(s) = sfx {
             audio.play_ui_sfx(s, now);
         }
-        if hit_create {
+        if hit_create && !busy {
             self.editing = TextField::None;
             let nick = sanitize_nickname(&self.nickname_text);
             let skin = skin_to_u8(self.selected_skin);
@@ -1597,7 +1607,7 @@ impl OnlineController {
         if let Some(s) = sfx {
             audio.play_ui_sfx(s, now);
         }
-        if hit_join && !self.room_code_text.trim().is_empty() {
+        if hit_join && !busy && !self.room_code_text.trim().is_empty() {
             self.editing = TextField::None;
             let code = sanitize_room_code(&self.room_code_text);
             let nick = sanitize_nickname(&self.nickname_text);
@@ -1616,68 +1626,16 @@ impl OnlineController {
         label_shadow("在线房间列表", list_box.x + 8.0, list_box.y + 6.0, 0.72, IVORY);
         let ref_r = Rect::new(list_box.right() - 48.0, list_box.y + 4.0, 42.0, 14.0);
         let (hit_ref, _) = rpg_button(ref_r, "刷新", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9007);
-        if hit_ref {
-            if let Some(c) = &self.client {
+        if let Some(c) = self.client.as_mut() {
+            if hit_ref {
                 c.request_room_list();
-            }
-            audio.play_ui_sfx(UiSfx::Click, now);
-        }
-        draw_accent_divider(list_box.x + 6.0, list_box.y + 22.0, list_box.w - 12.0, HAIRLINE);
-
-        let rooms_clone = self
-            .client
-            .as_ref()
-            .map(|c| c.rooms.clone())
-            .unwrap_or_default();
-        if rooms_clone.is_empty() {
-            label(
-                "当前暂无房间，点击左侧「创建开黑房间」发房间号给好友！",
-                list_box.x + 10.0,
-                list_box.y + 38.0,
-                0.56,
-                MUTED,
-            );
-        } else {
-            let mut join_target: Option<String> = None;
-            for (idx, rm) in rooms_clone.iter().take(7).enumerate() {
-                let row = Rect::new(
-                    list_box.x + 6.0,
-                    list_box.y + 28.0 + (idx as f32) * 23.0,
-                    list_box.w - 12.0,
-                    20.0,
-                );
-                let hov = row.contains(pointer);
-                draw_vgrad_rect(
-                    row,
-                    if hov { color_u8!(26, 40, 62, 240) } else { color_u8!(16, 24, 38, 220) },
-                    color_u8!(12, 18, 28, 235),
-                );
-                draw_hairline_rect(row, if hov { GOLD } else { HAIRLINE });
-                let info = format!(
-                    "[{}] {} · {}人+{}Bot · {}杀",
-                    rm.code, rm.host_name, rm.humans, rm.bots, rm.target_kills
-                );
-                label(&info, row.x + 6.0, row.y + 5.0, 0.56, IVORY);
-                let tag = if rm.in_match { "对战中" } else { "加入" };
-                let tcol = if rm.in_match { CORAL } else { AQUA };
-                let tw = width(tag, 0.56);
-                label(tag, row.right() - tw - 6.0, row.y + 5.0, 0.56, tcol);
-                if click && hov && !rm.in_match {
-                    join_target = Some(rm.code.clone());
-                }
-            }
-            if let Some(code) = join_target {
-                let nick = sanitize_nickname(&self.nickname_text);
-                let skin = skin_to_u8(self.selected_skin);
-                if let Some(c) = self.client.as_mut() {
-                    c.join_room(code, nick, skin);
-                }
                 audio.play_ui_sfx(UiSfx::Click, now);
             }
-        }
-
-        if let Some(err) = self.client.as_ref().and_then(|c| c.last_error.as_deref()) {
-            label_shadow(err, list_box.x + 8.0, list_box.bottom() - 15.0, 0.56, CORAL);
+            let target = self.browser_page.draw(c, list_box, pointer, click, &mut self.hover);
+            if let Some(code) = target && c.join_listed(&code, sanitize_nickname(&self.nickname_text),
+                skin_to_u8(self.selected_skin)) {
+                audio.play_ui_sfx(UiSfx::Click, now);
+            }
         }
 
         OnlineOutcome::Stay
@@ -3026,7 +2984,10 @@ fn draw_text_input_box(rect: Rect, text: &str, active: bool, now: f32) {
     } else {
         ""
     };
-    let shown = format!("{text}{cursor}");
+    let mut shown = format!("{text}{cursor}");
+    while !shown.is_empty() && width(&shown, 0.56) > rect.w - 10.0 {
+        shown.remove(0);
+    }
     label(&shown, rect.x + 5.0, rect.y + (rect.h - height("A", 0.56)) * 0.5, 0.56, IVORY);
 }
 
