@@ -1,5 +1,5 @@
 {
-  "damage": 10,
+  "damage": 15,
   "capacity": 30,
   "offset": 5,
   "weight": 1,
@@ -15,7 +15,7 @@
   "auto_enabled": true,
   "burst_enabled": true,
   "single_enabled": true,
-  "auto_interval": 0.1,
+  "auto_interval": 0.11,
   "burst_interval": 0.24,
   "single_interval": 0.12,
   "burst_spacing": 0.07,

@@ -1,5 +1,5 @@
 {
-  "damage": 10,
+  "damage": 11.5,
   "capacity": 11,
   "offset": 2.5,
   "weight": 0.55,
@@ -17,8 +17,8 @@
   "single_enabled": true,
   "auto_interval": 0.03,
   "burst_interval": 0.32,
-  "single_interval": 0.18,
-  "burst_spacing": 0.075,
+  "single_interval": 0.21,
+  "burst_spacing": 0.095,
   "aim_look": 0,
   "idle_min": 1,
   "idle_max": 1.3,
