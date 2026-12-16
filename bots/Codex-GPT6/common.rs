@@ -952,7 +952,7 @@ mod tests {
             .iter()
             .find(|s| s.kind == WeaponKind::Carbine)
             .unwrap();
-        assert_eq!(expected_ttk(*crossbow, ArmorLevel::Lv1, 1.0), 0.0);
+        assert!((expected_ttk(*crossbow, ArmorLevel::Lv1, 1.0) - 2.95).abs() < 0.001);
         assert!(
             score_weapon(*carbine, 0.22, None, CodexMode::Loadout)
                 > score_weapon(*crossbow, 0.22, None, CodexMode::Loadout)

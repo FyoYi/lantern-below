@@ -4,7 +4,7 @@ use crate::localization::{Language, settings_dir};
 use crate::sim_math::*;
 use std::{fs, io, ops::Index, path::PathBuf};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gun {
     Carbine,
     Shotgun,
@@ -155,9 +155,9 @@ impl Field {
             Self::Recoil => ("RECOIL", "后坐力"),
             Self::CameraShake => ("CAM SHAKE °", "镜头旋转（度）"),
             Self::AutoEnabled | Self::BurstEnabled | Self::SingleEnabled => ("ENABLED", "启用"),
-            Self::AutoInterval => ("AUTO GAP S", "开火间隔（秒）"),
+            Self::AutoInterval => ("AUTO GAP S", "全自动间隔（秒）"),
             Self::BurstInterval => ("BURST GAP S", "组间间隔（秒）"),
-            Self::SingleInterval => ("SINGLE GAP S", "点射间隔（秒）"),
+            Self::SingleInterval => ("SINGLE GAP S", "单发间隔（秒）"),
             Self::BurstSpacing => ("ROUND GAP S", "组内间隔（秒）"),
         };
         language.text(en, zh)
@@ -178,7 +178,7 @@ impl Field {
             | Self::AirSpread => (0., 64., 0.05),
             Self::RoundLoadTime => (0.05, 10., 0.05),
             Self::AimLook => (0., 220., 5.),
-            Self::Damage => (0.01, 50.0, 0.05),
+            Self::Damage => (0.01, 250.0, 0.05),
             Self::Capacity => (1.0, 200.0, 1.0),
             Self::Offset => (0.0, 45.0, 0.25),
             Self::Weight => (0.0, 10.0, 0.1),
@@ -439,37 +439,47 @@ impl Index<Field> for GunSettings {
 }
 
 impl GunSettings {
+    pub fn factory(gun: Gun) -> Self {
+        let mut out = Self::defaults(gun);
+        if let Some(raw) = crate::balance::embedded_weapon_json(&gun_json_filename(gun))
+            && let Some(root) = JsonValue::parse(raw)
+        {
+            out.apply_json(&root);
+        }
+        out
+    }
+
     pub fn defaults(gun: Gun) -> Self {
         let base = match gun {
             Gun::Catalog(i) if crate::weapon::FIREARMS[i].group == "smgs" => [
-                1.05, 28., 3.6, 0.82, 0.095, 325., 1., 0., 5700., 12.5, 1.12, 1.35, 0.075, 1., 1.,
+                11., 28., 3.6, 0.82, 0.095, 325., 1., 0., 5700., 12.5, 1.12, 1.35, 0.075, 1., 1.,
                 1., 0.08, 0.22, 0.14, 0.068, 0.,
             ],
             Gun::Catalog(i) => {
                 let sniper = matches!(crate::weapon::FIREARMS[i].group.as_bytes(), b"snipers");
                 if sniper {
                     [
-                        6.5, 5., 0.65, 2., 0.48, 950., 1., 0., 9000., 1., 1.8, 4., 0.2, 0., 0., 1.,
-                        0.85, 0.85, 0.85, 0.1, 145.,
+                        95., 5., 0.65, 2., 0.48, 950., 1., 0., 9000., 1., 1.8, 4., 0.2, 0., 0., 1.,
+                        0.85, 0.85, 1.80, 0.1, 145.,
                     ]
                 } else {
                     [
-                        1.25, 15., 4., 0.55, 0.08, 290., 1., 0., 5200., 6., 0.95, 1.5, 0.08, 1.,
+                        10., 15., 4., 0.55, 0.08, 290., 1., 0., 5200., 6., 0.95, 1.5, 0.08, 1.,
                         1., 1., 0.16, 0.32, 0.18, 0.075, 0.,
                     ]
                 }
             }
             Gun::Carbine => [
-                1.6, 30.0, 3.0, 1.0, 0.10, 390.0, 1.0, 0.0, 6000.0, 7.142857, 1.20, 2.5, 0.12, 1.0,
-                1.0, 1.0, 0.14, 0.24, 0.14, 0.08, 0.,
+                10., 30.0, 3.0, 1.0, 0.10, 390.0, 1.0, 0.0, 6000.0, 7.142857, 1.20, 2.5, 0.12, 1.0,
+                1.0, 1.0, 0.10, 0.24, 0.14, 0.08, 0.,
             ],
             Gun::Shotgun => [
-                0.6, 6.0, 4.0, 1.2, 0.18, 180.0, 7.0, 18.0, 4200.0, 1.5384616, 0.48, 3.0, 0.18,
-                1.0, 0.0, 1.0, 0.65, 0.65, 0.65, 0.08, 0.,
+                8.5, 6.0, 4.0, 1.2, 0.18, 180.0, 7.0, 18.0, 4200.0, 1.5384616, 0.48, 3.0, 0.18,
+                1.0, 0.0, 1.0, 0.65, 0.65, 0.45, 0.08, 0.,
             ],
             Gun::Crossbow => [
-                7.0, 1.0, 0.8, 0.9, 0.16, 250.0, 1.0, 0.0, 340.0, 1.0, 1.05, 1.8, 0.08, 0.0, 0.0,
-                1.0, 0.25, 0.30, 0.22, 0.08, 45.0,
+                75., 1.0, 0.8, 0.9, 0.16, 250.0, 1.0, 0.0, 340.0, 1.0, 1.05, 1.8, 0.08, 0.0, 0.0,
+                1.0, 0.25, 0.30, 1.90, 0.08, 45.0,
             ],
         };
         let mut values = [0.; Field::ALL.len()];
@@ -552,7 +562,8 @@ impl GunSettings {
         let line = versioned.unwrap_or(line);
         self.curve.load(line);
         let values = line.split('|').next().unwrap_or("").split_whitespace();
-        let legacy_rate = values.clone().count() <= Field::CameraShake as usize + 1;
+        let legacy_rate = (Field::Rate as usize + 1..=Field::CameraShake as usize + 1)
+            .contains(&values.clone().count());
         for (field, token) in Field::ALL.into_iter().zip(values) {
             // Older magazine-fed guns stored an unused zero in the shotgun spread slot.
             if field == Field::MuzzleSpread && versioned.is_none() && gun != Gun::Shotgun {
@@ -586,6 +597,15 @@ impl GunSettings {
     }
 
     pub fn apply_json(&mut self, root: &JsonValue) {
+        // Only old files without explicit intervals use shots per second.
+        if let Some(rate) = root.f32_field("rate").filter(|v| *v > 0.)
+        {
+            for field in [Field::AutoInterval, Field::SingleInterval] {
+                if root.get(field.json_key()).is_none() {
+                    self.set(field, rate.recip());
+                }
+            }
+        }
         if let Some(arr) = root.get("damage_curve").and_then(JsonValue::as_array) {
             self.curve.apply_json(arr);
         }
@@ -670,7 +690,12 @@ impl Tuning {
     }
 
     pub fn load() -> Self {
-        let mut tuning = Self::default();
+        let mut tuning = Self {
+            catalog: std::array::from_fn(|i| GunSettings::factory(Gun::Catalog(i))),
+            carbine: GunSettings::factory(Gun::Carbine),
+            shotgun: GunSettings::factory(Gun::Shotgun),
+            crossbow: GunSettings::factory(Gun::Crossbow),
+        };
         if let Ok(values) = fs::read_to_string(Self::path()) {
             for (line, gun) in values.lines().zip([Gun::Carbine, Gun::Shotgun]) {
                 tuning.gun_mut(gun).load_line(line, gun);
@@ -692,11 +717,6 @@ impl Tuning {
             .chain((0..crate::weapon::FIREARMS.len()).map(Gun::Catalog));
         for gun in all_guns {
             let fname = gun_json_filename(gun);
-            if let Some(raw) = crate::balance::embedded_weapon_json(&fname)
-                && let Some(root) = JsonValue::parse(raw)
-            {
-                tuning.gun_mut(gun).apply_json(&root);
-            }
             let json_path = weapons_dir.join(&fname);
             if let Ok(raw) = fs::read_to_string(&json_path)
                 && let Some(root) = JsonValue::parse(&raw)
@@ -710,20 +730,19 @@ impl Tuning {
     pub fn save(self) -> io::Result<()> {
         let weapons_dir = config_weapons_dir();
         fs::create_dir_all(&weapons_dir)?;
+        let mut previous = Self::load();
         let all_guns = [Gun::Carbine, Gun::Shotgun, Gun::Crossbow]
             .into_iter()
             .chain((0..crate::weapon::FIREARMS.len()).map(Gun::Catalog));
         for gun in all_guns {
             let file = weapons_dir.join(gun_json_filename(gun));
-            let temp = file.with_extension("json.tmp");
             let settings = match gun {
                 Gun::Catalog(i) => self.catalog[i],
                 Gun::Carbine => self.carbine,
                 Gun::Shotgun => self.shotgun,
                 Gun::Crossbow => self.crossbow,
             };
-            fs::write(&temp, settings.to_json().to_pretty_string())?;
-            fs::rename(temp, file)?;
+            settings.to_json().save_changes(&file, &previous.gun_mut(gun).to_json())?;
         }
         Ok(())
     }

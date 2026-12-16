@@ -1,8 +1,9 @@
 {
-  "armor_bullet_reduction_pct": [25, 40, 60],
-  "armor_melee_reduction_pct": [10, 20, 30],
+  "max_hp": 100,
+  "armor_bullet_reduction_pct": [30, 45, 60],
+  "armor_melee_reduction_pct": [15, 23, 30],
   "armor_throwable_reduction_pct": [10, 20, 30],
-  "armor_durability_points": [5, 10, 15],
+  "armor_durability_points": [100, 100, 100],
   "frag_max_damage": 14,
   "frag_min_damage": 3.8,
   "frag_radius": 76,

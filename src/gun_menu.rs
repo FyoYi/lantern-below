@@ -8,7 +8,7 @@ use crate::training::{TargetField, TargetSettings};
 use crate::weapon::WeaponKind;
 use crate::weapon_art::WeaponSprites;
 use crate::weapon_settings::{
-    CATEGORIES, MAX_ATTACK_SOUND, MAX_RELOAD_SOUND, MeleeField, MeleeProfile, Module,
+    CATEGORIES, MAX_ATTACK_SOUND, MAX_RELOAD_SOUND, MeleeField, Module,
     WeaponProfiles,
 };
 use macroquad::prelude::*;
@@ -44,6 +44,8 @@ const PLOT: Rect = Rect::new(182.0, 94.0, 260.0, 68.0);
 
 // Region 5 bottom action bar
 const BACK: Rect = Rect::new(22.0, 222.0, 56.0, 18.0);
+const RELOAD: Rect = Rect::new(80.0, 222.0, 37.0, 18.0);
+const RULES: Rect = Rect::new(119.0, 222.0, 45.0, 18.0);
 const WEAPON_DEFAULTS: Rect = Rect::new(166.0, 222.0, 96.0, 18.0);
 const DEFAULTS: Rect = Rect::new(268.0, 222.0, 96.0, 18.0);
 const APPLY: Rect = Rect::new(370.0, 222.0, 88.0, 18.0);
@@ -206,7 +208,7 @@ impl SystemTab {
     fn groups(self) -> &'static [SystemGroup] {
         use SystemGroup::*;
         match self {
-            Self::Basic => &[Movement, Combat],
+            Self::Basic => &[Movement, Combat, AmmoStart, AmmoBox, Mods, Targets],
             Self::Sound => &[Footsteps, WorldSfx],
             Self::Armor => &[ArmorBullet, ArmorMelee, ArmorThrow, ArmorDurability],
             Self::Throwables => &[Frag, Smoke, Incendiary],
@@ -218,6 +220,10 @@ impl SystemTab {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SystemGroup {
+    AmmoStart,
+    AmmoBox,
+    Mods,
+    Targets,
     Movement,
     Combat,
     Footsteps,
@@ -238,12 +244,16 @@ enum SystemGroup {
 impl SystemGroup {
     fn label(self, language: Language) -> &'static str {
         match self {
+            Self::AmmoStart => language.text("RESERVE", "初始备弹"),
+            Self::AmmoBox => language.text("AMMO BOX", "补给弹量"),
+            Self::Mods => language.text("MODIFIERS", "配件效果"),
+            Self::Targets => language.text("TARGETS", "训练标靶"),
             Self::Movement => language.text("MOVEMENT", "移动跳跃"),
             Self::Combat => language.text("COMBAT", "战斗回复"),
             Self::Footsteps => language.text("MOVEMENT SND", "移动声噪"),
             Self::WorldSfx => language.text("WORLD SFX", "爆炸与空投"),
             Self::ArmorBullet => language.text("BULLET %", "枪械减伤%"),
-            Self::ArmorMelee => language.text("MELEE %", "近战减伤%"),
+            Self::ArmorMelee => language.text("MELEE %", "冷兵器减伤%"),
             Self::ArmorThrow => language.text("THROW %", "投掷减伤%"),
             Self::ArmorDurability => language.text("DURABILITY", "护甲耐久"),
             Self::Frag => language.text("FRAG", "破片手雷"),
@@ -259,8 +269,13 @@ impl SystemGroup {
     fn fields(self) -> &'static [BalanceField] {
         use BalanceField::*;
         match self {
+            Self::AmmoStart => &[AmmoStart9, AmmoStart556, AmmoStart762, AmmoStartShell, AmmoStartBolt],
+            Self::AmmoBox => &[AmmoBox9, AmmoBox556, AmmoBox762, AmmoBoxShell, AmmoBoxBolt],
+            Self::Mods => &[BrakeRecoil, BrakeSpread, GripRecoil, GripSpread],
+            Self::Targets => &[],
             Self::Movement => &[WalkSpeed, RunSpeed, AimWalkScale, JumpSpeed, Gravity],
             Self::Combat => &[
+                MaxHp,
                 SpawnInvuln,
                 RespawnDelay,
                 TdmWeaponLockLives,
@@ -339,8 +354,9 @@ pub enum Event {
     Restart,
     Home,
     SetVolume(u8),
-    Apply(Tuning, WeaponProfiles, CombatBalance),
+    Apply(Tuning, WeaponProfiles, CombatBalance, TargetSettings),
     ApplyTargets(TargetSettings),
+    Rules,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -403,6 +419,7 @@ pub struct Menu {
     system_group: SystemGroup,
     target_draft: TargetSettings,
     from_console: bool,
+    pub allow_rules: bool,
     edit: Option<Edit>,
     notice: &'static str,
     language: Language,
@@ -429,6 +446,7 @@ impl Menu {
             system_group: SystemGroup::Movement,
             target_draft: TargetSettings::default(),
             from_console: false,
+            allow_rules: false,
             edit: None,
             notice: "",
             language,
@@ -461,7 +479,8 @@ impl Menu {
         self.language = language;
     }
 
-    pub fn open_developer(&mut self, tuning: Tuning, profiles: &WeaponProfiles) {
+    pub fn open_developer(&mut self, tuning: Tuning, profiles: &WeaponProfiles, targets: TargetSettings) {
+        self.target_draft = targets;
         self.draft = tuning;
         self.profiles = profiles.clone();
         self.balance_draft = combat_balance();
@@ -525,7 +544,6 @@ impl Menu {
                 .map(Section::Melee)
                 .collect();
             list.push(Section::Sound);
-            list.push(Section::Attachments);
             list
         }
     }
@@ -540,13 +558,15 @@ impl Menu {
     fn melee_modules(&self) -> &'static [Module] {
         if self.weapon == WeaponKind::Spear {
             &Module::ALL
+        } else if self.weapon == WeaponKind::Saber {
+            &Module::ALL[..1]
         } else {
             &Module::ALL[..2]
         }
     }
 
     fn detail_fields(&self) -> Vec<Setting> {
-        if self.from_console {
+        if self.from_console || (self.system_tab().is_some() && self.system_group == SystemGroup::Targets) {
             return TargetField::ALL.into_iter().map(Setting::Target).collect();
         }
         if self.system_tab().is_some() {
@@ -691,7 +711,7 @@ impl Menu {
                 vec2(x, y),
             );
         }
-        if matches!(field, Setting::Balance(_)) {
+        if matches!(field, Setting::Balance(_) | Setting::Target(_)) {
             let y = REGION4_VIEW.y + 4.0 + index as f32 * 20.0 - self.scroll_detail;
             return (
                 Rect::new(288.0, y, 16.0, 16.0),
@@ -773,7 +793,7 @@ impl Menu {
 
     pub fn report_saved(&mut self, saved: bool) {
         self.notice = if saved {
-            self.language.text("APPLIED AND SAVED", "已应用并保存")
+            self.language.text("APPLIED AND SAVED", "已保存，出生配置下次部署生效")
         } else {
             self.language
                 .text("APPLIED / SAVE FAILED", "已应用，保存失败")
@@ -950,6 +970,7 @@ impl Menu {
 
         // Damage curve control point dragging takes priority over Region 4 scroll drag.
         if self.section == Section::Curve
+            && self.system_tab().is_none()
             && !self.from_console
             && let Some(gun) = self.gun()
         {
@@ -1061,6 +1082,8 @@ impl Menu {
         // Bottom bar and name bar are outside scroll zones; handle immediate press for instant feedback.
         if press
             && (BACK.contains(pointer)
+                || RELOAD.contains(pointer)
+                || RULES.contains(pointer)
                 || WEAPON_DEFAULTS.contains(pointer)
                 || DEFAULTS.contains(pointer)
                 || APPLY.contains(pointer)
@@ -1076,6 +1099,21 @@ impl Menu {
         if BACK.contains(pointer) {
             self.back_from_settings();
             return Event::Changed;
+        }
+        if RELOAD.contains(pointer) {
+            self.target_draft = TargetSettings::load();
+            if !self.from_console {
+                self.draft = Tuning::load();
+                self.profiles = WeaponProfiles::load();
+                self.balance_draft = CombatBalance::load();
+                self.clamp_scrolls();
+            }
+            self.notice = self.language.text("RELOADED / APPLY TO USE", "已从磁盘重读，等待应用");
+            return Event::None;
+        }
+        if !self.from_console && self.allow_rules && RULES.contains(pointer) {
+            self.close();
+            return Event::Rules;
         }
         if !self.from_console {
             if REGION1_RECT.contains(pointer) {
@@ -1213,9 +1251,12 @@ impl Menu {
             if self.from_console {
                 self.target_draft = TargetSettings::default();
             } else if is_system {
-                let defaults = CombatBalance::default();
+                let defaults = CombatBalance::factory();
                 if reset_all {
                     self.balance_draft = defaults;
+                    self.target_draft = TargetSettings::default();
+                } else if self.system_group == SystemGroup::Targets {
+                    self.target_draft = TargetSettings::default();
                 } else {
                     for &field in self.system_group.fields() {
                         field.set(&mut self.balance_draft, field.get(&defaults));
@@ -1225,7 +1266,7 @@ impl Menu {
                 if reset_all {
                     self.profiles.set_name(self.weapon, "");
                     self.profiles.reset_audio_mods(self.weapon);
-                    *self.draft.gun_mut(gun) = GunSettings::defaults(gun);
+                    *self.draft.gun_mut(gun) = GunSettings::factory(gun);
                 } else if let Some(tab) = self.section.as_gun_tab() {
                     restore_gun_tab(self.draft.gun_mut(gun), gun, tab);
                 } else {
@@ -1234,7 +1275,7 @@ impl Menu {
             } else {
                 self.profiles.set_name(self.weapon, "");
                 self.profiles.reset_audio_mods(self.weapon);
-                *self.profiles.melee_mut(self.weapon) = MeleeProfile::defaults(self.weapon);
+                *self.profiles.melee_mut(self.weapon) = WeaponProfiles::factory().melee(self.weapon);
             }
             self.notice = self
                 .language
@@ -1244,7 +1285,7 @@ impl Menu {
             return if self.from_console {
                 Event::ApplyTargets(self.target_draft)
             } else {
-                Event::Apply(self.draft, self.profiles.clone(), self.balance_draft)
+                Event::Apply(self.draft, self.profiles.clone(), self.balance_draft, self.target_draft)
             };
         }
 
@@ -1614,7 +1655,7 @@ impl Menu {
             let title = field.label(self.language);
             let label_w = if self.from_console {
                 80.0
-            } else if matches!(field, Setting::Balance(_)) {
+            } else if matches!(field, Setting::Balance(_) | Setting::Target(_)) {
                 124.0
             } else if matches!(self.section, Section::Sound) {
                 82.0
@@ -1666,7 +1707,7 @@ impl Menu {
             match sys_tab {
                 SystemTab::Basic => tr(
                     "MOVEMENT · JUMP · SPAWN INVULN · REGEN · HIT WINDOW",
-                    "角色移速/跳跃/重力、复活无敌、脱战回血与同帧合并窗口",
+                    "生命按比例更新，备弹下次发放生效，配件为百分比",
                 ),
                 SystemTab::Sound => tr(
                     "0 = SILENT · RADIUS WHERE SOUND DROPS TO 0 (WRAPS WALLS)",
@@ -1674,7 +1715,7 @@ impl Menu {
                 ),
                 SystemTab::Armor => tr(
                     "ARMOR DAMAGE REDUCTION % & DURABILITY POINTS (SAVED TO JSON)",
-                    "一/二/三级护甲对枪械/近战/投掷物减伤%与护甲耐久点",
+                    "冷兵器含十字弩，耐久按剩余比例更新",
                 ),
                 SystemTab::Throwables => tr(
                     "FRAG · SMOKE · INCENDIARY TUNING (SAVED TO JSON)",
@@ -1731,6 +1772,10 @@ impl Menu {
 
         // Region 5 Bottom Buttons
         button(BACK, tr("BACK", "返回"), pointer, false);
+        button(RELOAD, tr("Load", "重读"), pointer, false);
+        if self.allow_rules && !self.from_console {
+            button(RULES, tr("Rules", "对局规则"), pointer, false);
+        }
         if !self.from_console && self.system_tab().is_some() {
             button(
                 WEAPON_DEFAULTS,
@@ -1988,7 +2033,7 @@ fn handling_fields(gun: Gun) -> &'static [Field] {
 }
 
 fn restore_gun_tab(settings: &mut GunSettings, gun: Gun, tab: GunTab) {
-    let defaults = GunSettings::defaults(gun);
+    let defaults = GunSettings::factory(gun);
     match tab {
         GunTab::Ballistics => {
             for f in BALLISTICS_FIELDS {
@@ -2102,6 +2147,109 @@ fn centered(name: &str, x: f32, y: f32, scale: f32, color: Color) {
 mod tests {
     use super::*;
     #[test]
+    fn developer_balance_roundtrip() {
+        use crate::{ammo::AmmoCaliber, armor::ArmorLevel, attachments::AttachmentKind, balance::set_combat_balance};
+        use std::fs;
+        // Isolate process-wide balance, relative config paths and legacy settings.
+        let dir = std::env::temp_dir().join(format!("lantern-menu-{}", std::process::id()));
+        if std::env::var_os("LANTERN_MENU_TEST_CHILD").is_none() {
+            fs::create_dir(&dir).unwrap();
+            fs::create_dir(dir.join("config")).unwrap();
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000);
+            let status = cmd.current_dir(&dir).env("LOCALAPPDATA", &dir)
+                .env("LANTERN_MENU_TEST_CHILD", "1")
+                .args(["--exact", "gun_menu::tests::developer_balance_roundtrip", "--nocapture"])
+                .status().unwrap();
+            fs::remove_dir_all(dir).unwrap();
+            assert!(status.success());
+            return;
+        }
+        let file = "config/weapons/carbine.json";
+        fs::create_dir("config/weapons").unwrap();
+        fs::write(file, r#"{"damage":7.2,"rate":5,"muzzle_spread":0.6123456789,"custom":47}"#).unwrap();
+        fs::write("config/combat.json", r#"{"smoke_blind_duration":0.8754321}"#).unwrap();
+        let tuning = Tuning::load();
+        assert_eq!(tuning.carbine[Field::AutoInterval], 0.2);
+        assert_eq!(tuning.carbine[Field::Damage], 7.2);
+        let profiles = WeaponProfiles::load();
+        let targets = TargetSettings::default();
+        set_combat_balance(CombatBalance::load());
+        let mut menu = Menu::new(tuning, Language::SimplifiedChinese);
+        menu.open_developer(tuning, &profiles, targets);
+        menu.category = CATEGORIES.len();
+        menu.system_group = SystemGroup::Combat;
+        menu.set_value(Setting::Balance(BalanceField::MaxHp), 250.);
+        menu.handle_developer_click(BACK.center());
+        menu.open_developer(tuning, &profiles, targets);
+        assert_eq!(menu.balance_draft.max_hp, 100.);
+        for (tab, &category) in SystemTab::ALL.iter().enumerate() {
+            menu.category = CATEGORIES.len() + tab;
+            for (index, &group) in category.groups().iter().enumerate() {
+                menu.system_group = group;
+                menu.scroll_sections = menu.max_section_scroll();
+                assert!(menu.system_group_button(index).bottom() <= SYSTEM_GROUPS_RECT.bottom());
+                let fields = menu.detail_fields();
+                assert!(!fields.is_empty());
+                for (index, field) in fields.into_iter().enumerate() {
+                    menu.scroll_detail = (index as f32 * 20.).min(menu.max_detail_scroll());
+                    let (_,cell,plus,_) = menu.detail_controls(index,field);
+                    assert!(cell.y >= REGION4_VIEW.y && cell.bottom() <= REGION4_VIEW.bottom());
+                    let original = menu.value(field);
+                    menu.handle_developer_click(plus.center());
+                    assert!(menu.value(field) >= original);
+                    menu.set_value(field,original);
+                }
+            }
+        }
+        menu.category = CATEGORIES.len();
+        for (group, field, value) in [
+            (SystemGroup::Combat, BalanceField::MaxHp, 150.),
+            (SystemGroup::AmmoStart, BalanceField::AmmoStart556, 71.),
+            (SystemGroup::AmmoBox, BalanceField::AmmoBoxBolt, 9.),
+            (SystemGroup::Mods, BalanceField::BrakeSpread, 87.),
+            (SystemGroup::ArmorDurability, BalanceField::ArmorDurabilityLv2, 181.),
+        ] {
+            menu.system_group = group;
+            let setting = Setting::Balance(field);
+            assert!(menu.detail_fields().contains(&setting));
+            menu.set_value(setting,value);
+            menu.handle_developer_click(DEFAULTS.center());
+            assert_eq!(menu.value(setting), field.get(&CombatBalance::factory()));
+            menu.set_value(setting,value);
+        }
+        menu.system_group = SystemGroup::Targets;
+        menu.set_value(Setting::Target(TargetField::Health), 222.);
+        menu.category = 0;
+        menu.weapon = WeaponKind::Carbine;
+        menu.set_value(Setting::Gun(Field::AutoInterval), 0.12345678);
+        menu.weapon = WeaponKind::Saber;
+        menu.set_value(Setting::Melee(MeleeField::Damage), 15.);
+        let Event::Apply(t,p,b,targets) = menu.handle_developer_click(APPLY.center()) else {panic!()};
+        t.save().unwrap();
+        p.save().unwrap();
+        b.save().unwrap();
+        targets.save().unwrap();
+        let loaded = CombatBalance::load();
+        set_combat_balance(loaded);
+        assert_eq!(crate::editor::combat::max_hp(),150.);
+        assert_eq!(ArmorLevel::Lv2.max_durability_units(),18100);
+        assert_eq!(AmmoCaliber::Mm556.starting_count(),71);
+        assert_eq!(AmmoCaliber::Bolt.pickup_box_count(),9);
+        assert_eq!(AttachmentKind::MuzzleBrake.spread_multiplier(),0.87);
+        assert_eq!(TargetSettings::load().health(),22200);
+        assert_eq!(WeaponProfiles::load().saber.thrust().damage,15);
+        assert_eq!(Tuning::load().carbine[Field::AutoInterval],0.12345678);
+        assert_eq!(Tuning::load().carbine[Field::SingleInterval],0.2);
+        assert_eq!(loaded.smoke_blind_duration,0.8754321);
+        menu.handle_developer_click(RELOAD.center());
+        assert_eq!(menu.balance_draft.max_hp, 150.);
+        let raw = fs::read_to_string(file).unwrap();
+        assert!(raw.contains("0.6123456789") && raw.contains("custom"));
+    }
+
+    #[test]
     fn resetting_rate_preserves_damage_spread_and_curve() {
         let mut gun = GunSettings::defaults(Gun::Carbine);
         gun.set(Field::Damage, 7.25);
@@ -2114,7 +2262,7 @@ mod tests {
         assert!(gun.mode_enabled(FireMode::Burst));
         assert_eq!(
             gun[Field::BurstSpacing],
-            GunSettings::defaults(Gun::Carbine)[Field::BurstSpacing]
+            GunSettings::factory(Gun::Carbine)[Field::BurstSpacing]
         );
         assert_eq!(gun[Field::Damage], 7.25);
         assert_eq!(gun[Field::MuzzleSpread], 8.);

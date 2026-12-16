@@ -9,7 +9,7 @@ use crate::{
         ai::{TeamMessage, TeamPacket, TeamSignal},
         board::{Board, CellKind, MAX_SLOTS, SIDE, TILE},
         combat::{
-            GroundDrop, HP, KillEvent, SupplyCrate, TeamPreset, Trail, default_crate_pool,
+            GroundDrop, max_hp, KillEvent, SupplyCrate, TeamPreset, Trail, default_crate_pool,
         },
     },
     game::{DamagePopup, Game, KillVictim, MAX_HEALTH, Phase},
@@ -278,7 +278,7 @@ impl OnlineMatchState {
             local_pred_height: 0.0,
             motion: Default::default(),
             local_hurt_flash: 0.0,
-            local_prev_hp: HP,
+            local_prev_hp: max_hp(),
             aim_dir: Vec2::X,
             input_accum: 0.0,
             ui_holds_trigger: false,
@@ -2729,7 +2729,7 @@ impl OnlineController {
                 p.facing_left = ms.aim_dir.x < 0.0;
             }
             p.height = ms.local_pred_height;
-            p.health = ((lf.hp / HP).clamp(0.0, 1.0) * f32::from(MAX_HEALTH)).ceil() as u8;
+            p.health = ((lf.hp / max_hp()).clamp(0.0, 1.0) * f32::from(MAX_HEALTH)).ceil() as u8;
             p.armor = ArmorState {
                 level: armor_from_u8(lf.armor_lv),
                 durability_units: lf.armor_hp.max(0.0) as u32,
@@ -2778,7 +2778,7 @@ impl OnlineController {
             ms.game.health_trail = ms
                 .game
                 .health_trail
-                .lerp((lf.hp / HP).clamp(0.0, 1.0), 1.0 - (-8.0 * dt).exp());
+                .lerp((lf.hp / max_hp()).clamp(0.0, 1.0), 1.0 - (-8.0 * dt).exp());
         }
 
         // Refresh exact single-player FogOfWar

@@ -25,7 +25,7 @@ pub(crate) use crate::editor::board::{
 };
 #[allow(unused_imports)]
 pub(crate) use crate::editor::combat::{
-    HP, INTERACT_RADIUS, Level, MatchConfig, MatchMode, MatchStats, PlayMode, Role, ShopItem,
+    HP, max_hp, INTERACT_RADIUS, Level, MatchConfig, MatchMode, MatchStats, PlayMode, Role, ShopItem,
     Slot, TeamPreset, default_crate_pool, skirmish_weapons, weapon_bit,
 };
 #[allow(unused_imports)]
@@ -135,7 +135,7 @@ pub(crate) fn weapon_spec(kind: WeaponKind) -> WeaponSpec {
         } else {
             s[Field::SingleInterval]
         }
-        .max(0.05);
+        .max(0.03);
         let pellets = s[Field::Pellets].max(1.0);
         let dmg = s[Field::Damage] * pellets;
         return WeaponSpec {

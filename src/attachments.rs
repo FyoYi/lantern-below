@@ -113,17 +113,17 @@ impl AttachmentKind {
         }
     }
 
-    pub const fn recoil_multiplier(self) -> f32 {
+    pub fn recoil_multiplier(self) -> f32 {
         match self {
-            Self::MuzzleBrake => 0.85,
-            Self::VerticalGrip => 0.80,
+            Self::MuzzleBrake => f32::from(crate::balance::combat_balance().brake_recoil) / 100.,
+            Self::VerticalGrip => f32::from(crate::balance::combat_balance().grip_recoil) / 100.,
         }
     }
 
-    pub const fn spread_multiplier(self) -> f32 {
+    pub fn spread_multiplier(self) -> f32 {
         match self {
-            Self::MuzzleBrake => 0.90,
-            Self::VerticalGrip => 1.00,
+            Self::MuzzleBrake => f32::from(crate::balance::combat_balance().brake_spread) / 100.,
+            Self::VerticalGrip => f32::from(crate::balance::combat_balance().grip_spread) / 100.,
         }
     }
 

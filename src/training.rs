@@ -48,7 +48,7 @@ impl TargetField {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct TargetSettings([f32; TargetField::ALL.len()]);
 
 impl Default for TargetSettings {
@@ -734,23 +734,23 @@ mod tests {
         let mut range = TrainingRange::new(settings);
         assert_eq!(range.targets[0].armor, ArmorState::from_level(ArmorLevel::Lv1));
 
-        // 10.0 damage vs Lv.1 (20% bullet reduction, 5.0 durability): deals 8.0, absorbs 2.0.
+        // 10.0 damage vs Lv.1 (30% bullet reduction, 100 durability): deals 7, absorbs 3.
         let dealt_bullet = range.hit(0, 0.0, 1000, Vec2::X, DamageSource::Bullet);
-        assert_eq!(dealt_bullet, 800);
-        assert_eq!(range.targets[0].health, 1200);
-        assert_eq!(range.targets[0].armor.durability_units, 300);
+        assert_eq!(dealt_bullet, 700);
+        assert_eq!(range.targets[0].health, 1300);
+        assert_eq!(range.targets[0].armor.durability_units, 9700);
 
-        // Melee reduction is halved (10%): 10.0 melee deals 9.0, absorbs 1.0.
+        // Melee reduction is 15%.
         let dealt_melee = range.hit(0, 0.1, 1000, Vec2::X, DamageSource::Melee);
-        assert_eq!(dealt_melee, 900);
-        assert_eq!(range.targets[0].health, 300);
-        assert_eq!(range.targets[0].armor.durability_units, 200);
+        assert_eq!(dealt_melee, 850);
+        assert_eq!(range.targets[0].health, 450);
+        assert_eq!(range.targets[0].armor.durability_units, 9550);
 
-        // Throwable reduction (10% for Lv.1): 5.0 throwable -> 4.5 HP (clamped to 3.0 remaining), 0.5 absorbed.
+        // Throwable reduction (10% for Lv.1): 5.0 throwable -> 4.5 HP, 0.5 absorbed.
         let dealt_frag = range.hit(0, 0.2, 500, Vec2::X, DamageSource::Throwable);
-        assert_eq!(dealt_frag, 300);
+        assert_eq!(dealt_frag, 450);
         assert_eq!(range.targets[0].health, 0);
-        assert_eq!(range.targets[0].armor.durability_units, 150);
+        assert_eq!(range.targets[0].armor.durability_units, 9500);
         assert!(range.targets[0].knocked_at.is_some());
 
         // Advancing past recovery restores full target HP and fresh Lv.1 vest.

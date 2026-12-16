@@ -269,6 +269,7 @@ pub async fn run_client() {
         let pointer = (mouse - origin) / scale;
 
         // Global UI overlay (Developer weapon settings / Target console).
+        gun_menu.allow_rules = screen == AppScreen::MainMenu;
         let dev_open_before = gun_menu.open();
         let dev_event = if screen == AppScreen::Online {
             Event::None
@@ -276,16 +277,26 @@ pub async fn run_client() {
             gun_menu.update(pointer, tuning, targets, &profiles)
         };
         match dev_event {
-            Event::Apply(values, weapon_profiles, balance) => {
+            Event::Apply(values, weapon_profiles, balance, target_values) => {
+                let old = balance::combat_balance();
+                session.game.rescale_vitals(&old, &balance);
+                balance::set_combat_balance(balance);
+                let targets_changed = targets != target_values;
+                if targets_changed {
+                    targets = target_values;
+                    if let Some(range) = &mut session.game.training {
+                        range.apply_settings(targets);
+                    }
+                }
                 tuning = values;
                 profiles = weapon_profiles;
-                balance::set_combat_balance(balance);
                 bots::sdk::sync_weapon_specs(&tuning, &profiles);
                 session.game.apply_tuning(tuning);
                 session.game.apply_profiles(profiles.clone());
                 let saved = tuning.save().is_ok()
                     && profiles.save().is_ok()
-                    && balance.save().is_ok();
+                    && balance.save().is_ok()
+                    && (!targets_changed || targets.save().is_ok());
                 gun_menu.report_saved(saved);
                 game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
             }
@@ -296,6 +307,10 @@ pub async fn run_client() {
                 }
                 gun_menu.report_saved(targets.save().is_ok());
                 game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
+            }
+            Event::Rules => {
+                screen = AppScreen::Editor;
+                menu_sys.stack.clear();
             }
             Event::SetVolume(level) => {
                 settings.master_volume = level.min(100);
@@ -590,7 +605,7 @@ pub async fn run_client() {
                         );
                     }
                     MenuCommand::OpenDevWeapons => {
-                        gun_menu.open_developer(tuning, &profiles);
+                        gun_menu.open_developer(tuning, &profiles, targets);
                     }
                     MenuCommand::Quit => {
                         let _ = stats.save();
@@ -1351,7 +1366,7 @@ pub async fn run_client() {
                     menu_sys.stack.replace(MenuPage::MainMenu);
                 }
                 MenuCommand::OpenDevWeapons => {
-                    gun_menu.open_developer(tuning, &profiles);
+                    gun_menu.open_developer(tuning, &profiles, targets);
                 }
                 MenuCommand::SettingsChanged {
                     resolution_changed,

@@ -11,6 +11,51 @@ pub enum JsonValue {
 }
 
 impl JsonValue {
+    /// Merge only fields that changed in the typed editor. Preserve sparse files,
+    /// unknown fields, and the original precision of unedited arrays and numbers.
+    pub fn save_changes(&self, path: &std::path::Path, previous: &Self) -> std::io::Result<()> {
+        use std::fs;
+        let mut root = match fs::read_to_string(path) {
+            Ok(raw) => Self::parse(&raw).ok_or_else(|| std::io::Error::other("invalid JSON"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.clone(),
+            Err(e) => return Err(e),
+        };
+        if !matches!(root, Self::Object(_)) {
+            return Err(std::io::Error::other("expected JSON object"));
+        }
+        if path.exists() && self == previous {
+            return Ok(());
+        }
+        root.merge_changes(previous, self);
+        let temp = path.with_extension("json.tmp");
+        fs::write(&temp, root.to_pretty_string())?;
+        fs::rename(temp, path)
+    }
+
+    fn merge_changes(&mut self, old: &Self, new: &Self) {
+        if old == new { return; }
+        match (self, old, new) {
+            (Self::Object(dst), Self::Object(before), Self::Object(after)) => {
+                dst.retain(|(key, _)| !before.iter().any(|(k, _)| k == key) || new.get(key).is_some());
+                for (key, value) in after {
+                    if old.get(key) == Some(value) { continue; }
+                    if let Some((_, item)) = dst.iter_mut().find(|(k, _)| k == key) {
+                        item.merge_changes(old.get(key).unwrap_or(&Self::Null), value);
+                    } else {
+                        dst.push((key.clone(), value.clone()));
+                    }
+                }
+            }
+            (Self::Array(dst), Self::Array(before), Self::Array(after))
+                if dst.len() == after.len() && before.len() == after.len() => {
+                for ((item, a), b) in dst.iter_mut().zip(before).zip(after) {
+                    item.merge_changes(a, b);
+                }
+            }
+            (dst, _, value) => *dst = value.clone(),
+        }
+    }
+
     pub fn as_f32(&self) -> Option<f32> {
         match self {
             Self::Number(n) if n.is_finite() => Some(*n as f32),
@@ -85,17 +130,11 @@ impl JsonValue {
             Self::Number(n) => {
                 if !n.is_finite() {
                     out.push('0');
-                } else if (n.fract()).abs() < 1e-9 && n.abs() < 1e12 {
-                    let rounded = (*n).round();
-                    let _ = write!(out, "{rounded:.0}");
+                } else if f64::from(*n as f32) == *n {
+                    // Shortest round-tripping decimal for edited gameplay values.
+                    let _ = write!(out, "{}", *n as f32);
                 } else {
-                    let s = format!("{n:.6}");
-                    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
-                    out.push_str(if trimmed.is_empty() || trimmed == "-0" {
-                        "0"
-                    } else {
-                        trimmed
-                    });
+                    let _ = write!(out, "{n}");
                 }
             }
             Self::String(s) => write_escaped_str(out, s),

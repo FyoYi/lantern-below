@@ -126,9 +126,9 @@ fn result_credits_effective_damage_once_and_does_not_replay_last_frame_audio() {
     let mut game = Game::for_map(Map::Skirmish(setup));
     let b = game.battle.as_mut().unwrap();
     assert_eq!(b.player_hit(1, 105, crate::armor::DamageSource::Bullet), 105);
-    assert_eq!(b.player_hit(1, 1500, crate::armor::DamageSource::Bullet), 1095);
+    assert_eq!(b.player_hit(1, 15000, crate::armor::DamageSource::Bullet), 9895);
     assert_eq!(b.player_hit(1, 25, crate::armor::DamageSource::Bullet), 0);
-    assert_eq!(b.stats[0].damage, 1200);
+    assert_eq!(b.stats[0].damage, 10000);
     assert_eq!(b.stats[0].eliminations, 1);
     game.update(1. / 60., Default::default());
     assert!(matches!(game.phase, Phase::Won));

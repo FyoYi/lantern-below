@@ -2,7 +2,7 @@ use super::{
     board::{
         Board, CELLS, CellKind, MAX_SLOTS, RADIUS, TILE, cell, center, index,
     },
-    combat::{HP, INTERACT_RADIUS, Level, MatchMode, MatchStats, PlayMode, REGEN_DELAY, skirmish_weapons},
+    combat::{max_hp, INTERACT_RADIUS, Level, MatchMode, MatchStats, PlayMode, REGEN_DELAY, skirmish_weapons},
     fog::{self, COS_HALF_FOV, HALF_FOV},
 };
 use crate::{
@@ -540,7 +540,7 @@ impl Default for EnemyBelief {
             last_heard: -100.0,
             last_sound_kind: None,
             reloading_until: -100.0,
-            last_hp: HP,
+            last_hp: max_hp(),
             weapon: WeaponKind::Carbine,
             visible_now: false,
         }

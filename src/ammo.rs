@@ -80,23 +80,25 @@ impl AmmoCaliber {
         }
     }
 
-    pub const fn pickup_box_count(self) -> u16 {
+    pub fn pickup_box_count(self) -> u16 {
+        let bal = crate::balance::combat_balance();
         match self {
-            Self::Mm9 => 30,
-            Self::Mm556 => 30,
-            Self::Mm762 => 15,
-            Self::Gauge12 => 8,
-            Self::Bolt => 6,
+            Self::Mm9 => bal.ammo_box_9,
+            Self::Mm556 => bal.ammo_box_556,
+            Self::Mm762 => bal.ammo_box_762,
+            Self::Gauge12 => bal.ammo_box_shell,
+            Self::Bolt => bal.ammo_box_bolt,
         }
     }
 
-    pub const fn starting_count(self) -> u16 {
+    pub fn starting_count(self) -> u16 {
+        let bal = crate::balance::combat_balance();
         match self {
-            Self::Mm9 => 45,
-            Self::Mm556 => 60,
-            Self::Mm762 => 20,
-            Self::Gauge12 => 12,
-            Self::Bolt => 8,
+            Self::Mm9 => bal.ammo_start_9,
+            Self::Mm556 => bal.ammo_start_556,
+            Self::Mm762 => bal.ammo_start_762,
+            Self::Gauge12 => bal.ammo_start_shell,
+            Self::Bolt => bal.ammo_start_bolt,
         }
     }
 

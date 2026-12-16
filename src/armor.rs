@@ -24,6 +24,7 @@ pub enum ArmorLevel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DamageSource {
     Bullet,
+    Bolt,
     Melee,
     Throwable,
 }
@@ -32,6 +33,12 @@ pub enum DamageSource {
 pub struct ArmorState {
     pub level: ArmorLevel,
     pub durability_units: u32,
+}
+
+impl DamageSource {
+    pub fn projectile(kind: crate::weapon::WeaponKind) -> Self {
+        if kind == crate::weapon::WeaponKind::Crossbow { Self::Bolt } else { Self::Bullet }
+    }
 }
 
 impl ArmorLevel {
@@ -51,14 +58,9 @@ impl ArmorLevel {
         self as u8
     }
 
-    pub const fn max_durability_units(self) -> u32 {
-        let points = match self {
-            Self::None => 0,
-            Self::Lv1 => 5,
-            Self::Lv2 => 10,
-            Self::Lv3 => 15,
-        };
-        points * (HEALTH_UNITS_PER_POINT as u32)
+    pub fn max_durability_units(self) -> u32 {
+        crate::balance::combat_balance().armor_durability_points[self.tier() as usize]
+            * u32::from(HEALTH_UNITS_PER_POINT)
     }
 
     pub fn bullet_reduction_pct(self) -> u32 {
@@ -70,7 +72,7 @@ impl ArmorLevel {
         let idx = self.tier() as usize;
         match source {
             DamageSource::Bullet => bal.armor_bullet_reduction_pct[idx],
-            DamageSource::Melee => bal.armor_melee_reduction_pct[idx],
+            DamageSource::Bolt | DamageSource::Melee => bal.armor_melee_reduction_pct[idx],
             DamageSource::Throwable => bal.armor_throwable_reduction_pct[idx],
         }
     }
@@ -104,7 +106,7 @@ impl ArmorState {
         durability_units: 0,
     };
 
-    pub const fn from_level(level: ArmorLevel) -> Self {
+    pub fn from_level(level: ArmorLevel) -> Self {
         Self {
             level,
             durability_units: level.max_durability_units(),
@@ -156,20 +158,20 @@ mod tests {
     #[test]
     fn armor_tiers_reduce_bullet_damage_and_deduct_absorbed_durability() {
         let mut lv1 = ArmorState::from_level(ArmorLevel::Lv1);
-        assert_eq!(lv1.durability_units, 500);
-        assert_eq!(lv1.absorb(1000, DamageSource::Bullet), (800, 200));
+        assert_eq!(lv1.durability_units, 10000);
+        assert_eq!(lv1.absorb(1000, DamageSource::Bullet), (700, 300));
         assert_eq!(lv1.level, ArmorLevel::Lv1);
-        assert_eq!(lv1.durability_units, 300);
+        assert_eq!(lv1.durability_units, 9700);
 
         let mut lv2 = ArmorState::from_level(ArmorLevel::Lv2);
-        assert_eq!(lv2.durability_units, 1000);
-        assert_eq!(lv2.absorb(1000, DamageSource::Bullet), (600, 400));
-        assert_eq!(lv2.durability_units, 600);
+        assert_eq!(lv2.durability_units, 10000);
+        assert_eq!(lv2.absorb(1000, DamageSource::Bullet), (550, 450));
+        assert_eq!(lv2.durability_units, 9550);
 
         let mut lv3 = ArmorState::from_level(ArmorLevel::Lv3);
-        assert_eq!(lv3.durability_units, 1500);
+        assert_eq!(lv3.durability_units, 10000);
         assert_eq!(lv3.absorb(1000, DamageSource::Bullet), (400, 600));
-        assert_eq!(lv3.durability_units, 900);
+        assert_eq!(lv3.durability_units, 9400);
     }
 
     #[test]
@@ -188,21 +190,21 @@ mod tests {
     #[test]
     fn melee_and_throwables_apply_partial_armor_reduction() {
         let mut lv1 = ArmorState::from_level(ArmorLevel::Lv1);
-        assert_eq!(lv1.absorb(1000, DamageSource::Melee), (900, 100));
-        assert_eq!(lv1.durability_units, 400);
+        assert_eq!(lv1.absorb(1000, DamageSource::Melee), (850, 150));
+        assert_eq!(lv1.durability_units, 9850);
         assert_eq!(lv1.absorb(1000, DamageSource::Throwable), (900, 100));
-        assert_eq!(lv1.durability_units, 300);
+        assert_eq!(lv1.durability_units, 9750);
 
         let mut lv2 = ArmorState::from_level(ArmorLevel::Lv2);
-        assert_eq!(lv2.absorb(1000, DamageSource::Melee), (800, 200));
-        assert_eq!(lv2.durability_units, 800);
+        assert_eq!(lv2.absorb(1000, DamageSource::Melee), (770, 230));
+        assert_eq!(lv2.durability_units, 9770);
         assert_eq!(lv2.absorb(1000, DamageSource::Throwable), (800, 200));
-        assert_eq!(lv2.durability_units, 600);
+        assert_eq!(lv2.durability_units, 9570);
 
         let mut lv3 = ArmorState::from_level(ArmorLevel::Lv3);
         assert_eq!(lv3.absorb(1000, DamageSource::Melee), (700, 300));
-        assert_eq!(lv3.durability_units, 1200);
+        assert_eq!(lv3.durability_units, 9700);
         assert_eq!(lv3.absorb(1000, DamageSource::Throwable), (700, 300));
-        assert_eq!(lv3.durability_units, 900);
+        assert_eq!(lv3.durability_units, 9400);
     }
 }

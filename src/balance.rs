@@ -45,6 +45,21 @@ pub fn config_weapons_dir() -> PathBuf {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CombatBalance {
+    pub ammo_start_9: u16,
+    pub ammo_start_556: u16,
+    pub ammo_start_762: u16,
+    pub ammo_start_shell: u16,
+    pub ammo_start_bolt: u16,
+    pub ammo_box_9: u16,
+    pub ammo_box_556: u16,
+    pub ammo_box_762: u16,
+    pub ammo_box_shell: u16,
+    pub ammo_box_bolt: u16,
+    pub brake_recoil: u16,
+    pub brake_spread: u16,
+    pub grip_recoil: u16,
+    pub grip_spread: u16,
+    pub max_hp: f32,
     pub armor_bullet_reduction_pct: [u32; 4],
     pub armor_melee_reduction_pct: [u32; 4],
     pub armor_throwable_reduction_pct: [u32; 4],
@@ -109,10 +124,25 @@ pub struct CombatBalance {
 impl Default for CombatBalance {
     fn default() -> Self {
         Self {
-            armor_bullet_reduction_pct: [0, 20, 40, 60],
-            armor_melee_reduction_pct: [0, 10, 20, 30],
+            ammo_start_9: 45,
+            ammo_start_556: 60,
+            ammo_start_762: 20,
+            ammo_start_shell: 12,
+            ammo_start_bolt: 8,
+            ammo_box_9: 30,
+            ammo_box_556: 30,
+            ammo_box_762: 15,
+            ammo_box_shell: 8,
+            ammo_box_bolt: 6,
+            brake_recoil: 85,
+            brake_spread: 90,
+            grip_recoil: 80,
+            grip_spread: 100,
+            max_hp: 100.,
+            armor_bullet_reduction_pct: [0, 30, 45, 60],
+            armor_melee_reduction_pct: [0, 15, 23, 30],
             armor_throwable_reduction_pct: [0, 10, 20, 30],
-            armor_durability_points: [0, 5, 10, 15],
+            armor_durability_points: [0, 100, 100, 100],
             frag_max_damage: 9.5,
             frag_min_damage: 2.8,
             frag_radius: 76.0,
@@ -178,13 +208,18 @@ impl CombatBalance {
     }
 
     #[cfg_attr(test, allow(dead_code))]
-    pub fn load() -> Self {
+    pub fn factory() -> Self {
         let mut out = Self::default();
         if let Some(raw) = embedded::EMBEDDED_COMBAT_JSON
             && let Some(root) = JsonValue::parse(raw)
         {
             out.apply_json(&root);
         }
+        out
+    }
+
+    pub fn load() -> Self {
+        let mut out = Self::factory();
         if let Ok(raw) = fs::read_to_string(Self::path())
             && let Some(root) = JsonValue::parse(&raw)
         {
@@ -199,9 +234,7 @@ impl CombatBalance {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let temp = path.with_extension("json.tmp");
-        fs::write(&temp, self.to_json().to_pretty_string())?;
-        fs::rename(temp, path)
+        self.to_json().save_changes(&path, &Self::load().to_json())
     }
 
     pub fn apply_json(&mut self, root: &JsonValue) {
@@ -209,7 +242,7 @@ impl CombatBalance {
             if let Some(arr) = root.get(key).and_then(JsonValue::as_array) {
                 for (i, item) in arr.iter().take(3).enumerate() {
                     if let Some(v) = item.as_u32() {
-                        dst[i + 1] = v;
+                        dst[i + 1] = v.min(if key == "armor_durability_points" { 655 } else { 100 });
                     }
                 }
             }
@@ -233,6 +266,21 @@ impl CombatBalance {
                 *dst = v.clamp(min, max);
             }
         };
+        if let Some(v) = root.f32_field("ammo_start_9") { BalanceField::AmmoStart9.set(self, v); }
+        if let Some(v) = root.f32_field("ammo_start_556") { BalanceField::AmmoStart556.set(self, v); }
+        if let Some(v) = root.f32_field("ammo_start_762") { BalanceField::AmmoStart762.set(self, v); }
+        if let Some(v) = root.f32_field("ammo_start_shell") { BalanceField::AmmoStartShell.set(self, v); }
+        if let Some(v) = root.f32_field("ammo_start_bolt") { BalanceField::AmmoStartBolt.set(self, v); }
+        if let Some(v) = root.f32_field("ammo_box_9") { BalanceField::AmmoBox9.set(self, v); }
+        if let Some(v) = root.f32_field("ammo_box_556") { BalanceField::AmmoBox556.set(self, v); }
+        if let Some(v) = root.f32_field("ammo_box_762") { BalanceField::AmmoBox762.set(self, v); }
+        if let Some(v) = root.f32_field("ammo_box_shell") { BalanceField::AmmoBoxShell.set(self, v); }
+        if let Some(v) = root.f32_field("ammo_box_bolt") { BalanceField::AmmoBoxBolt.set(self, v); }
+        if let Some(v) = root.f32_field("brake_recoil") { BalanceField::BrakeRecoil.set(self, v); }
+        if let Some(v) = root.f32_field("brake_spread") { BalanceField::BrakeSpread.set(self, v); }
+        if let Some(v) = root.f32_field("grip_recoil") { BalanceField::GripRecoil.set(self, v); }
+        if let Some(v) = root.f32_field("grip_spread") { BalanceField::GripSpread.set(self, v); }
+        read_f32("max_hp", &mut self.max_hp, 1., 655.);
         read_f32("frag_max_damage", &mut self.frag_max_damage, 0.5, 100.0);
         read_f32("frag_min_damage", &mut self.frag_min_damage, 0.0, 100.0);
         read_f32("frag_radius", &mut self.frag_radius, 8.0, 400.0);
@@ -372,6 +420,21 @@ impl CombatBalance {
         };
         let num = |v: f32| JsonValue::Number(f64::from(v));
         JsonValue::Object(vec![
+            ("ammo_start_9".into(), num(self.ammo_start_9 as f32)),
+            ("ammo_start_556".into(), num(self.ammo_start_556 as f32)),
+            ("ammo_start_762".into(), num(self.ammo_start_762 as f32)),
+            ("ammo_start_shell".into(), num(self.ammo_start_shell as f32)),
+            ("ammo_start_bolt".into(), num(self.ammo_start_bolt as f32)),
+            ("ammo_box_9".into(), num(self.ammo_box_9 as f32)),
+            ("ammo_box_556".into(), num(self.ammo_box_556 as f32)),
+            ("ammo_box_762".into(), num(self.ammo_box_762 as f32)),
+            ("ammo_box_shell".into(), num(self.ammo_box_shell as f32)),
+            ("ammo_box_bolt".into(), num(self.ammo_box_bolt as f32)),
+            ("brake_recoil".into(), num(self.brake_recoil as f32)),
+            ("brake_spread".into(), num(self.brake_spread as f32)),
+            ("grip_recoil".into(), num(self.grip_recoil as f32)),
+            ("grip_spread".into(), num(self.grip_spread as f32)),
+            ("max_hp".into(), num(self.max_hp)),
             (
                 "armor_bullet_reduction_pct".into(),
                 u32_3(self.armor_bullet_reduction_pct),
@@ -458,6 +521,21 @@ impl CombatBalance {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BalanceField {
+    AmmoStart9,
+    AmmoStart556,
+    AmmoStart762,
+    AmmoStartShell,
+    AmmoStartBolt,
+    AmmoBox9,
+    AmmoBox556,
+    AmmoBox762,
+    AmmoBoxShell,
+    AmmoBoxBolt,
+    BrakeRecoil,
+    BrakeSpread,
+    GripRecoil,
+    GripSpread,
+    MaxHp,
     WalkSpeed,
     RunSpeed,
     AimWalkScale,
@@ -531,6 +609,21 @@ impl BalanceField {
     pub fn label(self, language: crate::localization::Language) -> &'static str {
         use BalanceField::*;
         let (en, zh) = match self {
+            AmmoStart9 => ("AmmoStart9", "9mm初始备弹"),
+            AmmoStart556 => ("AmmoStart556", "5.56初始备弹"),
+            AmmoStart762 => ("AmmoStart762", "7.62初始备弹"),
+            AmmoStartShell => ("AmmoStartShell", "霰弹初始备弹"),
+            AmmoStartBolt => ("AmmoStartBolt", "弩箭初始备弹"),
+            AmmoBox9 => ("AmmoBox9", "9mm每盒数量"),
+            AmmoBox556 => ("AmmoBox556", "5.56每盒数量"),
+            AmmoBox762 => ("AmmoBox762", "7.62每盒数量"),
+            AmmoBoxShell => ("AmmoBoxShell", "霰弹每盒数量"),
+            AmmoBoxBolt => ("AmmoBoxBolt", "弩箭每盒数量"),
+            BrakeRecoil => ("BrakeRecoil", "制退器后坐倍率%"),
+            BrakeSpread => ("BrakeSpread", "制退器散布倍率%"),
+            GripRecoil => ("GripRecoil", "垂直握把后坐倍率%"),
+            GripSpread => ("GripSpread", "垂直握把散布倍率%"),
+            MaxHp => ("MAX HP", "对战最大生命"),
             WalkSpeed => ("WALK SPEED", "步行速度"),
             RunSpeed => ("RUN SPEED", "冲刺速度"),
             AimWalkScale => ("ADS MOVE X", "开镜移速倍率"),
@@ -554,9 +647,9 @@ impl BalanceField {
             ArmorBulletLv1 => ("LV1 BULLET %", "一级甲枪械减伤%"),
             ArmorBulletLv2 => ("LV2 BULLET %", "二级甲枪械减伤%"),
             ArmorBulletLv3 => ("LV3 BULLET %", "三级甲枪械减伤%"),
-            ArmorMeleeLv1 => ("LV1 MELEE %", "一级甲近战减伤%"),
-            ArmorMeleeLv2 => ("LV2 MELEE %", "二级甲近战减伤%"),
-            ArmorMeleeLv3 => ("LV3 MELEE %", "三级甲近战减伤%"),
+            ArmorMeleeLv1 => ("LV1 MELEE %", "一级甲冷兵器减伤%"),
+            ArmorMeleeLv2 => ("LV2 MELEE %", "二级甲冷兵器减伤%"),
+            ArmorMeleeLv3 => ("LV3 MELEE %", "三级甲冷兵器减伤%"),
             ArmorThrowLv1 => ("LV1 THROW %", "一级甲投掷减伤%"),
             ArmorThrowLv2 => ("LV2 THROW %", "二级甲投掷减伤%"),
             ArmorThrowLv3 => ("LV3 THROW %", "三级甲投掷减伤%"),
@@ -623,8 +716,23 @@ impl BalanceField {
             SoundDetourPenalty => (0.0, 2.0, 0.05),
             SoundSpeed => (60.0, 2400.0, 20.0),
             ArmorBulletLv1 | ArmorBulletLv2 | ArmorBulletLv3 | ArmorMeleeLv1 | ArmorMeleeLv2
-            | ArmorMeleeLv3 | ArmorThrowLv1 | ArmorThrowLv2 | ArmorThrowLv3 => (0.0, 95.0, 5.0),
-            ArmorDurabilityLv1 | ArmorDurabilityLv2 | ArmorDurabilityLv3 => (0.0, 100.0, 1.0),
+            | ArmorMeleeLv3 | ArmorThrowLv1 | ArmorThrowLv2 | ArmorThrowLv3 => (0.0, 100.0, 1.0),
+            AmmoStart9 => (0., 90., 1.),
+            AmmoStart556 => (0., 90., 1.),
+            AmmoStart762 => (0., 45., 1.),
+            AmmoStartShell => (0., 24., 1.),
+            AmmoStartBolt => (0., 18., 1.),
+            AmmoBox9 => (1., 90., 1.),
+            AmmoBox556 => (1., 90., 1.),
+            AmmoBox762 => (1., 45., 1.),
+            AmmoBoxShell => (1., 24., 1.),
+            AmmoBoxBolt => (1., 18., 1.),
+            BrakeRecoil => (40., 150., 1.),
+            BrakeSpread => (40., 150., 1.),
+            GripRecoil => (40., 150., 1.),
+            GripSpread => (40., 150., 1.),
+            MaxHp => (1., 655., 1.),
+            ArmorDurabilityLv1 | ArmorDurabilityLv2 | ArmorDurabilityLv3 => (0.0, 655.0, 1.0),
             FragMaxDamage => (0.5, 100.0, 0.5),
             FragMinDamage => (0.0, 100.0, 0.5),
             FragRadius => (8.0, 400.0, 4.0),
@@ -660,6 +768,21 @@ impl BalanceField {
     pub fn get(self, b: &CombatBalance) -> f32 {
         use BalanceField::*;
         match self {
+            AmmoStart9 => b.ammo_start_9 as f32,
+            AmmoStart556 => b.ammo_start_556 as f32,
+            AmmoStart762 => b.ammo_start_762 as f32,
+            AmmoStartShell => b.ammo_start_shell as f32,
+            AmmoStartBolt => b.ammo_start_bolt as f32,
+            AmmoBox9 => b.ammo_box_9 as f32,
+            AmmoBox556 => b.ammo_box_556 as f32,
+            AmmoBox762 => b.ammo_box_762 as f32,
+            AmmoBoxShell => b.ammo_box_shell as f32,
+            AmmoBoxBolt => b.ammo_box_bolt as f32,
+            BrakeRecoil => b.brake_recoil as f32,
+            BrakeSpread => b.brake_spread as f32,
+            GripRecoil => b.grip_recoil as f32,
+            GripSpread => b.grip_spread as f32,
+            MaxHp => b.max_hp,
             WalkSpeed => b.walk_speed,
             RunSpeed => b.run_speed,
             AimWalkScale => b.aim_walk_scale,
@@ -735,6 +858,21 @@ impl BalanceField {
         let (min, max, _) = self.limits();
         let v = value.clamp(min, max);
         match self {
+            AmmoStart9 => b.ammo_start_9 = v.round() as u16,
+            AmmoStart556 => b.ammo_start_556 = v.round() as u16,
+            AmmoStart762 => b.ammo_start_762 = v.round() as u16,
+            AmmoStartShell => b.ammo_start_shell = v.round() as u16,
+            AmmoStartBolt => b.ammo_start_bolt = v.round() as u16,
+            AmmoBox9 => b.ammo_box_9 = v.round() as u16,
+            AmmoBox556 => b.ammo_box_556 = v.round() as u16,
+            AmmoBox762 => b.ammo_box_762 = v.round() as u16,
+            AmmoBoxShell => b.ammo_box_shell = v.round() as u16,
+            AmmoBoxBolt => b.ammo_box_bolt = v.round() as u16,
+            BrakeRecoil => b.brake_recoil = v.round() as u16,
+            BrakeSpread => b.brake_spread = v.round() as u16,
+            GripRecoil => b.grip_recoil = v.round() as u16,
+            GripSpread => b.grip_spread = v.round() as u16,
+            MaxHp => b.max_hp = (v * 100.).round() / 100.,
             WalkSpeed => b.walk_speed = v,
             RunSpeed => b.run_speed = v,
             AimWalkScale => b.aim_walk_scale = v,

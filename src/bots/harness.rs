@@ -551,7 +551,7 @@ impl TrainingEnv {
                 heard_events: Vec::new(),
                 last_hit: None,
             })),
-            prev_hp: HP,
+            prev_hp: max_hp(),
             prev_kills: 0,
             prev_deaths: 0,
             prev_damage: 0,
@@ -1493,6 +1493,9 @@ mod tests {
             &Tuning::default(),
             &WeaponProfiles::default(),
         );
+        // Keep the original 12 HP fire-hazard breakpoint as a wounded-player fixture.
+        b1.fighters[0].as_mut().unwrap().hp = 12.;
+        b2.fighters[0].as_mut().unwrap().hp = 12.;
         b1.set_custom_bot(0, Box::new(IdleJumpBot));
         b2.set_custom_bot(0, Box::new(IdleJumpBot));
         let p1 = b1.fighters[0].as_ref().unwrap().pos;
@@ -1658,17 +1661,26 @@ mod tests {
             vest.absorb(raw, crate::armor::DamageSource::Bullet).0
         };
         let hp_units = (HP * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT)).round() as u32;
-        assert!(dmg_at(50.0, ArmorLevel::None) >= hp_units);
-        assert!(dmg_at(950.0, ArmorLevel::None) >= hp_units);
-        assert!(dmg_at(50.0, ArmorLevel::Lv1) >= hp_units);
-        assert!(dmg_at(950.0, ArmorLevel::Lv1) >= hp_units);
-        assert!(dmg_at(100.0, ArmorLevel::Lv2) >= hp_units);
+        assert!(dmg_at(50.0, ArmorLevel::None) < hp_units);
+        assert!(dmg_at(950.0, ArmorLevel::None) < hp_units);
+        assert!(dmg_at(50.0, ArmorLevel::Lv1) < hp_units);
+        assert!(dmg_at(950.0, ArmorLevel::Lv1) < hp_units);
+        assert!(dmg_at(100.0, ArmorLevel::Lv2) < hp_units);
         assert!(dmg_at(400.0, ArmorLevel::Lv2) < hp_units);
         assert!(dmg_at(10.0, ArmorLevel::Lv3) < hp_units);
 
-        assert!(tuning.shotgun[Field::MuzzleSpread] <= 14.1);
+        assert_eq!(s[Field::Damage], 95.);
+        assert!(dmg_at(100., ArmorLevel::Lv2) * 2 >= hp_units);
+        assert!(dmg_at(400., ArmorLevel::Lv2) * 2 < hp_units);
         assert!(!tuning.shotgun.mode_enabled(FireMode::Auto));
         assert!(tuning.shotgun.mode_enabled(FireMode::Single));
+    }
+
+    #[test]
+    fn shotgun_spread_design_limit() {
+        // Pre-existing design target conflicts with the shipped 18 degree setting.
+        let tuning = Tuning::load();
+        assert!(tuning.shotgun[Field::MuzzleSpread] <= 14.1);
     }
 
     #[test]

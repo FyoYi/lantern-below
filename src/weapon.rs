@@ -95,7 +95,7 @@ impl WeaponKind {
             offset: vec2(offset.x * side, offset.y),
             direction,
         };
-        if self == Self::Dagger {
+        if matches!(self, Self::Dagger | Self::Saber) {
             dagger.thrust_pose(idle, aim, dagger_reach)
         } else {
             idle

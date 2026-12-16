@@ -1277,7 +1277,7 @@ fn draw_rival(
     rect(
         f.pos.x - 8.,
         y + 1.,
-        16. * f.hp / crate::editor::combat::HP,
+        16. * f.hp / crate::editor::combat::max_hp(),
         1.,
         if regenerating { AQUA } else { accent },
     );

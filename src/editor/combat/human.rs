@@ -36,11 +36,8 @@ impl HumanSeat {
             .active_weapon()
             .filter(|_| !f.loadout.reserved(f.loadout.active));
         if let Arm::Blade { profile, .. } = &f.arm {
-            if weapon == Some(WeaponKind::Dagger) {
-                p.profiles.dagger = *profile;
-            }
-            if weapon == Some(WeaponKind::Spear) {
-                p.profiles.spear = *profile;
+            if let Some(kind @ (WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear)) = weapon {
+                *p.profiles.melee_mut(kind) = *profile;
             }
         }
         p.weapon = weapon;
@@ -66,7 +63,7 @@ impl HumanSeat {
             }
             Arm::Magazine(g) => std::mem::swap(&mut p.carbine, g),
             Arm::Shells(g) => std::mem::swap(&mut p.shotgun, g),
-            Arm::Blade { .. } if weapon == Some(WeaponKind::Dagger) => {
+            Arm::Blade { .. } if matches!(weapon, Some(WeaponKind::Dagger | WeaponKind::Saber)) => {
                 std::mem::swap(&mut p.dagger_throw, &mut f.melee);
                 std::mem::swap(&mut p.dagger, &mut f.dagger);
             }
@@ -89,7 +86,7 @@ impl HumanSeat {
         };
         let mut effects = crate::carbine::CarbineEffects::default();
         let mut sounds = Vec::new();
-        let charge = if weapon == Some(WeaponKind::Dagger) {
+        let charge = if matches!(weapon, Some(WeaponKind::Dagger | WeaponKind::Saber)) {
             p.dagger_throw.charge_fraction()
         } else {
             p.spear.charge_fraction()
@@ -109,8 +106,10 @@ impl HumanSeat {
         self.blocked = None;
         match attack.as_ref().filter(|_| ready) {
             Some(Attack::FireCarbine(base)) => {
-                let (_, origin, direction, distance) = p.launch_round(*base);
-                self.rounds.push((origin, direction, distance));
+                for _ in 0..p.carbine.settings[Field::Pellets] as usize {
+                    let (_, origin, direction, distance) = p.launch_round(*base);
+                    self.rounds.push((origin, direction, distance));
+                }
             }
             Some(Attack::FireCrossbow(base)) => {
                 p.launch_bolts(map, *base, |b| {
@@ -164,7 +163,7 @@ impl HumanSeat {
             }
             Arm::Magazine(g) => std::mem::swap(&mut p.carbine, g),
             Arm::Shells(g) => std::mem::swap(&mut p.shotgun, g),
-            Arm::Blade { .. } if weapon == Some(WeaponKind::Dagger) => {
+            Arm::Blade { .. } if matches!(weapon, Some(WeaponKind::Dagger | WeaponKind::Saber)) => {
                 std::mem::swap(&mut p.dagger_throw, &mut f.melee);
                 std::mem::swap(&mut p.dagger, &mut f.dagger);
             }
@@ -312,7 +311,7 @@ impl Battle {
                 let TargetId::Fighter(target) = target else {
                     unreachable!()
                 };
-                self.human_hit(owner, target, damage, DamageSource::Bullet);
+                self.human_hit(owner, target, damage, DamageSource::Bolt);
                 self.world_cues.push(SoundCue::BoltImpact { pos });
             }
             for (tile, units) in volley.wood_hits {

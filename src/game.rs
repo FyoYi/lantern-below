@@ -630,7 +630,7 @@ impl Player {
             self.aim,
             self.facing_left,
             &self.dagger,
-            self.profiles.dagger.value(MeleeField::Reach),
+            if kind == WeaponKind::Saber { self.profiles.saber } else { self.profiles.dagger }.value(MeleeField::Reach),
         );
         match kind {
             WeaponKind::Spear => self.spear.pose(idle, self.aim, self.profiles.spear),
@@ -1409,7 +1409,7 @@ impl Game {
     pub fn player_health_ratio(&self) -> f32 {
         if let Some(b) = &self.battle {
             b.human()
-                .map_or(0.0, |f| (f.hp / crate::editor::combat::HP).clamp(0.0, 1.0))
+                .map_or(0.0, |f| (f.hp / crate::editor::combat::max_hp()).clamp(0.0, 1.0))
         } else {
             (f32::from(self.player.health) / f32::from(MAX_HEALTH)).clamp(0.0, 1.0)
         }
@@ -1421,6 +1421,34 @@ impl Game {
             return f.pos;
         }
         self.player.pos
+    }
+
+    pub fn rescale_vitals(&mut self, old: &crate::balance::CombatBalance, new: &crate::balance::CombatBalance) {
+        let rescale = |vest: &mut crate::armor::ArmorState| {
+            let i = vest.level.tier() as usize;
+            let before = old.armor_durability_points[i];
+            let after = new.armor_durability_points[i];
+            if before != after && vest.is_intact() {
+                vest.durability_units = (vest.durability_units as f32 * after as f32 / before.max(1) as f32).round() as u32;
+                if vest.durability_units == 0 {
+                    *vest = crate::armor::ArmorState::NONE;
+                }
+            }
+        };
+        rescale(&mut self.player.armor);
+        if let Some(range) = &mut self.training {
+            for target in &mut range.targets {
+                rescale(&mut target.armor);
+            }
+        }
+        if let Some(battle) = &mut self.battle {
+            for f in battle.fighters.iter_mut().flatten() {
+                if f.hp > 0. && old.max_hp != new.max_hp {
+                    f.hp = (f.hp / old.max_hp * new.max_hp).clamp(0.01, new.max_hp);
+                }
+                rescale(&mut f.armor);
+            }
+        }
     }
 
     pub fn apply_tuning(&mut self, tuning: Tuning) {
@@ -1818,7 +1846,7 @@ impl Game {
             }
             if let Some(f) = b.human() {
                 self.player.health =
-                    (f.hp * f32::from(MAX_HEALTH) / crate::editor::combat::HP).ceil() as u8;
+                    (f.hp * f32::from(MAX_HEALTH) / crate::editor::combat::max_hp()).ceil() as u8;
             }
         } else if self.player.health > 0
             && self.player.health < MAX_HEALTH
@@ -2417,8 +2445,8 @@ impl Game {
         }
 
         let attack = match player.weapon {
-            Some(WeaponKind::Dagger) if matches!(*dagger_location, ThrowLocation::Carried) => {
-                let profile = player.profiles.dagger;
+            Some(kind @ (WeaponKind::Dagger | WeaponKind::Saber)) if kind == WeaponKind::Saber || matches!(*dagger_location, ThrowLocation::Carried) => {
+                let profile = player.profiles.melee(kind);
                 let previous = player.dagger_throw.charge_fraction();
                 if let Some(attack) = player.dagger_throw.advance_throw(
                     dt,
@@ -2656,7 +2684,7 @@ impl Game {
 
         for (id, hit_pos, dir, dmg) in volley.hits {
             let (pos, dealt) =
-                self.apply_target_damage(id, dmg, dir * 3.5, true, DamageSource::Bullet);
+                self.apply_target_damage(id, dmg, dir * 3.5, true, DamageSource::Bolt);
             self.sounds.push(SoundCue::BoltImpact { pos: hit_pos });
             if dealt > 0 {
                 self.push_damage_popup(pos, dealt as u16);
@@ -2673,21 +2701,25 @@ impl Game {
 
     fn fire_carbine(&mut self, baseline: Vec2) {
         let player = &self.player;
-        let (shot, origin, direction, barrel_distance) = player.launch_round(baseline);
-        let height = GRIP_HEIGHT + player.height;
-        self.pellets.push(Pellet {
-            origin,
-            direction,
-            distance: 0.0,
-            visible_after: barrel_distance,
-            height,
-            gun: player
-                .weapon
-                .and_then(WeaponKind::asset_index)
-                .map_or(Gun::Carbine, Gun::Catalog),
-            settings: player.carbine.settings,
-        });
-        self.carbine_effects.spawn(shot);
+        for pellet in 0..player.carbine.settings[Field::Pellets] as usize {
+            let (shot, origin, direction, barrel_distance) = player.launch_round(baseline);
+            let height = GRIP_HEIGHT + player.height;
+            self.pellets.push(Pellet {
+                origin,
+                direction,
+                distance: 0.0,
+                visible_after: barrel_distance,
+                height,
+                gun: player
+                    .weapon
+                    .and_then(WeaponKind::asset_index)
+                    .map_or(Gun::Carbine, Gun::Catalog),
+                settings: player.carbine.settings,
+            });
+            if pellet == 0 {
+                self.carbine_effects.spawn(shot);
+            }
+        }
     }
 
     fn fire_shotgun(&mut self, baseline: Vec2) {
@@ -4717,7 +4749,7 @@ mod tests {
         let pos = game.player.pos;
         game.enemies = vec![
             enemy_at(pos + vec2(32.0, 0.0), 2),
-            enemy_at(pos + vec2(19.0, 0.0), 4),
+            enemy_at(pos + vec2(19.0, 0.0), 10),
             enemy_at(pos + vec2(16.0, 17.0), 2),
             enemy_at(pos + vec2(-24.0, 0.0), 2),
             enemy_at(pos + vec2(70.0, 0.0), 2),
@@ -4817,6 +4849,31 @@ mod tests {
     }
 
     #[test]
+    fn developer_balance_saber_bench_attack() {
+        let mut game = training_with_weapon(WeaponKind::Saber);
+        let target = game.training.as_ref().unwrap().targets[0].pos;
+        game.player.pos = target + Vec2::Y * 24.;
+        game.player.aim = -Vec2::Y;
+        for _ in 0..60 {
+            game.update(1. / 60., Controls {
+                attack: true,
+                aim_at: Some(AimTarget::World(target)),
+                ..Controls::default()
+            });
+        }
+        assert_eq!(game.training.as_ref().unwrap().total, 1000);
+    }
+
+    #[test]
+    fn developer_balance_pellet_count_uses_one_round() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        game.player.carbine.settings.set(Field::Pellets, 3.);
+        game.fire_carbine(Vec2::X);
+        assert_eq!(game.pellets.len(), 3);
+        assert_eq!(game.carbine_effects.shots.len(), 1);
+    }
+
+    #[test]
     fn carbine_hits_immediately_before_the_player_moves_backward() {
         let mut game = Game::new();
         let position = vec2(160.0, 139.0);
@@ -4824,7 +4881,7 @@ mod tests {
         game.player.aim = Vec2::X;
         let ready_offset = game.player.weapon_pose(WeaponKind::Carbine).offset.x;
         game.enemies = vec![
-            enemy_at(vec2(261.0, 135.0), 4),
+            enemy_at(vec2(261.0, 135.0), 14),
             enemy_at(vec2(302.0, 139.0), 4),
         ];
 
@@ -4837,7 +4894,7 @@ mod tests {
             },
         );
 
-        let damage = health_units(4) - game.enemies[0].health;
+        let damage = health_units(14) - game.enemies[0].health;
         assert!((1..=carbine::BASE_DAMAGE).contains(&damage));
         assert_eq!(game.enemies[1].health, health_units(4));
         assert_eq!(game.player.pos, position);
@@ -5193,6 +5250,9 @@ mod tests {
         let mut game = training_with_weapon(WeaponKind::Carbine);
         let dt = 1.0 / 60.0;
         game.player.carbine.settings.set(Field::Offset, 0.0);
+        let mut targets = TargetSettings::default();
+        targets.set(crate::training::TargetField::Health, 100.);
+        game.training = Some(crate::training::TrainingRange::new(targets));
         let far_target = game.training.as_ref().unwrap().targets[10].pos;
         game.player.pos = vec2(far_target.x, 268.0);
         let shoot = || Controls {
@@ -5762,7 +5822,7 @@ mod tests {
 
         // Enemy hit & death + wave clear
         cues.clear();
-        let mut sentinel = enemy_at(game.player.pos + Vec2::X * 85.0, 4);
+        let mut sentinel = enemy_at(game.player.pos + Vec2::X * 85.0, 12);
         sentinel.kind = EnemyKind::Sentinel;
         game.enemies = vec![sentinel];
         game.player.aim = Vec2::X;

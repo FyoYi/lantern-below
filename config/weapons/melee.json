@@ -2,7 +2,7 @@
   "dagger": {
     "thrust_enabled": true,
     "throw_enabled": true,
-    "damage": 4,
+    "damage": 8,
     "reach": 45,
     "width": 2,
     "push": 8,
@@ -16,11 +16,12 @@
     "max_range": 205,
     "throw_push": 6
   },
+  "saber": {"damage": 10},
   "spear": {
     "thrust_enabled": true,
     "throw_enabled": true,
     "brace_enabled": true,
-    "damage": 6,
+    "damage": 12,
     "reach": 75,
     "width": 2,
     "push": 10,

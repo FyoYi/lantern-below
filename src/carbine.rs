@@ -4,7 +4,7 @@ use crate::weapon::{HeldPose, WEAPON_SCALE, WeaponKind};
 use crate::sim_math::*;
 
 #[cfg(test)]
-pub const BASE_DAMAGE: u16 = 160;
+pub const BASE_DAMAGE: u16 = 1000;
 #[cfg(test)]
 pub const MIN_DAMAGE: u16 = 22;
 pub const GRIP: Vec2 = Vec2::new(8.0, 7.0);

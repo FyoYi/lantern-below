@@ -36,7 +36,10 @@ pub enum WeaponCue {
     Action(SoundCue),
 }
 
-pub const HP: f32 = 12.;
+pub const HP: f32 = 100.;
+pub fn max_hp() -> f32 {
+    crate::balance::combat_balance().max_hp
+}
 #[allow(dead_code)]
 pub const REGEN_DELAY: f32 = 5.0;
 #[allow(dead_code)]
@@ -398,6 +401,9 @@ impl Arm {
             let i = kind.asset_index();
             let mut gun = Carbine::new(i.map_or(tuning.carbine, |i| tuning.catalog[i]), None, ammo);
             gun.group = i.map_or("rifles", |i| crate::weapon::FIREARMS[i].group);
+            if gun.group == "pistols" {
+                gun.set_fire_mode(crate::gun_settings::FireMode::Single);
+            }
             return Self::Magazine(gun);
         }
         let profile = profiles.melee(kind);
@@ -796,7 +802,7 @@ impl Fighter {
     }
     pub fn is_regenerating(&self, now: f32) -> bool {
         self.hp > 0.
-            && self.hp < HP
+            && self.hp < max_hp()
             && now - self.last_hurt >= crate::balance::combat_balance().regen_delay
     }
     #[cfg(test)]
@@ -1277,7 +1283,7 @@ impl Battle {
             {
                 0.0
             } else {
-                HP
+                max_hp()
             };
             Some(Fighter {
                 slot,
@@ -1817,6 +1823,12 @@ impl Battle {
         self.tuning = *tuning;
         for fighter in self.fighters.iter_mut().flatten() {
             match &mut fighter.arm {
+                Arm::Magazine(g) if fighter.slot.weapon == WeaponKind::Crossbow => {
+                    g.apply_settings(tuning.crossbow);
+                    if let Some(bow) = &mut fighter.crossbow {
+                        bow.apply_settings(tuning.crossbow);
+                    }
+                }
                 Arm::Magazine(g) => g.apply_settings(
                     fighter
                         .slot
@@ -3929,6 +3941,7 @@ impl Battle {
                 let cause = explicit_cause.unwrap_or(match source {
                     DamageSource::Melee => KillCause::Melee,
                     DamageSource::Throwable => KillCause::Frag,
+                    DamageSource::Bolt => KillCause::Weapon(WeaponKind::Crossbow),
                     DamageSource::Bullet => KillCause::Weapon(killer_weapon),
                 });
                 self.kill_feed.push(KillEvent {
@@ -4238,8 +4251,8 @@ impl Battle {
                     if f.damage_window_timer <= 0.0 {
                         f.damage_window_max = 0;
                     }
-                    if f.hp < HP && self.time - f.last_hurt >= bal.regen_delay {
-                        f.hp = (f.hp + bal.regen_rate * dt).min(HP);
+                    if f.hp < bal.max_hp && self.time - f.last_hurt >= bal.regen_delay {
+                        f.hp = (f.hp + bal.regen_rate * dt).min(bal.max_hp);
                     }
                     false
                 } else if dm {
@@ -4411,7 +4424,7 @@ impl Battle {
                     f.previous = spawn;
                     f.velocity = Vec2::ZERO;
                     f.facing = (arena_center - spawn).try_normalize().unwrap_or(Vec2::X);
-                    f.hp = HP;
+                    f.hp = max_hp();
                     f.flash = 0.0;
                     f.lift = 0.0;
                     f.vertical_speed = 0.0;
@@ -5495,7 +5508,7 @@ impl Battle {
                 let reach = profile.value(MeleeField::BraceReach);
                 let width = profile.value(MeleeField::BraceWidth);
                 let dmg =
-                    profile.value(MeleeField::Damage) * profile.value(MeleeField::BraceDamage) / 100.;
+                    profile.value(MeleeField::BraceBase) * profile.value(MeleeField::BraceDamage) / 100.;
                 brace_attacks[brace_count] = (i, reach, width, dmg);
                 brace_count += 1;
             }
@@ -5577,7 +5590,7 @@ impl Battle {
                                 width: 0.,
                                 height: shot_height,
                                 settings: Some(s),
-                                source: DamageSource::Bullet,
+                                source: DamageSource::projectile(f.slot.weapon),
                             });
                         }
                         continue;
@@ -5692,7 +5705,7 @@ impl Battle {
                                         width: 0.,
                                         height: shot_height,
                                         settings: Some(s),
-                                        source: DamageSource::Bullet,
+                                        source: DamageSource::projectile(f.slot.weapon),
                                     });
                                 } else {
                                     self.bullets.push(Projectile {
@@ -5712,7 +5725,7 @@ impl Battle {
                                         width: 0.,
                                         height: shot_height,
                                         settings: Some(s),
-                                        source: DamageSource::Bullet,
+                                        source: DamageSource::projectile(f.slot.weapon),
                                     });
                                 }
                             }
@@ -5813,7 +5826,7 @@ impl Battle {
                                 width: 0.,
                                 height: shot_height,
                                 settings: Some(s),
-                                source: DamageSource::Bullet,
+                                source: DamageSource::projectile(f.slot.weapon),
                             });
                         }
                     }
@@ -5996,7 +6009,7 @@ impl Battle {
                         .and_then(|row| row.get(i))
                         .copied()
                         .unwrap_or(false);
-                    let allow_friendly_block = matches!(b.source, DamageSource::Bullet);
+                    let allow_friendly_block = matches!(b.source, DamageSource::Bullet | DamageSource::Bolt);
                     if i == b.owner || (!allow_friendly_block && friendly) || f.hp <= 0. {
                         return None;
                     }
@@ -6062,8 +6075,8 @@ impl Battle {
                     if let Some(idx) = hit_records[..hit_count].iter().position(|&(o, t, _, src)| {
                         o == b.owner
                             && t == i
-                            && matches!(src, DamageSource::Bullet)
-                            && matches!(b.source, DamageSource::Bullet)
+                            && src == b.source
+                            && matches!(b.source, DamageSource::Bullet | DamageSource::Bolt)
                     }) {
                         hit_records[idx].2 = hit_records[idx].2.saturating_add(units);
                     } else if hit_count < hit_records.len() {
@@ -6408,9 +6421,9 @@ mod tests {
             walled.set_cell(ivec2(10, y), CellKind::StoneHigh);
         }
         let mut battle = Battle::new(walled, slots, &Tuning::default(), &WeaponProfiles::default());
-        battle.player_hit(1, 400, DamageSource::Bullet); // 12.0 -> 8.0 HP
+        battle.player_hit(1, 400, DamageSource::Bullet); // 100 -> 96 HP
         let damaged_hp = battle.fighters[1].as_ref().unwrap().hp;
-        assert!((damaged_hp - 8.0).abs() < 0.01);
+        assert!((damaged_hp - (HP - 4.)).abs() < 0.01);
 
         // Before 5 seconds elapse, no regeneration occurs.
         for _ in 0..4 * 60 + 50 {
@@ -6565,7 +6578,7 @@ mod tests {
         };
         let mut battle = Battle::new(board, slots, &Tuning::default(), &WeaponProfiles::default());
         battle.fighters[1].as_mut().unwrap().facing = Vec2::X;
-        battle.player_hit(1, 800, DamageSource::Bullet); // Drop bot to 4.0 HP (< 4.8 retreat threshold)
+        battle.player_hit(1, 9600, DamageSource::Bullet); // Drop bot to 4.0 HP (< 4.8 retreat threshold)
         let mut retreated = false;
         let human_pos = center(ivec2(15, 10));
         for _ in 0..90 {
@@ -7515,28 +7528,28 @@ mod tests {
             ArmorState::from_level(ArmorLevel::Lv2)
         );
 
-        // Lv.2 bullet reduction (40%, 10.0 durability): 5.0 bullet -> 3.0 HP damage, 2.0 absorbed.
-        assert_eq!(battle.player_hit(1, 500, DamageSource::Bullet), 300);
+        // Lv.2 bullet reduction (45%, 100 durability): 5 points absorb 2.25.
+        assert_eq!(battle.player_hit(1, 500, DamageSource::Bullet), 275);
         let f1 = battle.fighters[1].as_ref().unwrap();
-        assert!((f1.hp - (HP - 3.0)).abs() < 0.01);
-        assert_eq!(f1.armor.durability_units, 800);
+        assert!((f1.hp - (HP - 2.75)).abs() < 0.01);
+        assert_eq!(f1.armor.durability_units, 9775);
 
-        // Melee reduction halved (20%): 5.0 melee -> 4.0 HP damage, 1.0 absorbed.
+        // Lv.2 cold weapons absorb 23%.
         battle.fighters[1].as_mut().unwrap().damage_window_timer = 0.0;
-        assert_eq!(battle.player_hit(1, 500, DamageSource::Melee), 400);
+        assert_eq!(battle.player_hit(1, 500, DamageSource::Melee), 385);
         let f1 = battle.fighters[1].as_ref().unwrap();
-        assert!((f1.hp - (HP - 7.0)).abs() < 0.01);
-        assert_eq!(f1.armor.durability_units, 700);
+        assert!((f1.hp - (HP - 6.6)).abs() < 0.01);
+        assert_eq!(f1.armor.durability_units, 9660);
 
         // Throwable reduction (20% for Lv.2) reduces damage & drops intact remaining Lv.2 vest on kill.
         battle.fighters[1].as_mut().unwrap().damage_window_timer = 0.0;
-        assert_eq!(battle.player_hit(1, 700, DamageSource::Throwable), 500);
+        assert_eq!(battle.player_hit(1, 12000, DamageSource::Throwable), 9340);
         assert_eq!(battle.fighters[1].as_ref().unwrap().hp, 0.0);
         assert!(battle.drops.iter().any(|d| {
             d.item
                 == DropItem::Armor(ArmorState {
                     level: ArmorLevel::Lv2,
-                    durability_units: 560,
+                    durability_units: 7260,
                 })
         }));
     }
@@ -7709,7 +7722,7 @@ mod tests {
         assert!(battle.score_hit(0, 2, 400, Vec2::X, DamageSource::Bullet) > 0);
 
         // Kill human and verify 5s hard lockout + 2-life weapon lockout + NO auto-respawn without confirm.
-        assert!(battle.score_hit(2, 0, 5000, Vec2::X, DamageSource::Bullet) > 0);
+        assert!(battle.score_hit(2, 0, 25000, Vec2::X, DamageSource::Bullet) > 0);
         assert_eq!(battle.fighters[0].as_ref().unwrap().hp, 0.0);
         assert!(
             battle.human_weapon_lock_remaining(WeaponKind::Rifle) == 1,
@@ -7733,7 +7746,7 @@ mod tests {
         // Die a second time with Carbine -> Rifle unlocks on Life 3 ("两把之后解锁"), Carbine locks!
         battle.update(None, 0.6);
         battle.update(None, 0.6);
-        assert!(battle.score_hit(2, 0, 5000, Vec2::X, DamageSource::Bullet) > 0);
+        assert!(battle.score_hit(2, 0, 25000, Vec2::X, DamageSource::Bullet) > 0);
         assert_eq!(battle.human_weapon_lock_remaining(WeaponKind::Rifle), 0);
         assert_eq!(battle.human_weapon_lock_remaining(WeaponKind::Carbine), 1);
         assert!(battle.set_human_respawn_weapon(WeaponKind::Rifle));
@@ -7833,7 +7846,7 @@ mod tests {
         );
         // After death, human buys weapon, armor, throwable, and ammo pack in Respawn Shop,
         // waits out the 5s hard lockout without auto-respawning, then confirms respawn.
-        assert!(battle.score_hit(1, 0, 5000, Vec2::X, DamageSource::Bullet) > 0);
+        assert!(battle.score_hit(1, 0, 25000, Vec2::X, DamageSource::Bullet) > 0);
         assert_eq!(battle.fighters[0].as_ref().unwrap().hp, 0.0);
         assert!(battle.buy_human_shop_item(ShopItem::Weapon(WeaponKind::Carbine)));
         assert!(battle.buy_human_shop_item(ShopItem::Armor(ArmorLevel::Lv1)));
@@ -8248,7 +8261,7 @@ mod tests {
         battle.rules.teams[1] = 1;
         battle.spawn_control_zone(None);
         battle.fighters[0].as_mut().unwrap().invuln_timer = 0.;
-        assert!(battle.score_hit(1, 0, 5000, Vec2::X, DamageSource::Bullet) > 0);
+        assert!(battle.score_hit(1, 0, 25000, Vec2::X, DamageSource::Bullet) > 0);
         assert!(!battle.request_slot_respawn(0));
         for _ in 0..320 {
             battle.update(None, 1./60.);
@@ -8268,6 +8281,8 @@ mod tests {
         assert!(battle.is_finished());
         assert_eq!(battle.winning_team(), Some(0));
     }
+
+    include!("combat/balance_tests.rs");
 
     fn network_duel() -> Battle {
         let mut slots = test_slots();
@@ -8483,7 +8498,7 @@ mod tests {
             let mut b = thrown_duel(WeaponKind::Spear, true);
             for _ in 0..ticks { b.update(None, 1./60.); }
             b.fighters[0].as_mut().unwrap().invuln_timer = 0.;
-            assert!(b.score_hit(1, 0, 5000, Vec2::X, DamageSource::Bullet) > 0);
+            assert!(b.score_hit(1, 0, 25000, Vec2::X, DamageSource::Bullet) > 0);
             assert!(!b.fighters[0].as_ref().unwrap().loadout.thrown);
             assert!(b.bullets_snapshot().iter().all(|p| p.special != Some(WeaponKind::Spear)));
             assert!(b.drops.iter().all(|d| !matches!(d.item, DropItem::Slot(e)

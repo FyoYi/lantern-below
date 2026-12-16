@@ -287,7 +287,11 @@ fn target_game() -> Game {
     s.config.target_kills = 5;
     s.rules = MatchRules::legacy(&s.slots, s.config);
     crate::rand::srand(s.seed);
-    let mut g = Game::for_map(Map::Skirmish(s));
+    // Keep the historical deterministic replay fixture independent of live defaults.
+    let mut tuning = Tuning::default();
+    tuning.carbine.set(Field::Damage, 1.6);
+    tuning.carbine.set(Field::AutoInterval, 0.14);
+    let mut g = Game::with_tuning(Map::Skirmish(s), tuning, TargetSettings::default(), WeaponProfiles::default());
     g.battle
         .as_mut()
         .unwrap()
@@ -319,7 +323,10 @@ fn unified_play_stationary_target() {
     // independent of the other tests, including when cargo runs them in parallel.
     const CHILD: &str = "LANTERN_STATIONARY_REPLAY";
     if std::env::var_os(CHILD).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut child, 0x08000000);
+        let status = child
             .env(CHILD, "1")
             .args([
                 "--exact",
@@ -331,6 +338,12 @@ fn unified_play_stationary_target() {
         assert!(status.success());
         return;
     }
+    // Runs in this replay's private child process only.
+    let mut legacy = crate::balance::combat_balance();
+    legacy.max_hp = 12.;
+    legacy.armor_bullet_reduction_pct[1] = 20;
+    legacy.armor_durability_points[1] = 5;
+    crate::balance::set_combat_balance(legacy);
     // Measured in the isolated 1233553 replay, including armor and damage window.
     let expected = [
         (36, 76),

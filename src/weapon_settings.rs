@@ -17,7 +17,7 @@ pub const CATEGORIES: &[(&str, &str, &[WeaponKind])] = &[
     (
         "COLD",
         "冷兵器",
-        &[WeaponKind::Crossbow, WeaponKind::Dagger, WeaponKind::Spear],
+        &[WeaponKind::Crossbow, WeaponKind::Dagger, WeaponKind::Saber, WeaponKind::Spear],
     ),
 ];
 
@@ -55,6 +55,7 @@ impl Module {
                 BraceDamage,
                 ChargeSpeed,
                 Turn,
+                BraceBase,
             ],
         }
     }
@@ -83,6 +84,7 @@ pub enum MeleeField {
     BraceDamage,
     ChargeSpeed,
     Turn,
+    BraceBase,
 }
 
 impl MeleeField {
@@ -106,6 +108,7 @@ impl MeleeField {
             BraceReach => ("TIP REACH", "矛尖距离"),
             BraceWidth => ("HIT RADIUS", "判定半径"),
             MinContact => ("MIN SPEED", "最低撞击速度"),
+            BraceBase => ("BRACE BASE", "对战架势基础伤害"),
             BraceDamage => ("DAMAGE %", "冲刺伤害（%）"),
             ChargeSpeed => ("RUN SPEED %", "冲刺速度（%）"),
             Turn => ("TURN %", "冲刺转向（%）"),
@@ -116,7 +119,7 @@ impl MeleeField {
     pub fn limits(self) -> (f32, f32, f32) {
         use MeleeField::*;
         match self {
-            Damage | MinDamage | MaxDamage => (1.0, 100.0, 1.0),
+            BraceBase | Damage | MinDamage | MaxDamage => (1.0, 100.0, 1.0),
             Reach | BraceReach | MinRange | MaxRange => (8.0, 900.0, 1.0),
             Width | BraceWidth => (0.5, 20.0, 0.5),
             Push | ThrowPush => (0.0, 60.0, 1.0),
@@ -129,7 +132,7 @@ impl MeleeField {
     }
 }
 
-const FIELD_COUNT: usize = 20;
+const FIELD_COUNT: usize = 21;
 
 #[derive(Clone, Copy)]
 pub struct MeleeProfile {
@@ -144,7 +147,7 @@ impl MeleeProfile {
         Self {
             modules: [true, spear, spear],
             values: [
-                if spear { 3.0 } else { 2.0 },
+                if spear { 12.0 } else if kind == WeaponKind::Saber { 10.0 } else { 8.0 },
                 if spear {
                     (21.0 + tip) * crate::weapon::THRUST_RANGE_SCALE
                 } else {
@@ -168,6 +171,7 @@ impl MeleeProfile {
                 100.0,
                 100.0,
                 2.0,
+                6.0,
             ],
         }
     }
@@ -231,6 +235,7 @@ impl MeleeProfile {
 #[derive(Clone)]
 pub struct WeaponProfiles {
     pub dagger: MeleeProfile,
+    pub saber: MeleeProfile,
     pub spear: MeleeProfile,
     names: [String; WeaponKind::ALL.len()],
     attack_sound: [f32; WeaponKind::ALL.len()],
@@ -241,6 +246,7 @@ pub struct WeaponProfiles {
 impl Default for WeaponProfiles {
     fn default() -> Self {
         Self {
+            saber: MeleeProfile::defaults(WeaponKind::Saber),
             dagger: MeleeProfile::defaults(WeaponKind::Dagger),
             spear: MeleeProfile::defaults(WeaponKind::Spear),
             names: std::array::from_fn(|_| String::new()),
@@ -336,6 +342,7 @@ fn melee_field_key(field: MeleeField) -> &'static str {
         BraceDamage => "brace_damage",
         ChargeSpeed => "charge_speed",
         Turn => "turn",
+        BraceBase => "brace_base",
     }
 }
 
@@ -387,6 +394,7 @@ impl WeaponProfiles {
     pub fn melee(&self, weapon: WeaponKind) -> MeleeProfile {
         match weapon {
             WeaponKind::Dagger => self.dagger,
+            WeaponKind::Saber => self.saber,
             WeaponKind::Spear => self.spear,
             _ => unreachable!("melee settings require a melee weapon"),
         }
@@ -395,6 +403,7 @@ impl WeaponProfiles {
     pub fn melee_mut(&mut self, weapon: WeaponKind) -> &mut MeleeProfile {
         match weapon {
             WeaponKind::Dagger => &mut self.dagger,
+            WeaponKind::Saber => &mut self.saber,
             WeaponKind::Spear => &mut self.spear,
             _ => unreachable!("melee settings require a melee weapon"),
         }
@@ -411,7 +420,7 @@ impl WeaponProfiles {
             WeaponKind::Carbine => language.text("CARBINE", "突击步枪"),
             WeaponKind::Shotgun => language.text("SHOTGUN", "霰弹枪"),
             WeaponKind::Rifle => language.text("SNIPER", "狙击枪"),
-            WeaponKind::Saber => language.text(weapon.label(), "长刀"),
+            WeaponKind::Saber => language.text(weapon.label(), "军刀"),
             WeaponKind::Crossbow => language.text("CROSSBOW", "十字弩"),
             WeaponKind::Pistol => language.text("PISTOL", "手枪"),
             _ if weapon.label() == "v9" => language.text("V-9 SMG", "V-9 冲锋枪"),
@@ -464,13 +473,76 @@ impl WeaponProfiles {
 
     pub fn reset_audio_mods(&mut self, weapon: WeaponKind) {
         let idx = weapon as usize;
-        self.attack_sound[idx] = default_attack_sound(weapon);
-        self.reload_sound[idx] = default_reload_sound(weapon);
-        self.attachment_slots[idx] = default_attachment_slots(weapon);
+        let defaults = Self::factory();
+        self.attack_sound[idx] = defaults.attack_sound[idx];
+        self.reload_sound[idx] = defaults.reload_sound[idx];
+        self.attachment_slots[idx] = defaults.attachment_slots[idx];
+    }
+
+    fn apply_melee_json(settings: &mut Self, root: &JsonValue) {
+        if let Some(obj) = root.get("dagger") {
+            apply_melee_profile_json(&mut settings.dagger, obj, false);
+        }
+        if let Some(obj) = root.get("saber") {
+            apply_melee_profile_json(&mut settings.saber, obj, false);
+        }
+        if let Some(obj) = root.get("spear") {
+            apply_melee_profile_json(&mut settings.spear, obj, true);
+        }
+        if let Some(JsonValue::Object(items)) = root.get("names") {
+            for (key, val) in items {
+                if let Some(kind) = weapon_from_storage_key(key)
+                    && let Some(name) = val.as_str()
+                {
+                    settings.set_name(kind, name);
+                }
+            }
+        }
+        if let Some(JsonValue::Object(items)) = root.get("attack_sound") {
+            for (key, val) in items {
+                if let Some(kind) = weapon_from_storage_key(key)
+                    && let Some(v) = val.as_f32()
+                {
+                    settings.set_attack_sound(kind, v);
+                }
+            }
+        }
+        if let Some(JsonValue::Object(items)) = root.get("reload_sound") {
+            for (key, val) in items {
+                if let Some(kind) = weapon_from_storage_key(key)
+                    && let Some(v) = val.as_f32()
+                {
+                    settings.set_reload_sound(kind, v);
+                }
+            }
+        }
+        if let Some(JsonValue::Object(items)) = root.get("attachment_slots") {
+            for (key, val) in items {
+                if let Some(kind) = weapon_from_storage_key(key)
+                    && let Some(arr) = val.as_array()
+                {
+                    for (slot, item) in arr.iter().take(ATTACHMENT_SLOTS).enumerate() {
+                        if let Some(b) = item.as_bool() {
+                            settings.attachment_slots[kind as usize][slot] = b;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn factory() -> Self {
+        let mut settings = Self::default();
+        if let Some(raw) = crate::balance::embedded_weapon_json("melee.json")
+            && let Some(root) = JsonValue::parse(raw)
+        {
+            Self::apply_melee_json(&mut settings, &root);
+        }
+        settings
     }
 
     pub fn load() -> Self {
-        let mut settings = Self::default();
+        let mut settings = Self::factory();
         if let Ok(config) = fs::read_to_string(settings_dir().join("weapons-v1.cfg")) {
             let mut lines = config.lines();
             for weapon in [WeaponKind::Dagger, WeaponKind::Spear] {
@@ -528,64 +600,11 @@ impl WeaponProfiles {
                 }
             }
         }
-        let apply_melee_json = |settings: &mut Self, root: &JsonValue| {
-            if let Some(obj) = root.get("dagger") {
-                apply_melee_profile_json(&mut settings.dagger, obj, false);
-            }
-            if let Some(obj) = root.get("spear") {
-                apply_melee_profile_json(&mut settings.spear, obj, true);
-            }
-            if let Some(JsonValue::Object(items)) = root.get("names") {
-                for (key, val) in items {
-                    if let Some(kind) = weapon_from_storage_key(key)
-                        && let Some(name) = val.as_str()
-                    {
-                        settings.set_name(kind, name);
-                    }
-                }
-            }
-            if let Some(JsonValue::Object(items)) = root.get("attack_sound") {
-                for (key, val) in items {
-                    if let Some(kind) = weapon_from_storage_key(key)
-                        && let Some(v) = val.as_f32()
-                    {
-                        settings.set_attack_sound(kind, v);
-                    }
-                }
-            }
-            if let Some(JsonValue::Object(items)) = root.get("reload_sound") {
-                for (key, val) in items {
-                    if let Some(kind) = weapon_from_storage_key(key)
-                        && let Some(v) = val.as_f32()
-                    {
-                        settings.set_reload_sound(kind, v);
-                    }
-                }
-            }
-            if let Some(JsonValue::Object(items)) = root.get("attachment_slots") {
-                for (key, val) in items {
-                    if let Some(kind) = weapon_from_storage_key(key)
-                        && let Some(arr) = val.as_array()
-                    {
-                        for (slot, item) in arr.iter().take(ATTACHMENT_SLOTS).enumerate() {
-                            if let Some(b) = item.as_bool() {
-                                settings.attachment_slots[kind as usize][slot] = b;
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        if let Some(raw) = crate::balance::embedded_weapon_json("melee.json")
-            && let Some(root) = JsonValue::parse(raw)
-        {
-            apply_melee_json(&mut settings, &root);
-        }
         let json_path = config_weapons_dir().join("melee.json");
         if let Ok(raw) = fs::read_to_string(&json_path)
             && let Some(root) = JsonValue::parse(&raw)
         {
-            apply_melee_json(&mut settings, &root);
+            Self::apply_melee_json(&mut settings, &root);
         }
         settings
     }
@@ -593,6 +612,10 @@ impl WeaponProfiles {
     pub fn save(&self) -> io::Result<()> {
         let dir = config_weapons_dir();
         fs::create_dir_all(&dir)?;
+        self.to_json().save_changes(&dir.join("melee.json"), &Self::load().to_json())
+    }
+
+    fn to_json(&self) -> JsonValue {
         let names = WeaponKind::ALL
             .into_iter()
             .filter_map(|kind| {
@@ -633,17 +656,14 @@ impl WeaponProfiles {
                 )
             })
             .collect();
-        let root = JsonValue::Object(vec![
+        JsonValue::Object(vec![
             ("dagger".into(), melee_profile_to_json(self.dagger, false)),
+            ("saber".into(), melee_profile_to_json(self.saber, false)),
             ("spear".into(), melee_profile_to_json(self.spear, true)),
             ("names".into(), JsonValue::Object(names)),
             ("attack_sound".into(), JsonValue::Object(attack_sound)),
             ("reload_sound".into(), JsonValue::Object(reload_sound)),
             ("attachment_slots".into(), JsonValue::Object(attachment_slots)),
-        ]);
-        let path = dir.join("melee.json");
-        let temp = path.with_extension("json.tmp");
-        fs::write(&temp, root.to_pretty_string())?;
-        fs::rename(temp, path)
+        ])
     }
 }
