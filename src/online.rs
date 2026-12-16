@@ -3324,6 +3324,8 @@ mod parity_tests {
         }
         assert!(fire(23));
         assert_eq!(crate::editor::combat::max_hp(), 173.);
+        drop(_scope);
+        assert!(crate::profile::current(|_| ()).is_none());
     }
 
     #[test]

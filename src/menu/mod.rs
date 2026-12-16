@@ -9,10 +9,10 @@ use self::{
     pages::{CodexState, DeploymentsState, GuideState, draw_and_update_stats},
     settings_page::SettingsState,
     widgets::{
-        AQUA, BORDER_DIM, BORDER_GOLD, GOLD, HAIRLINE, IVORY, SPECULAR, ButtonStyle,
-        ConfirmModal, ConfirmResult, UiHoverTracker, UiInput, draw_accent_divider,
-        draw_corner_ticks, draw_hairline_rect, draw_radial_glow, draw_rpg_panel, draw_scrim,
-        draw_soft_shadow, draw_vgrad_rect, ease_out_cubic, rpg_button, with_alpha,
+        AQUA, BORDER_DIM, BORDER_GOLD, ButtonStyle, ConfirmModal, ConfirmResult, GOLD, HAIRLINE,
+        IVORY, SPECULAR, UiHoverTracker, UiInput, draw_accent_divider, draw_corner_ticks,
+        draw_hairline_rect, draw_radial_glow, draw_rpg_panel, draw_scrim, draw_soft_shadow,
+        draw_vgrad_rect, ease_out_cubic, rpg_button, with_alpha,
     },
 };
 use crate::arena::{HEIGHT, WIDTH};
@@ -24,6 +24,63 @@ use crate::pixel_text::{height, label_shadow, width};
 use crate::weapon_art::WeaponSprites;
 use crate::weapon_settings::WeaponProfiles;
 use macroquad::prelude::*;
+
+const NAV_ITEMS: [(&str, &str, ButtonStyle, usize, f32, f32); 10] = [
+    ("SOLO", "单人游戏", ButtonStyle::Hero, 1, 48.0, 18.0),
+    (
+        "MULTIPLAYER",
+        "多人模式",
+        ButtonStyle::Primary,
+        0,
+        68.0,
+        17.0,
+    ),
+    (
+        "TRAINING RANGE",
+        "训练场",
+        ButtonStyle::Primary,
+        2,
+        87.0,
+        16.0,
+    ),
+    ("PROFILES", "配置中心", ButtonStyle::Primary, 9, 105.0, 16.0),
+    (
+        "DEPLOYMENTS",
+        "布置存档管理",
+        ButtonStyle::Ghost,
+        3,
+        125.0,
+        16.0,
+    ),
+    (
+        "WEAPON CODEX",
+        "武器图鉴",
+        ButtonStyle::Ghost,
+        4,
+        143.0,
+        16.0,
+    ),
+    (
+        "CAREER STATS",
+        "战绩统计",
+        ButtonStyle::Ghost,
+        5,
+        161.0,
+        16.0,
+    ),
+    ("CONTROLS", "操作说明", ButtonStyle::Ghost, 6, 183.0, 17.0),
+    ("SETTINGS", "系统设置", ButtonStyle::Ghost, 7, 202.0, 17.0),
+    ("QUIT GAME", "退出游戏", ButtonStyle::Danger, 8, 224.0, 17.0),
+];
+
+// Input belongs exclusively to the layer visible at the beginning of the frame.
+fn route_input(modal: bool, click: bool, esc: bool) -> ((bool, bool), (bool, bool)) {
+    if modal {
+        ((false, false), (click, esc))
+    } else {
+        ((click, esc), (false, false))
+    }
+}
 
 const ANIM_DURATION: f32 = 0.18;
 
@@ -280,9 +337,9 @@ impl MenuSystem {
         let raw_esc = ctx.esc_allowed && is_key_pressed(KeyCode::Escape);
 
         // Suppress background page input whenever a ConfirmModal is active.
-        let page_click = raw_click && !has_confirm;
+        let ((page_click, page_esc), (modal_click, modal_esc)) =
+            route_input(has_confirm, raw_click, raw_esc);
         let page_down = raw_down && !has_confirm;
-        let page_esc = raw_esc && !has_confirm;
 
         let mut command = MenuCommand::None;
         let open_t = self.stack.anim_t;
@@ -369,8 +426,7 @@ impl MenuSystem {
                 );
             }
             Some(MenuPage::Pause(pause_ctx)) => {
-                command =
-                    self.draw_pause_menu(pause_ctx, ui_in, settings.language, &mut sfx_queue);
+                command = self.draw_pause_menu(pause_ctx, ui_in, settings.language, &mut sfx_queue);
             }
             Some(MenuPage::Settings) => {
                 let out = self
@@ -449,9 +505,7 @@ impl MenuSystem {
                 }
             }
             Some(MenuPage::Guide) => {
-                let (sfx, back) = self
-                    .guide
-                    .draw_and_update(settings, ui_in, &mut self.hover);
+                let (sfx, back) = self.guide.draw_and_update(settings, ui_in, &mut self.hover);
                 if let Some(s) = sfx {
                     sfx_queue.push(s);
                 }
@@ -467,8 +521,8 @@ impl MenuSystem {
                 settings.language,
                 ct,
                 ctx.pointer,
-                raw_click,
-                raw_esc,
+                modal_click,
+                modal_esc,
                 &mut self.hover,
             );
             if let Some(s) = csfx {
@@ -613,33 +667,6 @@ impl MenuSystem {
             with_alpha(BORDER_GOLD, 0.72),
         );
 
-        let nav_items: [(&str, &str, ButtonStyle, usize, f32, f32); 10] = [
-            ("SOLO", "单人游戏", ButtonStyle::Hero, 1, 48.0, 18.0),
-            (
-                "MULTIPLAYER",
-                "多人模式",
-                ButtonStyle::Primary,
-                0,
-                68.0,
-                17.0,
-            ),
-            (
-                "TRAINING RANGE",
-                "训练场",
-                ButtonStyle::Primary,
-                2,
-                87.0,
-                16.0,
-            ),
-            ("PROFILES", "配置中心", ButtonStyle::Primary, 9, 105.0, 16.0),
-            ("DEPLOYMENTS", "布置存档管理", ButtonStyle::Ghost, 3, 125.0, 16.0),
-            ("WEAPON CODEX", "武器图鉴", ButtonStyle::Ghost, 4, 143.0, 16.0),
-            ("CAREER STATS", "战绩统计", ButtonStyle::Ghost, 5, 161.0, 16.0),
-            ("CONTROLS", "操作说明", ButtonStyle::Ghost, 6, 183.0, 17.0),
-            ("SETTINGS", "系统设置", ButtonStyle::Ghost, 7, 202.0, 17.0),
-            ("QUIT GAME", "退出游戏", ButtonStyle::Danger, 8, 224.0, 17.0),
-        ];
-
         draw_accent_divider(
             rail.x + 14.0,
             rail.y + 123.0,
@@ -653,7 +680,7 @@ impl MenuSystem {
             with_alpha(HAIRLINE, 1.2),
         );
 
-        for (en, zh, style, idx, y_off, btn_h) in nav_items {
+        for (en, zh, style, idx, y_off, btn_h) in NAV_ITEMS {
             let btn = Rect::new(rail.x + 13.0, rail.y + y_off, rail.w - 26.0, btn_h);
             let (hit, sfx) = rpg_button(
                 btn,
@@ -814,4 +841,90 @@ fn navigation_returns_to_origin() {
     s.push(MenuPage::Settings);
     s.pop();
     assert!(matches!(s.top(), Some(MenuPage::Pause(_))));
+}
+
+#[test]
+fn navigation_layout_and_modal_input() {
+    let font = fontdue::Font::from_bytes(
+        include_bytes!("../../assets/fonts/lantern-ui-sc.ttf").as_slice(),
+        Default::default(),
+    )
+    .unwrap();
+    let mut bottom = 44.5;
+    for (_, zh, _, _, top, h) in NAV_ITEMS {
+        assert!(top > bottom && top + h <= 250.);
+        bottom = top + h;
+        assert!(
+            zh.chars()
+                .map(|c| font.metrics(c, 11.).advance_width)
+                .sum::<f32>()
+                < 150.
+        );
+        assert!(zh.chars().all(|c| font.lookup_glyph_index(c) != 0));
+    }
+    for label in [
+        "局域网联机   LAN",
+        "服务器联机   Online",
+        "确认导入",
+        "导出",
+        "导入",
+        "取消",
+        "发布为官方",
+        "打开下载页",
+        "立即更新",
+        "暂不更新",
+        "一键立即拉取",
+        "前往配置中心",
+        "返回",
+    ] {
+        let width = label
+            .chars()
+            .map(|c| {
+                assert!(font.lookup_glyph_index(c) != 0, "{c}");
+                let (m, pixels) = font.rasterize(c, 11.);
+                assert!(c == ' ' || pixels.iter().any(|&v| v > 0));
+                m.advance_width
+            })
+            .sum::<f32>();
+        assert!(
+            width < if label.contains("联机") { 172. } else { 81. },
+            "{label}"
+        );
+    }
+    let mut stack = MenuStack::default();
+    let ((_, page_esc), (_, modal_esc)) = route_input(stack.has_confirm(), false, true);
+    assert!(page_esc && !modal_esc);
+    stack.open_confirm(ConfirmAction::QuitGame);
+    assert_eq!(
+        route_input(stack.has_confirm(), true, true),
+        ((false, false), (true, true))
+    );
+    assert_eq!(stack.top(), Some(MenuPage::MainMenu));
+}
+
+#[test]
+fn navigation_editor_settings_restore() {
+    let mut editor = crate::editor::Editor::new();
+    let mut map = editor.setup();
+    map.seed = 48725;
+    map.config.target_kills = 37;
+    let encoded = crate::net::protocol::encode_board_rle(&map.board);
+    editor.load_setup(map);
+    let mut stack = MenuStack::default();
+    stack.push(MenuPage::Deployments);
+    let saved = std::mem::take(&mut stack);
+    stack.clear();
+    stack.push(MenuPage::Settings);
+    assert_eq!(stack.pop(), Some(MenuPage::Settings));
+    assert!(!stack.is_open());
+    let after = editor.setup();
+    assert_eq!(after.seed, 48725);
+    assert_eq!(after.config.target_kills, 37);
+    assert_eq!(
+        crate::net::protocol::encode_board_rle(&after.board),
+        encoded
+    );
+    stack = saved;
+    assert_eq!(stack.pop(), Some(MenuPage::Deployments));
+    assert_eq!(stack.top(), Some(MenuPage::MainMenu));
 }

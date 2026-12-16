@@ -329,6 +329,11 @@ pub async fn run_client() {
                     session.game.apply_tuning(tuning);
                     session.game.apply_profiles(profiles.clone());
                 }
+                #[cfg(target_os = "windows")]
+                if name_ime != hub.editing_name() {
+                    name_ime = hub.editing_name();
+                    macroquad::miniquad::window::set_ime_enabled(name_ime);
+                }
                 present(
                     &canvas_camera,
                     origin,

@@ -6,7 +6,7 @@ default-run = "lantern-below"
 
 [features]
 default = ["client"]
-client = ["dep:macroquad", "dep:if-addrs"]
+client = ["dep:macroquad", "dep:if-addrs", "dep:windows-sys"]
 server = ["dep:glam"]
 
 [[bin]]
@@ -37,3 +37,9 @@ flate2="1"
 name = "release-sign"
 path = "scripts/release_sign.rs"
 required-features = ["client"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", optional = true, features = ["Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[dev-dependencies]
+fontdue = "0.9"

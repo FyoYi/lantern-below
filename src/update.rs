@@ -207,79 +207,26 @@ fn download(m: &Manifest, path: &Path, progress: &AtomicUsize) -> io::Result<()>
     }
     Ok(())
 }
-fn swap(exe: &Path, launch: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    let old = exe.with_extension("exe.old");
-    let new = exe.with_extension("exe.new");
-    if old.try_exists()? {
-        return Err(io::ErrorKind::AlreadyExists.into());
-    }
-    fs::rename(exe, &old)?;
-    if let Err(e) = fs::rename(&new, exe) {
-        fs::rename(&old, exe)?;
-        return Err(e);
-    }
-    if let Err(e) = launch() {
-        fs::rename(exe, &new)?;
-        fs::rename(old, exe)?;
-        return Err(e);
-    }
-    Ok(())
-}
+#[path = "update_swap.rs"]
+mod replacement;
+pub use replacement::ready;
 pub(crate) fn install(m: Manifest, progress: &AtomicUsize) -> io::Result<()> {
     let exe = std::env::current_exe()?;
     if exe.file_name() != Some("lantern-below.exe".as_ref()) {
         return Err(io::Error::other("请手动更新"));
     }
+    let mut nonce = [0; 16];
+    use ring::rand::SecureRandom;
+    ring::rand::SystemRandom::new()
+        .fill(&mut nonce)
+        .map_err(|_| io::ErrorKind::Other)?;
     let new = exe.with_extension("exe.new");
     download(&m, &new, progress)?;
-    let result = swap(&exe, || {
-        let mut nonce = [0; 16];
-        use ring::rand::SecureRandom;
-        ring::rand::SystemRandom::new()
-            .fill(&mut nonce)
-            .map_err(|_| io::ErrorKind::Other)?;
-        let token = hex(&nonce);
-        let ready = exe.with_extension(format!("ready-{token}"));
-        let mut child = Command::new(&exe).env("LANTERN_ACK", &token).spawn()?;
-        for _ in 0..300 {
-            std::thread::sleep(Duration::from_millis(100));
-            if child.try_wait()?.is_some() {
-                break;
-            }
-            if ready.is_file() {
-                let _ = fs::remove_file(ready);
-                let _ = fs::write(exe.with_extension(format!("clean-{token}")), b"");
-                return Ok(());
-            }
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-        Err(io::Error::other("新版启动失败"))
-    });
+    let result = replacement::replace_verified(&exe, &hex(&nonce));
     if result.is_err() {
         let _ = fs::remove_file(new);
     }
     result
-}
-pub fn ready() {
-    if let Ok(token) = std::env::var("LANTERN_ACK")
-        && token.len() == 32
-        && token.bytes().all(|c| c.is_ascii_hexdigit())
-        && let Ok(exe) = std::env::current_exe()
-    {
-        if fs::File::create_new(exe.with_extension(format!("ready-{token}"))).is_ok() {
-            std::thread::spawn(move || {
-                let clean = exe.with_extension(format!("clean-{token}"));
-                for _ in 0..100 {
-                    std::thread::sleep(Duration::from_millis(150));
-                    if clean.is_file() && fs::remove_file(exe.with_extension("exe.old")).is_ok() {
-                        let _ = fs::remove_file(clean);
-                        break;
-                    }
-                }
-            });
-        }
-    }
 }
 pub fn open(m: &Manifest) {
     #[cfg(windows)]
@@ -300,9 +247,9 @@ mod tests {
         let e = d.join("lantern-below.exe");
         fs::write(&e, b"old").unwrap();
         fs::write(e.with_extension("exe.new"), b"new").unwrap();
-        assert!(swap(&e, || Err(io::ErrorKind::Other.into())).is_err());
+        assert!(replacement::mock_swap(&e, || Err(io::ErrorKind::Other.into())).is_err());
         assert_eq!(fs::read(&e).unwrap(), b"old");
-        swap(&e, || Ok(())).unwrap();
+        replacement::mock_swap(&e, || Ok(())).unwrap();
         assert_eq!(fs::read(&e).unwrap(), b"new");
         fs::remove_dir_all(d).unwrap();
     }
@@ -370,6 +317,12 @@ fn balance_signed_http_fixture() {
     download(&m, &file, &progress).unwrap();
     assert_eq!(fs::read(&file).unwrap(), data);
     assert_eq!(progress.load(Ordering::Relaxed), 100);
+    // A pre-existing staged file must survive a second installation attempt.
+    assert_eq!(
+        download(&m, &file, &progress).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(&file).unwrap(), data);
     fs::remove_file(&file).unwrap();
     assert!(download(&m, &file, &progress).is_err());
     assert!(!file.exists());

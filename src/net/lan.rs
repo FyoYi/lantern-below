@@ -500,7 +500,14 @@ mod browser {
                     .max_hp,
                 171.
             );
+            let local_hp = crate::editor::combat::max_hp();
+            {
+                let _scope = crate::profile::enter(g.as_ref().unwrap().download.profile.clone());
+                assert_eq!(crate::editor::combat::max_hp(), 171.);
+            }
             browser.cancel(&mut g, "");
+            assert!(g.is_none());
+            assert_eq!(crate::editor::combat::max_hp(), local_hp);
             wait(|| {
                 host.poll();
                 host.lobby

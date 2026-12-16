@@ -141,14 +141,25 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     r
 }
+// Never truncate an existing file, even if another process wins the race.
+pub fn create_unique(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = fs::File::create_new(path)?;
+    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    if result.is_err() {
+        fs::remove_file(path)?;
+    }
+    result
+}
 pub struct Store(pub PathBuf);
 impl Store {
     pub fn path(&self, n: &str) -> io::Result<PathBuf> {
         if n.is_empty()
+            || n.trim() != n
             || n.chars().count() > 24
             || !n
                 .chars()
-                .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
         {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -183,8 +194,8 @@ impl Store {
     pub fn save(&self, n: &str, p: &Profile, new: bool) -> io::Result<()> {
         fs::create_dir_all(&self.0)?;
         let path = self.path(n)?;
-        if new && path.exists() {
-            return Err(io::ErrorKind::AlreadyExists.into());
+        if new {
+            return create_unique(&path, &p.bytes());
         }
         atomic(&path, &p.bytes())
     }

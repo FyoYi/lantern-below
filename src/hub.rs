@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod picker;
 use crate::{
     menu::widgets::*,
     pixel_text::label_shadow,
@@ -17,8 +19,11 @@ use std::{
 
 pub struct Hub {
     pending: Option<Profile>,
+    importing: Option<Profile>,
+    queued: Option<u32>,
     pub store: Store,
     pub open: bool,
+    fresh_focus: bool,
     names: Vec<String>,
     index: usize,
     input: String,
@@ -48,8 +53,11 @@ impl Hub {
     pub fn new() -> Self {
         Self {
             pending: None,
+            importing: None,
+            queued: None,
             store: Store(crate::balance::config_root().join("profiles")),
             open: false,
+            fresh_focus: false,
             names: vec![],
             index: 0,
             input: String::new(),
@@ -68,6 +76,7 @@ impl Hub {
     }
     pub fn show(&mut self) {
         self.open = true;
+        self.fresh_focus = true;
         self.names = self.store.list();
         self.index = self
             .names
@@ -77,6 +86,10 @@ impl Hub {
         self.input.clear();
         self.confirm = false;
         self.official = None;
+    }
+    #[cfg(any(windows, test))]
+    pub fn editing_name(&self) -> bool {
+        self.open && self.password.is_none() && self.official.is_none() && self.manifest.is_none()
     }
     pub fn blocking(&self) -> bool {
         self.open || self.manifest.is_some() || self.official.is_some()
@@ -100,7 +113,119 @@ impl Hub {
     }
     fn apply_new(&mut self, n: &str, p: &Profile) -> io::Result<Profile> {
         self.store.save(n, p, true)?;
-        self.store.select(n)
+        self.store.select(n).inspect_err(|_| {
+            if let Ok(path) = self.store.path(n) {
+                let _ = std::fs::remove_file(path);
+            }
+        })
+    }
+    fn share(
+        &mut self,
+        export: bool,
+        choose: impl FnOnce(Option<&str>) -> io::Result<Option<std::path::PathBuf>>,
+    ) -> io::Result<()> {
+        let selected = if export {
+            Some(
+                self.names
+                    .get(self.index)
+                    .ok_or(io::ErrorKind::NotFound)?
+                    .as_str(),
+            )
+        } else {
+            None
+        };
+        let Some(path) = choose(selected)? else {
+            return Ok(());
+        };
+        if !path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+        {
+            return Err(io::Error::other("请选择 JSON 文件"));
+        }
+        if let Some(name) = selected {
+            let p = Profile::read(&self.store.path(name)?)?;
+            crate::profile::create_unique(&path, &p.bytes())?;
+            self.notice = "已导出选中的方案".into();
+            return Ok(());
+        }
+        let p = Profile::read(&path)?;
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let base: String = stem
+            .trim()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
+            .take(24)
+            .collect();
+        let base = if base.trim().is_empty() {
+            "导入方案"
+        } else {
+            base.trim()
+        };
+        for i in 0..10000 {
+            let suffix = if i == 0 {
+                String::new()
+            } else {
+                format!("-{i}")
+            };
+            let prefix: String = base.chars().take(24 - suffix.len()).collect();
+            let name = format!("{prefix}{suffix}");
+            if !self.store.path(&name)?.try_exists()? {
+                self.importing = Some(p);
+                self.input = name;
+                self.notice.clear();
+                return Ok(());
+            }
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
+    fn commit_import(&mut self) -> io::Result<Profile> {
+        let plan = self
+            .importing
+            .as_ref()
+            .ok_or(io::ErrorKind::InvalidInput)?
+            .clone();
+        let result = self.apply_new(&self.input.clone(), &plan)?;
+        self.importing = None;
+        self.notice = "已导入并启用".into();
+        self.show();
+        Ok(result)
+    }
+    fn edit(&mut self, chars: impl Iterator<Item = char>, backspace: bool) {
+        let limit = if self.password.is_some() { 128 } else { 24 };
+        let field = self.password.as_mut().unwrap_or(&mut self.input);
+        for c in chars {
+            if !c.is_control() && field.chars().count() < limit {
+                field.push(c);
+            }
+        }
+        if backspace {
+            field.pop();
+        }
+    }
+    fn cancel_layer(&mut self) {
+        if self.manifest.is_some() {
+            if self.install.is_none() {
+                self.manifest = None;
+                self.notice.clear();
+            }
+        } else if self.official.take().is_some() || self.password.take().is_some() {
+            self.notice.clear();
+        } else if self.importing.take().is_some() {
+            self.input.clear();
+            self.notice.clear();
+        } else {
+            self.open = false;
+        }
+    }
+    fn failure(&mut self, e: io::Error) {
+        self.notice = match e.kind() {
+            io::ErrorKind::AlreadyExists => "名称已存在，请换一个名称".into(),
+            io::ErrorKind::InvalidInput => "名称无效，请使用字母、数字、汉字、空格或 - _".into(),
+            io::ErrorKind::InvalidData => "配置包无效、不完整或超过 64 KiB".into(),
+            io::ErrorKind::PermissionDenied => "无权读取文件或写入目录".into(),
+            _ => format!("失败  {e}").chars().take(34).collect(),
+        };
     }
     fn action(&mut self, i: usize, p: &Profile) -> io::Result<Option<Profile>> {
         let n = self.input.clone();
@@ -134,13 +259,18 @@ impl Hub {
                 }
                 std::fs::remove_file(self.store.path(&selected)?)?;
             }
-            4 => {
-                let v = Profile::read(&self.store.path(&selected)?)?;
-                crate::profile::atomic(&self.store.0.join("export.json"), &v.bytes())?;
-            }
-            5 => {
-                let v = Profile::read(&self.store.0.join("import.json"))?;
-                out = Some(self.apply_new(&n, &v)?);
+            4 | 5 => {
+                #[cfg(windows)]
+                self.share(i == 4, picker::choose)?;
+                #[cfg(not(windows))]
+                {
+                    let path =
+                        self.store
+                            .0
+                            .join(if i == 4 { "export.json" } else { "import.json" });
+                    self.share(i == 4, |_| Ok(Some(path)))?;
+                }
+                return Ok(None);
             }
             6 => {
                 self.cloud = Some(job(|| crate::transfer::cloud(Action::Pull)));
@@ -159,9 +289,14 @@ impl Hub {
     }
     pub fn poll(&mut self, p: &Profile) {
         if !self.open
+            && self.official.is_none()
+            && self.manifest.is_none()
             && let Ok(m) = self.updates.try_recv()
         {
             self.manifest = m;
+        }
+        if self.importing.is_some() || self.password.is_some() {
+            return;
         }
         if let Some(r) = &self.cloud
             && let Ok(v) = r.try_recv()
@@ -169,9 +304,7 @@ impl Hub {
             self.cloud = None;
             match v {
                 ResultMsg::Version(id) => {
-                    if !self.open && id != p.crc() {
-                        self.official = Some(id)
-                    }
+                    self.queued = Some(id);
                 }
                 ResultMsg::Apply(v) => {
                     let base = format!("Official-{:08X}", v.crc());
@@ -196,19 +329,39 @@ impl Hub {
                 }
             }
         }
+        if !self.open
+            && self.manifest.is_none()
+            && self.official.is_none()
+            && let Some(id) = self.queued.take()
+            && id != p.crc()
+        {
+            self.official = Some(id);
+        }
     }
     pub fn draw(&mut self, p: Vec2, profile: &Profile) -> Option<Profile> {
+        // Macroquad queues text across frames. Don't paste earlier gameplay
+        // keys into a newly opened name field, or leak input behind a modal.
+        if std::mem::take(&mut self.fresh_focus)
+            || self.manifest.is_some()
+            || self.official.is_some()
+            || is_key_pressed(KeyCode::Escape)
+        {
+            while get_char_pressed().is_some() {}
+        }
         self.hover.begin_frame();
         let out = self.frame(p, profile);
         self.hover.end_frame();
         out
     }
     fn frame(&mut self, p: Vec2, profile: &Profile) -> Option<Profile> {
-        let esc = is_key_pressed(KeyCode::Escape);
         draw_scrim(0.88);
         draw_rpg_panel(Rect::new(27., 18., 426., 234.), 1., None);
         if let Some(v) = self.pending.take() {
             return Some(v);
+        }
+        if is_key_pressed(KeyCode::Escape) && self.install.is_none() {
+            self.cancel_layer();
+            return None;
         }
         if let Some(m) = self.manifest.clone() {
             text(
@@ -251,9 +404,8 @@ impl Hub {
                     self.install = Some(job(move || update::install(m, &progress).is_ok()));
                 } else if self.btn(p, 2, 177., 213., 120., "打开下载页") {
                     update::open(&m)
-                } else if esc || self.btn(p, 3, 313., 213., 115., "暂不更新") {
-                    self.manifest = None;
-                    self.notice.clear();
+                } else if self.btn(p, 3, 313., 213., 115., "暂不更新") {
+                    self.cancel_layer();
                 }
             }
             return None;
@@ -270,30 +422,40 @@ impl Hub {
             } else if self.btn(p, 2, 178., 185., 120., "一键立即拉取") {
                 self.show();
                 let _ = self.action(6, profile);
-            } else if esc || self.btn(p, 3, 309., 185., 120., "暂不更新") {
-                self.official = None
+            } else if self.btn(p, 3, 309., 185., 120., "暂不更新") {
+                self.cancel_layer()
             }
             return None;
         }
-        let pass = self.password.is_some();
-        let field = self.password.as_mut().unwrap_or(&mut self.input);
-        while let Some(c) = get_char_pressed() {
-            if !c.is_control() && field.chars().count() < if pass { 128 } else { 24 } {
-                field.push(c)
-            }
-        }
-        if is_key_pressed(KeyCode::Backspace) {
-            field.pop();
-        }
-        if pass {
+        self.edit(
+            std::iter::from_fn(get_char_pressed),
+            is_key_pressed(KeyCode::Backspace),
+        );
+        if let Some(field) = &self.password {
             text("发布当前方案 · 输入授权密码", 58., 66.);
             text(&"*".repeat(field.chars().count().min(42)), 58., 108.);
-            if esc || self.btn(p, 2, 245., 170., 110., "取消") {
-                self.password = None
+            if self.btn(p, 2, 245., 170., 110., "取消") {
+                self.cancel_layer()
             } else if self.btn(p, 1, 95., 170., 110., "确认发布") {
                 let action = Action::Publish(profile.clone(), self.password.take().unwrap());
                 self.cloud = Some(job(move || crate::transfer::cloud(action)));
                 self.notice = "正在发布…".into();
+            }
+            return None;
+        }
+        if let Some(plan) = &self.importing {
+            text(&format!("导入配置方案    {:08X}", plan.crc()), 58., 55.);
+            text(&format!("新名称  {}_", self.input), 58., 91.);
+            text("可直接修改名称，最多 24 字。确认后保存并启用。", 58., 118.);
+            text(&self.notice, 58., 144.);
+            if self.btn(p, 2, 245., 170., 110., "取消") {
+                self.cancel_layer();
+            } else if self.btn(p, 1, 95., 170., 110., "确认导入") || is_key_pressed(KeyCode::Enter)
+            {
+                match self.commit_import() {
+                    Ok(v) => return Some(v),
+                    Err(e) => self.failure(e),
+                }
             }
             return None;
         }
@@ -342,14 +504,14 @@ impl Hub {
                 }
                 match self.action(i, profile) {
                     Ok(v) => return v,
-                    Err(e) => self.notice = format!("失败  {e}").chars().take(34).collect(),
+                    Err(e) => self.failure(e),
                 }
             }
         }
-        text("config/profiles   import.json  /  export.json", 45., 165.);
+        text("导出选中方案 · 导入完整 JSON 配置包", 45., 165.);
         text(&self.notice, 45., 190.);
-        if esc || self.btn(p, 20, 322., 215., 110., "返回") {
-            self.open = false
+        if self.btn(p, 20, 322., 215., 110., "返回") {
+            self.cancel_layer()
         }
         None
     }
@@ -360,10 +522,41 @@ fn balance_named_profiles_and_import() {
     let dir = std::env::temp_dir().join(format!("lb-ui-{}", std::process::id()));
     let store = Store(dir.clone());
     let p = store.startup();
-    let mut hub = Hub {
+    let mut hub = offline(store);
+    hub.show();
+    hub.input = "A".into();
+    hub.action(1, &p).unwrap();
+    hub.input = "B".into();
+    hub.action(2, &p).unwrap();
+    assert_eq!(hub.store.active().as_deref(), Some("B"));
+    let file = dir.join("中文 测试 (2).JSON");
+    hub.share(true, |n| {
+        assert_eq!(n, Some("B"));
+        Ok(Some(file.clone()))
+    })
+    .unwrap();
+    hub.share(false, |_| Ok(Some(file.clone()))).unwrap();
+    assert_eq!(hub.input, "中文 测试 2");
+    hub.input = "C".into();
+    assert_eq!(hub.commit_import().unwrap().crc(), p.crc());
+    assert!(hub.action(3, &p).is_err());
+    hub.index = 0;
+    hub.action(3, &p).unwrap();
+    hub.action(3, &p).unwrap();
+    assert_eq!(hub.names.len(), 2);
+    assert!(hub.store.path("../other").is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+fn offline(store: Store) -> Hub {
+    Hub {
         pending: None,
+        importing: None,
+        queued: None,
         store,
         open: false,
+        fresh_focus: false,
         names: vec![],
         index: 0,
         input: String::new(),
@@ -378,22 +571,106 @@ fn balance_named_profiles_and_import() {
         progress: Default::default(),
         hover: Default::default(),
         scroll: 0,
-    };
+    }
+}
+
+#[test]
+fn navigation_alert_queue_and_focus() {
+    let mut hub = offline(Store(std::path::PathBuf::new()));
+    let p = Profile::legacy();
+    let (tx, rx) = mpsc::channel();
+    hub.updates = rx;
+    let (cx, cr) = mpsc::channel();
+    hub.cloud = Some(cr);
+    tx.send(Some(update::Manifest {
+        version: "3.0.0".into(),
+        build: 3,
+        protocol_version: 9,
+        notes: "更新".into(),
+        download_url: String::new(),
+        sha256: String::new(),
+    }))
+    .unwrap();
+    cx.send(ResultMsg::Version(p.crc() ^ 1)).unwrap();
+    hub.poll(&p);
+    assert!(hub.manifest.is_some() && hub.official.is_none());
+    hub.cancel_layer();
+    hub.poll(&p);
+    assert_eq!(hub.official, Some(p.crc() ^ 1));
+    hub.cancel_layer();
+    assert!(!hub.blocking());
+    hub.open = true;
+    hub.edit("本地 方案".chars(), false);
+    assert!(hub.editing_name());
+    hub.action(7, &p).unwrap();
+    assert!(!hub.editing_name());
+    hub.edit("abcd".chars(), true);
+    assert_eq!(hub.password.as_deref(), Some("abc"));
+    hub.cancel_layer();
+    assert!(hub.password.is_none() && hub.editing_name());
+    assert_eq!(hub.input, "本地 方案");
+    hub.importing = Some(p.clone());
+    hub.cancel_layer();
+    assert!(hub.open && hub.importing.is_none());
+    hub.cancel_layer();
+    assert!(!hub.blocking());
+}
+#[test]
+fn balance_share_cancel_collision_and_failure() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("lb 共享-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let store = Store(root.join("本地 方案"));
+    let p = store.startup();
+    let mut hub = offline(store);
     hub.show();
-    hub.input = "A".into();
-    hub.action(1, &p).unwrap();
-    hub.input = "B".into();
-    hub.action(2, &p).unwrap();
-    assert_eq!(hub.store.active().as_deref(), Some("B"));
-    hub.action(4, &p).unwrap();
-    std::fs::rename(dir.join("export.json"), dir.join("import.json")).unwrap();
-    hub.input = "C".into();
-    assert_eq!(hub.action(5, &p).unwrap().unwrap().crc(), p.crc());
-    assert!(hub.action(3, &p).is_err());
-    hub.index = 0;
-    hub.action(3, &p).unwrap();
-    hub.action(3, &p).unwrap();
-    assert_eq!(hub.names.len(), 2);
-    assert!(hub.store.path("../other").is_err());
-    std::fs::remove_dir_all(dir).unwrap();
+    let file = root.join("Default.json");
+    hub.share(true, |_| Ok(Some(file.clone()))).unwrap();
+    let snapshot = || {
+        fs::read_dir(root.join("本地 方案"))
+            .unwrap()
+            .map(|e| {
+                let path = e.unwrap().path();
+                (path.clone(), fs::read(path).unwrap())
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = snapshot();
+    for export in [false, true] {
+        hub.share(export, |_| Ok(None)).unwrap();
+        assert!(
+            hub.share(export, |_| Ok(Some(file.join("无效.json"))))
+                .is_err()
+        );
+    }
+    fs::write(&file, b"bad").unwrap();
+    assert!(hub.share(true, |_| Ok(Some(file.clone()))).is_err());
+    assert_eq!(fs::read(&file).unwrap(), b"bad");
+    for bad in [b"{}".to_vec(), vec![0; crate::profile::LIMIT + 1]] {
+        fs::write(&file, bad).unwrap();
+        assert!(hub.share(false, |_| Ok(Some(file.clone()))).is_err());
+        assert!(hub.importing.is_none());
+    }
+    let mut custom = p.clone();
+    custom.combat.max_hp = 193.;
+    fs::write(&file, custom.bytes()).unwrap();
+    hub.share(false, |_| Ok(Some(file.clone()))).unwrap();
+    assert_eq!(hub.input, "Default-1");
+    hub.input = "Default".into();
+    assert!(hub.commit_import().is_err());
+    assert_eq!(before, snapshot());
+    hub.input = "好友 分享".into();
+    let blocker = hub
+        .store
+        .0
+        .join(format!("active.{}.pending", std::process::id()));
+    fs::write(&blocker, b"owned by another writer").unwrap();
+    assert!(hub.commit_import().is_err());
+    assert_eq!(fs::read(&blocker).unwrap(), b"owned by another writer");
+    fs::remove_file(blocker).unwrap();
+    assert_eq!(before, snapshot());
+    assert_eq!(hub.commit_import().unwrap().crc(), custom.crc());
+    assert_eq!(hub.store.startup().crc(), custom.crc());
+    assert_eq!(hub.store.active().as_deref(), Some("好友 分享"));
+    fs::remove_dir_all(root).unwrap();
 }
