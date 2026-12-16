@@ -9,8 +9,7 @@ use crate::carbine::{self, Carbine, CarbineEffects, CarbineSound, ShotOrigin};
 use crate::crossbow::{Crossbow, CrossbowSound};
 use crate::grenade::{
     self, BurnState, COMBAT_SLOTS, GrenadeHandState, GrenadeKind, GrenadeWorld, Loadout,
-    SLOT_PRIMARY_1, SLOT_PRIMARY_2, SLOT_SIDEARM, SLOT_THROWABLE, SlotEntry,
-    SlotItem,
+    SLOT_PRIMARY_1, SLOT_PRIMARY_2, SLOT_SIDEARM, SLOT_THROWABLE, SlotEntry, SlotItem,
 };
 use crate::gun_settings::{Field, FireControl, FireMode, Gun, GunSettings, Tuning};
 use crate::hero::{Footstep, HeroAnimation};
@@ -521,7 +520,20 @@ impl Player {
             Some(WeaponKind::Crossbow) => self.crossbow.settings.move_scale(),
             _ => 1.0,
         };
-        let movement_scale = (0.75 + agility * 0.5) * weight_scale * if self.carbine.reload_progress().is_some() || self.shotgun.reload_progress().is_some() || self.crossbow.reload_progress().is_some(){bal.reload_scale}else{1.} * (1.-bal.burden/100.*self.inventory.used_capacity() as f32/self.inventory.max_capacity() as f32).max(0.1);
+        let movement_scale = (0.75 + agility * 0.5)
+            * weight_scale
+            * if self.carbine.reload_progress().is_some()
+                || self.shotgun.reload_progress().is_some()
+                || self.crossbow.reload_progress().is_some()
+            {
+                bal.reload_scale
+            } else {
+                1.
+            }
+            * (1.
+                - bal.burden / 100. * self.inventory.used_capacity() as f32
+                    / self.inventory.max_capacity() as f32)
+                .max(0.1);
         let running = run && movement != Vec2::ZERO && !aiming;
         let speed = if running {
             if self.spear.is_braced() {
@@ -549,7 +561,16 @@ impl Player {
     fn turn_to(&mut self, aim: Vec2, dead_zone: f32, dt: f32, turn_scale: f32) {
         if aim.length_squared() > dead_zone * dead_zone {
             let agility = f32::from(self.agility.min(MAX_AGILITY)) / f32::from(MAX_AGILITY);
-            let rate = (300.0 + agility * 480.0).to_radians() * turn_scale * if self.carbine.aim.ready() || self.shotgun.aim.ready() || self.crossbow.aim.ready(){crate::balance::combat_balance().ads_turn}else{1.};
+            let rate = (300.0 + agility * 480.0).to_radians()
+                * turn_scale
+                * if self.carbine.aim.ready()
+                    || self.shotgun.aim.ready()
+                    || self.crossbow.aim.ready()
+                {
+                    crate::balance::combat_balance().ads_turn
+                } else {
+                    1.
+                };
             self.aim = turn_toward(self.aim, aim.normalize(), rate * dt);
         }
         if self.aim.x.abs() > 0.12 {
@@ -2100,14 +2121,21 @@ impl Game {
                             );
                         }
                         burst(&mut self.sparks, det.pos, SparkKind::Dust, 18);
-                        burst(&mut self.sparks, det.pos - Vec2::Y * 4.0, SparkKind::Enemy, 10);
-                        let targets: Vec<_> = self.targets().map(|t| (t.id, t.pos, t.radius)).collect();
+                        burst(
+                            &mut self.sparks,
+                            det.pos - Vec2::Y * 4.0,
+                            SparkKind::Enemy,
+                            10,
+                        );
+                        let bal = crate::balance::combat_balance();
+                        let targets: Vec<_> =
+                            self.targets().map(|t| (t.id, t.pos, t.radius)).collect();
                         for (id, tpos, tradius) in targets {
                             let d = tpos.distance(det.pos);
-                            if d <= (crate::balance::combat_balance().frag_radius) + tradius {
-                                let frac = (1.0 - d / (crate::balance::combat_balance().frag_radius)).clamp(0.0, 1.0);
-                                let dmg = (crate::balance::combat_balance().frag_min_damage)
-                                    + ((crate::balance::combat_balance().frag_max_damage) - (crate::balance::combat_balance().frag_min_damage)) * frac;
+                            if d <= bal.frag_radius + tradius {
+                                let frac = (1.0 - d / bal.frag_radius).clamp(0.0, 1.0);
+                                let dmg = bal.frag_min_damage
+                                    + (bal.frag_max_damage - bal.frag_min_damage) * frac;
                                 let units = (dmg
                                     * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT))
                                 .round() as u32;
@@ -2117,7 +2145,7 @@ impl Game {
                         }
                         if active
                             && self.map == Map::Combat
-                            && self.player.pos.distance(det.pos) <= (crate::balance::combat_balance().frag_radius) + PLAYER_RADIUS
+                            && self.player.pos.distance(det.pos) <= bal.frag_radius + PLAYER_RADIUS
                             && damage_player(&mut self.player, &mut self.sparks, self.time)
                         {
                             self.sounds.push(SoundCue::PlayerHurt);
@@ -2462,7 +2490,8 @@ impl Game {
                     let was_thrusting = player.dagger.is_thrusting();
                     let hit = player.dagger.advance_blade(
                         dt * 100.0 / profile.value(MeleeField::ThrustTime),
-                        controls.attack,kind==WeaponKind::Saber,
+                        controls.attack,
+                        kind == WeaponKind::Saber,
                     );
                     if !was_thrusting && (hit || player.dagger.is_thrusting()) {
                         sounds.push(SoundCue::DaggerSwing);
@@ -2859,18 +2888,36 @@ impl Game {
         let live_map = self.live_map();
         let origin = self.player.pos;
         let height = GRIP_HEIGHT + self.player.height;
-        if self.player.weapon==Some(WeaponKind::Saber){
-            let targets:Vec<_>=self.targets().filter(|t|crate::weapon::slash_hits(live_map,origin,aim,height,hit.reach,t.pos)).collect();
-            let tiles=crate::weapon::slash_tiles(live_map,origin,aim,height,hit.reach);
-            for t in targets{let push=(t.pos-origin).normalize_or_zero()*hit.recoil;
-                self.hit_target(t.id,health_units(hit.damage),push,false,DamageSource::Melee);
-                if let TargetId::Fighter(i)=t.id && let Some(b)=&mut self.battle{b.slash_push(i,push);}
+        if self.player.weapon == Some(WeaponKind::Saber) {
+            let targets: Vec<_> = self
+                .targets()
+                .filter(|t| {
+                    crate::weapon::slash_hits(live_map, origin, aim, height, hit.reach, t.pos)
+                })
+                .collect();
+            let tiles = crate::weapon::slash_tiles(live_map, origin, aim, height, hit.reach);
+            for t in targets {
+                let push = (t.pos - origin).normalize_or_zero() * hit.recoil;
+                self.hit_target(
+                    t.id,
+                    health_units(hit.damage),
+                    push,
+                    false,
+                    DamageSource::Melee,
+                );
+                if let TargetId::Fighter(i) = t.id
+                    && let Some(b) = &mut self.battle
+                {
+                    b.slash_push(i, push);
+                }
             }
-            for tile in tiles{self.damage_skirmish_obstacle(tile,u32::from(health_units(hit.damage)));}
-            return
+            for tile in tiles {
+                self.damage_skirmish_obstacle(tile, u32::from(health_units(hit.damage)));
+            }
+            return;
         }
         let target = self
-            .targets_filtered(crate::balance::combat_balance().friendly_melee>0.)
+            .targets_filtered(crate::balance::combat_balance().friendly_melee > 0.)
             .filter_map(|target| {
                 thrust_hit_distance(
                     live_map,
@@ -3724,7 +3771,8 @@ impl Game {
             && let Some(existing) = &mut self.player.loadout.slots[SLOT_THROWABLE]
             && existing.item == SlotItem::Throwable(kind)
         {
-            let space = (crate::balance::combat_balance().stack_limit as u8).saturating_sub(existing.count);
+            let space =
+                (crate::balance::combat_balance().stack_limit as u8).saturating_sub(existing.count);
             if space == 0 {
                 return Err(item);
             }

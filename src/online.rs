@@ -330,7 +330,7 @@ impl OnlineMatchState {
         } else if w.magazine_fed() {
             self.game.player.carbine.trigger_shot_visual(aim);
             crate::client_app::shot_shake(&mut self.camera_shake, &self.game, w);
-        } else if matches!(w,WeaponKind::Dagger|WeaponKind::Saber) {
+        } else if matches!(w, WeaponKind::Dagger | WeaponKind::Saber) {
             self.game.player.dagger.advance(0.0, true);
         }
     }
@@ -1116,6 +1116,7 @@ use crate::net::directory::Status;
 pub struct OnlineController {
     lan: Option<crate::net::lan::Lan>,
     client: Option<NetClient>,
+    loading_match: Option<u64>,
     pub server_addr_text: String,
     pub nickname_text: String,
     pub room_code_text: String,
@@ -1133,8 +1134,14 @@ pub struct OnlineController {
 }
 
 impl OnlineController {
-    pub fn in_lobby(&self)->bool{self.match_state.is_none()}
-    pub fn poll_overlay(&mut self){if let Some(c)=self.client.as_mut(){c.poll();}}
+    pub fn in_lobby(&self) -> bool {
+        self.match_state.is_none()
+    }
+    pub fn poll_overlay(&mut self) {
+        if let Some(c) = self.client.as_mut() {
+            c.poll();
+        }
+    }
     pub fn paused(&self) -> bool {
         self.match_state.as_ref().is_some_and(|m| m.pause_open)
     }
@@ -1190,6 +1197,7 @@ impl OnlineController {
         Self {
             lan: None,
             client: None,
+            loading_match: None,
             server_addr_text: DEFAULT_SERVER_ADDR.to_owned(),
             nickname_text: default_nick,
             room_code_text: String::new(),
@@ -1232,6 +1240,7 @@ impl OnlineController {
             c.leave_room();
         }
         self.client = None;
+        self.loading_match = None;
         self.browser_page = RoomPage::default();
         self.lan = None;
         self.map_editor = None;
@@ -1324,7 +1333,12 @@ impl OnlineController {
         self.hover.begin_frame();
         self.preview_anim.advance(dt, false, false, false);
 
-        let _local=crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile{tuning,weapons:profiles.clone(),targets,combat:crate::balance::combat_balance()})));
+        let _local = crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile {
+            tuning,
+            weapons: profiles.clone(),
+            targets,
+            combat: crate::balance::combat_balance(),
+        })));
         // Poll network
         if let Some(c) = self.client.as_mut() {
             c.poll();
@@ -1336,9 +1350,17 @@ impl OnlineController {
             self.match_state = None;
             self.map_editor = None;
         }
-        let remote=self.client.as_ref().and_then(|c|c.download.profile.clone());
-        let _remote=remote.as_ref().map(|p|crate::profile::enter(Some(p.clone())));
-        let (tuning,targets,profiles)=remote.as_ref().map_or((tuning,targets,profiles),|p|(p.tuning,p.targets,&p.weapons));
+        let remote = self
+            .client
+            .as_ref()
+            .and_then(|c| c.download.profile.clone());
+        let _remote = remote
+            .as_ref()
+            .map(|p| crate::profile::enter(Some(p.clone())));
+        let (tuning, targets, profiles) =
+            remote.as_ref().map_or((tuning, targets, profiles), |p| {
+                (p.tuning, p.targets, &p.weapons)
+            });
         if let Some(c) = self.client.as_mut() {
             if !c.connected && (c.lobby.is_some() || self.match_state.is_some()) {
                 c.leave_room();
@@ -1346,7 +1368,32 @@ impl OnlineController {
                 self.map_editor = None;
                 c.last_error = Some("连接超时，请重新连接".into());
             }
-            if remote.is_some() && let Some(init) = c.pending_match_start.take() {
+            if let Some(init) = &c.pending_match_start
+                && (remote.is_none() || self.loading_match != Some(init.match_id))
+            {
+                if remote.is_some() {
+                    self.loading_match = Some(init.match_id);
+                }
+                set_camera(canvas_camera);
+                clear_background(color_u8!(9, 14, 22, 255));
+                label_shadow(
+                    if remote.is_some() {
+                        "正在初始化地图…"
+                    } else {
+                        "正在同步房主配置…"
+                    },
+                    157.,
+                    119.,
+                    0.85,
+                    GOLD,
+                );
+                draw_rectangle(157., 145., 82. + 58. * (now * 5.).sin(), 2., GOLD);
+                self.hover.end_frame();
+                return OnlineOutcome::Stay;
+            }
+            if remote.is_some()
+                && let Some(init) = c.pending_match_start.take()
+            {
                 self.editing = TextField::None;
                 self.map_editor = None;
                 self.match_state =
@@ -1389,7 +1436,12 @@ impl OnlineController {
             canvas_camera.rotation = 0.0;
             set_camera(canvas_camera);
             show_mouse(true);
+            let cancel_text = self.editing != TextField::None && is_key_pressed(KeyCode::Escape);
             self.handle_text_input();
+            if cancel_text {
+                self.hover.end_frame();
+                return OnlineOutcome::Stay;
+            }
 
             let in_room = self.client.as_ref().is_some_and(|c| c.lobby.is_some());
             if in_room {
@@ -2573,19 +2625,26 @@ impl OnlineController {
             } else if let Some(w) = p.weapon {
                 // Only advance the held pose. Discard any returned attack:
                 // projectiles, possession and contact belong to the server.
-                if matches!(w, WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear) {
-                    use crate::weapon_settings::{Module, MeleeField};
+                if matches!(
+                    w,
+                    WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear
+                ) {
+                    use crate::weapon_settings::{MeleeField, Module};
                     if fire_down || fire_pressed || ads {
                         ms.predicted.melee_until = now + 0.35;
                     }
-                    let swing = if matches!(w,WeaponKind::Dagger|WeaponKind::Saber) {
+                    let swing = if matches!(w, WeaponKind::Dagger | WeaponKind::Saber) {
                         let profile = p.profiles.melee(w);
                         let was = p.dagger.is_thrusting();
                         if p.dagger_throw.advance_throw(dt, fire_pressed, ads, profile,
                             crate::weapon::DAGGER_TIP_FROM_GRIP).is_some() {
                             p.dagger = Default::default();
                         } else if profile.enabled(Module::Thrust) {
-                            p.dagger.advance_blade(dt * 100. / profile.value(MeleeField::ThrustTime), fire_down,w==WeaponKind::Saber);
+                            p.dagger.advance_blade(
+                                dt * 100. / profile.value(MeleeField::ThrustTime),
+                                fire_down,
+                                w == WeaponKind::Saber,
+                            );
                         }
                         (!was && p.dagger.is_thrusting()).then_some((MechanicalCue::DaggerSwing, SoundCue::DaggerSwing))
                     } else {
@@ -3236,6 +3295,35 @@ mod parity_tests {
         assert!(pred.confirm(3, other), "coalesced ack must not replay the new weapon");
         pred.reconcile(3, 76);
         assert!(pred.pending.is_empty());
+    }
+
+    #[test]
+    fn server_authoritative_balance_room_prediction() {
+        let mut package = crate::profile::Profile::legacy();
+        package.combat.max_hp = 173.;
+        package.tuning.carbine.set(Field::AutoInterval, 0.37);
+        let p = crate::profile::Profile::unpack(&package.compress(), package.crc()).unwrap();
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
+        let s = crate::bots::sdk::active_tuning_and_profiles().0.carbine;
+        let mut pred = FirePrediction::default();
+        let mut fire = |t: u32| {
+            pred.trigger(
+                t + 1,
+                t as f32 / 60.,
+                WeaponKind::Carbine,
+                FireMode::Auto,
+                s,
+                30,
+                true,
+                t == 0,
+            )
+        };
+        assert!(fire(0));
+        for t in 1..23 {
+            assert!(!fire(t));
+        }
+        assert!(fire(23));
+        assert_eq!(crate::editor::combat::max_hp(), 173.);
     }
 
     #[test]

@@ -188,16 +188,16 @@ pub async fn run_client() {
     let base_zoom = canvas_camera.zoom;
     let canvas_center = canvas_camera.target;
 
-    let mut hub=crate::hub::Hub::new();
-    let startup=hub.store.startup();
+    let mut hub = crate::hub::Hub::new();
+    let startup = hub.store.startup();
     balance::set_combat_balance(startup.combat);
-    let mut tuning=startup.tuning;
-    let mut targets=startup.targets;
-    let mut profiles=startup.weapons;
-    let mut editor_return=None;
-    let mut rules_return=None;
-    let mut training_from_editor=false;
-    let mut overlay=false;
+    let mut tuning = startup.tuning;
+    let mut targets = startup.targets;
+    let mut profiles = startup.weapons;
+    let mut editor_return = None;
+    let mut rules_return = None;
+    let mut training_from_editor = false;
+    let mut overlay = false;
     bots::sdk::sync_weapon_specs(&tuning, &profiles);
 
     let mut gun_menu = Menu::new(tuning, settings.language);
@@ -276,32 +276,72 @@ pub async fn run_client() {
         let mouse = Vec2::from(mouse_position());
         let pointer = (mouse - origin) / scale;
 
-        macro_rules! loading{($msg:expr)=>{{
-            canvas_camera.zoom=base_zoom;canvas_camera.rotation=0.;canvas_camera.target=canvas_center;
-            for step in 0..2{
-                set_camera(&canvas_camera);clear_background(color_u8!(9,14,22,255));
-                pixel_text::label_shadow($msg,154.,118.,0.85,menu::widgets::GOLD);
-                draw_rectangle(154.,144.,172.,2.,menu::widgets::HAIRLINE);
-                draw_rectangle(154.,144.,72.+step as f32*88.,2.,menu::widgets::GOLD);
-                present(&canvas_camera,origin,scale,&mut capture,settings.language);next_frame().await;
-            }
-        }}}
-        if hub.open || (screen==AppScreen::MainMenu&&!gun_menu.open()&&menu_sys.stack.top()==Some(MenuPage::MainMenu)&&!menu_sys.stack.has_confirm()){
-            let current=crate::profile::Profile{combat:balance::combat_balance(),tuning,targets,weapons:profiles.clone()};
-            hub.poll(&current);
-            if hub.blocking(){
-                set_camera(&canvas_camera);clear_background(color_u8!(9,14,22,255));
-                if let Some(p)=hub.draw(pointer,&current){
-                    session.game.rescale_vitals(&balance::combat_balance(),&p.combat);
-                    if let Some(range)=&mut session.game.training{range.apply_settings(p.targets);}
-                    tuning=p.tuning;targets=p.targets;profiles=p.weapons;balance::set_combat_balance(p.combat);
-                    bots::sdk::sync_weapon_specs(&tuning,&profiles);session.game.apply_tuning(tuning);session.game.apply_profiles(profiles.clone());
+        macro_rules! loading {
+            ($msg:expr) => {{
+                canvas_camera.zoom = base_zoom;
+                canvas_camera.rotation = 0.;
+                canvas_camera.target = canvas_center;
+                for step in 0..2 {
+                    set_camera(&canvas_camera);
+                    clear_background(color_u8!(9, 14, 22, 255));
+                    pixel_text::label_shadow($msg, 154., 118., 0.85, menu::widgets::GOLD);
+                    draw_rectangle(154., 144., 172., 2., menu::widgets::HAIRLINE);
+                    draw_rectangle(154., 144., 72. + step as f32 * 88., 2., menu::widgets::GOLD);
+                    present(
+                        &canvas_camera,
+                        origin,
+                        scale,
+                        &mut capture,
+                        settings.language,
+                    );
+                    next_frame().await;
                 }
-                present(&canvas_camera,origin,scale,&mut capture,settings.language);next_frame().await;continue
+            }};
+        }
+        if hub.open
+            || (screen == AppScreen::MainMenu
+                && !gun_menu.open()
+                && menu_sys.stack.top() == Some(MenuPage::MainMenu)
+                && !menu_sys.stack.has_confirm())
+        {
+            let current = crate::profile::Profile {
+                combat: balance::combat_balance(),
+                tuning,
+                targets,
+                weapons: profiles.clone(),
+            };
+            hub.poll(&current);
+            if hub.blocking() {
+                set_camera(&canvas_camera);
+                clear_background(color_u8!(9, 14, 22, 255));
+                if let Some(p) = hub.draw(pointer, &current) {
+                    session
+                        .game
+                        .rescale_vitals(&balance::combat_balance(), &p.combat);
+                    if let Some(range) = &mut session.game.training {
+                        range.apply_settings(p.targets);
+                    }
+                    tuning = p.tuning;
+                    targets = p.targets;
+                    profiles = p.weapons;
+                    balance::set_combat_balance(p.combat);
+                    bots::sdk::sync_weapon_specs(&tuning, &profiles);
+                    session.game.apply_tuning(tuning);
+                    session.game.apply_profiles(profiles.clone());
+                }
+                present(
+                    &canvas_camera,
+                    origin,
+                    scale,
+                    &mut capture,
+                    settings.language,
+                );
+                next_frame().await;
+                continue;
             }
         }
         // Global UI overlay (Developer weapon settings / Target console).
-        menu_sys.settings_state.online=screen==AppScreen::Online;
+        menu_sys.settings_state.online = screen == AppScreen::Online;
         gun_menu.allow_rules = screen == AppScreen::MainMenu;
         let dev_open_before = gun_menu.open();
         let dev_event = if screen == AppScreen::Online {
@@ -326,7 +366,20 @@ pub async fn run_client() {
                 bots::sdk::sync_weapon_specs(&tuning, &profiles);
                 session.game.apply_tuning(tuning);
                 session.game.apply_profiles(profiles.clone());
-                let saved=hub.store.active().is_some_and(|n|hub.store.save(&n,&crate::profile::Profile{combat:balance,tuning,targets,weapons:profiles.clone()},false).is_ok());
+                let saved = hub.store.active().is_some_and(|n| {
+                    hub.store
+                        .save(
+                            &n,
+                            &crate::profile::Profile {
+                                combat: balance,
+                                tuning,
+                                targets,
+                                weapons: profiles.clone(),
+                            },
+                            false,
+                        )
+                        .is_ok()
+                });
                 gun_menu.report_saved(saved);
                 game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
             }
@@ -335,11 +388,29 @@ pub async fn run_client() {
                 if let Some(range) = &mut session.game.training {
                     range.apply_settings(targets);
                 }
-                gun_menu.report_saved(hub.store.active().is_some_and(|n|hub.store.save(&n,&crate::profile::Profile{combat:balance::combat_balance(),tuning,targets,weapons:profiles.clone()},false).is_ok()));
+                gun_menu.report_saved(hub.store.active().is_some_and(|n| {
+                    hub.store
+                        .save(
+                            &n,
+                            &crate::profile::Profile {
+                                combat: balance::combat_balance(),
+                                tuning,
+                                targets,
+                                weapons: profiles.clone(),
+                            },
+                            false,
+                        )
+                        .is_ok()
+                }));
                 game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
             }
             Event::Rules => {
-                rules_return=Some(std::mem::replace(&mut gun_menu,Menu::new(tuning,settings.language)));editor_return=Some(std::mem::take(&mut menu_sys.stack));loading!("正在打开对局规则…");
+                rules_return = Some(std::mem::replace(
+                    &mut gun_menu,
+                    Menu::new(tuning, settings.language),
+                ));
+                editor_return = Some(std::mem::take(&mut menu_sys.stack));
+                loading!("正在打开对局规则…");
                 screen = AppScreen::Editor;
                 menu_sys.stack.clear();
             }
@@ -365,23 +436,68 @@ pub async fn run_client() {
             }
         }
 
-        let shortcut=Rect::new(428.,0.,51.,11.);
-        if matches!(screen,AppScreen::Editor|AppScreen::Online)&&!dev_blocking&&!menu_sys.is_open()&&
-           (screen==AppScreen::Editor||online.in_lobby())&&(is_key_pressed(KeyCode::F2)||shortcut.contains(pointer)&&is_mouse_button_pressed(MouseButton::Left)){
-            overlay=true;menu_sys.stack.push(MenuPage::Settings);
-            next_frame().await;continue
+        let shortcut = Rect::new(428., 0., 51., 11.);
+        if matches!(screen, AppScreen::Editor | AppScreen::Online)
+            && !dev_blocking
+            && !menu_sys.is_open()
+            && (screen == AppScreen::Editor || online.in_lobby())
+            && (is_key_pressed(KeyCode::F2)
+                || shortcut.contains(pointer) && is_mouse_button_pressed(MouseButton::Left))
+        {
+            overlay = true;
+            menu_sys.stack.push(MenuPage::Settings);
+            next_frame().await;
+            continue;
         }
-        if overlay&&!dev_blocking{
-            if screen==AppScreen::Online{online.poll_overlay();}
-            set_camera(&canvas_camera);clear_background(color_u8!(9,14,22,255));
-            let(cmd,_)=menu_sys.draw_and_update(FrameMenuContext{dt,pointer,esc_allowed:true,weapons:&weapons,tuning:&tuning,profiles:&profiles,stats},&mut settings);
-            match cmd{
-             MenuCommand::Hub=>hub.show(),
-             MenuCommand::OpenDevWeapons if screen!=AppScreen::Online=>{loading!("正在准备开发者模式…");gun_menu.open_developer(tuning,&profiles,targets);}
-             MenuCommand::SettingsChanged{resolution_changed,fullscreen_changed}=>apply_settings_change(&settings,resolution_changed,fullscreen_changed,&mut game_audio,&mut gun_menu,&mut windowed_size,#[cfg(target_os="windows")] &mut windowed_position),
-             _=>{}
+        if overlay && !dev_blocking {
+            if screen == AppScreen::Online {
+                online.poll_overlay();
             }
-            overlay=menu_sys.is_open();present(&canvas_camera,origin,scale,&mut capture,settings.language);next_frame().await;continue
+            set_camera(&canvas_camera);
+            clear_background(color_u8!(9, 14, 22, 255));
+            let (cmd, _) = menu_sys.draw_and_update(
+                FrameMenuContext {
+                    dt,
+                    pointer,
+                    esc_allowed: true,
+                    weapons: &weapons,
+                    tuning: &tuning,
+                    profiles: &profiles,
+                    stats,
+                },
+                &mut settings,
+            );
+            match cmd {
+                MenuCommand::Hub => hub.show(),
+                MenuCommand::OpenDevWeapons if screen != AppScreen::Online => {
+                    loading!("正在准备开发者模式…");
+                    gun_menu.open_developer(tuning, &profiles, targets);
+                }
+                MenuCommand::SettingsChanged {
+                    resolution_changed,
+                    fullscreen_changed,
+                } => apply_settings_change(
+                    &settings,
+                    resolution_changed,
+                    fullscreen_changed,
+                    &mut game_audio,
+                    &mut gun_menu,
+                    &mut windowed_size,
+                    #[cfg(target_os = "windows")]
+                    &mut windowed_position,
+                ),
+                _ => {}
+            }
+            overlay = menu_sys.is_open();
+            present(
+                &canvas_camera,
+                origin,
+                scale,
+                &mut capture,
+                settings.language,
+            );
+            next_frame().await;
+            continue;
         }
         if screen == AppScreen::Online {
             let mut outcome = online.update_and_draw(
@@ -408,7 +524,9 @@ pub async fn run_client() {
             if gun_menu.open() {
                 gun_menu.draw(pointer, &weapons, false, game_audio.volume);
             }
-            if online.in_lobby(){pixel_text::label_shadow("F2 设置",430.,1.,0.5,menu::widgets::GOLD);}
+            if online.in_lobby() {
+                pixel_text::label_shadow("F2 设置", 430., 1., 0.5, menu::widgets::GOLD);
+            }
             if online.paused() {
                 let just_opened_pause = !menu_sys.is_open();
                 if just_opened_pause {
@@ -482,13 +600,16 @@ pub async fn run_client() {
             };
             match act {
                 editor::Action::Menu => {
-                    menu_sys.stack=editor_return.take().unwrap_or_default();
-                    if let Some(saved)=rules_return.take(){gun_menu=saved;gun_menu.resume_draft();}
+                    menu_sys.stack = editor_return.take().unwrap_or_default();
+                    if let Some(saved) = rules_return.take() {
+                        gun_menu = saved;
+                        gun_menu.resume_draft();
+                    }
                     screen = AppScreen::MainMenu;
                     game_audio.play_ui_sfx(UiSfx::Cancel, now_clock);
                 }
                 editor::Action::Training => {
-                    training_from_editor=true;
+                    training_from_editor = true;
                     loading!("正在准备训练场…");
                     enter_playing(
                         Map::Training,
@@ -523,7 +644,7 @@ pub async fn run_client() {
                     canvas_camera.rotation = 0.;
                     set_camera(&canvas_camera);
                     editor.draw(pointer, settings.language, &weapons, &tuning, &profiles);
-                    pixel_text::label_shadow("F2 设置",430.,1.,0.5,menu::widgets::GOLD);
+                    pixel_text::label_shadow("F2 设置", 430., 1., 0.5, menu::widgets::GOLD);
                     if gun_menu.open() {
                         gun_menu.draw(pointer, &weapons, false, game_audio.volume);
                     }
@@ -566,21 +687,22 @@ pub async fn run_client() {
                     game_audio.play_ui_sfx(sfx, now_clock);
                 }
                 match cmd {
-                    MenuCommand::Hub=>hub.show(),
+                    MenuCommand::Hub => hub.show(),
                     MenuCommand::OpenLan => {
-                    loading!("正在准备局域网大厅…");
+                        loading!("正在准备局域网大厅…");
                         online.enter_lan(selected_player_skin);
                         screen = AppScreen::Online;
                         menu_sys.stack.clear();
                     }
                     MenuCommand::OpenOnline => {
-                    loading!("正在准备服务器大厅…");
+                        loading!("正在准备服务器大厅…");
                         online.enter(selected_player_skin);
                         screen = AppScreen::Online;
                         menu_sys.stack.clear();
                     }
                     MenuCommand::OpenEditor(opt) => {
-                    loading!("正在准备单人游戏…");editor_return=Some(std::mem::take(&mut menu_sys.stack));
+                        loading!("正在准备单人游戏…");
+                        editor_return = Some(std::mem::take(&mut menu_sys.stack));
                         if let Some(s) = opt {
                             editor.load_setup(s);
                         }
@@ -588,8 +710,8 @@ pub async fn run_client() {
                         menu_sys.stack.clear();
                     }
                     MenuCommand::StartTraining => {
-                    training_from_editor=false;
-                    loading!("正在准备训练场…");
+                        training_from_editor = false;
+                        loading!("正在准备训练场…");
                         enter_playing(
                             Map::Training,
                             tuning,
@@ -616,18 +738,19 @@ pub async fn run_client() {
                         menu_sys.deployments.show_notice(msg);
                     }
                     MenuCommand::LoadPresetToEditor(slot) => {
-                    loading!("正在准备地图预设…");
+                        loading!("正在准备地图预设…");
                         if let Ok(setup) = editor::preset::load(slot) {
-                            editor_return=Some(std::mem::take(&mut menu_sys.stack));
+                            editor_return = Some(std::mem::take(&mut menu_sys.stack));
                             editor.load_setup(setup);
                             screen = AppScreen::Editor;
                             menu_sys.stack.clear();
                         }
                     }
                     MenuCommand::PlayPreset(slot) => {
-                    loading!("正在准备预设对局…");
+                        loading!("正在准备预设对局…");
                         if let Ok(setup) = editor::preset::load(slot) {
-                            editor_return=Some(std::mem::take(&mut menu_sys.stack));editor.load_setup(setup);
+                            editor_return = Some(std::mem::take(&mut menu_sys.stack));
+                            editor.load_setup(setup);
                             enter_playing(
                                 Map::Skirmish(setup),
                                 tuning,
@@ -671,7 +794,7 @@ pub async fn run_client() {
                         );
                     }
                     MenuCommand::OpenDevWeapons => {
-                    loading!("正在准备开发者模式…");
+                        loading!("正在准备开发者模式…");
                         gun_menu.open_developer(tuning, &profiles, targets);
                     }
                     MenuCommand::Quit => {
@@ -753,7 +876,8 @@ pub async fn run_client() {
         {
             menu_sys.stack.replace(MenuPage::Pause(PauseContext {
                 online: false,
-                is_skirmish: session.game.battle.is_some() || (training_from_editor&&session.game.map==Map::Training),
+                is_skirmish: session.game.battle.is_some()
+                    || (training_from_editor && session.game.map == Map::Training),
             }));
             game_audio.play_ui_sfx(UiSfx::Click, now_clock);
             just_opened_pause = true;
@@ -1411,7 +1535,7 @@ pub async fn run_client() {
                 game_audio.play_ui_sfx(sfx, now_clock);
             }
             match cmd {
-                MenuCommand::Hub=>hub.show(),
+                MenuCommand::Hub => hub.show(),
                 MenuCommand::Resume => menu_sys.stack.clear(),
                 MenuCommand::Restart => {
                     restart_match = true;
@@ -1430,7 +1554,9 @@ pub async fn run_client() {
                         stats_dirty = false;
                         let _ = stats.save();
                     }
-                    screen = AppScreen::MainMenu;rules_return=None;editor_return=None;
+                    screen = AppScreen::MainMenu;
+                    rules_return = None;
+                    editor_return = None;
                     menu_sys.stack.replace(MenuPage::MainMenu);
                 }
                 MenuCommand::OpenDevWeapons => {
@@ -1528,7 +1654,9 @@ pub(crate) fn follow_player(
                 game.player.carbine.settings[Field::AimLook],
             )
         };
-        let lead = ((pointer - vec2(WIDTH, HEIGHT) * 0.5) * 0.8).clamp_length_max(reach) * progress * balance::combat_balance().ads_view;
+        let lead = ((pointer - vec2(WIDTH, HEIGHT) * 0.5) * 0.8).clamp_length_max(reach)
+            * progress
+            * balance::combat_balance().ads_view;
         if game.map != Map::Training {
             target.offset += lead;
         } else {

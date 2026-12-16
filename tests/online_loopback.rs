@@ -698,44 +698,86 @@ fn udp_recover_lost_start_and_ignore_reordered_snapshots() {
 mod server_rooms;
 
 #[test]
-fn udp_profile_two_simultaneous_rooms_restore(){
- use lantern_below::profile::{Profile,enter};
- use lantern_below::gun_settings::Field;
- let child=server_command("target/release/lantern-server.exe").args(["--loopback","--port","17885"]).spawn().unwrap();
- let _guard=ServerGuard(child);
- thread::sleep(Duration::from_millis(250));
- let connect=||NetClient::connect("127.0.0.1:17885").unwrap();
- let mut hosts=[connect(),connect()];
- let wait=Duration::from_secs(5);
- let base=Profile::legacy();let values=[135.,213.];
- let dir=std::env::temp_dir().join(format!("lb-personal-{}",std::process::id()));
- let store=lantern_below::profile::Store(dir.clone());store.save("Mine",&base,true).unwrap();
- let path=store.path("Mine").unwrap();let personal=std::fs::read(&path).unwrap();
- let mut codes=Vec::new();
- for (i,h) in hosts.iter_mut().enumerate(){
- let mut profile=base.clone();profile.combat.max_hp=values[i];profile.tuning.carbine.set(Field::AutoInterval,[0.19,0.37][i]);
- let scope=enter(Some(std::sync::Arc::new(profile)));
- h.create_room("Owner".into(),0,RoomConfig::default());drop(scope);
- assert!(wait_until(wait,||{h.poll();h.download.profile.is_some()}));
- codes.push(h.lobby.as_ref().unwrap().code.clone());
- h.host_add_bot(1,1);h.host_start_match();
- }
- assert!(wait_until(wait,||{for h in &mut hosts{h.poll();}hosts.iter().all(|h|h.pending_match_start.is_some())}));
- for h in &mut hosts{h.send_prep_action(NetPrepAction::RequestDeploy);}
- assert!(wait_until(wait,||{
- for h in &mut hosts{h.poll();}
- hosts.iter().enumerate().all(|(i,h)|h.latest_snapshot.as_ref().is_some_and(|s|s.fighters.iter().any(|f|f.slot==0&&f.hp==values[i])))
- }));
- let mut late=connect();
- for i in 0..2{
- late.join_as(codes[i].clone(),"Late".into(),1,true);
- assert!(wait_until(wait,||{hosts[i].poll();late.poll();late.download.profile.is_some()&&late.pending_match_start.as_ref().is_some_and(|m|m.spectator)}));
- let remote=late.download.profile.clone().unwrap();
- assert_eq!(remote.combat.max_hp,values[i]);assert_eq!(remote.tuning.carbine[Field::AutoInterval],[0.19,0.37][i]);
- {let _scope=enter(Some(remote));assert_eq!(lantern_below::editor::combat::max_hp(),values[i]);}
- late.leave_room();assert!(late.download.profile.is_none());
- assert_eq!(lantern_below::editor::combat::max_hp(),base.combat.max_hp);
- assert_eq!(std::fs::read(&path).unwrap(),personal);
- }
- std::fs::remove_dir_all(dir).unwrap();
+fn udp_profile_two_simultaneous_rooms_restore() {
+    use lantern_below::gun_settings::Field;
+    use lantern_below::profile::{Profile, enter};
+    let child = server_command("target/release/lantern-server.exe")
+        .args(["--loopback", "--port", "17885"])
+        .spawn()
+        .unwrap();
+    let _guard = ServerGuard(child);
+    thread::sleep(Duration::from_millis(250));
+    let connect = || NetClient::connect("127.0.0.1:17885").unwrap();
+    let mut hosts = [connect(), connect()];
+    let wait = Duration::from_secs(5);
+    let base = Profile::legacy();
+    let values = [135., 213.];
+    let dir = std::env::temp_dir().join(format!("lb-personal-{}", std::process::id()));
+    let store = lantern_below::profile::Store(dir.clone());
+    store.save("Mine", &base, true).unwrap();
+    let path = store.path("Mine").unwrap();
+    let personal = std::fs::read(&path).unwrap();
+    let mut codes = Vec::new();
+    for (i, h) in hosts.iter_mut().enumerate() {
+        let mut profile = base.clone();
+        profile.combat.max_hp = values[i];
+        profile
+            .tuning
+            .carbine
+            .set(Field::AutoInterval, [0.19, 0.37][i]);
+        let scope = enter(Some(std::sync::Arc::new(profile)));
+        h.create_room("Owner".into(), 0, RoomConfig::default());
+        drop(scope);
+        assert!(wait_until(wait, || {
+            h.poll();
+            h.download.profile.is_some()
+        }));
+        codes.push(h.lobby.as_ref().unwrap().code.clone());
+        h.host_add_bot(1, 1);
+        h.host_start_match();
+    }
+    assert!(wait_until(wait, || {
+        for h in &mut hosts {
+            h.poll();
+        }
+        hosts.iter().all(|h| h.pending_match_start.is_some())
+    }));
+    for h in &mut hosts {
+        h.send_prep_action(NetPrepAction::RequestDeploy);
+    }
+    assert!(wait_until(wait, || {
+        for h in &mut hosts {
+            h.poll();
+        }
+        hosts.iter().enumerate().all(|(i, h)| {
+            h.latest_snapshot
+                .as_ref()
+                .is_some_and(|s| s.fighters.iter().any(|f| f.slot == 0 && f.hp == values[i]))
+        })
+    }));
+    let mut late = connect();
+    for i in 0..2 {
+        late.join_as(codes[i].clone(), "Late".into(), 1, true);
+        assert!(wait_until(wait, || {
+            hosts[i].poll();
+            late.poll();
+            late.download.profile.is_some()
+                && late
+                    .pending_match_start
+                    .as_ref()
+                    .is_some_and(|m| m.spectator)
+        }));
+        let remote = late.download.profile.clone().unwrap();
+        assert_eq!(remote.combat.max_hp, values[i]);
+        assert_eq!(remote.tuning.carbine[Field::AutoInterval], [0.19, 0.37][i]);
+        {
+            let _scope = enter(Some(remote));
+            assert_eq!(lantern_below::editor::combat::max_hp(), values[i]);
+        }
+        late.leave_room();
+        assert!(late.download.profile.is_none());
+        assert_eq!(lantern_below::editor::combat::max_hp(), base.combat.max_hp);
+        assert_eq!(std::fs::read(&path).unwrap(), personal);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

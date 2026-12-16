@@ -142,7 +142,9 @@ impl InvItemKind {
             },
             SlotItem::Throwable(kind) => Self::Throwable {
                 kind,
-                count: entry.count.clamp(1, (crate::balance::combat_balance().stack_limit as u8)),
+                count: entry
+                    .count
+                    .clamp(1, crate::balance::combat_balance().stack_limit as u8),
             },
         }
     }
@@ -254,16 +256,18 @@ impl PlayerInventory {
                     count: ec,
                 } = &mut entry.kind
                     && *eg == kind
-                    && *ec < (crate::balance::combat_balance().stack_limit as u8)
+                    && *ec < crate::balance::combat_balance().stack_limit as u8
                 {
-                    let take = budget.min((crate::balance::combat_balance().stack_limit as u8) - *ec);
+                    let take = budget.min(crate::balance::combat_balance().stack_limit as u8 - *ec);
                     *ec += take;
                     budget -= take;
                     left -= take;
                 }
             }
             if budget > 0 {
-                let take = budget.min(left).min((crate::balance::combat_balance().stack_limit as u8));
+                let take = budget
+                    .min(left)
+                    .min(crate::balance::combat_balance().stack_limit as u8);
                 if take > 0 {
                     let id = self.next_id;
                     self.next_id += 1;

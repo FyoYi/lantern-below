@@ -27,13 +27,30 @@ impl AmmoCaliber {
     }
 
     pub fn for_weapon(kind: WeaponKind) -> Option<Self> {
-        let b=crate::balance::combat_balance();
-        let index=match kind {WeaponKind::Carbine=>b.carbine_caliber,WeaponKind::Shotgun=>b.shotgun_caliber,WeaponKind::Crossbow=>b.crossbow_caliber,WeaponKind::Pistol=>b.pistol_caliber,WeaponKind::Rifle=>b.rifle_caliber,WeaponKind::Catalog2=>b.catalog2_caliber,_=>return None};
+        let b = crate::balance::combat_balance();
+        let index = match kind {
+            WeaponKind::Carbine => b.carbine_caliber,
+            WeaponKind::Shotgun => b.shotgun_caliber,
+            WeaponKind::Crossbow => b.crossbow_caliber,
+            WeaponKind::Pistol => b.pistol_caliber,
+            WeaponKind::Rifle => b.rifle_caliber,
+            WeaponKind::Catalog2 => b.catalog2_caliber,
+            _ => return None,
+        };
         Self::ALL.get(index.round() as usize).copied()
     }
-    pub fn reserve(kind:WeaponKind)->u16{
-        let b=crate::balance::combat_balance();
-        (match kind {WeaponKind::Carbine=>b.carbine_starting_ammo,WeaponKind::Shotgun=>b.shotgun_starting_ammo,WeaponKind::Crossbow=>b.crossbow_starting_ammo,WeaponKind::Pistol=>b.pistol_starting_ammo,WeaponKind::Rifle=>b.rifle_starting_ammo,WeaponKind::Catalog2=>b.catalog2_starting_ammo,_=>0.}).round() as u16
+    pub fn reserve(kind: WeaponKind) -> u16 {
+        let b = crate::balance::combat_balance();
+        (match kind {
+            WeaponKind::Carbine => b.carbine_starting_ammo,
+            WeaponKind::Shotgun => b.shotgun_starting_ammo,
+            WeaponKind::Crossbow => b.crossbow_starting_ammo,
+            WeaponKind::Pistol => b.pistol_starting_ammo,
+            WeaponKind::Rifle => b.rifle_starting_ammo,
+            WeaponKind::Catalog2 => b.catalog2_starting_ammo,
+            _ => 0.,
+        })
+        .round() as u16
     }
     pub const fn name(self, lang: Language) -> &'static str {
         match (self, lang) {

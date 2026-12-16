@@ -220,8 +220,19 @@ pub fn encode_packet<T: Serialize>(payload: &T) -> Option<Vec<u8>> {
 
 pub fn decode_packet<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
     use bincode::Options;
-    if bytes.len()>MAX_PACKET_BYTES || bytes.len()<6 || bytes[..4]!=PROTOCOL_MAGIC.to_le_bytes() || bytes[4..6]!=PROTOCOL_VERSION.to_le_bytes(){return None}
-    let env: WirePacket<T> = bincode::DefaultOptions::new().with_fixint_encoding().with_limit(MAX_PACKET_BYTES as u64).reject_trailing_bytes().deserialize(bytes).ok()?;
+    if bytes.len() > MAX_PACKET_BYTES
+        || bytes.len() < 6
+        || bytes[..4] != PROTOCOL_MAGIC.to_le_bytes()
+        || bytes[4..6] != PROTOCOL_VERSION.to_le_bytes()
+    {
+        return None;
+    }
+    let env: WirePacket<T> = bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .with_limit(MAX_PACKET_BYTES as u64)
+        .reject_trailing_bytes()
+        .deserialize(bytes)
+        .ok()?;
     if env.magic != PROTOCOL_MAGIC || env.version != PROTOCOL_VERSION {
         return None;
     }
@@ -282,7 +293,7 @@ pub struct LobbySlotInfo {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LobbySnapshot {
-    pub profile_crc:u32,
+    pub profile_crc: u32,
     pub custom_map: Option<CustomMap>,
     pub code: String,
     pub your_slot: u8,
@@ -450,13 +461,13 @@ pub enum ClientPacket {
     },
     ListRooms,
     CreateRoom {
-        profile_crc:u32,
+        profile_crc: u32,
         nickname: String,
         skin: u8,
         config: RoomConfig,
     },
     JoinRoom {
-        spectate:bool,
+        spectate: bool,
         code: String,
         nickname: String,
         skin: u8,

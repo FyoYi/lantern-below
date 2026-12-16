@@ -220,6 +220,7 @@ impl SystemTab {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SystemGroup {
+    #[cfg(test)]
     AmmoStart,
     AmmoBox,
     Mods,
@@ -244,6 +245,7 @@ enum SystemGroup {
 impl SystemGroup {
     fn label(self, language: Language) -> &'static str {
         match self {
+            #[cfg(test)]
             Self::AmmoStart => language.text("RESERVE", "初始备弹"),
             Self::AmmoBox => language.text("AMMO BOX", "补给弹量"),
             Self::Mods => language.text("MODIFIERS", "配件效果"),
@@ -269,18 +271,33 @@ impl SystemGroup {
     fn fields(self) -> &'static [BalanceField] {
         use BalanceField::*;
         match self {
-            Self::AmmoStart => &[AmmoStart9, AmmoStart556, AmmoStart762, AmmoStartShell, AmmoStartBolt],
+            #[cfg(test)]
+            Self::AmmoStart => &[
+                AmmoStart9,
+                AmmoStart556,
+                AmmoStart762,
+                AmmoStartShell,
+                AmmoStartBolt,
+            ],
             Self::AmmoBox => &[AmmoBox9, AmmoBox556, AmmoBox762, AmmoBoxShell, AmmoBoxBolt],
             Self::Mods => &[BrakeRecoil, BrakeSpread, GripRecoil, GripSpread],
             Self::Targets => &[],
-            Self::Movement => &[WalkSpeed, RunSpeed, AimWalkScale, JumpSpeed, Gravity],
+            Self::Movement => &[
+                WalkSpeed, RunSpeed, AimWalkScale, JumpSpeed, Gravity,
+                AdsView, AdsTurn, AirScale, ReloadScale, Burden, Pack1, Pack2, Pack3,
+            ],
             Self::Combat => &[
                 MaxHp,
                 SpawnInvuln,
                 RespawnDelay,
                 TdmWeaponLockLives,
                 RegenDelay,
-                RegenRate, AdsView, StreakGold, FriendlyThrow, FriendlyMelee, FriendlyBullet, AdsTurn, AirScale, ReloadScale, Burden, Pack3, Pack2, Pack1, RegenCap,
+                RegenRate,
+                StreakGold,
+                FriendlyThrow,
+                FriendlyMelee,
+                FriendlyBullet,
+                RegenCap,
                 HitMergeWindow,
             ],
             Self::Footsteps => &[
@@ -304,19 +321,20 @@ impl SystemGroup {
                 ArmorDurabilityLv2,
                 ArmorDurabilityLv3,
             ],
-            Self::Frag => &[FragMaxDamage, FragMinDamage, FragRadius, FragFuse, FragWoodDamage, FragWoodRadius, StackLimit, MaxThrowRange, MinThrowRange, PinPullTime,],
-            Self::Smoke => &[
-                SmokeRadius,
-                SmokeDuration,
-                SmokeFuse,
-                SmokeBlindDuration,
+            Self::Frag => &[
+                FragMaxDamage, FragMinDamage, FragRadius, FragFuse,
+                FragWoodDamage, FragWoodRadius, StackLimit, MaxThrowRange, MinThrowRange, PinPullTime,
             ],
+            Self::Smoke => &[SmokeRadius, SmokeDuration, SmokeFuse, SmokeBlindDuration],
             Self::Incendiary => &[
                 FireDps,
                 BurnDps,
                 FireDuration,
                 BurnDuration,
-                FireSpreadRadius, FireTickInterval, FireMaxPatches, FireStepDelay,
+                FireSpreadRadius,
+                FireTickInterval,
+                FireMaxPatches,
+                FireStepDelay,
             ],
             Self::CpZones => &[
                 CpTargetScore,
@@ -467,7 +485,9 @@ impl Menu {
         matches!(self.page, Page::Developer)
     }
 
-    pub fn resume_draft(&mut self){self.page=Page::Developer;}
+    pub fn resume_draft(&mut self) {
+        self.page = Page::Developer;
+    }
     pub fn close(&mut self) {
         self.dragged = None;
         self.drag_scroll = None;
@@ -566,7 +586,32 @@ impl Menu {
         }
     }
 
-    fn ammo_fields(&self)->[BalanceField;2]{match self.weapon {WeaponKind::Carbine=>[BalanceField::CarbineStartingAmmo,BalanceField::CarbineCaliber],WeaponKind::Shotgun=>[BalanceField::ShotgunStartingAmmo,BalanceField::ShotgunCaliber],WeaponKind::Crossbow=>[BalanceField::CrossbowStartingAmmo,BalanceField::CrossbowCaliber],WeaponKind::Pistol=>[BalanceField::PistolStartingAmmo,BalanceField::PistolCaliber],WeaponKind::Rifle=>[BalanceField::RifleStartingAmmo,BalanceField::RifleCaliber],WeaponKind::Catalog2=>[BalanceField::Catalog2StartingAmmo,BalanceField::Catalog2Caliber],_=>unreachable!()}}
+    fn ammo_fields(&self) -> [BalanceField; 2] {
+        match self.weapon {
+            WeaponKind::Carbine => [
+                BalanceField::CarbineStartingAmmo,
+                BalanceField::CarbineCaliber,
+            ],
+            WeaponKind::Shotgun => [
+                BalanceField::ShotgunStartingAmmo,
+                BalanceField::ShotgunCaliber,
+            ],
+            WeaponKind::Crossbow => [
+                BalanceField::CrossbowStartingAmmo,
+                BalanceField::CrossbowCaliber,
+            ],
+            WeaponKind::Pistol => [
+                BalanceField::PistolStartingAmmo,
+                BalanceField::PistolCaliber,
+            ],
+            WeaponKind::Rifle => [BalanceField::RifleStartingAmmo, BalanceField::RifleCaliber],
+            WeaponKind::Catalog2 => [
+                BalanceField::Catalog2StartingAmmo,
+                BalanceField::Catalog2Caliber,
+            ],
+            _ => unreachable!(),
+        }
+    }
     fn detail_fields(&self) -> Vec<Setting> {
         if self.from_console || (self.system_tab().is_some() && self.system_group == SystemGroup::Targets) {
             return TargetField::ALL.into_iter().map(Setting::Target).collect();
@@ -588,11 +633,10 @@ impl Menu {
                 let Some(gun) = self.gun() else {
                     return Vec::new();
                 };
-                let pair=self.ammo_fields();
-                pair.into_iter().map(Setting::Balance).chain(handling_fields(gun)
-                    .iter()
-                    .copied()
-                    .map(Setting::Gun))
+                let pair = self.ammo_fields();
+                pair.into_iter()
+                    .map(Setting::Balance)
+                    .chain(handling_fields(gun).iter().copied().map(Setting::Gun))
                     .collect()
             }
             Section::RecoilSpread => RECOIL_SPREAD_FIELDS.into_iter().map(Setting::Gun).collect(),
@@ -618,7 +662,20 @@ impl Menu {
             }
             Section::Melee(module) => {
                 if self.profiles.melee(self.weapon).enabled(module) {
-                    module.fields().iter().copied().map(Setting::Melee).chain((self.weapon==WeaponKind::Saber).then_some(Setting::Balance(BalanceField::SlashCooldown))).chain((self.weapon==WeaponKind::Saber).then_some(Setting::Balance(BalanceField::SlashArcDeg))).collect()
+                    module
+                        .fields()
+                        .iter()
+                        .copied()
+                        .map(Setting::Melee)
+                        .chain(
+                            (self.weapon == WeaponKind::Saber)
+                                .then_some(Setting::Balance(BalanceField::SlashCooldown)),
+                        )
+                        .chain(
+                            (self.weapon == WeaponKind::Saber)
+                                .then_some(Setting::Balance(BalanceField::SlashArcDeg)),
+                        )
+                        .collect()
                 } else {
                     Vec::new()
                 }
@@ -714,7 +771,8 @@ impl Menu {
                 vec2(x, y),
             );
         }
-        if self.system_tab().is_some() && matches!(field, Setting::Balance(_) | Setting::Target(_)) {
+        if self.system_tab().is_some() && matches!(field, Setting::Balance(_) | Setting::Target(_))
+        {
             let y = REGION4_VIEW.y + 4.0 + index as f32 * 20.0 - self.scroll_detail;
             return (
                 Rect::new(288.0, y, 16.0, 16.0),
@@ -1108,11 +1166,20 @@ impl Menu {
             return Event::Changed;
         }
         if RELOAD.contains(pointer) {
-            let store=crate::profile::Store(crate::balance::config_root().join("profiles"));
-            if let Some(p)=store.active().and_then(|n|store.path(&n).ok()).and_then(|path|crate::profile::Profile::read(&path).ok()){
-                self.target_draft=p.targets;
-                if !self.from_console{self.draft=p.tuning;self.profiles=p.weapons;self.balance_draft=p.combat;self.clamp_scrolls();}
-                return Event::Changed
+            let store = crate::profile::Store(crate::balance::config_root().join("profiles"));
+            if let Some(p) = store
+                .active()
+                .and_then(|n| store.path(&n).ok())
+                .and_then(|path| crate::profile::Profile::read(&path).ok())
+            {
+                self.target_draft = p.targets;
+                if !self.from_console {
+                    self.draft = p.tuning;
+                    self.profiles = p.weapons;
+                    self.balance_draft = p.combat;
+                    self.clamp_scrolls();
+                }
+                return Event::Changed;
             }
             self.target_draft = TargetSettings::load();
             if !self.from_console {
@@ -1261,8 +1328,10 @@ impl Menu {
         let reset_all = (!self.from_console && (is_system || self.gun().is_some()))
             && WEAPON_DEFAULTS.contains(pointer);
         if DEFAULTS.contains(pointer) || reset_all {
-            if !is_system&&!self.from_console&&self.weapon==WeaponKind::Saber{
-                let d=CombatBalance::factory();self.balance_draft.slash_arc_deg=d.slash_arc_deg;self.balance_draft.slash_cooldown=d.slash_cooldown;
+            if !is_system && !self.from_console && self.weapon == WeaponKind::Saber {
+                let d = CombatBalance::factory();
+                self.balance_draft.slash_arc_deg = d.slash_arc_deg;
+                self.balance_draft.slash_cooldown = d.slash_cooldown;
             }
             if self.from_console {
                 self.target_draft = TargetSettings::default();
@@ -1279,9 +1348,11 @@ impl Menu {
                     }
                 }
             } else if let Some(gun) = self.gun() {
-                if reset_all || self.section==Section::Handling{
-                    let defaults=CombatBalance::factory();
-                    for field in self.ammo_fields(){field.set(&mut self.balance_draft,field.get(&defaults));}
+                if reset_all || self.section == Section::Handling {
+                    let defaults = CombatBalance::factory();
+                    for field in self.ammo_fields() {
+                        field.set(&mut self.balance_draft, field.get(&defaults));
+                    }
                 }
                 if reset_all {
                     self.profiles.set_name(self.weapon, "");
@@ -1675,7 +1746,9 @@ impl Menu {
             let title = field.label(self.language);
             let label_w = if self.from_console {
                 80.0
-            } else if self.system_tab().is_some() && matches!(field, Setting::Balance(_) | Setting::Target(_)) {
+            } else if self.system_tab().is_some()
+                && matches!(field, Setting::Balance(_) | Setting::Target(_))
+            {
                 124.0
             } else if matches!(self.section, Section::Sound) {
                 82.0
@@ -2319,6 +2392,42 @@ mod tests {
         assert_eq!(menu.draft.carbine.capacity(), after.carbine.capacity());
         menu.handle_developer_click(BACK.center());
         assert_eq!(Tuning::load().carbine.curve.points, after.carbine.curve.points);
+    }
+
+    #[test]
+    fn developer_balance_ammo_and_saber_controls() {
+        let tuning = Tuning::load();
+        let mut menu = Menu::new(tuning, Language::SimplifiedChinese);
+        menu.open_developer(
+            tuning,
+            &WeaponProfiles::factory(),
+            TargetSettings::default(),
+        );
+        for kind in WeaponKind::ALL {
+            menu.weapon = kind;
+            if menu.gun().is_some() {
+                menu.section = Section::Handling;
+            } else if kind == WeaponKind::Saber {
+                menu.section = Section::Melee(Module::Thrust);
+            } else {
+                continue;
+            }
+            let mut fields = 0;
+            for (i, setting) in menu.detail_fields().into_iter().enumerate() {
+                if !matches!(setting, Setting::Balance(_)) {
+                    continue;
+                }
+                fields += 1;
+                let old = menu.value(setting);
+                let (minus, _, plus, _) = menu.detail_controls(i, setting);
+                menu.handle_developer_click(plus.center());
+                if menu.value(setting) == old {
+                    menu.handle_developer_click(minus.center());
+                }
+                assert_ne!(old, menu.value(setting), "{kind:?}");
+            }
+            assert_eq!(fields, 2);
+        }
     }
 
     #[test]

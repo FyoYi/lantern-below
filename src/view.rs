@@ -1051,9 +1051,14 @@ fn draw_player(
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 1.0, ring_color);
     }
     let origin = player.render_grip_origin();
-    if player.weapon==Some(WeaponKind::Saber){
-        saber_trail(origin,player.aim,&player.dagger,player.profiles.saber.value(MeleeField::Reach));
-    }else if let Some(opacity) = player.dagger.trail() {
+    if player.weapon == Some(WeaponKind::Saber) {
+        saber_trail(
+            origin,
+            player.aim,
+            &player.dagger,
+            player.profiles.saber.value(MeleeField::Reach),
+        );
+    } else if let Some(opacity) = player.dagger.trail() {
         dagger_trail(
             origin,
             player.aim,
@@ -1254,7 +1259,17 @@ fn draw_rival(
     }
     hero.draw_skin(skin, &f.animation, body_feet, left, tint);
     let grip_origin = origin + skin.grip_offset(left);
-    if f.active_item()==Some(SlotItem::Weapon(WeaponKind::Saber)){saber_trail(grip_origin,f.facing,&f.dagger,crate::bots::sdk::active_tuning_and_profiles().1.saber.value(MeleeField::Reach));}
+    if f.active_item() == Some(SlotItem::Weapon(WeaponKind::Saber)) {
+        saber_trail(
+            grip_origin,
+            f.facing,
+            &f.dagger,
+            crate::bots::sdk::active_tuning_and_profiles()
+                .1
+                .saber
+                .value(MeleeField::Reach),
+        );
+    }
     match f.active_item() {
         Some(SlotItem::Weapon(kind)) => draw_held(
             weapons,
@@ -1525,7 +1540,9 @@ pub fn draw_ui(
                 crosshair(point);
                 if let Some((gkind, _)) = player.active_throwable() {
                     if player.grenade_hand.pulling_pin {
-                        let frac = (player.grenade_hand.pin_progress / (crate::balance::combat_balance().pin_pull_time)).clamp(0.0, 1.0);
+                        let frac = (player.grenade_hand.pin_progress
+                            / crate::balance::combat_balance().pin_pull_time)
+                            .clamp(0.0, 1.0);
                         reticle_arc(point, frac, AQUA);
                     } else if player.grenade_hand.pin_pulled {
                         let frac = 1.0 - player.grenade_hand.cook_fraction(gkind);
@@ -2802,12 +2819,18 @@ fn projectile(bolt: &Bolt) {
     rect(point.x, point.y, 2.0, 1.0, IVORY);
 }
 
-fn saber_trail(origin:Vec2,aim:Vec2,blade:&crate::weapon::Dagger,reach:f32){
-    let Some(t)=blade.slash_phase()else{return};
-    let arc=crate::balance::combat_balance().slash_arc_deg.to_radians()*if aim.x<0.{-1.}else{1.};
-    let point=|x:f32|origin+aim.rotate(Vec2::from_angle((x-0.5)*arc))*reach;
-    let mut a=point((t-0.5).max(0.));
-    for i in 1..=18{let k=i as f32/18.;let b=point((t-0.5*(1.-k)).max(0.));draw_line(a.x,a.y,b.x,b.y,2.,Color::new(1.,0.89,0.56,k*0.85));a=b;}
+fn saber_trail(origin: Vec2, aim: Vec2, blade: &crate::weapon::Dagger, reach: f32) {
+    let Some(t) = blade.slash_phase() else { return };
+    let arc = crate::balance::combat_balance().slash_arc_deg.to_radians()
+        * if aim.x < 0. { -1. } else { 1. };
+    let point = |x: f32| origin + aim.rotate(Vec2::from_angle((x - 0.5) * arc)) * reach;
+    let mut a = point((t - 0.5).max(0.));
+    for i in 1..=18 {
+        let k = i as f32 / 18.;
+        let b = point((t - 0.5 * (1. - k)).max(0.));
+        draw_line(a.x, a.y, b.x, b.y, 2., Color::new(1., 0.89, 0.56, k * 0.85));
+        a = b;
+    }
 }
 fn dagger_trail(origin: Vec2, aim: Vec2, opacity: f32, reach: f32) {
     let side = vec2(-aim.y, aim.x);

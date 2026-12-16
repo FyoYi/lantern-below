@@ -85,7 +85,7 @@ impl RoomPage {
         }
         let code = self.visible.get(hovered?)?;
         let room = find(rooms, code)?;
-        (click && matches!(room.state,State::Open|State::Playing)).then(|| code.clone())
+        (click && matches!(room.state, State::Open | State::Playing)).then(|| code.clone())
     }
 
     pub fn draw(

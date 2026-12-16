@@ -920,7 +920,7 @@ impl Aim {
 
     pub fn half_angle(&self, settings: GunSettings) -> f32 {
         let factor = if self.airborne {
-            settings[Field::AirSpread]*crate::balance::combat_balance().air_scale
+            settings[Field::AirSpread] * crate::balance::combat_balance().air_scale
         } else {
             let spread = |min: Field, max: Field| {
                 settings[min] * (1. - self.pressure) + settings[max] * self.pressure

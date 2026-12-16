@@ -383,15 +383,32 @@ impl CombatBalance {
         read_f32("pin_pull_time", &mut self.pin_pull_time, 0.01, 5.0);
         read_f32("min_throw_range", &mut self.min_throw_range, 1.0, 100.0);
         read_f32("max_throw_range", &mut self.max_throw_range, 100.0, 600.0);
-        read_f32("stack_limit", &mut self.stack_limit, 1.0, 20.0);
+        if let Some(v) = root.f32_field("stack_limit") {
+            BalanceField::StackLimit.set(self, v)
+        }
         read_f32("frag_wood_radius", &mut self.frag_wood_radius, 0.0, 240.0);
-        read_f32("frag_wood_damage", &mut self.frag_wood_damage, 0.0, 65500.0);
+        if let Some(v) = root.f32_field("frag_wood_damage") {
+            BalanceField::FragWoodDamage.set(self, v)
+        }
         read_f32("fire_step_delay", &mut self.fire_step_delay, 0.005, 2.0);
-        read_f32("fire_max_patches", &mut self.fire_max_patches, 1.0, 128.0);
-        read_f32("fire_tick_interval", &mut self.fire_tick_interval, 0.05, 2.0);
-        read_f32("pack1", &mut self.pack1, 0.0, 500.0);
-        read_f32("pack2", &mut self.pack2, 0.0, 500.0);
-        read_f32("pack3", &mut self.pack3, 0.0, 500.0);
+        if let Some(v) = root.f32_field("fire_max_patches") {
+            BalanceField::FireMaxPatches.set(self, v)
+        }
+        read_f32(
+            "fire_tick_interval",
+            &mut self.fire_tick_interval,
+            0.05,
+            2.0,
+        );
+        if let Some(v) = root.f32_field("pack1") {
+            BalanceField::Pack1.set(self, v)
+        }
+        if let Some(v) = root.f32_field("pack2") {
+            BalanceField::Pack2.set(self, v)
+        }
+        if let Some(v) = root.f32_field("pack3") {
+            BalanceField::Pack3.set(self, v)
+        }
         read_f32("burden", &mut self.burden, 0.0, 90.0);
         read_f32("reload_scale", &mut self.reload_scale, 0.1, 1.0);
         read_f32("air_scale", &mut self.air_scale, 0.0, 5.0);
@@ -399,28 +416,54 @@ impl CombatBalance {
         read_f32("friendly_bullet", &mut self.friendly_bullet, 0.0, 100.0);
         read_f32("friendly_melee", &mut self.friendly_melee, 0.0, 100.0);
         read_f32("friendly_throw", &mut self.friendly_throw, 0.0, 100.0);
-        read_f32("streak_gold", &mut self.streak_gold, 0.0, 1000.0);
+        if let Some(v) = root.f32_field("streak_gold") {
+            BalanceField::StreakGold.set(self, v)
+        }
         read_f32("ads_view", &mut self.ads_view, 0.1, 3.0);
         read_f32("slash_cooldown", &mut self.slash_cooldown, 0.13, 3.0);
         read_f32("slash_arc_deg", &mut self.slash_arc_deg, 1.0, 360.0);
         self.carbine_starting_ammo = self.ammo_start_556 as f32;
-        read_f32("carbine_starting_ammo", &mut self.carbine_starting_ammo, 0.0, 300.0);
-        read_f32("carbine_caliber", &mut self.carbine_caliber, 0.0, 4.0);
+        if let Some(v) = root.f32_field("carbine_starting_ammo") {
+            BalanceField::CarbineStartingAmmo.set(self, v)
+        }
+        if let Some(v) = root.f32_field("carbine_caliber") {
+            BalanceField::CarbineCaliber.set(self, v)
+        }
         self.shotgun_starting_ammo = self.ammo_start_shell as f32;
-        read_f32("shotgun_starting_ammo", &mut self.shotgun_starting_ammo, 0.0, 300.0);
-        read_f32("shotgun_caliber", &mut self.shotgun_caliber, 0.0, 4.0);
+        if let Some(v) = root.f32_field("shotgun_starting_ammo") {
+            BalanceField::ShotgunStartingAmmo.set(self, v)
+        }
+        if let Some(v) = root.f32_field("shotgun_caliber") {
+            BalanceField::ShotgunCaliber.set(self, v)
+        }
         self.crossbow_starting_ammo = self.ammo_start_bolt as f32;
-        read_f32("crossbow_starting_ammo", &mut self.crossbow_starting_ammo, 0.0, 300.0);
-        read_f32("crossbow_caliber", &mut self.crossbow_caliber, 0.0, 4.0);
+        if let Some(v) = root.f32_field("crossbow_starting_ammo") {
+            BalanceField::CrossbowStartingAmmo.set(self, v)
+        }
+        if let Some(v) = root.f32_field("crossbow_caliber") {
+            BalanceField::CrossbowCaliber.set(self, v)
+        }
         self.pistol_starting_ammo = self.ammo_start_9 as f32;
-        read_f32("pistol_starting_ammo", &mut self.pistol_starting_ammo, 0.0, 300.0);
-        read_f32("pistol_caliber", &mut self.pistol_caliber, 0.0, 4.0);
+        if let Some(v) = root.f32_field("pistol_starting_ammo") {
+            BalanceField::PistolStartingAmmo.set(self, v)
+        }
+        if let Some(v) = root.f32_field("pistol_caliber") {
+            BalanceField::PistolCaliber.set(self, v)
+        }
         self.rifle_starting_ammo = self.ammo_start_762 as f32;
-        read_f32("rifle_starting_ammo", &mut self.rifle_starting_ammo, 0.0, 300.0);
-        read_f32("rifle_caliber", &mut self.rifle_caliber, 0.0, 4.0);
+        if let Some(v) = root.f32_field("rifle_starting_ammo") {
+            BalanceField::RifleStartingAmmo.set(self, v)
+        }
+        if let Some(v) = root.f32_field("rifle_caliber") {
+            BalanceField::RifleCaliber.set(self, v)
+        }
         self.catalog2_starting_ammo = self.ammo_start_9 as f32;
-        read_f32("catalog2_starting_ammo", &mut self.catalog2_starting_ammo, 0.0, 300.0);
-        read_f32("catalog2_caliber", &mut self.catalog2_caliber, 0.0, 4.0);
+        if let Some(v) = root.f32_field("catalog2_starting_ammo") {
+            BalanceField::Catalog2StartingAmmo.set(self, v)
+        }
+        if let Some(v) = root.f32_field("catalog2_caliber") {
+            BalanceField::Catalog2Caliber.set(self, v)
+        }
         read_f32("regen_rate", &mut self.regen_rate, 0.0, 10.0);
         read_f32("hit_merge_window", &mut self.hit_merge_window, 0.0, 0.25);
         read_f32("walk_speed", &mut self.walk_speed, 20.0, 260.0);
@@ -609,17 +652,32 @@ impl CombatBalance {
             ("ads_view".into(), num(self.ads_view)),
             ("slash_cooldown".into(), num(self.slash_cooldown)),
             ("slash_arc_deg".into(), num(self.slash_arc_deg)),
-            ("carbine_starting_ammo".into(), num(self.carbine_starting_ammo)),
+            (
+                "carbine_starting_ammo".into(),
+                num(self.carbine_starting_ammo),
+            ),
             ("carbine_caliber".into(), num(self.carbine_caliber)),
-            ("shotgun_starting_ammo".into(), num(self.shotgun_starting_ammo)),
+            (
+                "shotgun_starting_ammo".into(),
+                num(self.shotgun_starting_ammo),
+            ),
             ("shotgun_caliber".into(), num(self.shotgun_caliber)),
-            ("crossbow_starting_ammo".into(), num(self.crossbow_starting_ammo)),
+            (
+                "crossbow_starting_ammo".into(),
+                num(self.crossbow_starting_ammo),
+            ),
             ("crossbow_caliber".into(), num(self.crossbow_caliber)),
-            ("pistol_starting_ammo".into(), num(self.pistol_starting_ammo)),
+            (
+                "pistol_starting_ammo".into(),
+                num(self.pistol_starting_ammo),
+            ),
             ("pistol_caliber".into(), num(self.pistol_caliber)),
             ("rifle_starting_ammo".into(), num(self.rifle_starting_ammo)),
             ("rifle_caliber".into(), num(self.rifle_caliber)),
-            ("catalog2_starting_ammo".into(), num(self.catalog2_starting_ammo)),
+            (
+                "catalog2_starting_ammo".into(),
+                num(self.catalog2_starting_ammo),
+            ),
             ("catalog2_caliber".into(), num(self.catalog2_caliber)),
             ("regen_rate".into(), num(self.regen_rate)),
             ("hit_merge_window".into(), num(self.hit_merge_window)),
@@ -1180,15 +1238,15 @@ impl BalanceField {
             PinPullTime => b.pin_pull_time = v,
             MinThrowRange => b.min_throw_range = v,
             MaxThrowRange => b.max_throw_range = v,
-            StackLimit => b.stack_limit = v,
+            StackLimit => b.stack_limit = v.round(),
             FragWoodRadius => b.frag_wood_radius = v,
-            FragWoodDamage => b.frag_wood_damage = v,
+            FragWoodDamage => b.frag_wood_damage = v.round(),
             FireStepDelay => b.fire_step_delay = v,
-            FireMaxPatches => b.fire_max_patches = v,
+            FireMaxPatches => b.fire_max_patches = v.round(),
             FireTickInterval => b.fire_tick_interval = v,
-            Pack1 => b.pack1 = v,
-            Pack2 => b.pack2 = v,
-            Pack3 => b.pack3 = v,
+            Pack1 => b.pack1 = v.round(),
+            Pack2 => b.pack2 = v.round(),
+            Pack3 => b.pack3 = v.round(),
             Burden => b.burden = v,
             ReloadScale => b.reload_scale = v,
             AirScale => b.air_scale = v,
@@ -1196,22 +1254,22 @@ impl BalanceField {
             FriendlyBullet => b.friendly_bullet = v,
             FriendlyMelee => b.friendly_melee = v,
             FriendlyThrow => b.friendly_throw = v,
-            StreakGold => b.streak_gold = v,
+            StreakGold => b.streak_gold = v.round(),
             AdsView => b.ads_view = v,
             SlashCooldown => b.slash_cooldown = v,
             SlashArcDeg => b.slash_arc_deg = v,
-            CarbineStartingAmmo => b.carbine_starting_ammo = v,
-            CarbineCaliber => b.carbine_caliber = v,
-            ShotgunStartingAmmo => b.shotgun_starting_ammo = v,
-            ShotgunCaliber => b.shotgun_caliber = v,
-            CrossbowStartingAmmo => b.crossbow_starting_ammo = v,
-            CrossbowCaliber => b.crossbow_caliber = v,
-            PistolStartingAmmo => b.pistol_starting_ammo = v,
-            PistolCaliber => b.pistol_caliber = v,
-            RifleStartingAmmo => b.rifle_starting_ammo = v,
-            RifleCaliber => b.rifle_caliber = v,
-            Catalog2StartingAmmo => b.catalog2_starting_ammo = v,
-            Catalog2Caliber => b.catalog2_caliber = v,
+            CarbineStartingAmmo => b.carbine_starting_ammo = v.round(),
+            CarbineCaliber => b.carbine_caliber = v.round(),
+            ShotgunStartingAmmo => b.shotgun_starting_ammo = v.round(),
+            ShotgunCaliber => b.shotgun_caliber = v.round(),
+            CrossbowStartingAmmo => b.crossbow_starting_ammo = v.round(),
+            CrossbowCaliber => b.crossbow_caliber = v.round(),
+            PistolStartingAmmo => b.pistol_starting_ammo = v.round(),
+            PistolCaliber => b.pistol_caliber = v.round(),
+            RifleStartingAmmo => b.rifle_starting_ammo = v.round(),
+            RifleCaliber => b.rifle_caliber = v.round(),
+            Catalog2StartingAmmo => b.catalog2_starting_ammo = v.round(),
+            Catalog2Caliber => b.catalog2_caliber = v.round(),
             RegenRate => b.regen_rate = v,
             HitMergeWindow => b.hit_merge_window = v,
             SoundWalkStep => b.sound_walk_step = v,
@@ -1274,7 +1332,11 @@ impl BalanceField {
     }
 }
 
-impl CombatBalance {pub fn regen_limit(&self)->f32{self.max_hp*self.regen_cap/100.}}
+impl CombatBalance {
+    pub fn regen_limit(&self) -> f32 {
+        self.max_hp * self.regen_cap / 100.
+    }
+}
 fn store() -> &'static RwLock<CombatBalance> {
     static BALANCE: OnceLock<RwLock<CombatBalance>> = OnceLock::new();
     #[cfg(test)]
@@ -1288,7 +1350,9 @@ fn store() -> &'static RwLock<CombatBalance> {
 }
 
 pub fn combat_balance() -> CombatBalance {
-    if let Some(b)=crate::profile::current(|p|p.combat){return b;}
+    if let Some(b) = crate::profile::current(|p| p.combat) {
+        return b;
+    }
     *store()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

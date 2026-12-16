@@ -158,7 +158,7 @@ pub(crate) fn check_throwable_slot_room(game: &Game, idx: usize, item: InvItemKi
         && let Some(existing) = game.player.loadout.slot(SLOT_THROWABLE)
         && existing.item == SlotItem::Throwable(kind)
     {
-        return existing.count < (crate::balance::combat_balance().stack_limit as u8);
+        return existing.count < crate::balance::combat_balance().stack_limit as u8;
     }
     true
 }

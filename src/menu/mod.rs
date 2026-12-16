@@ -296,21 +296,69 @@ impl MenuSystem {
         };
 
         match self.stack.top() {
-            Some(MenuPage::Multiplayer)=>{
+            Some(MenuPage::Multiplayer) => {
                 draw_scrim(0.74);
-                draw_rpg_panel(Rect::new(36.,34.,408.,202.),open_t,Some("多人模式  /  MULTIPLAYER"));
-                for(i,title,desc)in [(0,"局域网联机   LAN","发现附近主机 · 本地建房"),(1,"服务器联机   Online","公共大厅 · 房间码加入")]{
-                    let x=52.+i as f32*193.;
-                    if rpg_button(Rect::new(x,80.,182.,73.),title,ButtonStyle::Hero,false,ctx.pointer,page_click,&mut self.hover,800+i).0{
-                        command=if i==0{MenuCommand::OpenLan}else{MenuCommand::OpenOnline};
+                draw_rpg_panel(
+                    Rect::new(36., 34., 408., 202.),
+                    open_t,
+                    Some("多人模式  /  MULTIPLAYER"),
+                );
+                for (i, title, desc) in [
+                    (0, "局域网联机   LAN", "发现附近主机 · 本地建房"),
+                    (1, "服务器联机   Online", "公共大厅 · 房间码加入"),
+                ] {
+                    let x = 52. + i as f32 * 193.;
+                    if rpg_button(
+                        Rect::new(x, 80., 182., 73.),
+                        title,
+                        ButtonStyle::Hero,
+                        false,
+                        ctx.pointer,
+                        page_click,
+                        &mut self.hover,
+                        800 + i,
+                    )
+                    .0
+                    {
+                        command = if i == 0 {
+                            MenuCommand::OpenLan
+                        } else {
+                            MenuCommand::OpenOnline
+                        };
                     }
-                    label_shadow(desc,x+8.,162.,0.61,AQUA);
+                    label_shadow(desc, x + 8., 162., 0.61, AQUA);
                 }
-                if page_esc||rpg_button(Rect::new(54.,197.,94.,19.),"返回",ButtonStyle::Ghost,false,ctx.pointer,page_click,&mut self.hover,807).0{self.stack.pop();}
-                else if rpg_button(Rect::new(332.,197.,94.,19.),"设置",ButtonStyle::Ghost,false,ctx.pointer,page_click,&mut self.hover,808).0{self.stack.push(MenuPage::Settings);}
+                if page_esc
+                    || rpg_button(
+                        Rect::new(54., 197., 94., 19.),
+                        "返回",
+                        ButtonStyle::Ghost,
+                        false,
+                        ctx.pointer,
+                        page_click,
+                        &mut self.hover,
+                        807,
+                    )
+                    .0
+                {
+                    self.stack.pop();
+                } else if rpg_button(
+                    Rect::new(332., 197., 94., 19.),
+                    "设置",
+                    ButtonStyle::Ghost,
+                    false,
+                    ctx.pointer,
+                    page_click,
+                    &mut self.hover,
+                    808,
+                )
+                .0
+                {
+                    self.stack.push(MenuPage::Settings);
+                }
             }
             Some(MenuPage::MainMenu) => {
-                label_shadow(&crate::update::badge(),10.,HEIGHT-14.,0.52,GOLD);
+                label_shadow(&crate::update::badge(), 10., HEIGHT - 14., 0.52, GOLD);
                 command = self.draw_main_menu(
                     ctx.pointer,
                     page_click,
@@ -337,7 +385,9 @@ impl MenuSystem {
                         fullscreen_changed: out.fullscreen_changed,
                     };
                 }
-                if out.open_hub{command=MenuCommand::Hub;}else if out.open_dev_weapons {
+                if out.open_hub {
+                    command = MenuCommand::Hub;
+                } else if out.open_dev_weapons {
                     command = MenuCommand::OpenDevWeapons;
                 } else if out.request_reset {
                     self.stack.open_confirm(ConfirmAction::ResetSettingsTab);
@@ -565,8 +615,22 @@ impl MenuSystem {
 
         let nav_items: [(&str, &str, ButtonStyle, usize, f32, f32); 10] = [
             ("SOLO", "单人游戏", ButtonStyle::Hero, 1, 48.0, 18.0),
-            ("MULTIPLAYER", "多人模式", ButtonStyle::Primary, 0, 68.0, 17.0),
-            ("TRAINING RANGE", "训练场", ButtonStyle::Primary, 2, 87.0, 16.0),
+            (
+                "MULTIPLAYER",
+                "多人模式",
+                ButtonStyle::Primary,
+                0,
+                68.0,
+                17.0,
+            ),
+            (
+                "TRAINING RANGE",
+                "训练场",
+                ButtonStyle::Primary,
+                2,
+                87.0,
+                16.0,
+            ),
             ("PROFILES", "配置中心", ButtonStyle::Primary, 9, 105.0, 16.0),
             ("DEPLOYMENTS", "布置存档管理", ButtonStyle::Ghost, 3, 125.0, 16.0),
             ("WEAPON CODEX", "武器图鉴", ButtonStyle::Ghost, 4, 143.0, 16.0),
@@ -734,7 +798,20 @@ impl MenuSystem {
     }
 }
 
-#[test]fn navigation_returns_to_origin(){
- let mut s=MenuStack::default();s.push(MenuPage::Multiplayer);s.push(MenuPage::Settings);s.pop();assert_eq!(s.top(),Some(MenuPage::Multiplayer));s.pop();assert_eq!(s.top(),Some(MenuPage::MainMenu));
- s.replace(MenuPage::Pause(PauseContext{online:true,is_skirmish:false}));s.push(MenuPage::Settings);s.pop();assert!(matches!(s.top(),Some(MenuPage::Pause(_))));
+#[test]
+fn navigation_returns_to_origin() {
+    let mut s = MenuStack::default();
+    s.push(MenuPage::Multiplayer);
+    s.push(MenuPage::Settings);
+    s.pop();
+    assert_eq!(s.top(), Some(MenuPage::Multiplayer));
+    s.pop();
+    assert_eq!(s.top(), Some(MenuPage::MainMenu));
+    s.replace(MenuPage::Pause(PauseContext {
+        online: true,
+        is_skirmish: false,
+    }));
+    s.push(MenuPage::Settings);
+    s.pop();
+    assert!(matches!(s.top(), Some(MenuPage::Pause(_))));
 }

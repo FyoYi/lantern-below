@@ -131,7 +131,7 @@ impl Profile {
     }
 }
 pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("pending");
+    let tmp = path.with_extension(format!("{}.pending", std::process::id()));
     let mut f = fs::File::create_new(&tmp)?;
     let r = f.write_all(bytes).and_then(|_| f.sync_all());
     drop(f);
@@ -196,8 +196,17 @@ impl Store {
             return p;
         }
         let p = Profile::legacy();
-        if self.save("Default", &p, true).is_ok() {
-            let _ = self.select("Default");
+        for n in
+            std::iter::once("Default".to_owned()).chain((1..1000).map(|i| format!("Recovered-{i}")))
+        {
+            match self.save(&n, &p, true) {
+                Ok(()) => {
+                    let _ = self.select(&n);
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(_) => break,
+            }
         }
         p
     }

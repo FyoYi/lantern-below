@@ -113,7 +113,7 @@ impl RunningMatch {
 }
 
 struct Room {
-    package:crate::transfer::Package,
+    package: crate::transfer::Package,
     custom_map: Option<CustomMap>,
     code: String,
     host_addr: SocketAddr,
@@ -183,7 +183,7 @@ impl Room {
         }
         slots.sort_by_key(|s| s.slot);
         LobbySnapshot {
-            profile_crc:self.package.id,
+            profile_crc: self.package.id,
             custom_map: self.custom_map.clone(),
             code: self.code.clone(),
             your_slot,
@@ -976,7 +976,7 @@ pub(crate) struct Local {
 }
 
 pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
-    let mut service=crate::transfer::Service::new(local.is_none());
+    let mut service = crate::transfer::Service::new(local.is_none());
     use crate::net::directory::Index;
     let mut directory = Index::default();
     let mut budget = 32;
@@ -1022,8 +1022,10 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                             continue;
                         }
                     }
-                    let room=addr_to_room.get(&src).and_then(|code|rooms.get(code));
-                    if service.handle(&socket,src,&recv_buf[..len],room.map(|r|&r.package)){continue}
+                    let room = addr_to_room.get(&src).and_then(|code| rooms.get(code));
+                    if service.handle(&socket, src, &recv_buf[..len], room.map(|r| &r.package)) {
+                        continue;
+                    }
                     if Index::query(&recv_buf[..len]) {
                         if local.is_none() && let Some(reply) = directory.answer(src, &recv_buf[..len], || {
                             rooms.values().map(Room::directory_entry).collect()
@@ -1052,7 +1054,7 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                             _ => {}
                         }
                     }
-                    let _scope=crate::profile::enter(room.map(|r|r.package.p.clone()));
+                    let _scope = crate::profile::enter(room.map(|r| r.package.p.clone()));
                     let now = Instant::now();
                     if let Some(code) = addr_to_room.get(&src)
                         && let Some(room) = rooms.get_mut(code)
@@ -1109,12 +1111,21 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                             }
                         }
                         ClientPacket::CreateRoom {
-                            profile_crc,nickname,
+                            profile_crc,
+                            nickname,
                             skin,
                             config,
                         } => {
-                            let Some(package)=service.take(src,profile_crc) else {continue};
-                            if let Some(r)=addr_to_room.get(&src).and_then(|code|rooms.get(code)) && r.host_addr==src && r.package.id==profile_crc{broadcast_lobby(&socket,r);continue}
+                            let Some(package) = service.take(src, profile_crc) else {
+                                continue;
+                            };
+                            if let Some(r) = addr_to_room.get(&src).and_then(|code| rooms.get(code))
+                                && r.host_addr == src
+                                && r.package.id == profile_crc
+                            {
+                                broadcast_lobby(&socket, r);
+                                continue;
+                            }
                             // Leave previous room if any
                             if let Some(old_code) = addr_to_room.remove(&src) {
                                 remove_human_from_room(&socket, &mut rooms, &old_code, src);
@@ -1164,7 +1175,8 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                             rooms.insert(code, room);
                         }
                         ClientPacket::JoinRoom {
-                            spectate,code,
+                            spectate,
+                            code,
                             nickname,
                             skin,
                         } => {
@@ -1222,9 +1234,14 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                             addr_to_room.insert(src, clean_code.clone());
                             println!("[room {clean_code}] {name} ({src}) joined slot {slot}");
                             broadcast_lobby(&socket, room);
-                            if let Some(rm)=&mut room.running && let Some((_,template))=rm.starts.first(){
-                                let mut init=template.clone();init.local_slot=slot as u8;init.spectator=true;
-                                rm.starts.push((src,init.clone()));send_pkt(&socket,src,&ServerPacket::MatchStart(init));
+                            if let Some(rm) = &mut room.running
+                                && let Some((_, template)) = rm.starts.first()
+                            {
+                                let mut init = template.clone();
+                                init.local_slot = slot as u8;
+                                init.spectator = true;
+                                rm.starts.push((src, init.clone()));
+                                send_pkt(&socket, src, &ServerPacket::MatchStart(init));
                             }
                         }
                         ClientPacket::LeaveRoom => {
@@ -1340,7 +1357,8 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                                     send_pkt(&socket, src, &ServerPacket::Error("地图出生点不足，请增加出生点或减少参战者".into()));
                                     continue;
                                 }
-                                let p=room.package.p.clone();let inits = room.start_match(&p.tuning, &p.weapons);
+                                let p = room.package.p.clone();
+                                let inits = room.start_match(&p.tuning, &p.weapons);
                                 println!(
                                     "[room {code}] match started ({} humans + {} bots, seed={})",
                                     room.humans.len(),
@@ -1527,7 +1545,7 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
             steps += 1;
 
             for room in rooms.values_mut() {
-                let _scope=crate::profile::enter(Some(room.package.p.clone()));
+                let _scope = crate::profile::enter(Some(room.package.p.clone()));
                 let Some(rm) = room.running.as_mut() else {
                     continue;
                 };
@@ -1740,7 +1758,7 @@ fn remove_human_from_room(
         if let Some(pos) = room.humans.iter().position(|h| h.addr == addr) {
             let removed = room.humans.remove(pos);
             if let Some(rm) = &mut room.running {
-                rm.starts.retain(|(a,_)|*a!=addr);
+                rm.starts.retain(|(a, _)| *a != addr);
                 rm.battle.human_inputs[removed.slot] = None;
                 rm.battle.fighters[removed.slot] = None;
             }

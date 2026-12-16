@@ -1,8 +1,6 @@
 use super::{
-    board::{
-        Board, CELLS, CellKind, MAX_SLOTS, RADIUS, TILE, cell, center, index,
-    },
-    combat::{max_hp, INTERACT_RADIUS, Level, MatchMode, MatchStats, PlayMode, REGEN_DELAY, skirmish_weapons},
+    board::{Board, CELLS, CellKind, MAX_SLOTS, RADIUS, TILE, cell, center, index},
+    combat::{INTERACT_RADIUS, Level, MatchMode, MatchStats, PlayMode, REGEN_DELAY, max_hp},
     fog::{self, COS_HALF_FOV, HALF_FOV},
 };
 use crate::{

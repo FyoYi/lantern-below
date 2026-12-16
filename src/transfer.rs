@@ -134,17 +134,16 @@ fn key(password: &str) -> hmac::Key {
 impl Service {
     pub fn new(dedicated: bool) -> Self {
         let path = PathBuf::from("official_config.json");
-        let mut secret = None;
+        #[cfg(not(feature = "server"))]
+        let secret = None;
         #[cfg(feature = "server")]
-        if dedicated {
-            secret = Some(
-                std::env::var("LANTERN_PUBLISH_PASSWORD")
-                    .ok()
-                    .filter(|p| !p.is_empty())
-                    .map(|s| key(&s))
-                    .unwrap_or_else(|| hmac::Key::new(hmac::HMAC_SHA256, &DEFAULT_HASH)),
-            );
-        }
+        let secret = dedicated.then(|| {
+            std::env::var("LANTERN_PUBLISH_PASSWORD")
+                .ok()
+                .filter(|p| !p.is_empty())
+                .map(|s| key(&s))
+                .unwrap_or_else(|| hmac::Key::new(hmac::HMAC_SHA256, &DEFAULT_HASH))
+        });
         Self {
             uploads: Default::default(),
             official: dedicated
@@ -215,6 +214,12 @@ impl Service {
                     send(s, a, 7, p.id, &p.wire)
                 }
             }
+            8 if self.challenges.contains_key(&a) => {
+                let (t, n) = &self.challenges[&a];
+                if t.elapsed().as_secs() < 6 {
+                    reply(9, id, n);
+                }
+            }
             8 if self.key.is_some()
                 && self.attempts.len() < 64
                 && !self.attempts.contains_key(&a.ip()) =>
@@ -226,6 +231,12 @@ impl Service {
                     reply(9, id, &nonce);
                 }
             }
+            // A commit may arrive before the last fragment. Do not spend
+            // the single-use challenge until there is an upload to verify.
+            10 if !self
+                .uploads
+                .get(&a)
+                .is_some_and(|(_, u)| u.complete.is_some()) => {}
             10 => {
                 if let Some((t, nonce)) = self.challenges.remove(&a)
                     && t.elapsed().as_secs() < 6
@@ -283,9 +294,12 @@ fn request_to(action: Action, addr: SocketAddr) -> Option<ResultMsg> {
     };
     let mut j = Join::default();
     let mut buf = [0; 1024];
-    let mut sent = false;
+    let mut retry: Option<(Vec<u8>, Vec<u8>)> = None;
     for _ in 0..6 {
-        if !sent {
+        if let Some((data, commit)) = &retry {
+            send(&s, addr, 1, id, data);
+            s.send(commit).ok()?;
+        } else {
             s.send(&packet(op, id, &[])).ok()?;
         }
         for _ in 0..32 {
@@ -300,14 +314,17 @@ fn request_to(action: Action, addr: SocketAddr) -> Option<ResultMsg> {
                         return Some(ResultMsg::Apply(Profile::unpack(&data, c)?));
                     }
                 }
-                (Action::Publish(p, pass), 9) if !sent && b.len() == 32 && c == id => {
+                (Action::Publish(p, pass), 9) if retry.is_none() && b.len() == 32 && c == id => {
                     let data = p.compress();
                     let tag = hmac::sign(&key(pass), &[b, &data].concat());
                     send(&s, addr, 1, id, &data);
-                    s.send(&packet(10, id, tag.as_ref())).ok()?;
-                    sent = true;
+                    let commit = packet(10, id, tag.as_ref());
+                    s.send(&commit).ok()?;
+                    retry = Some((data, commit));
                 }
-                (Action::Publish(..), 11) if sent && c == id => return Some(ResultMsg::Published),
+                (Action::Publish(..), 11) if retry.is_some() && c == id => {
+                    return Some(ResultMsg::Published);
+                }
                 (_, 12) => return None,
                 _ => {}
             }

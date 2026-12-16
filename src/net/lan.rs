@@ -86,7 +86,6 @@ mod browser {
         pub fn issue(&self) -> Option<&'static str> {
             if !self.compatible {
                 Some("版本不一致，请使用同一版游戏")
-
             } else if self.humans >= self.capacity {
                 Some("房间已满")
             } else {
@@ -291,7 +290,7 @@ mod browser {
             let mut c = NetClient::connect(&r.addr.to_string())?;
             self.begin(r.addr, Some(r.code.clone()), skin);
             self.socket = None;
-            c.join_as(r.code.clone(),"Guest".into(),skin,r.playing);
+            c.join_as(r.code.clone(), "Guest".into(), skin, r.playing);
             Ok(c)
         }
         fn parse(&self, bytes: &[u8], addr: SocketAddr) -> Option<Entry> {
@@ -450,9 +449,11 @@ mod browser {
             let port = unused();
             let mut server = local(port);
             let mut browser = local(port);
-            let mut custom=crate::profile::Profile::legacy();custom.combat.max_hp=171.;
-            let scope=crate::profile::enter(Some(std::sync::Arc::new(custom)));
-            let mut h = Some(server.host(1).unwrap());drop(scope);
+            let mut custom = crate::profile::Profile::legacy();
+            custom.combat.max_hp = 171.;
+            let scope = crate::profile::enter(Some(std::sync::Arc::new(custom)));
+            let mut h = Some(server.host(1).unwrap());
+            drop(scope);
             assert!(browser.host(2).is_err());
             wait(|| {
                 pump(&mut server, &mut h);
@@ -484,8 +485,21 @@ mod browser {
                 !browser.busy()
             });
             assert!(!g.as_ref().unwrap().lobby.as_ref().unwrap().is_host);
-            wait(||{pump(&mut browser,&mut g);g.as_ref().unwrap().download.profile.is_some()});
-            assert_eq!(g.as_ref().unwrap().download.profile.as_ref().unwrap().combat.max_hp,171.);
+            wait(|| {
+                pump(&mut browser, &mut g);
+                g.as_ref().unwrap().download.profile.is_some()
+            });
+            assert_eq!(
+                g.as_ref()
+                    .unwrap()
+                    .download
+                    .profile
+                    .as_ref()
+                    .unwrap()
+                    .combat
+                    .max_hp,
+                171.
+            );
             browser.cancel(&mut g, "");
             wait(|| {
                 host.poll();

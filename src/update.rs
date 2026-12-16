@@ -15,9 +15,9 @@ const SOURCE: &str = "http://47.108.134.79/updates/version.json";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub fn build() -> u64 {
     option_env!("LANTERN_BUILD")
-        .unwrap_or("1")
+        .unwrap_or("2")
         .parse()
-        .unwrap_or(1)
+        .unwrap_or(2)
 }
 pub fn badge() -> String {
     format!(

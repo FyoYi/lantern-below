@@ -158,7 +158,9 @@ impl Hub {
         Ok(out)
     }
     pub fn poll(&mut self, p: &Profile) {
-        if let Ok(m) = self.updates.try_recv() {
+        if !self.open
+            && let Ok(m) = self.updates.try_recv()
+        {
             self.manifest = m;
         }
         if let Some(r) = &self.cloud
@@ -167,7 +169,7 @@ impl Hub {
             self.cloud = None;
             match v {
                 ResultMsg::Version(id) => {
-                    if id != p.crc() {
+                    if !self.open && id != p.crc() {
                         self.official = Some(id)
                     }
                 }
@@ -221,7 +223,7 @@ impl Hub {
             );
             let chars: Vec<char> = m.notes.chars().collect();
             let lines: Vec<_> = chars.chunks(31).collect();
-            self.scroll = (self.scroll as i32 - mouse_wheel().1.signum() as i32)
+            self.scroll = (self.scroll as i32 - mouse_wheel().1.clamp(-1., 1.).round() as i32)
                 .clamp(0, lines.len().saturating_sub(7) as i32) as usize;
             for (i, l) in lines.iter().skip(self.scroll).take(7).enumerate() {
                 text(&l.iter().collect::<String>(), 45., 66. + i as f32 * 15.);
@@ -244,6 +246,7 @@ impl Hub {
             } else {
                 text(&self.notice, 45., 180.);
                 if self.btn(p, 1, 45., 213., 115., "立即更新") {
+                    self.progress.store(0, Ordering::Relaxed);
                     let progress = self.progress.clone();
                     self.install = Some(job(move || update::install(m, &progress).is_ok()));
                 } else if self.btn(p, 2, 177., 213., 120., "打开下载页") {
