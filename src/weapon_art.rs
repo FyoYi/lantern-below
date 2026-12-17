@@ -128,13 +128,13 @@ fn fold_iron_sights(kind: WeaponKind, body: &mut Image) {
 fn mounts(kind: WeaponKind) -> [(i32, i32); 6] {
     use WeaponKind::*;
     match kind {
-        Frost => [(43, 2), (23, 7), (19, 3), (15, 9), (0, 4), (29, 6)],
-        Rifle => [(36, 1), (21, 6), (21, 2), (16, 6), (0, 3), (27, 5)],
-        Carbine => [(25, 2), (19, 6), (11, 1), (15, 10), (0, 4), (23, 6)],
-        Shotgun => [(38, 0), (23, 7), (20, 1), (34, 4), (0, 4), (28, 6)],
-        Catalog2 => [(19, 2), (14, 6), (12, 0), (10, 10), (0, 3), (18, 5)],
-        Pistol => [(15, 1), (8, 5), (8, 1), (0, 9), (1, 4), (12, 5)],
-        Crossbow => [(18, 4), (14, 8), (6, 3), (6, 8), (0, 4), (18, 7)],
+        Frost => [(43, 2), (23, 7), (19, 3), (15, 9), (0, 4), (26, 6)],
+        Rifle => [(36, 1), (21, 6), (21, 2), (16, 6), (0, 3), (25, 5)],
+        Carbine => [(25, 2), (19, 6), (11, 1), (15, 10), (0, 4), (21, 5)],
+        Shotgun => [(38, 0), (23, 7), (20, 1), (34, 4), (0, 4), (26, 6)],
+        Catalog2 => [(19, 2), (14, 6), (12, 0), (10, 10), (0, 3), (16, 4)],
+        Pistol => [(15, 1), (8, 5), (8, 1), (0, 9), (1, 4), (11, 4)],
+        Crossbow => [(18, 4), (14, 8), (6, 3), (6, 8), (0, 4), (15, 6)],
         _ => [(0, 0); 6],
     }
 }
@@ -148,11 +148,24 @@ fn mounted_part(kind: WeaponKind, a: crate::attachments::AttachmentKind) -> Imag
         // Mounted optics are compact silhouettes, independent of the loot icons.
         (RedDot, Pistol | Catalog2 | Crossbow) => &["...b", "r..:", "####"],
         (RedDot, _) => &[".....b", "#r...:", "##::##"],
-        (Scope4, Crossbow) => &["####b", "#:::#", "...##"],
-        (Scope4, Pistol | Catalog2) => &["####b", "#:::#", "..##."],
+        (Scope4, Pistol) => &["####+", ":+:#b", ".###."],
+        (Scope4, Catalog2 | Carbine) => &["#####+", "#o::#b", "..###."],
+        (Scope4, Shotgun) => &[".#####+", "#o:::#b", ".####.."],
+        (Scope4, Crossbow) => &["#####+", "#o::#b", "....##"],
         (Scope4, _) => &["######b", "#:+:::#", "..###.."],
-        (Scope8, Pistol | Catalog2 | Crossbow) => &[".....##", "#:+::#b", "#######"],
+        (Scope8, Pistol) => &[".....##", "#####+b", "#+::###", "..###.."],
+        (Scope8, Catalog2) => &["......##", "######+b", "#:+::###", "...###.."],
+        (Scope8, Crossbow) => &["......##", "######+b", "#:+::###", "......##"],
+        (Scope8, Carbine) => &[".......##", "#######+b", "#:+:::###", "..##.##.."],
+        (Scope8, Shotgun) => &[".......###", "#######:+b", "#:+:::####", "..##..##.."],
         (Scope8, _) => &["........##", "########:b", "#:+::::###", "..##..##.."],
+        // Shallow housings leave the foregrip's mounting plate clear.
+        (Laser, Pistol) => &["#++#", "..#r"],
+        (Laser, Carbine) => &["#o:r", "...#"],
+        (Laser, Catalog2) => &["###", "#+r"],
+        (Laser, Crossbow) => &["###", "#+r"],
+        (Laser, Rifle) => &["#####", ".#+:r", ".###."],
+        (Laser, _) => &["######", "..#+:r", "..###."],
         (Extended, Shotgun) => &["#+g#", "####"],
         (Quick, Shotgun) => &["t#", "t#"],
         (Extended, Frost) => &[".#+:#", "#+g#.", "###.."],
@@ -749,6 +762,50 @@ fn iron_sight_layers_restore_after_swaps() {
 }
 
 #[test]
+fn laser_clears_foregrip_and_magazine() {
+    use crate::attachments::AttachmentKind::*;
+    for kind in WeaponKind::ALL.into_iter().skip(3) {
+        let (x, y) = mounts(kind)[Laser.slot().index()];
+        let lamp = mounted_part(kind, Laser);
+        for detached in [false, true] {
+            let mut kit = WeaponAttachments::new();
+            for part in [VerticalGrip, Suppressor, Scope8, Stock] {
+                kit.install(part, [true; 6]).unwrap();
+            }
+            if !detached {
+                kit.install(Extended, [true; 6]).unwrap();
+            }
+            let (before, pivot) = compose(kind, kit, detached);
+            kit.install(Laser, [true; 6]).unwrap();
+            let (after, grip) = compose(kind, kit, detached);
+            assert_eq!(pivot, grip);
+            let offset = grip - art(kind).grip;
+            for j in 0..lamp.height as i32 {
+                for i in 0..lamp.width as i32 {
+                    let color = lamp.get_pixel(i as u32, j as u32);
+                    if color.a == 0. {
+                        continue;
+                    }
+                    for part in [VerticalGrip, Suppressor, Extended] {
+                        let (px, py) = mounts(kind)[part.slot().index()];
+                        let other = mounted_part(kind, part);
+                        let (u, v) = ((x + i - px) as u32, (y + j - py) as u32);
+                        if u < other.width as u32 && v < other.height as u32 {
+                            assert_eq!(other.get_pixel(u, v).a, 0., "{kind:?} {part:?}");
+                        }
+                    }
+                    let u = (x + i) as u32 + offset.x as u32;
+                    let v = (y + j) as u32 + offset.y as u32;
+                    assert_eq!(after.get_pixel(u, v), color, "{kind:?}");
+                }
+            }
+            kit.remove(Laser.slot());
+            assert_eq!(compose(kind, kit, detached).0.bytes, before.bytes);
+        }
+    }
+}
+
+#[test]
 fn attachment_offscreen_layers() {
     use crate::attachments::AttachmentKind::*;
     let output = std::env::var_os("LANTERN_ART_OUT").map(std::path::PathBuf::from);
@@ -817,6 +874,8 @@ fn attachment_offscreen_layers() {
                 &[RedDot, MuzzleBrake, VerticalGrip, Quick, Stock, Laser],
             ),
             ("mid", &[Scope4]),
+            ("grip-laser", &[VerticalGrip, Laser]),
+            ("mid-laser", &[Scope4, VerticalGrip, Laser]),
         ] {
             let mut kit = WeaponAttachments::new();
             for &a in parts {
