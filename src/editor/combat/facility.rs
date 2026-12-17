@@ -13,7 +13,7 @@ pub const MARKS: [u16; 14] = [
 pub fn datum() -> Vec2 {
     home(1)
 }
-pub const DOCK: [(i32, i32); 5] = [(8, 6), (24, 20), (9, 20), (10, 35), (26, 35)];
+pub const DOCK: [(i32, i32); 5] = [(8, 6), (31, 19), (9, 20), (9, 28), (26, 35)];
 pub fn dock(room: usize) -> Vec2 {
     let (x, y) = DOCK[room];
     center(ivec2(x, y))
@@ -36,7 +36,7 @@ pub fn zone(p: Vec2) -> usize {
 const HOME: [(i32, i32); 14] = [
     (8, 6),
     (24, 2),
-    (30, 17),
+    (36, 6),
     (36, 13),
     (4, 31),
     (15, 31),
@@ -71,6 +71,7 @@ fn woods() -> impl Iterator<Item = (IVec2, CellKind)> {
 }
 pub fn setup() -> Setup {
     let mut board = Board::blank_with_side(44);
+    board.observation_windows = true;
     for x in 0..44 {
         for y in 0..44 {
             let edge = x == 0 || y == 0 || x == 43 || y == 43;
@@ -97,6 +98,8 @@ pub fn setup() -> Setup {
         }
     }
     for (p, k) in woods().chain([
+        (ivec2(8, 36), CellKind::StoneLow),
+        (ivec2(13, 36), CellKind::StoneLow),
         (ivec2(10, 33), CellKind::WoodHigh),
         (ivec2(11, 37), CellKind::WoodLow),
         (ivec2(39, 33), CellKind::StoneLow),
@@ -131,7 +134,7 @@ pub struct Meter {
     pub kills: u32,
     pub ttk: Option<(f32, u32)>,
     pub broken: Option<u32>,
-    recent: VecDeque<(f32, u32)>,
+    pub(super) recent: VecDeque<(f32, u32)>,
     first: f32,
     cycle: u32,
     // Keep aggregation by launch across frames and interleaved contacts.
@@ -213,6 +216,7 @@ pub struct Ear {
     clock: f32,
     seed: u32,
     origins: Vec<Vec2>,
+    avoid: Option<Vec2>,
     beat: usize,
 }
 impl Ear {
@@ -255,7 +259,14 @@ impl Ear {
         };
         self.reveal = 2.;
     }
-    fn tick(&mut self, board: &Board, eye: Vec2, dt: f32, events: &mut Vec<SoundEvent>) {
+    fn tick(
+        &mut self,
+        board: &Board,
+        eye: Vec2,
+        dt: f32,
+        bodies: [Option<Vec2>; 2],
+        events: &mut Vec<SoundEvent>,
+    ) {
         if self.reveal > 0. {
             self.reveal -= dt;
             if self.reveal <= 0. {
@@ -272,10 +283,34 @@ impl Ear {
         self.clock = 0.72;
         if self.origins.is_empty() {
             self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            for j in 0..=usize::from(self.two) {
-                let (x, y) =
-                    [(6, 20), (12, 20), (9, 16), (9, 24)][((self.seed >> 16) as usize + j * 2) % 4];
-                self.origins.push(center(ivec2(x, y)));
+            let spots = [
+                (6, 20),
+                (12, 20),
+                (9, 16),
+                (9, 24),
+                (5, 18),
+                (13, 22),
+                (5, 22),
+                (13, 18),
+                (9, 15),
+                (9, 25),
+                (4, 20),
+                (14, 20),
+            ];
+            for j in 0..spots.len() {
+                let (x, y) = spots[(j + (self.seed >> 16) as usize) % spots.len()];
+                let pos = center(ivec2(x, y));
+                let axis = if x == 9 { Vec2::X } else { Vec2::Y };
+                if [-16., 0., 16.].into_iter().all(|v| {
+                    !crate::editor::fog::has_line_of_sight(board, eye, pos + axis * v, true)
+                }) && pos.distance(eye) > 56.
+                    && self.avoid.is_none_or(|p| p.distance(pos) > 28.)
+                {
+                    self.origins.push(pos);
+                    if self.origins.len() > usize::from(self.two) {
+                        break;
+                    }
+                }
             }
         }
         self.paths.clear();
@@ -292,14 +327,8 @@ impl Ear {
                 _ if self.beat % 2 == 0 => SoundKind::Gunshot,
                 _ => SoundKind::Reload,
             };
-            let axis = if cell(origin).x == 9 {
-                Vec2::X
-            } else {
-                Vec2::Y
-            };
-            let pos =
-                origin + axis * (self.beat as f32 * 0.9).sin() * if k == 1 { 36. } else { 18. };
-            let e = SoundEvent::with_loudness(Some(20 + j), pos, kind, kind.max_dist().max(480.));
+            let pos = bodies[j].unwrap_or(origin);
+            let e = SoundEvent::with_loudness(Some(12 + j), pos, kind, kind.max_dist().max(800.));
             let mut path = vec![eye];
             if crate::sound_print::route(board, eye, e, &mut path).is_some() && path.len() > 1 {
                 events.push(e);
@@ -318,6 +347,14 @@ pub struct Flight {
     pub pending: bool,
 }
 pub struct Facility {
+    pub ammo: bool,
+    pub throws: bool,
+    pub retreat: f32,
+    pub clears: u32,
+    pub elapsed: f32,
+    pub split: f32,
+    pub feedback: f32,
+    pub last_vest: ArmorLevel,
     pub flight: Flight,
     pub station: usize,
     pub room: usize,
@@ -338,7 +375,7 @@ pub struct Facility {
     pub racks: Vec<(Vec2, DropItem)>,
     clock: f32,
     pub(super) respawn: [f32; 14],
-    fire: f32,
+    pub(super) fire: f32,
     restore: f32,
 }
 impl Facility {
@@ -390,8 +427,19 @@ impl Facility {
             vest: 0,
             fog: true,
             steps: true,
-            counter: 0,
-            ear: Default::default(),
+            ammo: false,
+            throws: false,
+            retreat: 0.,
+            clears: 0,
+            elapsed: 0.,
+            split: 0.,
+            feedback: 0.,
+            last_vest: ArmorLevel::None,
+            counter: 2,
+            ear: Ear {
+                mode: 4,
+                ..Default::default()
+            },
             shot: 0,
             route_time: [0.; 4],
             flash: 0.,
@@ -407,11 +455,13 @@ impl Facility {
             0 => true,
             1..=3 => self.room == 1,
             4..=7 => self.room == 3 && i < 4 + self.count,
+            8..=11 if self.room == 1 => true,
+            12..=13 if self.room == 2 => i - 12 < self.ear.origins.len(),
             _ => self.room == 4,
         }
     }
     pub fn fog_on(&self) -> bool {
-        self.room == 2 || self.room == 4 || (self.room == 3 && self.fog)
+        self.room == 2 || (self.room == 3 && self.fog)
     }
     pub fn reset(&mut self) {
         self.meter = Default::default();
@@ -420,6 +470,7 @@ impl Facility {
     }
     pub(super) fn armor(&self, i: usize) -> ArmorState {
         ArmorState::from_level(match i {
+            8..=11 if self.room == 1 => ArmorLevel::from_u8((i - 8) as u8),
             1 => ArmorLevel::from_u8(self.tier),
             2 | 3 => self.targets.armor_level(),
             4..=7 => ArmorLevel::from_u8(self.vest),
@@ -437,6 +488,14 @@ impl Facility {
     }
     fn route(&self, i: usize) -> Vec2 {
         let t = self.clock;
+        if self.room == 1 && (8..=11).contains(&i) {
+            return center(ivec2(28 + (i as i32 - 8) * 2, 17));
+        }
+        if self.room == 2 {
+            let p = self.ear.origins[i - 12];
+            let axis = if cell(p).x == 9 { Vec2::X } else { Vec2::Y };
+            return p + axis * (t * 2.4).sin().clamp(-0.8, 0.8) * 20.;
+        }
         if i == 3 {
             return home(i)
                 + Vec2::X * (t * self.targets.get(TargetField::Speed) * 0.008).sin() * 128.;
@@ -480,6 +539,11 @@ impl Battle {
         };
         let eye = self.fighters[0].as_ref().unwrap().pos;
         d.clock += dt;
+        d.retreat = (d.retreat - dt).max(0.);
+        d.feedback = (d.feedback - dt).max(0.);
+        if d.room == 2 {
+            d.elapsed += dt;
+        }
         d.flash = (d.flash - dt).max(0.);
         while d
             .meter
@@ -497,7 +561,23 @@ impl Battle {
             }
         }
         if d.room == 2 && dt > 0. {
-            d.ear.tick(&self.board, eye, dt, &mut self.sound_events)
+            if d.ear.origins.is_empty() {
+                for i in 12..=13 {
+                    self.fighters[i].as_mut().unwrap().hp = 0.;
+                }
+            }
+            let bodies = std::array::from_fn(|j| {
+                self.fighters[12 + j]
+                    .as_ref()
+                    .filter(|f| f.hp > 0.)
+                    .map(|f| f.pos)
+            });
+            d.ear
+                .tick(&self.board, eye, dt, bodies, &mut self.sound_events);
+            if d.ear.origins.is_empty() {
+                d.ear.clock = 0.;
+                d.ear.avoid = None;
+            }
         }
         if d.room == 4 {
             d.restore += dt;
@@ -528,7 +608,13 @@ impl Battle {
             if f.hp <= 0. || d.clock <= dt {
                 f.hp = d.health(i);
                 f.armor = d.armor(i);
-                f.pos = if (4..=7).contains(&i) { home(i) } else { pos };
+                f.pos = if d.room == 2 {
+                    d.ear.origins[i - 12]
+                } else if (4..=7).contains(&i) {
+                    home(i)
+                } else {
+                    pos
+                };
                 f.damage_window_timer = 0.;
                 f.invuln_timer = 0.;
             }
@@ -595,6 +681,10 @@ impl Battle {
 }
 
 impl Ear {
+    pub(super) fn cleared(&mut self, pos: Vec2) {
+        self.avoid = Some(pos);
+        self.clear_round();
+    }
     pub fn clear_round(&mut self) {
         self.paths.clear();
         self.origins.clear();
@@ -615,7 +705,11 @@ impl Battle {
             d.meter.cycle_hp = 0;
             d.meter.launches.clear();
             d.respawn = [0.; 14];
+            d.ear.avoid = None;
             d.fire = 1.;
+            d.elapsed = 0.;
+            d.feedback = 0.;
+            d.retreat = 0.;
         }
         for (i, f) in self.fighters.iter_mut().enumerate() {
             if let Some(f) = f {
@@ -639,6 +733,7 @@ mod training_facility {
     use super::*;
     use crate::arena::Map;
     use crate::game::{AimTarget, Controls, Game};
+    use crate::inventory::InvItemKind;
     use crate::profile::Profile;
     const DT: f32 = 1. / 60.;
     fn game() -> Game {
@@ -825,6 +920,8 @@ mod training_facility {
     fn arena() {
         let mut g = game();
         g.teleport(3);
+        assert_eq!(g.drill().unwrap().counter, 2);
+        g.exercise_action(5);
         g.exercise_action(0);
         g.exercise_action(0);
         step(&mut g, 70);
@@ -890,8 +987,6 @@ mod training_facility {
         g.teleport(3);
         g.exercise_action(0);
         g.exercise_action(0);
-        g.exercise_action(5);
-        g.exercise_action(5);
         let mut samples = vec![];
         for _ in 0..600 {
             let now = std::time::Instant::now();
@@ -982,8 +1077,8 @@ mod training_facility {
                 mode: k,
                 ..Default::default()
             };
-            e.tick(&b.board, dock(2), DT, &mut events);
-            e.tick(&b.board, dock(2), 1., &mut events);
+            e.tick(&b.board, dock(2), DT, [None; 2], &mut events);
+            e.tick(&b.board, dock(2), 1., [None; 2], &mut events);
             assert_eq!(events.len(), 2);
             if k < 4 {
                 assert_eq!(
@@ -1085,5 +1180,303 @@ mod training_facility {
                 }
             }
         }
+    }
+
+    #[test]
+    fn training_supplies() {
+        for w in [
+            WeaponKind::Carbine,
+            WeaponKind::Shotgun,
+            WeaponKind::Crossbow,
+            WeaponKind::Frost,
+        ] {
+            let mut g = game();
+            pickup(&mut g, w);
+            let cal = AmmoCaliber::for_weapon(w).unwrap();
+            let rounds = |g: &Game| match w {
+                WeaponKind::Shotgun => g.player.shotgun.rounds,
+                WeaponKind::Crossbow => g.player.crossbow.rounds,
+                _ => g.player.carbine.rounds(),
+            };
+            assert!(!g.drill().unwrap().ammo && !g.drill().unwrap().throws);
+            g.exercise_action(1);
+            g.exercise_action(6);
+            g.teleport(1);
+            let full = rounds(&g);
+            for n in 0..3 {
+                if n == 1 {
+                    g.player.inventory.add_item(InvItemKind::Ammo {
+                        caliber: cal,
+                        count: 8,
+                    });
+                }
+                if n == 2 {
+                    g.exercise_action(6);
+                }
+                let before = g.player.inventory.ammo_count(cal);
+                g.update(
+                    DT,
+                    Controls {
+                        attack: true,
+                        attack_pressed: true,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(rounds(&g) + 1, full, "{w:?} shot {n}");
+                for _ in 0..260 {
+                    g.update(
+                        DT,
+                        Controls {
+                            reload: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+                assert_eq!(rounds(&g), full, "{w:?} reload {n}");
+                assert_eq!(
+                    g.player.inventory.ammo_count(cal),
+                    before - u16::from(n == 2),
+                    "{w:?}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn training_throwables() {
+        for kind in GrenadeKind::ALL {
+            let mut g = game();
+            g.exercise_action(7);
+            g.teleport(4);
+            assert!(g.drill().unwrap().throws && !g.drill().unwrap().ammo);
+            let slot = crate::grenade::SLOT_THROWABLE;
+            assert!(g.player.loadout.slots[slot].is_none());
+            g.inv_equip_to_slot(slot, InvItemKind::Throwable { kind, count: 1 })
+                .unwrap();
+            g.select_combat_slot(slot);
+            step(&mut g, 40);
+            for n in 0..3 {
+                if n == 2 {
+                    g.exercise_action(7);
+                }
+                g.update(
+                    DT,
+                    Controls {
+                        attack: true,
+                        attack_pressed: true,
+                        ..Default::default()
+                    },
+                );
+                g.update(
+                    DT,
+                    Controls {
+                        attack_released: true,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(g.battle.as_ref().unwrap().grenades.active.len(), n + 1);
+                assert_eq!(g.player.active_throwable(), (n < 2).then_some((kind, 1)));
+            }
+        }
+    }
+    #[test]
+    fn training_vests_and_vision() {
+        let mut g = game();
+        for i in 0..5 {
+            g.teleport(i);
+            assert_eq!(g.fog.as_ref().unwrap().fog_enabled(), matches!(i, 2 | 3));
+        }
+        g.teleport(1);
+        let b = g.battle.as_mut().unwrap();
+        for i in 8..12 {
+            let mut expected = ArmorState::from_level(ArmorLevel::from_u8((i - 8) as u8));
+            let (hp, _) = expected.absorb(2000, DamageSource::Bullet);
+            assert_eq!(b.player_hit(i, 2000, DamageSource::Bullet), hp);
+            assert_eq!(b.fighters[i].as_ref().unwrap().armor, expected);
+        }
+        let board = &b.board;
+        let t = ivec2(19, 3);
+        assert!(board.blocked(center(t), 5.));
+        assert_eq!(board.blocked_projectile(center(t), 1., 99.), Some(t));
+        assert!(crate::editor::fog::has_line_of_sight(
+            board,
+            center(t - IVec2::X),
+            center(t + IVec2::X),
+            false
+        ));
+        assert!(!crate::editor::fog::has_line_of_sight(
+            board,
+            center(ivec2(18, 2)),
+            center(ivec2(20, 2)),
+            false
+        ));
+        assert!(!Board::blank_with_side(44).glass(t));
+        let dist = board.distances(cell(dock(0)));
+        for x in 0..44 {
+            for y in 0..44 {
+                let t = ivec2(x, y);
+                if board.cell_kind(t) == CellKind::Floor {
+                    assert_ne!(dist[index(t)], u16::MAX, "unreachable {t:?}");
+                    assert!(!board.blocked(center(t), 5.));
+                }
+            }
+        }
+        let low = center(ivec2(8, 36));
+        assert!(board.blocked(low, 5.) && board.blocked_projectile(low, 1., 99.).is_none());
+        let d = b.facility.as_mut().unwrap();
+        let a = d.route(3);
+        d.clock += 0.6;
+        let z = d.route(3);
+        assert_eq!(a.y, z.y);
+        assert_ne!(a.x, z.x);
+        let mut fog = crate::editor::fog::FogOfWar::new(false);
+        let eye = dock(1);
+        fog.update_with_smoke(
+            board,
+            0,
+            eye,
+            Vec2::X,
+            false,
+            &[crate::editor::fog::SmokeOccluder {
+                center: eye + Vec2::X * 50.,
+                radius: 15.,
+            }],
+        );
+        assert!(!fog.smoke_clear(eye + Vec2::X * 100.));
+        assert!(fog.smoke_clear(eye - Vec2::X * 100.));
+    }
+    #[test]
+    fn training_hunt() {
+        let mut g = game();
+        pickup(&mut g, WeaponKind::Frost);
+        g.teleport(2);
+        step(&mut g, 2);
+        let b = g.battle.as_ref().unwrap();
+        let pos = b.fighters[12].as_ref().unwrap().pos;
+        assert!(!b.board.visible(g.player.pos, pos));
+        assert!(!g.drill().unwrap().ear.paths.is_empty());
+        let axis = if pos.x < 304. { Vec2::X } else { -Vec2::X };
+        g.player.pos = pos - axis * 50.;
+        g.player.aim = axis;
+        g.update(
+            DT,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                aim_at: Some(AimTarget::World(pos - Vec2::Y * 12.)),
+                ..Default::default()
+            },
+        );
+        step(&mut g, 8);
+        assert_eq!(
+            g.drill().unwrap().clears,
+            1,
+            "eye {:?} target {:?} hp {} rounds {}",
+            g.player.pos,
+            pos,
+            g.battle.as_ref().unwrap().fighters[12].as_ref().unwrap().hp,
+            g.player.carbine.rounds()
+        );
+        let b = g.battle.as_ref().unwrap();
+        let f = b.fighters[12].as_ref().unwrap();
+        assert!(f.hp > 0. && !b.board.visible(g.player.pos, f.pos));
+    }
+    #[test]
+    fn training_retreat() {
+        let mut g = game();
+        pickup(&mut g, WeaponKind::Frost);
+        let slot = g.player.loadout.active;
+        g.inv_install_attachment(slot, AttachmentKind::Scope8)
+            .unwrap();
+        g.exercise_action(0);
+        g.exercise_action(2);
+        g.teleport(3);
+        step(&mut g, 2);
+        g.player.carbine.set_rounds(1);
+        g.player.save_active_ammo();
+        let loadout = g.player.loadout;
+        let stock = g.player.inventory.items.clone();
+        let b = g.battle.as_mut().unwrap();
+        let drops = b.drops.len();
+        let f = b.fighters[0].as_mut().unwrap();
+        f.pos = dock(3) + Vec2::X * 50.;
+        f.armor.durability_units = 1;
+        b.score_hit_internal(4, 0, 1000, Vec2::X, DamageSource::Bullet, false);
+        assert!(!b.human().unwrap().armor.is_intact());
+        b.score_hit_internal(4, 0, 999999, Vec2::X, DamageSource::Bullet, false);
+        assert_eq!(b.human().unwrap().pos, dock(3));
+        assert_eq!(
+            b.human().unwrap().armor,
+            ArmorState::from_level(ArmorLevel::Lv3)
+        );
+        assert_eq!(
+            b.score_hit_internal(4, 0, 999999, Vec2::X, DamageSource::Bullet, false),
+            0
+        );
+        assert_eq!(b.drops.len(), drops);
+        assert!(b.human_respawn_remaining().is_none());
+        step(&mut g, 1);
+        assert_eq!(g.player.loadout, loadout);
+        assert_eq!(g.player.inventory.items, stock);
+        assert_eq!(g.player.carbine.rounds(), 1);
+        assert!(g.inv_take_armor().is_some());
+        let b = g.battle.as_mut().unwrap();
+        b.facility.as_mut().unwrap().retreat = 0.;
+        b.score_hit_internal(4, 0, 999999, Vec2::X, DamageSource::Throwable, false);
+        assert_eq!(b.human().unwrap().armor, ArmorState::NONE);
+    }
+
+    #[test]
+    fn training_real_consumption_outside_facility() {
+        let p = Profile::factory();
+        let mut g = Game::with_tuning(Map::Skirmish(setup()), p.tuning, p.targets, p.weapons);
+        g.exercise_action(6);
+        g.exercise_action(7);
+        assert!(g.drill().is_none());
+        let w = g.player.weapon.unwrap();
+        let cal = AmmoCaliber::for_weapon(w).unwrap();
+        let before = g.player.inventory.ammo_count(cal);
+        g.player.carbine.set_rounds(0);
+        for _ in 0..300 {
+            g.update(
+                DT,
+                Controls {
+                    reload: true,
+                    ..Default::default()
+                },
+            );
+        }
+        assert!(g.player.carbine.rounds() > 0);
+        assert_eq!(
+            g.player.inventory.ammo_count(cal) + u16::from(g.player.carbine.rounds()),
+            before
+        );
+        let slot = crate::grenade::SLOT_THROWABLE;
+        g.inv_equip_to_slot(
+            slot,
+            InvItemKind::Throwable {
+                kind: GrenadeKind::Frag,
+                count: 1,
+            },
+        )
+        .unwrap();
+        g.select_combat_slot(slot);
+        step(&mut g, 40);
+        g.update(
+            DT,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                ..Default::default()
+            },
+        );
+        g.update(
+            DT,
+            Controls {
+                attack_released: true,
+                ..Default::default()
+            },
+        );
+        assert!(g.player.active_throwable().is_none());
+        assert_eq!(g.battle.as_ref().unwrap().grenades.active.len(), 1);
     }
 }

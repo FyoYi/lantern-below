@@ -107,6 +107,7 @@
 <rect x="192.1818181818182" y="390.6363636363636" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#667b90" opacity="1"/>
 <rect x="192.1818181818182" y="476.2727272727273" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#667b90" opacity="1"/>
 <rect x="192.1818181818182" y="533.3636363636364" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#667b90" opacity="1"/>
+<rect x="192.1818181818182" y="661.8181818181819" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#4c6476" opacity="1"/>
 <rect x="192.1818181818182" y="761.7272727272727" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#637588" opacity="1"/>
 <rect x="206.45454545454547" y="148.0" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#637588" opacity="1"/>
 <rect x="206.45454545454547" y="347.8181818181818" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#667b90" opacity="1"/>
@@ -138,6 +139,7 @@
 <rect x="263.54545454545456" y="148.0" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#637588" opacity="1"/>
 <rect x="263.54545454545456" y="347.8181818181818" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#667b90" opacity="1"/>
 <rect x="263.54545454545456" y="533.3636363636364" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#667b90" opacity="1"/>
+<rect x="263.54545454545456" y="661.8181818181819" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#4c6476" opacity="1"/>
 <rect x="263.54545454545456" y="761.7272727272727" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#637588" opacity="1"/>
 <rect x="277.8181818181818" y="148.0" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#637588" opacity="1"/>
 <rect x="277.8181818181818" y="347.8181818181818" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#667b90" opacity="1"/>
@@ -350,6 +352,10 @@
 <rect x="691.7272727272727" y="733.1818181818182" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#637588" opacity="1"/>
 <rect x="691.7272727272727" y="747.4545454545455" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#637588" opacity="1"/>
 <rect x="691.7272727272727" y="761.7272727272727" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#637588" opacity="1"/>
+<rect x="349.1818181818182" y="190.8181818181818" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#72ede7" opacity="1"/>
+<rect x="349.1818181818182" y="205.0909090909091" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#72ede7" opacity="1"/>
+<rect x="349.1818181818182" y="404.90909090909093" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#72ede7" opacity="1"/>
+<rect x="349.1818181818182" y="419.1818181818182" width="13.772727272727273" height="13.772727272727273" rx="0" fill="#72ede7" opacity="1"/>
 <rect x="105.68909090909092" y="187.96363636363637" width="8.84909090909091" height="5.70909090909091" rx="1" fill="#64e2c2" opacity="1"/>
 <rect x="127.09818181818183" y="187.96363636363637" width="8.84909090909091" height="5.70909090909091" rx="1" fill="#64e2c2" opacity="1"/>
 <rect x="148.50727272727272" y="187.96363636363637" width="8.84909090909091" height="5.70909090909091" rx="1" fill="#64e2c2" opacity="1"/>
@@ -387,16 +393,21 @@
 <rect x="298.3709090909091" y="295.0090909090909" width="8.84909090909091" height="5.70909090909091" rx="1" fill="#64e2c2" opacity="1"/>
 <circle cx="199.3181818181818" cy="240.77272727272728" r="4.8527272727272734" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
 <text x="99.4090909090909" y="179.4" font-size="16" font-weight="700" fill="#64e2c2">01  军械库</text>
-<circle cx="427.6818181818182" cy="440.5909090909091" r="4.8527272727272734" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
+<circle cx="527.5909090909091" cy="426.3181818181818" r="4.8527272727272734" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
 <circle cx="427.6818181818182" cy="183.6818181818182" r="4.8527272727272734" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
-<circle cx="513.3181818181818" cy="397.77272727272725" r="4.8527272727272734" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
+<circle cx="598.9545454545455" cy="240.77272727272728" r="4.8527272727272734" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
 <circle cx="600.4768049066718" cy="340.6818181818182" r="4.8527272727272734" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
+<circle cx="484.7727272727273" cy="397.77272727272725" r="4.8527272727272734" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
+<circle cx="513.3181818181818" cy="397.77272727272725" r="4.8527272727272734" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
+<circle cx="541.8636363636364" cy="397.77272727272725" r="4.8527272727272734" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
+<circle cx="570.409090909091" cy="397.77272727272725" r="4.8527272727272734" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
 <text x="463.3636363636364" y="179.4" font-size="16" font-weight="700" fill="#f4bf6c">02  测伤靶场</text>
 <circle cx="213.5909090909091" cy="440.5909090909091" r="4.8527272727272734" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
+<circle cx="214.65880194577304" cy="383.5" r="4.8527272727272734" fill="#acaaff" stroke="#101722" stroke-width="1.5"/>
 <polyline points="213.5909090909091,440.5909090909091 213.5909090909091,426.3181818181818 227.86363636363637,412.04545454545456 242.13636363636365,412.04545454545456 242.13636363636365,397.77272727272725 242.13636363636365,383.5 227.86363636363637,383.5 213.5909090909091,383.5" fill="none" stroke="#acaaff" stroke-width="3"/>
 <circle cx="213.5909090909091" cy="383.5" r="4.567272727272727" fill="#acaaff" stroke="#101722" stroke-width="1.5"/>
 <text x="99.4090909090909" y="379.21818181818185" font-size="16" font-weight="700" fill="#acaaff">03  听声暗室</text>
-<circle cx="227.86363636363637" cy="654.6818181818182" r="4.8527272727272734" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
+<circle cx="213.5909090909091" cy="554.7727272727273" r="4.8527272727272734" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
 <circle cx="142.76345144618642" cy="597.5909090909091" r="4.8527272727272734" fill="#ff917b" stroke="#101722" stroke-width="1.5"/>
 <circle cx="299.7634582519531" cy="597.5909090909091" r="4.8527272727272734" fill="#ff917b" stroke="#101722" stroke-width="1.5"/>
 <text x="99.4090909090909" y="564.7636363636364" font-size="16" font-weight="700" fill="#ff917b">04  模拟赛场</text>
@@ -409,23 +420,23 @@
 <circle cx="556.1363636363637" cy="654.6818181818182" r="4.8527272727272734" fill="#77caff" stroke="#101722" stroke-width="1.5"/>
 <text x="506.1818181818182" y="564.7636363636364" font-size="16" font-weight="700" fill="#77caff">05  道具破坏区</text>
 <text x="786" y="178" font-size="28" font-weight="700" fill="#f2f5ef">M   基地导览</text>
-<text x="786" y="217" font-size="19" font-weight="400" fill="#a7b8c8">按住地图键点击房间，或点顶部区域名。白点为到达位置。</text>
+<text x="786" y="217" font-size="19" font-weight="400" fill="#a7b8c8">按住地图键，点色块或左栏传送。右栏可独立开关两项补给。</text>
 <rect x="786" y="257" width="5" height="70" rx="0" fill="#64e2c2" opacity="1"/>
 <text x="807" y="281" font-size="21" font-weight="700" fill="#64e2c2">01    军械库</text>
 <text x="807" y="314" font-size="16" font-weight="400" fill="#f2f5ef">补满弹药  /  清空背包  /  满血满甲</text>
 <rect x="786" y="359" width="5" height="70" rx="0" fill="#f4bf6c" opacity="1"/>
 <text x="807" y="383" font-size="21" font-weight="700" fill="#f4bf6c">02    测伤靶场</text>
-<text x="807" y="416" font-size="16" font-weight="400" fill="#f2f5ef">人偶甲 0  /  自动补甲  /  清零统计  /  标靶控制  /  &lt; 400 px  /  600 px &gt;</text>
+<text x="807" y="416" font-size="16" font-weight="400" fill="#f2f5ef">远射甲 0  /  自动补甲  /  清零统计  /  标靶控制  /  &lt; 400 px  /  600 px &gt;</text>
 <rect x="786" y="461" width="5" height="70" rx="0" fill="#acaaff" opacity="1"/>
 <text x="807" y="485" font-size="21" font-weight="700" fill="#acaaff">03    听声暗室</text>
-<text x="807" y="518" font-size="16" font-weight="400" fill="#f2f5ef">步行  /  声源 1  /  波纹提示</text>
+<text x="807" y="518" font-size="16" font-weight="400" fill="#f2f5ef">随机混合  /  声源 1  /  波纹提示</text>
 <rect x="786" y="563" width="5" height="70" rx="0" fill="#ff917b" opacity="1"/>
 <text x="807" y="587" font-size="21" font-weight="700" fill="#ff917b">04    模拟赛场</text>
-<text x="807" y="620" font-size="16" font-weight="400" fill="#f2f5ef">靶机 2  /  巡逻  /  护甲 0  /  迷雾开  /  脚步开  /  不反击</text>
+<text x="807" y="620" font-size="16" font-weight="400" fill="#f2f5ef">靶机 2  /  巡逻  /  护甲 0  /  迷雾开  /  脚步开  /  实弹</text>
 <rect x="786" y="665" width="5" height="70" rx="0" fill="#77caff" opacity="1"/>
 <text x="807" y="689" font-size="21" font-weight="700" fill="#77caff">05    道具破坏区</text>
 <text x="807" y="722" font-size="16" font-weight="400" fill="#f2f5ef">复原木障</text>
-<text x="786" y="784" font-size="17" font-weight="400" fill="#a7b8c8">青色补给架   /   金色长靶道   /   橙色木障   /   紫色声路</text>
+<text x="786" y="784" font-size="17" font-weight="400" fill="#a7b8c8">白点落位   /   青色观察窗与补给架   /   金色长道   /   紫色声路</text>
 <rect x="48" y="828" width="456" height="298" rx="16" fill="#152738" opacity="1"/>
 <text x="72" y="868" font-size="22" font-weight="700" fill="#64e2c2">军械库</text>
 <rect x="151.14285714285717" y="883.0" width="249.7142857142857" height="184.0" rx="0" fill="#64e2c2" opacity="0.12"/>
@@ -461,6 +472,8 @@
 <rect x="361.42857142857144" y="883.0" width="12.642857142857142" height="12.642857142857142" rx="0" fill="#637588" opacity="1"/>
 <rect x="374.57142857142856" y="883.0" width="12.642857142857142" height="12.642857142857142" rx="0" fill="#637588" opacity="1"/>
 <rect x="387.7142857142857" y="883.0" width="12.642857142857142" height="12.642857142857142" rx="0" fill="#637588" opacity="1"/>
+<rect x="400.8571428571429" y="922.4285714285714" width="12.642857142857142" height="12.642857142857142" rx="0" fill="#72ede7" opacity="1"/>
+<rect x="400.8571428571429" y="935.5714285714286" width="12.642857142857142" height="12.642857142857142" rx="0" fill="#72ede7" opacity="1"/>
 <rect x="176.64000000000001" y="919.8000000000001" width="8.148571428571428" height="5.257142857142857" rx="1" fill="#64e2c2" opacity="1"/>
 <rect x="196.35428571428574" y="919.8000000000001" width="8.148571428571428" height="5.257142857142857" rx="1" fill="#64e2c2" opacity="1"/>
 <rect x="216.06857142857146" y="919.8000000000001" width="8.148571428571428" height="5.257142857142857" rx="1" fill="#64e2c2" opacity="1"/>
@@ -628,11 +641,19 @@
 <rect x="758.6842105263157" y="999.2105263157895" width="4.342105263157895" height="4.342105263157895" rx="0" fill="#637588" opacity="1"/>
 <rect x="758.6842105263157" y="1004.0526315789474" width="4.342105263157895" height="4.342105263157895" rx="0" fill="#637588" opacity="1"/>
 <rect x="758.6842105263157" y="1008.8947368421052" width="4.342105263157895" height="4.342105263157895" rx="0" fill="#637588" opacity="1"/>
-<circle cx="669.1052631578947" cy="982.2631578947369" r="2.9" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
+<rect x="642.4736842105262" y="897.5263157894736" width="4.342105263157895" height="4.342105263157895" rx="0" fill="#72ede7" opacity="1"/>
+<rect x="642.4736842105262" y="902.3684210526316" width="4.342105263157895" height="4.342105263157895" rx="0" fill="#72ede7" opacity="1"/>
+<rect x="642.4736842105262" y="970.1578947368421" width="4.342105263157895" height="4.342105263157895" rx="0" fill="#72ede7" opacity="1"/>
+<rect x="642.4736842105262" y="975.0" width="4.342105263157895" height="4.342105263157895" rx="0" fill="#72ede7" opacity="1"/>
+<circle cx="702.9999999999999" cy="977.421052631579" r="2.9" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
 <circle cx="669.1052631578947" cy="895.1052631578947" r="2.9" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
-<circle cx="698.1578947368421" cy="967.7368421052631" r="2.9" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
+<circle cx="727.2105263157894" cy="914.4736842105264" r="2.9" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
 <circle cx="727.726961637798" cy="948.3684210526316" r="2.9" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
-<text x="546" y="1100" font-size="17" font-weight="400" fill="#a7b8c8">原伤与实扣分列    ·    点选距离换位</text>
+<circle cx="688.4736842105262" cy="967.7368421052631" r="2.9" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
+<circle cx="698.1578947368421" cy="967.7368421052631" r="2.9" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
+<circle cx="707.8421052631578" cy="967.7368421052631" r="2.9" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
+<circle cx="717.5263157894736" cy="967.7368421052631" r="2.9" fill="#f4bf6c" stroke="#101722" stroke-width="1.5"/>
+<text x="546" y="1100" font-size="17" font-weight="400" fill="#a7b8c8">四甲并排    ·    滑轨跟枪    ·    标距换位</text>
 <rect x="996" y="828" width="456" height="298" rx="16" fill="#152738" opacity="1"/>
 <text x="1020" y="868" font-size="22" font-weight="700" fill="#acaaff">听声暗室</text>
 <rect x="1089.5384615384614" y="883.0" width="268.9230769230769" height="184.0" rx="0" fill="#acaaff" opacity="0.12"/>
@@ -677,10 +698,13 @@
 <rect x="1316.0" y="883.0" width="13.653846153846153" height="13.653846153846153" rx="0" fill="#667b90" opacity="1"/>
 <rect x="1330.153846153846" y="883.0" width="13.653846153846153" height="13.653846153846153" rx="0" fill="#667b90" opacity="1"/>
 <rect x="1344.3076923076922" y="883.0" width="13.653846153846153" height="13.653846153846153" rx="0" fill="#667b90" opacity="1"/>
+<rect x="1358.4615384615383" y="939.6153846153845" width="13.653846153846153" height="13.653846153846153" rx="0" fill="#72ede7" opacity="1"/>
+<rect x="1358.4615384615383" y="953.7692307692307" width="13.653846153846153" height="13.653846153846153" rx="0" fill="#72ede7" opacity="1"/>
 <circle cx="1224.0" cy="975.0" r="4.812307692307693" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
+<circle cx="1225.0589981079102" cy="918.3846153846154" r="4.812307692307693" fill="#acaaff" stroke="#101722" stroke-width="1.5"/>
 <polyline points="1224.0,975.0 1224.0,960.8461538461538 1238.153846153846,946.6923076923076 1252.3076923076922,946.6923076923076 1252.3076923076922,932.5384615384614 1252.3076923076922,918.3846153846154 1238.153846153846,918.3846153846154 1224.0,918.3846153846154" fill="none" stroke="#acaaff" stroke-width="3"/>
 <circle cx="1224.0" cy="918.3846153846154" r="4.529230769230769" fill="#acaaff" stroke="#101722" stroke-width="1.5"/>
-<text x="1020" y="1100" font-size="17" font-weight="400" fill="#a7b8c8">指向声源按 V    ·    揭晓 2 秒</text>
+<text x="1020" y="1100" font-size="17" font-weight="400" fill="#a7b8c8">绕墙听声    ·    拉枪清点    ·    盲区刷新</text>
 <rect x="48" y="1144" width="456" height="298" rx="16" fill="#152738" opacity="1"/>
 <text x="72" y="1184" font-size="22" font-weight="700" fill="#ff917b">模拟赛场</text>
 <rect x="156.94117647058823" y="1199.0" width="238.11764705882354" height="184.0" rx="0" fill="#ff917b" opacity="0.12"/>
@@ -720,6 +744,7 @@
 <rect x="232.70588235294116" y="1199.0" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#667b90" opacity="1"/>
 <rect x="232.70588235294116" y="1372.1764705882354" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#637588" opacity="1"/>
 <rect x="243.52941176470588" y="1199.0" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#667b90" opacity="1"/>
+<rect x="243.52941176470588" y="1296.4117647058824" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#4c6476" opacity="1"/>
 <rect x="243.52941176470588" y="1372.1764705882354" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#637588" opacity="1"/>
 <rect x="254.3529411764706" y="1372.1764705882354" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#637588" opacity="1"/>
 <rect x="265.1764705882353" y="1231.4705882352941" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#667b90" opacity="1"/>
@@ -734,6 +759,7 @@
 <rect x="286.8235294117647" y="1199.0" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#667b90" opacity="1"/>
 <rect x="286.8235294117647" y="1372.1764705882354" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#637588" opacity="1"/>
 <rect x="297.6470588235294" y="1199.0" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#667b90" opacity="1"/>
+<rect x="297.6470588235294" y="1296.4117647058824" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#4c6476" opacity="1"/>
 <rect x="297.6470588235294" y="1372.1764705882354" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#637588" opacity="1"/>
 <rect x="308.47058823529414" y="1199.0" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#667b90" opacity="1"/>
 <rect x="308.47058823529414" y="1372.1764705882354" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#637588" opacity="1"/>
@@ -755,10 +781,10 @@
 <rect x="373.4117647058824" y="1372.1764705882354" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#637588" opacity="1"/>
 <rect x="384.2352941176471" y="1199.0" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#667b90" opacity="1"/>
 <rect x="384.2352941176471" y="1372.1764705882354" width="10.323529411764707" height="10.323529411764707" rx="0" fill="#637588" opacity="1"/>
-<circle cx="270.5882352941177" cy="1291.0" r="3.6800000000000006" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
+<circle cx="259.7647058823529" cy="1215.235294117647" r="3.6800000000000006" fill="#f2f5ef" stroke="#101722" stroke-width="1.5"/>
 <circle cx="206.0536626927993" cy="1247.7058823529412" r="3.6800000000000006" fill="#ff917b" stroke="#101722" stroke-width="1.5"/>
 <circle cx="325.1124913832721" cy="1247.7058823529412" r="3.6800000000000006" fill="#ff917b" stroke="#101722" stroke-width="1.5"/>
-<text x="72" y="1416" font-size="17" font-weight="400" fill="#a7b8c8">一至四台    ·    三档速度与反击</text>
+<text x="72" y="1416" font-size="17" font-weight="400" fill="#a7b8c8">默认实弹    ·    致命伤撤回入口</text>
 <rect x="522" y="1144" width="456" height="298" rx="16" fill="#152738" opacity="1"/>
 <text x="546" y="1184" font-size="22" font-weight="700" fill="#77caff">道具破坏区</text>
 <rect x="630.9411764705883" y="1199.0" width="238.11764705882354" height="184.0" rx="0" fill="#77caff" opacity="0.12"/>
@@ -898,7 +924,7 @@
 <text x="534" y="1610" font-size="16" font-weight="400" fill="#a7b8c8">实测伤害  /  160</text>
 <text x="70" y="1648" font-size="16" font-weight="400" fill="#77caff">命中</text>
 <text x="148" y="1648" font-size="17" font-weight="400" fill="#f2f5ef">48</text>
-<text x="244" y="1648" font-size="17" font-weight="400" fill="#f2f5ef">37.749</text>
+<text x="244" y="1648" font-size="17" font-weight="400" fill="#f2f5ef">37.741</text>
 <text x="367" y="1648" font-size="17" font-weight="400" fill="#f2f5ef">95.00</text>
 <text x="451" y="1648" font-size="17" font-weight="400" fill="#f2f5ef">95.00</text>
 <rect x="534" y="1635" width="176" height="12" rx="4" fill="#0b1520" opacity="1"/>
@@ -906,23 +932,23 @@
 <rect x="637.5" y="1632" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
 <text x="70" y="1686" font-size="16" font-weight="400" fill="#77caff">命中</text>
 <text x="148" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">480</text>
-<text x="244" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">470.734</text>
-<text x="367" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">82.74</text>
-<text x="451" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">82.74</text>
+<text x="244" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">468.721</text>
+<text x="367" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">82.78</text>
+<text x="451" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">82.78</text>
 <rect x="534" y="1673" width="176" height="12" rx="4" fill="#0b1520" opacity="1"/>
-<rect x="534" y="1673" width="91.014" height="12" rx="4" fill="#77caff" opacity="1"/>
-<rect x="624.014" y="1670" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
+<rect x="534" y="1673" width="91.058" height="12" rx="4" fill="#77caff" opacity="1"/>
+<rect x="624.058" y="1670" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
 <text x="70" y="1724" font-size="16" font-weight="400" fill="#77caff">命中</text>
 <text x="148" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">850</text>
-<text x="244" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">839.750</text>
-<text x="367" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">78.01</text>
-<text x="451" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">78.01</text>
+<text x="244" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">840.728</text>
+<text x="367" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">78.00</text>
+<text x="451" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">78.00</text>
 <rect x="534" y="1711" width="176" height="12" rx="4" fill="#0b1520" opacity="1"/>
-<rect x="534" y="1711" width="85.811" height="12" rx="4" fill="#77caff" opacity="1"/>
-<rect x="618.811" y="1708" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
+<rect x="534" y="1711" width="85.80000000000001" height="12" rx="4" fill="#77caff" opacity="1"/>
+<rect x="618.8" y="1708" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
 <text x="70" y="1762" font-size="16" font-weight="400" fill="#77caff">命中</text>
 <text x="148" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">1000</text>
-<text x="244" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">989.717</text>
+<text x="244" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">989.719</text>
 <text x="367" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">76.92</text>
 <text x="451" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">76.92</text>
 <rect x="534" y="1749" width="176" height="12" rx="4" fill="#0b1520" opacity="1"/>
@@ -930,12 +956,12 @@
 <rect x="617.612" y="1746" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
 <text x="70" y="1800" font-size="16" font-weight="400" fill="#77caff">命中</text>
 <text x="148" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">1006</text>
-<text x="244" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">995.675</text>
-<text x="367" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">76.87</text>
-<text x="451" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">76.87</text>
+<text x="244" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">994.721</text>
+<text x="367" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">76.88</text>
+<text x="451" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">76.88</text>
 <rect x="534" y="1787" width="176" height="12" rx="4" fill="#0b1520" opacity="1"/>
-<rect x="534" y="1787" width="84.55700000000002" height="12" rx="4" fill="#77caff" opacity="1"/>
-<rect x="617.557" y="1784" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
+<rect x="534" y="1787" width="84.568" height="12" rx="4" fill="#77caff" opacity="1"/>
+<rect x="617.568" y="1784" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
 <text x="70" y="1838" font-size="16" font-weight="400" fill="#ff917b">超程</text>
 <text x="148" y="1838" font-size="17" font-weight="400" fill="#f2f5ef">1050</text>
 <text x="244" y="1838" font-size="17" font-weight="400" fill="#f2f5ef">1000.000</text>
@@ -951,7 +977,7 @@
 <text x="1245" y="1610" font-size="16" font-weight="400" fill="#a7b8c8">实测伤害  /  160</text>
 <text x="781" y="1648" font-size="16" font-weight="400" fill="#f4bf6c">命中</text>
 <text x="859" y="1648" font-size="17" font-weight="400" fill="#f2f5ef">48</text>
-<text x="955" y="1648" font-size="17" font-weight="400" fill="#f2f5ef">37.733</text>
+<text x="955" y="1648" font-size="17" font-weight="400" fill="#f2f5ef">37.749</text>
 <text x="1078" y="1648" font-size="17" font-weight="400" fill="#f2f5ef">160.00</text>
 <text x="1162" y="1648" font-size="17" font-weight="400" fill="#f2f5ef">100.00</text>
 <rect x="1245" y="1635" width="176" height="12" rx="4" fill="#0b1520" opacity="1"/>
@@ -959,7 +985,7 @@
 <rect x="1354.0" y="1632" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
 <text x="781" y="1686" font-size="16" font-weight="400" fill="#f4bf6c">命中</text>
 <text x="859" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">480</text>
-<text x="955" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">469.749</text>
+<text x="955" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">469.732</text>
 <text x="1078" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">154.37</text>
 <text x="1162" y="1686" font-size="17" font-weight="400" fill="#f2f5ef">100.00</text>
 <rect x="1245" y="1673" width="176" height="12" rx="4" fill="#0b1520" opacity="1"/>
@@ -967,7 +993,7 @@
 <rect x="1354.0" y="1670" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
 <text x="781" y="1724" font-size="16" font-weight="400" fill="#f4bf6c">命中</text>
 <text x="859" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">850</text>
-<text x="955" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">840.740</text>
+<text x="955" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">840.733</text>
 <text x="1078" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">149.07</text>
 <text x="1162" y="1724" font-size="17" font-weight="400" fill="#f2f5ef">100.00</text>
 <rect x="1245" y="1711" width="176" height="12" rx="4" fill="#0b1520" opacity="1"/>
@@ -975,19 +1001,19 @@
 <rect x="1354.0" y="1708" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
 <text x="781" y="1762" font-size="16" font-weight="400" fill="#f4bf6c">命中</text>
 <text x="859" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">1000</text>
-<text x="955" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">988.729</text>
-<text x="1078" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">147.34</text>
+<text x="955" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">989.216</text>
+<text x="1078" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">147.33</text>
 <text x="1162" y="1762" font-size="17" font-weight="400" fill="#f2f5ef">100.00</text>
 <rect x="1245" y="1749" width="176" height="12" rx="4" fill="#0b1520" opacity="1"/>
-<rect x="1245" y="1749" width="162.074" height="12" rx="4" fill="#f4bf6c" opacity="1"/>
+<rect x="1245" y="1749" width="162.06300000000002" height="12" rx="4" fill="#f4bf6c" opacity="1"/>
 <rect x="1354.0" y="1746" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
 <text x="781" y="1800" font-size="16" font-weight="400" fill="#f4bf6c">命中</text>
 <text x="859" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">1006</text>
-<text x="955" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">995.692</text>
-<text x="1078" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">147.25</text>
+<text x="955" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">996.655</text>
+<text x="1078" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">147.24</text>
 <text x="1162" y="1800" font-size="17" font-weight="400" fill="#f2f5ef">100.00</text>
 <rect x="1245" y="1787" width="176" height="12" rx="4" fill="#0b1520" opacity="1"/>
-<rect x="1245" y="1787" width="161.97500000000002" height="12" rx="4" fill="#f4bf6c" opacity="1"/>
+<rect x="1245" y="1787" width="161.96400000000003" height="12" rx="4" fill="#f4bf6c" opacity="1"/>
 <rect x="1354.0" y="1784" width="2" height="18" rx="0" fill="#f2f5ef" opacity="1"/>
 <text x="781" y="1838" font-size="16" font-weight="400" fill="#ff917b">超程</text>
 <text x="859" y="1838" font-size="17" font-weight="400" fill="#f2f5ef">1050</text>

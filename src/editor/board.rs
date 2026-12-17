@@ -143,6 +143,7 @@ impl CellKind {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Board {
     side: u8,
+    pub(crate) observation_windows: bool,
     cells: [CellKind; CELLS],
 }
 
@@ -205,6 +206,7 @@ impl Board {
         let clamped = side.clamp(14, SIDE) as u8;
         Self {
             side: clamped,
+            observation_windows: false,
             cells: [CellKind::Floor; CELLS],
         }
     }
@@ -740,6 +742,12 @@ impl Board {
         (board, spawns)
     }
 
+    pub fn glass(&self, t: IVec2) -> bool {
+        self.observation_windows && t.x == 19 && matches!(t.y,3..=4|18..=19)
+    }
+    pub fn opaque(&self, t: IVec2, jumping: bool) -> bool {
+        !self.glass(t) && self.cell_kind(t).blocks_vision(jumping)
+    }
     pub fn wall(&self, p: IVec2) -> bool {
         self.cell_kind(p).is_solid()
     }

@@ -100,6 +100,7 @@ impl HumanSeat {
             p.spear.charge_fraction()
         };
         let attack = Game::step_human(
+            false,
             map,
             p,
             &ThrowLocation::Carried,

@@ -3372,6 +3372,9 @@ impl Battle {
             && let Some(f) = self.fighters[i].as_mut().filter(|f| f.hp > 0.)
         {
             f.armor = armor;
+            if let Some(d) = &mut self.facility {
+                d.last_vest = armor.level;
+            }
         }
     }
 
@@ -4165,6 +4168,17 @@ impl Battle {
                 units
             };
             let health = (f.hp * f32::from(HEALTH_UNITS_PER_POINT)).round() as u32;
+            if target == 0
+                && let Some(d) = &mut self.facility
+                && d.room == 3
+            {
+                if d.retreat > 0. {
+                    return 0;
+                }
+                if f.armor.is_intact() {
+                    d.last_vest = f.armor.level;
+                }
+            }
             let (hp_units, absorbed) = f.armor.absorb(effective_units, source);
             let dealt = hp_units.min(health);
             if dealt > 0 || absorbed > 0 {
@@ -4183,6 +4197,9 @@ impl Battle {
                 f.hp = (health - dealt) as f32 / f32::from(HEALTH_UNITS_PER_POINT);
             }
             if let Some(d) = &mut self.facility {
+                if d.room == 1 && (8..=11).contains(&target) {
+                    d.meter.recent.push_back((self.time, dealt));
+                }
                 if target == 1 {
                     let broke = absorbed > 0 && !f.armor.is_intact();
                     d.meter
@@ -4196,10 +4213,28 @@ impl Battle {
                     }
                 } else if dealt == health {
                     if target == 0 {
+                        if d.room == 3 {
+                            f.pos = facility::dock(3);
+                            f.previous = f.pos;
+                            f.velocity = Vec2::ZERO;
+                            f.burn.clear();
+                            f.armor = ArmorState::from_level(d.last_vest);
+                            d.retreat = 1.6;
+                            d.fire = 1.8;
+                        }
                         f.hp = bal.max_hp;
                         f.damage_window_timer = 0.;
                     } else {
-                        d.respawn[target] = if target <= 3 {
+                        if d.room == 2 && owner == 0 {
+                            d.clears += 1;
+                            d.split = d.elapsed;
+                            d.elapsed = 0.;
+                            d.feedback = 1.5;
+                            d.ear.cleared(f.pos);
+                        }
+                        d.respawn[target] = if d.room == 2 {
+                            0.
+                        } else if target <= 3 {
                             d.targets.recovery()
                         } else {
                             1.

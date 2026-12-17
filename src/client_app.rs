@@ -81,6 +81,7 @@ struct PlaySession {
     last_pointer_target: Option<Vec2>,
     atk_was_down: bool,
     ui_holds_trigger: bool,
+    map_used: bool,
     inventory_ui: inventory_ui::InventoryUi,
     ping_wheel: view::PingWheelUi,
     spectator_free_cam: bool,
@@ -114,6 +115,7 @@ impl PlaySession {
             last_pointer_target: None,
             atk_was_down,
             ui_holds_trigger,
+            map_used: false,
             inventory_ui: inventory_ui::InventoryUi::default(),
             ping_wheel: view::PingWheelUi::default(),
             spectator_free_cam,
@@ -1020,7 +1022,11 @@ pub async fn run_client() {
         }
 
         let inv_open = session.inventory_ui.open;
-        let show_map = !paused
+        if !settings.keybinds.is_down(BindAction::Map) {
+            session.map_used = false;
+        }
+        let mut show_map = !session.map_used
+            && !paused
             && !was_menu_open
             && !inv_open
             && settings.keybinds.is_down(BindAction::Map);
@@ -1157,45 +1163,35 @@ pub async fn run_client() {
         let attack_bind = settings.keybinds.get(BindAction::Attack);
         let raw_atk_down = attack_bind.is_down();
         let raw_atk_pressed = attack_bind.is_pressed();
-        let mut training_skin_ui_hit = false;
+        let mut training_map_input = false;
         if session.game.drill().is_some()
             && !paused
             && !was_menu_open
             && !restart_match
             && !inv_open
         {
-            let (skin_panel, _, _) = view::training_skin_picker_rects();
             let hit = view::facility::hit(session.game.drill().unwrap(), pointer, show_map);
-            training_skin_ui_hit = show_map || hit.is_some() || skin_panel.contains(pointer);
+            training_map_input = show_map;
             if let Some((nav, i)) = hit
                 && is_mouse_button_pressed(MouseButton::Left)
             {
-                if nav {
-                    session.game.teleport(i);
+                if !nav && i == 3 && session.game.drill().unwrap().room == 1 {
+                    gun_menu.open_targets(targets);
+                } else if view::facility::activate(&mut session.game, nav, i, &mut show_map) {
+                    session.map_used = true;
                     session.camera =
                         MapView::follow(session.game.map, session.game.camera_subject());
-                } else if i == 3 && session.game.drill().unwrap().room == 1 {
-                    gun_menu.open_targets(targets);
-                } else {
-                    session.game.exercise_action(i);
-                    if i >= 4 && session.game.drill().unwrap().room == 1 {
-                        session.camera = MapView::follow(session.game.map, session.game.camera_subject());
-                    }
                 }
-            }
-            if !show_map
-                && is_key_pressed(KeyCode::V)
-                && let Some(d) = session.game.drill_mut()
-                && d.room == 2
-            {
-                d.ear.judge(world_view.world_at(pointer));
             }
             let mut next_skin = None;
             if is_key_pressed(KeyCode::F6) || is_key_pressed(KeyCode::RightBracket) {
                 next_skin = Some(selected_player_skin.next());
             } else if is_key_pressed(KeyCode::LeftBracket) {
                 next_skin = Some(selected_player_skin.prev());
-            } else if !show_map && is_mouse_button_pressed(MouseButton::Left) {
+            } else if show_map
+                && session.game.drill().unwrap().room == 0
+                && is_mouse_button_pressed(MouseButton::Left)
+            {
                 next_skin = skin_click(selected_player_skin, pointer);
             }
             if let Some(skin) = next_skin {
@@ -1205,15 +1201,16 @@ pub async fn run_client() {
             }
         }
         apply_skin(&mut session.game, selected_player_skin);
+        let trigger_captured = session.ui_holds_trigger;
         if !raw_atk_down {
             session.ui_holds_trigger = false;
-        } else if paused || was_menu_open || restart_match || inv_open || training_skin_ui_hit {
+        } else if paused || was_menu_open || restart_match || inv_open || training_map_input {
             session.ui_holds_trigger = true;
         }
         let wheel_blocks_input = session.ping_wheel.open;
         let atk_allowed = !inv_open
             && !wheel_blocks_input
-            && !training_skin_ui_hit
+            && !training_map_input
             && (!attack_bind.is_mouse() || accepts_attack);
         let atk_pressed = !session.ui_holds_trigger
             && atk_allowed
@@ -1223,14 +1220,19 @@ pub async fn run_client() {
             && !was_menu_open
             && !restart_match
             && !inv_open
+            && !(session.game.drill().is_some() && (trigger_captured || training_map_input))
             && session.atk_was_down
             && !raw_atk_down;
         session.atk_was_down = raw_atk_down;
 
         let aim_bind = settings.keybinds.get(BindAction::Aim);
-        let aim_pressed =
-            !paused && !was_menu_open && !restart_match && !inv_open && aim_bind.is_pressed();
-        let charge = !inv_open && (aim_bind.is_down() || aim_pressed);
+        let aim_pressed = !paused
+            && !was_menu_open
+            && !restart_match
+            && !inv_open
+            && !training_map_input
+            && aim_bind.is_pressed();
+        let charge = !training_map_input && !inv_open && (aim_bind.is_down() || aim_pressed);
         if !inv_open
             && (mouse_in_arena || firearm_pointer)
             && (firearm
@@ -1514,18 +1516,22 @@ pub async fn run_client() {
             } else {
                 0
             };
-            let input = Controls {
-                aim_at: aim_target,
-                attack: atk_held,
-                attack_pressed: atk_pressed,
-                attack_released: atk_released,
-                charge,
-                aim_pressed,
-                pick_up: !inv_open && interact,
-                equip: if inv_open { None } else { equip },
-                switch_slot,
-                scroll_slot,
-                ..combat_input(&settings.keybinds, inv_open)
+            let input = if session.game.drill().is_some() && (show_map || session.map_used) {
+                Controls::default()
+            } else {
+                Controls {
+                    aim_at: aim_target,
+                    attack: atk_held,
+                    attack_pressed: atk_pressed,
+                    attack_released: atk_released,
+                    charge,
+                    aim_pressed,
+                    pick_up: !inv_open && interact,
+                    equip: if inv_open { None } else { equip },
+                    switch_slot,
+                    scroll_slot,
+                    ..combat_input(&settings.keybinds, inv_open)
+                }
             };
             session.game.advance_frame(dt, input, |game| {
                 stats_dirty |= record_peak(game, &mut stats);
@@ -1581,7 +1587,7 @@ pub async fn run_client() {
         let cursor = (session.game.has_live_player()
             && playing
             && !inv_open
-            && !training_skin_ui_hit
+            && !training_map_input
             && !session.ping_wheel.open
             && (mouse_in_arena || firearm_pointer))
             .then_some(pointer);

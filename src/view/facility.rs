@@ -20,23 +20,28 @@ fn nav(i: usize, map: bool) -> Rect {
             (0., 27., 22., 17.),
             (22., 27., 22., 17.),
         ][i];
-        Rect::new(130. + x * 5., 18. + y * 5., w * 5. - 2., h * 5. - 2.)
+        Rect::new(112. + x * 5., 18. + y * 5., w * 5. - 2., h * 5. - 2.)
     } else {
-        Rect::new(5. + i as f32 * 58., 6., 56., 17.)
+        Rect::new(12., 38. + i as f32 * 32., 90., 26.)
     }
 }
 fn lane() -> Rect {
-    Rect::new(130. + 23. * 5., 18. + 27. * 5., 15., 50.)
+    Rect::new(112. + 23. * 5., 18. + 27. * 5., 15., 50.)
 }
 fn option(i: usize) -> Rect {
-    Rect::new(5. + i as f32 * 60., 30., 58., 16.)
+    Rect::new(
+        343.,
+        37. + i as f32 * 20. + if i >= 6 { 24. } else { 0. },
+        124.,
+        17.,
+    )
 }
 fn choices(d: &Facility) -> Vec<String> {
     let e = &d.ear;
     match d.room {
         0 => vec!["补满弹药".into(), "清空背包".into(), "满血满甲".into()],
         1 => vec![
-            format!("人偶甲 {}", d.tier),
+            format!("远射甲 {}", d.tier),
             if d.breakable {
                 "可击碎"
             } else {
@@ -68,21 +73,37 @@ fn choices(d: &Facility) -> Vec<String> {
     }
 }
 pub fn hit(d: &Facility, p: Vec2, map: bool) -> Option<(bool, usize)> {
-    if map && lane().contains(p) {
+    if !map {
+        return None;
+    }
+    if lane().contains(p) {
         return Some((true, 1));
     }
     (0..5)
-        .find(|&i| nav(i, map).contains(p))
+        .find(|&i| nav(i, true).contains(p) || nav(i, false).contains(p))
         .map(|i| (true, i))
         .or_else(|| {
-            if map {
-                None
-            } else {
-                (0..choices(d).len())
-                    .find(|&i| option(i).contains(p))
-                    .map(|i| (false, i))
-            }
+            (0..choices(d).len())
+                .chain(6..8)
+                .find(|&i| option(i).contains(p))
+                .map(|i| (false, i))
         })
+}
+/// Return true when the camera needs to snap and the held map key must be latched.
+pub fn activate(game: &mut Game, nav: bool, i: usize, open: &mut bool) -> bool {
+    if !*open || game.drill().is_none() {
+        return false;
+    }
+    let moved = nav || (game.drill().unwrap().room == 1 && matches!(i, 4 | 5));
+    if nav {
+        game.teleport(i)
+    } else {
+        game.exercise_action(i)
+    }
+    if moved {
+        *open = false;
+    }
+    moved
 }
 fn chip(r: Rect, s: &str, c: Color, p: Vec2) {
     draw_vgrad_rect(r, if r.contains(p) { EDGE } else { PANEL }, INK);
@@ -96,125 +117,147 @@ fn chip(r: Rect, s: &str, c: Color, p: Vec2) {
         c,
     );
 }
-pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, v: MapView) {
-    if map {
-        rect(0., 0., WIDTH, HEIGHT, color_u8!(5, 12, 20, 214));
-    }
+pub(super) fn seen(game: &Game, pos: Vec2) -> bool {
+    let b = game.battle.as_ref().unwrap();
+    game.fog.as_ref().is_some_and(|fog| {
+        if fog.fog_enabled() {
+            fog.can_see_point(&b.board, pos)
+        } else {
+            fog.smoke_clear(pos)
+        }
+    })
+}
+fn mini() -> Rect {
+    Rect::new(WIDTH - 68., 5., 62., 62.)
+}
+fn plan(game: &Game, map: bool) {
+    let r = if map {
+        Rect::new(112., 18., 220., 220.)
+    } else {
+        mini()
+    };
+    let scale = r.w / 44.;
+    let b = game.battle.as_ref().unwrap();
+    rect(r.x, r.y, r.w, r.h, WELL_BG);
     for i in 0..5 {
-        chip(
-            nav(i, map),
-            NAMES[i],
-            if d.room == i || map { COLORS[i] } else { IVORY },
-            p,
-        )
+        let z = nav(i, true);
+        let a = r.point() + (z.point() - vec2(112., 18.)) * scale / 5.;
+        rect(
+            a.x,
+            a.y,
+            z.w * scale / 5.,
+            z.h * scale / 5.,
+            with_alpha(COLORS[i], if map { 0.32 } else { 0.14 }),
+        );
     }
     if map {
-        let r = lane();
-        rect(r.x, r.y, r.w, r.h, COLORS[1]);
-        let pos = vec2(130., 18.) + game.player.pos * (5. / 32.);
-        draw_circle(pos.x, pos.y, 3., GOLD);
-        center_label("灯下综合训练基地  ·  点击区域直达", 244., 0.8, IVORY);
+        let z = lane();
+        rect(z.x, z.y, z.w, z.h, with_alpha(GOLD, 0.65));
+    }
+    for y in 0..44 {
+        for x in 0..44 {
+            let t = ivec2(x, y);
+            let k = b.board.cell_kind(t);
+            if k.is_solid() {
+                let a = r.point() + t.as_vec2() * scale;
+                rect(
+                    a.x,
+                    a.y,
+                    scale,
+                    scale,
+                    if b.board.glass(t) {
+                        AQUA
+                    } else if k.destructible() {
+                        GOLD
+                    } else {
+                        MUTED
+                    },
+                );
+            }
+        }
+    }
+    let at = |p: Vec2| r.point() + p * (scale / 32.);
+    for f in b
+        .fighters
+        .iter()
+        .skip(1)
+        .flatten()
+        .filter(|f| f.hp > 0. && seen(game, f.pos))
+    {
+        let p = at(f.pos);
+        draw_circle(p.x, p.y, if map { 2. } else { 1. }, CORAL);
+    }
+    if map {
+        for i in 0..5 {
+            let p = nav(i, true).center() - Vec2::Y * 16.;
+            let w = width(NAMES[i], 0.72);
+            rect(p.x - w / 2. - 4., p.y - 7., w + 8., 14., PANEL);
+            label(NAMES[i], p.x - w / 2., p.y - 4., 0.72, COLORS[i]);
+        }
+    }
+    let p = at(game.player.pos);
+    let tip = p + game.player.aim * 6.;
+    draw_line(p.x, p.y, tip.x, tip.y, 1.5, IVORY);
+    draw_circle(p.x, p.y, 3., INK);
+    draw_circle(p.x, p.y, 2., AQUA);
+    draw_hairline_rect(r, BORDER_GOLD);
+    draw_corner_ticks(r, 3., GOLD);
+}
+pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView) {
+    if map {
+        rect(0., 0., WIDTH, HEIGHT, color_u8!(5, 12, 20, 239));
+        plan(game, true);
+        label("区域传送", 13., 18., 0.86, GOLD);
+        for i in 0..5 {
+            chip(nav(i, false), NAMES[i], COLORS[i], p);
+        }
+        label(NAMES[d.room], 344., 18., 0.86, COLORS[d.room]);
+        for (i, s) in choices(d).iter().enumerate() {
+            chip(option(i), s, COLORS[d.room], p);
+        }
+        label("训练辅助", 344., 164., 0.8, GOLD);
+        for (i, on, name) in [(6, d.ammo, "无限子弹"), (7, d.throws, "无限投掷物")] {
+            let r = option(i);
+            chip(
+                r,
+                &format!("{}   {}", name, if on { "开" } else { "关" }),
+                if on { AQUA } else { IVORY },
+                p,
+            );
+        }
+        if d.room != 0 {
+            center_label("按住 M 设置  ·  点击区域直达", 248., 0.72, IVORY);
+        }
         return;
     }
-    for (i, s) in choices(d).iter().enumerate() {
-        chip(option(i), s, COLORS[d.room], p)
-    }
-    let mut lines = Vec::new();
-    match d.room {
-        0 => lines.push("F 取用 · I 附近列表 · M 导览".into()),
-        1 => {
-            let m = &d.meter;
-            let dist = game.player.pos.distance(datum());
-            lines.push(format!("人偶 {dist:.1} px · 向北对正金线"));
-            let a = &d.flight;
-            if a.id != 0 {
-                if a.pending {
-                    lines.push("飞行中".into());
-                } else if a.raw == 0 {
-                    lines.push(format!("未中人偶 · 飞行 {:.1} px", a.distance));
-                } else {
-                    lines.push(format!(
-                        "飞行 {:.1} px · 原伤 {:.2}",
-                        a.distance,
-                        a.raw as f32 / 100.
-                    ));
-                    lines.push(format!("该发实扣 {:.2}", a.hp as f32 / 100.));
-                }
-            }
-            let f = game.battle.as_ref().unwrap().fighters[1].as_ref().unwrap();
-            lines.push(format!(
-                "实伤 {:.2}  吸收 {:.2}  余甲 {:.2}",
-                m.last as f32 / 100.,
-                m.absorbed as f32 / 100.,
-                f.armor.durability_units as f32 / 100.
-            ));
-            lines.push(format!(
-                "DPS 1秒 {:.2}  5秒 {:.2}",
-                m.dps(game.time, 1.),
-                m.dps(game.time, 5.)
-            ));
-            lines.push(format!(
-                "累计 {:.2}  命中 {}发  击杀 {}",
-                m.total as f32 / 100.,
-                m.hits,
-                m.kills
-            ));
-            lines.push(format!(
-                "TTK {}  破甲 {}",
-                m.ttk
-                    .map_or("—".into(), |(s, n)| format!("{s:.2}s / {n}发")),
-                m.broken.map_or("—".into(), |n| format!("{n}发"))
-            ));
-        }
-        2 => {
-            let e = &d.ear;
-            lines.push("指向声源按 V 判定 · 两人取最近".into());
-            if e.reveal > 0. {
-                for path in &e.paths {
-                    for pair in path.windows(2) {
-                        let a = v.screen_at(pair[0]);
-                        let b = v.screen_at(pair[1]);
-                        draw_line(a.x, a.y, b.x, b.y, 1.4, AQUA)
-                    }
-                    let x = v.screen_at(*path.last().unwrap());
-                    draw_circle_lines(x.x, x.y, 6., 1.5, GOLD);
-                }
-                let x = v.screen_at(e.mark);
-                draw_circle_lines(x.x, x.y, 4., 1., IVORY);
-                lines.push(format!(
-                    "{}  {:.1}px  {:.1}°",
-                    e.grade(),
-                    e.error,
-                    e.degrees
-                ));
-            }
-            if e.rounds > 0 {
-                lines.push(format!(
-                    "连胜 {}  平均 {:.1}px",
-                    e.streak,
-                    e.sum / e.rounds as f32
-                ))
-            }
-        }
-        3 if d.flash > 0. => lines.push(
-            if d.counter == 1 {
-                "空包弹 · 受到压制"
+    plan(game, false);
+    outlined_label("M  地图", 420., 70., 0.63, IVORY);
+    let msg = match d.room {
+        2 if d.feedback > 0. => format!("击杀清点  {:.1}s  连清 {}", d.split, d.clears),
+        3 if d.retreat > 0. => "失血撤退 · 已重置状态".into(),
+        1 if d.flight.id != 0
+            && (game.player.pos.x - datum().x).abs() < 32.
+            && game.player.pos.y - datum().y > 300.
+            && (d.flight.pending || d.flight.distance > 250.) =>
+        {
+            if d.flight.pending {
+                "飞行中".into()
+            } else if d.flight.raw == 0 {
+                format!("未中  {:.0} px", d.flight.distance)
             } else {
-                "实弹来袭"
+                format!(
+                    "命中  {:.0} px   -{:.1}",
+                    d.flight.distance,
+                    d.flight.hp as f32 / 100.
+                )
             }
-            .into(),
-        ),
-        4 => lines.push("木障每20秒复原 · 东侧跑道".into()),
-        _ => {}
-    }
-    for (i, s) in lines.iter().enumerate() {
-        let y = 51. + i as f32 * 12.;
-        let scale = (143. / width(s, 1.).max(1.)).min(0.63);
-        rect(5., y, 150., 12., color_u8!(8, 16, 24, 207));
-        label(s, 9., y + 2., scale, IVORY)
-    }
+        }
+        _ => return,
+    };
+    outlined_label(&msg, 10., 10., 0.8, GOLD);
 }
 pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
+    tiles(visible);
     // A subtle per-room tint, clipped to the visible world.
     let tint = Color {
         a: if d.room == 2 { 0.09 } else { 0.045 },
@@ -229,7 +272,7 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
         (17, 23, "> 靶场"),
         (20, 23, "< 暗室"),
         (9, 26, "赛场 v"),
-        (9, 28, "暗室 ^"),
+        (8, 28, "暗室 ^"),
         (39, 26, "道具 v"),
         (39, 28, "靶场 ^"),
         (20, 38, "> 道具"),
@@ -241,7 +284,12 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
         }
     }
     for (i, name) in NAMES.iter().enumerate() {
-        let p = dock(i) + vec2(-36., 35.);
+        let p = match i {
+            0 => vec2(253., 258.),
+            3 => vec2(217., 985.),
+            4 => vec2(932., 1210.),
+            _ => dock(i) + vec2(-36., 35.),
+        };
         if !visible.contains(p) {
             continue;
         }
@@ -265,13 +313,33 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
                 DropItem::Ammo { caliber, .. } => caliber.short_name(language),
                 DropItem::Attachment(a) => a.short_name(language),
             };
-            rect(p.x - 21., p.y - 10., 42., 18., PANEL);
+            rect(p.x - 22., p.y - 11., 44., 23., color_u8!(22, 40, 52, 185));
+            rect(p.x - 21., p.y - 12., 42., 20., PANEL);
+            for x in [p.x - 20., p.x + 18.] {
+                rect(x, p.y - 10., 2., 15., EDGE);
+            }
+            if matches!(item, DropItem::Armor(_)) {
+                rect(p.x - 8., p.y + 4., 16., 3., MUTED);
+                rect(p.x - 2., p.y - 10., 4., 15., EDGE);
+            }
+            for i in 0..9 {
+                for j in 0..3 {
+                    rect(
+                        p.x - 18. + i as f32 * 4.,
+                        p.y - 9. + j as f32 * 5.,
+                        1.,
+                        1.,
+                        EDGE,
+                    );
+                }
+            }
+            rect(p.x - 18., p.y - 12., 36., 1., IVORY);
             rect(p.x - 21., p.y + 8., 42., 1., AQUA);
-            let scale = (42. / width(name, 1.).max(1.)).min(0.62);
+            let scale = (41. / width(name, 1.).max(1.)).min(0.62);
             outlined_label(
                 name,
                 p.x - width(name, scale) * 0.5,
-                p.y + 11.,
+                p.y + 12.,
                 scale,
                 IVORY,
             );
@@ -295,6 +363,36 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
         }
     }
     if d.room == 1 {
+        for i in 0..4 {
+            let x = 912. + 64. * i as f32;
+            rect(x - 17., 550., 34., 17., INK);
+            rect(x - 16., 550., 32., 14., EDGE);
+            rect(x - 13., 565., 26., 1., [IVORY, AQUA, VIOLET, GOLD][i]);
+            lamp(x, 493., [IVORY, AQUA, VIOLET, GOLD][i]);
+        }
+        for x in [768., 800.] {
+            rect(x, 82., 1., 1056., with_alpha(GOLD, 0.55));
+        }
+        for y in [426., 438.] {
+            rect(1008., y, 320., 3., INK);
+            rect(1008., y, 320., 1., MUTED);
+        }
+        for x in (1008..1330).step_by(32) {
+            rect(x as f32, 426., 3., 15., EDGE);
+        }
+        for (x, y, name) in [
+            (940., 583., "四甲实测"),
+            (1120., 458., "移动跟枪靶"),
+            (806., 118., "近距"),
+            (806., 380., "中距"),
+            (806., 648., "射击区"),
+            (806., 838., "远距狙击"),
+            (810., 688., "向北射击"),
+            (1120., 235., "固定靶"),
+        ] {
+            rect(x - 4., y - 3., width(name, 0.78) + 9., 16., INK);
+            outlined_label(name, x, y, 0.78, GOLD);
+        }
         let p = datum();
         let top = p.y.max(visible.y);
         let bottom = (p.y + 1080.).min(visible.bottom());
@@ -308,13 +406,10 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
                 continue;
             }
             rect(p.x - 14., y, 28., 0.7, GOLD);
-            outlined_label(
-                &format!("{n} px"),
-                p.x + if n == 1000 { -54. } else { 18. },
-                y - 10.,
-                0.68,
-                GOLD,
-            )
+            if n >= 850 {
+                continue;
+            }
+            outlined_label(&format!("{n} px"), p.x + 18., y - 10., 0.68, GOLD)
         }
     }
 }
@@ -329,16 +424,22 @@ fn training_nav_hit_and_export() {
         Some((true, 1))
     );
     let mut rooms = vec![];
+    assert!(mini().x > WIDTH - 70. && mini().bottom() < 70.);
     for i in 0..5 {
         game.teleport(i);
         game.advance_frame(1. / 60., Default::default(), |_| {});
         let d = game.drill().unwrap();
         for map in [false, true] {
             let r = nav(i, map);
-            assert_eq!(hit(d, r.center(), map), Some((true, i)));
+            assert_eq!(hit(d, r.center(), true), Some((true, i)));
+            assert_eq!(hit(d, r.center(), false), None);
         }
-        for j in 0..choices(d).len() {
-            assert_eq!(hit(d, option(j).center(), false), Some((false, j)));
+        if i == 2 {
+            let b = game.battle.as_ref().unwrap();
+            assert!(!seen(&game, b.fighters[12].as_ref().unwrap().pos));
+        }
+        for j in (0..choices(d).len()).chain(6..8) {
+            assert_eq!(hit(d, option(j).center(), true), Some((false, j)));
         }
         let b = game.battle.as_ref().unwrap();
         let points = b
@@ -379,4 +480,368 @@ fn training_nav_hit_and_export() {
         let data = serde_json::json!({"rooms":rooms,"tiles":tiles,"racks":racks,"marks":MARKS,"datum":[datum().x, datum().y]});
         std::fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
     }
+}
+
+use crate::editor::board::{CellKind, cell, center};
+use crate::editor::combat::facility::zone;
+fn hazard(x: f32, y: f32, w: i32) {
+    rect(x, y, w as f32, 5., INK);
+    for i in (0..w - 6).step_by(8) {
+        for j in 0..5 {
+            rect(x + (i + 4 - j) as f32, y + j as f32, 3., 1., GOLD);
+        }
+    }
+}
+fn lamp(x: f32, y: f32, c: Color) {
+    for i in [5., 10., 16., 23.] {
+        draw_circle(x, y, i, with_alpha(c, 0.045));
+    }
+    rect(x - 9., y - 2., 18., 5., INK);
+    rect(x - 8., y - 1., 16., 3., c);
+    rect(x - 6., y, 12., 1., WHITE);
+}
+fn tiles(v: Rect) {
+    let lo = cell(v.point()).max(IVec2::ZERO);
+    let hi = cell(v.point() + v.size()).min(IVec2::splat(43));
+    for j in lo.y..=hi.y {
+        for i in lo.x..=hi.x {
+            let t = ivec2(i, j);
+            let room = zone(center(t));
+            let (x, y) = ((i * 32) as f32, (j * 32) as f32);
+            let n = (i * 131 + j * 73 + i * j * 19) % 31;
+            let (r, g, b) = [
+                (68, 91, 107),
+                (52, 61, 73),
+                (36, 40, 61),
+                (95, 95, 91),
+                (77, 89, 96),
+            ][room];
+            let k = (n % 7) as u8;
+            rect(x, y, 32., 32., color_u8!(r + k, g + k, b + k, 255));
+            let seam = color_u8!(5, 14, 24, 55);
+            let light = color_u8!(191, 218, 224, 36);
+            rect(x, y, 32., 1., seam);
+            rect(x, y, 1., 32., seam);
+            rect(x + 1., y + 1., 30., 1., light);
+            match room {
+                0 => {
+                    for a in 0..4 {
+                        rect(
+                            x + 3. + ((n + a * 3) % 8) as f32,
+                            y + 5. + a as f32 * 7.,
+                            12. + (n % 10) as f32,
+                            1.,
+                            with_alpha(IVORY, 0.045),
+                        );
+                    }
+                    for a in [3., 27.] {
+                        rect(x + a, y + 3., 2., 2., seam);
+                    }
+                    if j == 8 {
+                        rect(x, y + 16., 32., 6., EDGE);
+                        rect(x, y + 18., 32., 1., GOLD);
+                        if i % 4 == 1 {
+                            lamp(x + 16., y + 18., GOLD);
+                        }
+                    }
+                }
+                1 => {
+                    for a in 0..3 {
+                        rect(x + 4. + 8. * a as f32, y + 27., 5., 1., seam);
+                    }
+                    if matches!(i, 26 | 40) {
+                        rect(x, y, 2., 32., with_alpha(GOLD, 0.6));
+                        if j % 4 == 0 {
+                            rect(x - 1., y + 2., 4., 8., GOLD);
+                            rect(x, y + 3., 2., 6., IVORY);
+                        }
+                    }
+                    if matches!(i, 28 | 30 | 32 | 34) && (16..19).contains(&j) {
+                        rect(x, y, 32., 32., with_alpha(GOLD, 0.07));
+                        rect(x, y, 1., 32., GOLD);
+                    }
+                }
+                2 => {
+                    for a in [8., 16., 24.] {
+                        rect(x + a, y, 1., 32., seam);
+                        rect(x, y + a, 32., 1., seam);
+                    }
+                }
+                _ => {
+                    for a in 0..6 {
+                        rect(
+                            x + ((n * 7 + a * 17) % 30) as f32,
+                            y + ((n * 11 + a * 7) % 30) as f32,
+                            2.,
+                            1.,
+                            if a % 2 == 0 { light } else { seam },
+                        );
+                    }
+                    if room == 3 && (j == 29 || j == 41) {
+                        rect(x, y, 27., 2., GOLD);
+                    }
+                    if room == 4 && (29..=40).contains(&j) && (27..=37).contains(&i) {
+                        if matches!(j, 29 | 40) {
+                            hazard(x, y, 32);
+                        }
+                        if matches!(i, 27 | 37) {
+                            rect(x + 14., y, 3., 26., GOLD);
+                        }
+                    }
+                }
+            }
+            if (i == 19 && matches!(j, 6 | 7 | 23 | 24))
+                || (j == 14 && matches!(i, 3 | 4))
+                || (j == 27 && matches!(i, 9 | 10 | 39 | 40))
+                || (i == 22 && matches!(j, 38 | 39))
+            {
+                rect(x, y, 32., 32., EDGE);
+                hazard(x, y, 32);
+                lamp(x + 16., y + 26., AQUA);
+            }
+        }
+    }
+    for r in [32., 48., 52.] {
+        draw_circle_lines(304., 656., r, 1.5, with_alpha(COLORS[2], 0.65));
+    }
+    for (x, y, s) in [
+        (120., 980., "A  01"),
+        (480., 980., "A  02"),
+        (120., 1220., "B  03"),
+        (480., 1220., "B  04"),
+        (995., 970., "爆破试验"),
+        (960., 1180., "投掷线"),
+        (830., 610., "长道 <"),
+        (1104., 608., "跟枪 ^"),
+    ] {
+        if v.contains(vec2(x, y)) {
+            outlined_label(s, x, y, 0.85, GOLD);
+        }
+    }
+    for x in [952., 1008., 1064.] {
+        rect(x, 1172., 48., 2., IVORY);
+    }
+    // Terminal and stacked supply bins are painted into the walkable rack pads.
+    for (x, y) in [(48., 185.), (544., 185.)] {
+        rect(x - 9., y - 8., 21., 18., PANEL);
+        rect(x - 7., y - 6., 17., 12., EDGE);
+        for a in 0..4 {
+            rect(x - 5., y - 4. + a as f32 * 2., (4 + a * 2) as f32, 1., AQUA);
+        }
+        rect(x - 5., y + 7., 11., 1., GOLD);
+    }
+    for x in [320., 330.] {
+        for y in [153., 162.] {
+            rect(x, y, 10., 9., INK);
+            rect(x + 1., y + 1., 8., 6., color_u8!(128, 137, 89, 255));
+            rect(x + 2., y + 2., 6., 1., GOLD);
+        }
+    }
+}
+pub(super) fn wall(game: &Game, _: &Facility, t: IVec2, k: CellKind, hp: u16) {
+    let x = t.x as f32 * 32.;
+    let y = t.y as f32 * 32.;
+    let board = &game.battle.as_ref().unwrap().board;
+    let room = zone(center(t));
+    if k.destructible() {
+        barricade(t, k, hp, 0, game.time);
+        hazard(x + 4., y + 18., 24);
+        return;
+    }
+    if k == CellKind::StoneLow && t.x == 13 {
+        rect(x, y, 32., 32., INK);
+        for j in [1., 16.] {
+            rect(x + 1., y + j, 30., 13., MUTED);
+            rect(x + 1., y + j, 30., 2., IVORY);
+            rect(x + 5., y + j + 6., 22., 3., EDGE);
+        }
+        return;
+    }
+    if k == CellKind::StoneLow {
+        rect(x, y + 2., 32., 30., PANEL);
+        if room == 4 {
+            for a in [9., 23.] {
+                draw_circle(x + a, y + 16., 8., INK);
+                draw_circle(x + a, y + 15., 7., CORAL);
+                draw_circle(x + a, y + 15., 5., GOLD);
+                draw_circle(x + a, y + 15., 3., MUTED);
+            }
+        } else {
+            for j in 0..3 {
+                for i in 0..2 {
+                    let a = x + 1. + i as f32 * 15.;
+                    let b = y + 2. + j as f32 * 9.;
+                    rect(a, b, 14., 8., color_u8!(162, 143, 103, 255));
+                    rect(a + 2., b, 10., 2., GOLD);
+                    rect(a + 4., b + 5., 7., 1., EDGE);
+                }
+            }
+        }
+        return;
+    }
+    if board.glass(t) {
+        rect(x, y, 32., 32., color_u8!(89, 206, 230, 80));
+        for a in [0., 28.] {
+            rect(x + a, y, 4., 32., INK);
+            rect(x + a + 1., y, 1., 32., AQUA);
+        }
+        for a in [0., 5.] {
+            draw_line(
+                x + 6.,
+                y + 25. - a,
+                x + 26.,
+                y + 5. - a,
+                2.,
+                with_alpha(WHITE, 0.55),
+            );
+        }
+        return;
+    }
+    let n = (t.x * 3 + t.y * 7) % 11;
+    rect(x, y - 8., 32., 40., INK);
+    rect(x + 1., y - 7., 30., 30., EDGE);
+    rect(x + 1., y - 7., 30., 2., MUTED);
+    rect(x + 1., y + 25., 30., 5., PANEL);
+    rect(x + 2., y + 30., 28., 1., MUTED);
+    if room == 2 && k != CellKind::Boundary {
+        for i in 0..4 {
+            for j in 0..4 {
+                let p = vec2(x + 5. + i as f32 * 7., y - 2. + j as f32 * 7.);
+                draw_poly(p.x, p.y, 4, 4., 0., PANEL);
+                rect(p.x - 1., p.y - 2., 2., 1., COLORS[2]);
+            }
+        }
+    } else {
+        let steel = if k == CellKind::Boundary {
+            color_u8!(92, 109, 123, 255)
+        } else {
+            color_u8!(77, 94, 111, 255)
+        };
+        rect(x + 3., y - 3., 26., 23., steel);
+        rect(x + 4., y - 2., 24., 1., MUTED);
+        for a in [4., 25.] {
+            for b in [0., 16.] {
+                rect(x + a, y + b, 2., 2., INK);
+                rect(x + a, y + b, 1., 1., IVORY);
+            }
+        }
+        match n {
+            0 | 5 => {
+                for a in 0..6 {
+                    rect(x + 8., y + a as f32 * 3., 16., 2., PANEL);
+                }
+            }
+            1 => {
+                rect(x + 9., y, 14., 17., CORAL);
+                rect(x + 15., y + 3., 2., 10., IVORY);
+                rect(x + 11., y + 7., 10., 2., IVORY);
+            }
+            2 => {
+                rect(x + 10., y + 3., 12., 10., INK);
+                rect(x + 8., y + 2., 16., 5., IVORY);
+                draw_circle(x + 16., y + 11., 3., AQUA);
+            }
+            3 | 7 => {
+                for a in [0., 5., 10.] {
+                    rect(x + 2., y + a, 28., 4., PANEL);
+                    rect(x + 2., y + a, 28., 1., MUTED);
+                }
+            }
+            4 => hazard(x + 4., y + 6., 24),
+            _ => {
+                rect(x + 14., y - 4., 4., 26., PANEL);
+                rect(x + 15., y - 4., 1., 26., MUTED);
+            }
+        }
+    }
+    // Heavy corner shoes and reinforced door jambs sit entirely on solid tiles.
+    if (t.x == 0 || t.x == 43) && (t.y % 6 == 0 || t.y == 43) {
+        rect(x + 2., y - 5., 28., 32., MUTED);
+        rect(x + 5., y - 4., 22., 28., EDGE);
+        for a in [7., 21.] {
+            rect(x + a, y - 3., 3., 27., INK);
+        }
+        hazard(x + 4., y + 17., 24);
+    }
+    if (t.x == 19 && matches!(t.y, 5 | 8 | 22 | 25))
+        || (t.y == 27 && matches!(t.x, 8 | 11 | 38 | 41))
+        || (t.x == 22 && matches!(t.y, 37 | 40))
+        || (t.y == 14 && matches!(t.x, 2 | 5))
+    {
+        rect(x + 2., y - 4., 28., 28., PANEL);
+        hazard(x + 3., y - 3., 26);
+        hazard(x + 3., y + 17., 26);
+        lamp(x + 16., y + 9., AQUA);
+        return;
+    }
+    if room == 3 && t.x == 6 {
+        rect(x + 2., y - 4., 28., 24., PANEL);
+        for a in 0..6 {
+            let dx = a as f32 * 4.;
+            draw_line(x + 4. + dx, y - 3., x + 8. + dx, y + 18., 1., MUTED);
+        }
+        for a in [0., 8., 16.] {
+            rect(x + 1., y + a, 30., 2., MUTED);
+        }
+    }
+    if room == 3 && t.x == 16 {
+        rect(x + 2., y - 4., 28., 26., EDGE);
+        for a in [3., 24.] {
+            rect(x + a, y - 4., 4., 26., MUTED);
+        }
+        rect(x + 8., y + 4., 16., 4., INK);
+        hazard(x + 4., y + 14., 24);
+    }
+    if matches!(t.x, 23 | 25) && (28..=35).contains(&t.y) {
+        for n in [850, 950, 995, 1000, 1006, 1050] {
+            let mark = 80 + n;
+            if (mark + 8) / 32 == t.y && t.x == if n == 1000 { 23 } else { 25 } {
+                let top = mark as f32 - if n == 1006 { 0. } else { 10. };
+                rect(x + 1., top - 1., 30., 10., INK);
+                label(&n.to_string(), x + 4., top, 0.86, GOLD);
+            }
+        }
+        return;
+    }
+    if n % 3 == 0 {
+        lamp(
+            x + 16.,
+            y + 25.,
+            if room == 2 {
+                COLORS[2]
+            } else if n == 0 {
+                GOLD
+            } else {
+                AQUA
+            },
+        );
+    }
+}
+
+#[test]
+fn training_map_scaled_input() {
+    let p = crate::profile::Profile::factory();
+    let mut game = Game::with_tuning(Map::Training, p.tuning, p.targets, p.weapons);
+    for mode in crate::menu::config::ScaleMode::ALL {
+        let (origin, scale) = crate::client_app::fit_viewport(mode, vec2(1366., 800.));
+        for i in 0..5 {
+            for r in [nav(i, true), nav(i, false)] {
+                let mut open = true;
+                let click = |pt: Vec2| ((origin + pt * scale).round() - origin) / scale;
+                let (nav, j) = hit(game.drill().unwrap(), click(r.center()), open).unwrap();
+                assert!(activate(&mut game, nav, j, &mut open));
+                assert_eq!(game.player.pos, dock(i));
+                assert!(!open);
+                assert!(hit(game.drill().unwrap(), click(r.center()), open).is_none());
+                for k in [6, 7] {
+                    open = true;
+                    let (nav, j) =
+                        hit(game.drill().unwrap(), click(option(k).center()), open).unwrap();
+                    assert!(!activate(&mut game, nav, j, &mut open));
+                    assert!(open);
+                }
+            }
+        }
+    }
+    assert!(!game.drill().unwrap().ammo && !game.drill().unwrap().throws);
 }

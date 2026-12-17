@@ -140,8 +140,8 @@ pub(crate) fn ray_distance_with_smoke(
         if (tx - ty).abs() <= 1e-5 {
             let adj_x = cell + ivec2(step_x, 0);
             let adj_y = cell + ivec2(0, step_y);
-            let bx = !board.in_bounds(adj_x) || board.cell_kind(adj_x).blocks_vision(jumping);
-            let by = !board.in_bounds(adj_y) || board.cell_kind(adj_y).blocks_vision(jumping);
+            let bx = !board.in_bounds(adj_x) || board.opaque(adj_x, jumping);
+            let by = !board.in_bounds(adj_y) || board.opaque(adj_y, jumping);
             if bx && by {
                 if board.in_bounds(adj_x) {
                     on_tile(adj_x);
@@ -167,7 +167,7 @@ pub(crate) fn ray_distance_with_smoke(
             return t;
         }
         on_tile(cell);
-        if board.cell_kind(cell).blocks_vision(jumping) {
+        if board.opaque(cell, jumping) {
             return t;
         }
     }
@@ -401,6 +401,10 @@ impl FogOfWar {
         }
     }
 
+    pub fn smoke_clear(&self, target: Vec2) -> bool {
+        let delta = target - self.eye;
+        ray_smoke_distance(self.eye, delta.normalize_or_zero(), &self.smokes) >= delta.length()
+    }
     pub fn can_see_point(&self, board: &Board, target: Vec2) -> bool {
         can_see_with_smoke(board, self.eye, self.facing, self.jumping, &self.smokes, target)
     }

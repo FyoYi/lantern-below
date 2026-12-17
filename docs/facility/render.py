@@ -45,6 +45,10 @@ def plan(x,y,w,h,room=None):
             continue
         if a<=l<a+n and b<=t<b+m:
             box(x+l*k,y+t*k,k-.5,k-.5,["",ink,"#637588","#667b90","#4c6476","#ba8357","#f4b16a"][kind])
+    if room in (None,0,1,2):
+        for row in [3,4,18,19]:
+            if b<=row<b+m:
+                box(x+19*k,y+row*k,k-.5,k-.5,"#72ede7")
     if 0 in selected:
         for l,t in data["racks"]:
             box(x+l*k/32-k*.31,y+t*k/32-k*.2,k*.62,k*.4,palette[0],1)
@@ -66,14 +70,14 @@ label(1215,62,"44 × 44    /    32 PX",21,palette[0],700)
 box(48,128,688,668,"#122331",18)
 plan(72,148,640,628)
 label(786,178,"M   基地导览",28,white,700)
-label(786,217,"按住地图键点击房间，或点顶部区域名。白点为到达位置。",19,muted)
+label(786,217,"按住地图键，点色块或左栏传送。右栏可独立开关两项补给。",19,muted)
 for i,room in enumerate(rooms):
     y=257+i*102
     box(786,y,5,70,palette[i])
     label(807,y+24,f"0{i+1}    {room['name']}",21,palette[i],700)
     label(807,y+57,"  /  ".join(room["choices"]),16)
-label(786,784,"青色补给架   /   金色长靶道   /   橙色木障   /   紫色声路",17,muted)
-captions=["F 取用    ·    I 附近列表    ·    六槽试装","原伤与实扣分列    ·    点选距离换位","指向声源按 V    ·    揭晓 2 秒","一至四台    ·    三档速度与反击","密集阵列    ·    木障与东侧跑道"]
+label(786,784,"白点落位   /   青色观察窗与补给架   /   金色长道   /   紫色声路",17,muted)
+captions=["F 取用    ·    I 附近列表    ·    六槽试装","四甲并排    ·    滑轨跟枪    ·    标距换位","绕墙听声    ·    拉枪清点    ·    盲区刷新","默认实弹    ·    致命伤撤回入口","密集阵列    ·    木障与东侧跑道"]
 for i in range(6):
     x=48+(i%3)*474
     y=828+(i//3)*316

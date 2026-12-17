@@ -1,0 +1,210 @@
+灯下遗迹 · 训练基地验收 2026-12-17
+Windows x86_64-pc-windows-gnu · rustc 1.100.0 · RUST_TEST_THREADS=1
+APPDATA / LOCALAPPDATA / TEMP / TMP → target/isolated。仅在此目录提供本机 libgcc.a 的 libgcc_eh.a 链接副本。
+按任务书顺序列出通过的运行，编号 14、15 是追加项。seconds 包含排队与编译耗时。不同筛选和构建特性存在重复用例。
+测试名与过滤数取自实际输出。训练筛选显式跳过 bots::，所有结果均未包含竞赛 Bot。
+两次 Windows 链接器因另一组测试仍占用同名 exe 拒绝写入，待占用解除后复跑通过。
+
+01  cargo check --bin lantern-below
+exit 0 seconds 13.52
+
+02  cargo check --no-default-features --features server --bin lantern-server
+exit 0 seconds 1.85
+
+03  cargo build --release --bin lantern-below
+exit 0 seconds 52.96
+
+04  cargo build --release --no-default-features --features server --bin lantern-server
+exit 0 seconds 23.34
+
+05  cargo test --lib training -- --skip bots::
+running 32 tests
+test arena::tests::training_camera_follows_and_maps_mouse_positions_in_world_space ... ok
+test audio::training_stereo_pcm ... ok
+test client_app::training_skin_and_career ... ok
+test editor::combat::facility::training_facility::acoustic ... ok
+test editor::combat::facility::training_facility::arena ... ok
+test editor::combat::facility::training_facility::armor_and_windows ... ok
+test editor::combat::facility::training_facility::interleaved_rounds ... ok
+test editor::combat::facility::training_facility::isolation_and_angle ... ok
+test editor::combat::facility::training_facility::navigation_supply ... ok
+test editor::combat::facility::training_facility::performance ... ok
+test editor::combat::facility::training_facility::range_long ... ok
+test editor::combat::facility::training_facility::range_shots ... ok
+test editor::combat::facility::training_facility::routes_cadence_and_visibility ... ok
+test editor::combat::facility::training_facility::training_hunt ... ok
+test editor::combat::facility::training_facility::training_real_consumption_outside_facility ... ok
+test editor::combat::facility::training_facility::training_retreat ... ok
+test editor::combat::facility::training_facility::training_supplies ... ok
+test editor::combat::facility::training_facility::training_throwables ... ok
+test editor::combat::facility::training_facility::training_vests_and_vision ... ok
+test editor::combat::facility::training_facility::utility ... ok
+test game::tests::a_moving_training_target_reports_damage_at_its_current_position ... ok
+test game::tests::carbine_dry_fire_aim_wall_hit_and_training_targets_emit_sound_cues ... ok
+test game::tests::frost_training_magnum_reload ... ok
+test game::tests::training_ammo_racks_attachment_stands_crossbow_and_dev_slot_locks ... ok
+test game::tests::training_range_tracks_near_and_far_hits_without_enemy_waves ... ok
+test game::tests::training_spear_throw_empties_hands_and_lands_as_a_timed_pickup ... ok
+test game::tests::training_weapon_swaps_and_bench_refills_have_separate_timers ... ok
+test training::tests::moving_targets_patrol_back_and_forth_while_fixed_targets_stay_put ... ok
+test training::tests::seconds_damage_expires_without_changing_the_total ... ok
+test training::tests::target_armor_absorbs_by_source_and_resets_on_recovery ... ok
+test view::facility::training_map_scaled_input ... ok
+test view::facility::training_nav_hit_and_export ... ok
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 38.25s
+exit 0 seconds 78.64
+
+06  cargo test --lib profile::
+running 8 tests
+test profile::backup_guard ... ok
+test profile::balance_profile_roundtrip ... ok
+test profile::compressed_frame_integrity ... ok
+test profile::frost_v9_active_and_share_migration ... ok
+test profile::gun_lab_profiles ... ok
+test profile::legacy_rate_and_embedded_data ... ok
+test profile::patch_tracks_new_defaults_and_scope ... ok
+test profile::schema_safety ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 331 filtered out; finished in 1.41s
+exit 0 seconds 30.58
+
+07  cargo test --lib transfer::
+running 6 tests
+test transfer::tests::balance_cloud_udp_publish_pull_and_replay ... ok
+test transfer::tests::balance_fragment_limits_and_order ... ok
+test transfer::tests::repair_cloud_timeout ... ok
+test transfer::tests::workshop_patch_roundtrip ... ok
+test transfer::tests::workshop_store_upload_list_download_like_and_admin ... ok
+test transfer::tests::workshop_v9_entry_migration_preserves_likes_and_official ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 333 filtered out; finished in 25.30s
+exit 0 seconds 53.38
+
+08  cargo test --lib hub::
+running 6 tests
+test hub::balance_named_profiles_and_import ... ok
+test hub::balance_share_cancel_collision_and_failure ... ok
+test hub::navigation_alert_queue_and_focus ... ok
+test hub::repair_publish_retry_state ... ok
+test hub::schema_export_modes ... ok
+test hub::workshop_sorting_and_glyph_coverage ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 333 filtered out; finished in 3.18s
+exit 0 seconds 29.73
+
+09  cargo test --lib pixel_text::
+running 1 test
+test pixel_text::tests::cjk_font_params_single_atlas_bucket_and_exact_logical_size ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 338 filtered out; finished in 0.00s
+exit 0 seconds 24.69
+
+10  cargo test --lib gun_lab
+running 9 tests
+test carbine::gun_lab_recovery_load ... ok
+test editor::combat::tests::gun_lab_humans ... ok
+test game::tests::gun_lab_client ... ok
+test game::tests::gun_lab_seven_clocks ... ok
+test game::tests::gun_lab_seven_views ... ok
+test gun_menu::gun_lab_menu ... ok
+test gun_settings::gun_lab_pressure ... ok
+test net::lan::browser::tests::gun_lab_loopback ... ok
+test profile::gun_lab_profiles ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 330 filtered out; finished in 0.33s
+exit 0 seconds 36.61
+
+11  cargo test --no-default-features --features server --lib gun_lab
+running 5 tests
+test carbine::gun_lab_recovery_load ... ok
+test editor::combat::tests::gun_lab_humans ... ok
+test game::tests::gun_lab_seven_clocks ... ok
+test gun_settings::gun_lab_pressure ... ok
+test profile::gun_lab_profiles ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 255 filtered out; finished in 0.07s
+exit 0 seconds 40.7
+
+12  cargo test --lib selector_icons
+running 2 tests
+test gun_menu::selector_icons_click_and_scroll ... ok
+test weapon_art::selector_icons_native_pixels ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 337 filtered out; finished in 0.00s
+exit 0 seconds 29.1
+
+13  cargo test --lib hero::tests
+running 2 tests
+test hero::tests::custom_skins_hit_core_body_and_ignore_decorative_tails_or_antlers ... ok
+test hero::tests::ground_contour_grazes_head_and_edges_while_ignoring_empty_corners ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 337 filtered out; finished in 0.04s
+exit 0 seconds 21.36
+
+14  cargo test --release --lib training_facility -- --skip bots:: --nocapture
+running 17 tests
+test editor::combat::facility::training_facility::acoustic ... ok
+test editor::combat::facility::training_facility::arena ... ok
+test editor::combat::facility::training_facility::armor_and_windows ... ok
+test editor::combat::facility::training_facility::interleaved_rounds ... ok
+test editor::combat::facility::training_facility::isolation_and_angle ... ok
+test editor::combat::facility::training_facility::navigation_supply ... ok
+test editor::combat::facility::training_facility::performance ... 600 frames, us p50 867 p95 1126 max 1241
+ok
+test editor::combat::facility::training_facility::range_long ... range Rifle mark=48 travel=37.741 raw=9500 hp=9500 hits=1
+range Rifle mark=480 travel=468.721 raw=8278 hp=8278 hits=1
+range Rifle mark=850 travel=840.728 raw=7800 hp=7800 hits=1
+range Rifle mark=1000 travel=989.719 raw=7692 hp=7692 hits=1
+range Rifle mark=1006 travel=994.721 raw=7688 hp=7688 hits=1
+range Rifle mark=1050 travel=1000.000 raw=0 hp=0 hits=0
+range Frost mark=48 travel=37.749 raw=16000 hp=10000 hits=1
+range Frost mark=480 travel=469.732 raw=15437 hp=10000 hits=1
+range Frost mark=850 travel=840.733 raw=14907 hp=10000 hits=1
+range Frost mark=1000 travel=989.216 raw=14733 hp=10000 hits=1
+range Frost mark=1006 travel=996.655 raw=14724 hp=10000 hits=1
+range Frost mark=1050 travel=1000.000 raw=0 hp=0 hits=0
+ok
+test editor::combat::facility::training_facility::range_shots ... Frost 1 10000
+Carbine 1 9200
+Shotgun 1 3600
+Saber 1 1000
+ok
+test editor::combat::facility::training_facility::routes_cadence_and_visibility ... ok
+test editor::combat::facility::training_facility::training_hunt ... ok
+test editor::combat::facility::training_facility::training_real_consumption_outside_facility ... ok
+test editor::combat::facility::training_facility::training_retreat ... ok
+test editor::combat::facility::training_facility::training_supplies ... ok
+test editor::combat::facility::training_facility::training_throwables ... ok
+test editor::combat::facility::training_facility::training_vests_and_vision ... ok
+test editor::combat::facility::training_facility::utility ... ok
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 322 filtered out; finished in 8.14s
+exit 0 seconds 52.18
+
+15  cargo test --lib -- editor::fog:: sound_print:: net::protocol::parity_tests:: --skip bots::
+running 10 tests
+test editor::fog::tests::cone_120_degrees_and_infinite_range ... ok
+test editor::fog::tests::explored_persists_after_turning_away_or_landing ... ok
+test editor::fog::tests::low_vs_high_obstacle_vision_when_ground_vs_jumping ... ok
+test editor::fog::tests::scene_vision_checks_120_degrees_and_low_vs_tall_obstacles ... ok
+test editor::fog::tests::smoke_occludes_sightlines_and_caps_inside_vision ... ok
+test net::protocol::parity_tests::server_authoritative_map_requires_consistent_runs_and_spawns ... ok
+test net::protocol::parity_tests::server_authoritative_wire_preserves_every_attachment_combination ... ok
+test net::protocol::parity_tests::unified_play_v6_pointer_and_throw_flags_are_independent ... ok
+test sound_print::tests::sound_print_cutoff_and_linear_distance_scaling ... ok
+test sound_print::tests::sound_wave_rays_bend_around_wall_and_stay_within_loudness ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 329 filtered out; finished in 0.05s
+exit 0 seconds 19.48
+
+复采：上述 Release 测试程序 --exact editor::combat::facility::training_facility::performance --skip bots:: --nocapture
+600 frames, us p50 845 p95 905 max 1562
+1 passed, 338 filtered out
+
+正式 draw_match 离屏 PNG · 1440 × 810 · SHA-256
+ed4250e5919d7b5f3b494b3b14d65ed14e99ad15eb11198223f591c9948e7c68  acoustic.png
+dce2a05ccce52caba9dfec2f7adcd1d6d040397a1fbc27b6f22786ae76551319  arena.png
+f2e48fff7f689717d89273231bb4b054088a7ef393b62e64497cfe6381c36ecf  armory.png
+d6fce20759f43445b2da9a628aa90a855c119c441b183e6ca1f5e12f870282ff  blast.png
+cf20d9cdad07138be144614e57b0f71e5e56a4b0d6b2686e4e3eda8c3969a4ca  cover.png
+b8b5245114069498b15939c2f412db11554519a91a349cf67b7ca93f0d98c719  distance.png
+97eb118e5fc115175e4f60fbd53d1c53173747520d84829c6c331c31d554869f  impact.png
+c4eb8a6fb65547c33e2771ebd25e111024123d9902bfea65339dd2931eb8b545  lab.png
+498aadbdf9d182835b2969de2e08a929100a8140001be8ad3ec90d77b3e8981f  lane.png
+e6ecacdbd057e09acb7f46e2c92f9071d357df2562506ccca988f10d98f96b6b  longshot.png
+2d581a28beb49b7142330e12b89a52d330e5d02e48ce74584dd0300f0c5435dd  map.png
+42be5888a9ddcd271bc32c157492e7d9ccb085c3910affebd668cf49546a6b2c  rail.png
+7684ec819073fd387a4fcfa8577327207e53bd23ba66034e9412509fccd309a5  range.png
+3d39389831840968f29648b372c345364eca9434d27be23355b3bbfec94f564b  shell.png
+739a7d7d05576a5dad2782d0691be76d371c58e6ff4ce37561c448d1e121ebd7  terminal.png
+ea632e40db75d2febfd1dcba0c2f6b2e8724bfa42c566b4898b826716abad41f  window.png

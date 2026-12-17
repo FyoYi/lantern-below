@@ -250,7 +250,18 @@ fn fighter_display_name(
     slot_idx: usize,
     lang: Language,
 ) -> String {
-    if b.facility.is_some() && slot_idx > 0 {
+    if let Some(d) = &b.facility
+        && slot_idx > 0
+    {
+        if d.room == 2 {
+            return "潜伏者".into();
+        }
+        if d.room == 4 {
+            return String::new();
+        }
+        if d.room == 1 && (8..=11).contains(&slot_idx) {
+            return ["无甲", "1级甲", "2级甲", "3级甲"][slot_idx - 8].into();
+        }
         return match slot_idx {
             1 => "测伤人偶".into(),
             2 => "固定靶".into(),
@@ -448,7 +459,8 @@ pub fn draw_world(
     free_cam: bool,
 ) {
     let active_fog = if free_cam
-        || (game.dev_overlay.disable_player_fog && game.drill().is_none_or(|d| d.room != 2))
+        || game.drill().is_some_and(|d| !d.fog_on())
+        || (game.dev_overlay.disable_player_fog && game.drill().is_none())
         || matches!(game.phase, Phase::Won | Phase::Lost)
     {
         None
@@ -472,16 +484,17 @@ pub fn draw_world(
     });
     if let Map::Skirmish(setup) = game.map {
         let board = game.battle.as_ref().map_or(&setup.board, |b| &b.board);
-        match_floor(
-            visible,
-            board,
-            &setup,
-            active_fog,
-            language,
-            game.battle.as_deref(),
-        );
         if let Some(d) = game.drill() {
             facility::floor(game, d, visible, language);
+        } else {
+            match_floor(
+                visible,
+                board,
+                &setup,
+                active_fog,
+                language,
+                game.battle.as_deref(),
+            );
         }
         if let Some(b) = &game.battle {
             if !b.zones.is_empty() {
@@ -716,7 +729,10 @@ pub fn draw_world(
                     if active_fog.is_some() && watched == Some(i) {
                         continue;
                     }
-                    if active_fog.is_some_and(|fog| !fog.can_see_point(board, f.pos)) {
+                    if game.drill().map_or_else(
+                        || active_fog.is_some_and(|fog| !fog.can_see_point(board, f.pos)),
+                        |_| !facility::seen(game, f.pos),
+                    ) {
                         continue;
                     }
                     shadow(f.pos, (11. - f.lift() * 0.1).max(6.));
@@ -787,15 +803,32 @@ pub fn draw_world(
                         )
                     },
                 );
-                let skin = game
-                    .battle
-                    .as_ref()
-                    .map_or_else(|| crate::hero::HeroSkin::for_role(f.slot.role), |b| b.skin_of(i));
-                draw_rival(hero, weapons, accent, f, skin, &name, false, regen, is_enemy, game.time);
+                let skin = game.battle.as_ref().map_or_else(
+                    || crate::hero::HeroSkin::for_role(f.slot.role),
+                    |b| b.skin_of(i),
+                );
+                draw_rival(
+                    hero, weapons, accent, f, skin, &name, false, regen, is_enemy, game.time,
+                );
+                if game.drill().is_some() && f.armor.is_intact() {
+                    rect(
+                        f.pos.x - 8.,
+                        f.pos.y - 28.,
+                        16. * f.armor.durability_ratio(),
+                        1.,
+                        AQUA,
+                    );
+                }
             }
             Actor::Crate(cr) => draw_supply_crate(cr, game.time),
             Actor::Drop(dr) => draw_ground_drop(weapons, gear, dr, game.time),
-            Actor::Barricade(tile, kind, hp, seed) => barricade(tile, kind, hp, seed, game.time),
+            Actor::Barricade(tile, kind, hp, seed) => {
+                if let Some(d) = game.drill() {
+                    facility::wall(game, d, tile, kind, hp)
+                } else {
+                    barricade(tile, kind, hp, seed, game.time)
+                }
+            }
             Actor::Enemy(enemy) => creature(enemy, game.time),
             Actor::Obstacle(obstacle) => prop(obstacle, game.time),
             Actor::Target(target, settings) => practice_target(target, settings, game.time),
@@ -963,7 +996,11 @@ pub fn draw_world(
                             .battle
                             .as_ref()
                             .map_or_else(|| kind.max_hp(), |b| b.obstacle_hp(tile));
-                        barricade(tile, kind, hp, setup.seed, game.time);
+                        if let Some(d) = game.drill() {
+                            facility::wall(game, d, tile, kind, hp)
+                        } else {
+                            barricade(tile, kind, hp, setup.seed, game.time);
+                        }
                     }
                 }
             }
@@ -1639,7 +1676,7 @@ pub fn draw_ui(
     if let Some(d) = game.drill() {
         if !paused {
             facility::hud(game, d, pointer, show_map, world_view);
-            if !show_map {
+            if show_map && d.room == 0 {
                 draw_training_skin_picker(game.player_skin, pointer, language);
             }
         }
@@ -1872,7 +1909,7 @@ pub fn draw_ui(
 }
 
 pub fn training_skin_picker_rects() -> (Rect, Rect, Rect) {
-    let panel = Rect::new(WIDTH - 176.0, 8.0, 168.0, 22.0);
+    let panel = Rect::new(138.0, 243.0, 168.0, 22.0);
     let prev = Rect::new(panel.x + 3.0, panel.y + 3.0, 16.0, 16.0);
     let next = Rect::new(panel.right() - 19.0, panel.y + 3.0, 16.0, 16.0);
     (panel, prev, next)
@@ -1938,17 +1975,6 @@ fn draw_training_skin_picker(
         (panel.y + (panel.h - th) * 0.5).round(),
         sc,
         GOLD,
-    );
-
-    let hint = language.text("SKIN: CLICK < > OR F6", "测试形象: 点 < > 或按 F6 切换");
-    let hsc = 0.44;
-    let hw = width(hint, hsc);
-    outlined_label(
-        hint,
-        (panel.right() - hw).round(),
-        panel.bottom() + 2.0,
-        hsc,
-        MUTED,
     );
 }
 

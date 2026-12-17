@@ -46,6 +46,9 @@ impl Game {
         let b = self.battle.as_mut().unwrap();
         let d = b.facility.as_mut().unwrap();
         d.room = facility::zone(p);
+        if d.room != 3 {
+            d.last_vest = self.player.armor.level;
+        }
         d.ear.clear_round();
         d.flight = Default::default();
         d.flash = 0.;
@@ -73,6 +76,14 @@ impl Game {
             return;
         };
         match (room, index) {
+            (_, 6) => {
+                let d = self.drill_mut().unwrap();
+                d.ammo = !d.ammo;
+            }
+            (_, 7) => {
+                let d = self.drill_mut().unwrap();
+                d.throws = !d.throws;
+            }
             (0, 0) => {
                 if let Some(caliber) = self.player.weapon.and_then(AmmoCaliber::for_weapon) {
                     match self.player.weapon.unwrap() {

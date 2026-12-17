@@ -1786,7 +1786,7 @@ impl Game {
                 self.sounds.push(SoundCue::GrenadePinPull);
             }
             if hand_ev.hand_detonated {
-                self.player.loadout.consume_active_throwable();
+                self.consume_throwable();
                 self.player.apply_active_slot(false);
                 if let Some(b) = &mut self.battle {
                     b.sync_human_loadout(self.player.loadout);
@@ -1811,7 +1811,7 @@ impl Game {
                 self.grenade_preview = None;
             } else if hand_ev.threw {
                 let fuse = self.player.grenade_hand.take_throw_fuse(gkind);
-                self.player.loadout.consume_active_throwable();
+                self.consume_throwable();
                 self.player.apply_active_slot(false);
                 if let Some(b) = &mut self.battle {
                     b.sync_human_loadout(self.player.loadout);
@@ -1914,6 +1914,14 @@ impl Game {
                 && active
                 && let Some(f) = b.human().filter(|f| f.hp > 0.)
             {
+                if b.facility
+                    .as_ref()
+                    .is_some_and(|d| d.retreat > 0. && f.pos == facility::dock(3))
+                {
+                    self.player.last_clear_pos = f.pos;
+                    self.player.height = 0.;
+                    self.player.vertical_speed = 0.;
+                }
                 self.player.pos = f.pos;
                 self.player.aim = f.facing;
             }
@@ -2540,6 +2548,7 @@ impl Game {
     fn update_player(&mut self, dt: f32, controls: Controls) -> Option<Attack> {
         let map = self.live_map();
         Self::step_human(
+            self.drill().is_some_and(|d| d.ammo),
             map,
             &mut self.player,
             &self.spear_location,
@@ -2556,6 +2565,7 @@ impl Game {
     // Slot ownership, reconciliation and the resolution of attacks belong to the world.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn step_human(
+        unlimited: bool,
         map: Map,
         player: &mut Player,
         spear_location: &ThrowLocation,
@@ -2632,6 +2642,11 @@ impl Game {
         let inv_before = (map != Map::Combat)
             .then(|| player.sync_inventory_reserve())
             .flatten();
+        if unlimited {
+            player.carbine.reserve = None;
+            player.shotgun.reserve = None;
+            player.crossbow.reserve = None;
+        }
         let active_cal = inv_before.map(|(cal, _)| cal);
 
         player.carbine.aim.set_movement(moving, running);
@@ -3776,6 +3791,12 @@ impl Game {
         self.sounds.push(cue);
     }
 
+    fn consume_throwable(&mut self) {
+        if !self.drill().is_some_and(|d| d.throws) {
+            self.player.loadout.consume_active_throwable();
+        }
+    }
+
     pub fn select_combat_slot(&mut self, next_idx: usize) -> bool {
         let next_idx = next_idx.min(COMBAT_SLOTS - 1);
         if next_idx == self.player.loadout.active || self.player.loadout.slot(next_idx).is_none() {
@@ -3785,7 +3806,7 @@ impl Game {
             && let Some(live_fuse) = self.player.grenade_hand.cancel_or_live_fuse()
         {
             let drop_target = self.player.pos + self.player.aim * 20.0;
-            self.player.loadout.consume_active_throwable();
+            self.consume_throwable();
             self.player.apply_active_slot(false);
             if let Some(b) = &mut self.battle {
                 b.sync_human_loadout(self.player.loadout);
@@ -5059,9 +5080,16 @@ mod tests {
                         ..Default::default()
                     };
                     let shot = Game::step_human(
-                        Map::Combat, &mut p, &ThrowLocation::Carried, &ThrowLocation::Carried,
-                        &mut CarbineEffects::default(), &mut Vec::new(), &mut Vec::new(),
-                        crate::net::protocol::SIM_STEP, controls,
+                        false,
+                        Map::Combat,
+                        &mut p,
+                        &ThrowLocation::Carried,
+                        &ThrowLocation::Carried,
+                        &mut CarbineEffects::default(),
+                        &mut Vec::new(),
+                        &mut Vec::new(),
+                        crate::net::protocol::SIM_STEP,
+                        controls,
                     );
                     if let Some(Attack::FireCarbine(dir) | Attack::FireCrossbow(dir) | Attack::FireShotgun(dir)) = shot {
                         assert!(dir.distance(p.aim) < 0.001);
