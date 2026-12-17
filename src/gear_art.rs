@@ -315,7 +315,15 @@ pub(crate) fn part_image(kind: AttachmentKind) -> Image {
         MuzzleBrake => &[".#######", "#+o#o#o#", "#g+#g#+#", ".#######"],
         Suppressor => &[".##########", "#o++++++++#", "#g+::::::+#", ".##########"],
         VerticalGrip => &["#####", ".#t#.", ".#+#.", ".#:#.", ".#+#.", ".###."],
-        RedDot => &[".####.", "#o..r#", "#:.rr#", "######", ".#++#."],
+        // Open reflex sight. The entire weapon flips, so the pane faces right here.
+        RedDot => &[
+            "........+#",
+            "........o#",
+            ".++.....b#",
+            "#::r...b#.",
+            "#++::::+#.",
+            ".#######..",
+        ],
         Scope4 => &[
             ".......###",
             "########ob",
@@ -365,7 +373,12 @@ pub(crate) fn part_pixels(rows: &[&str]) -> Image {
 }
 pub(crate) fn build_attachment_image(kind: AttachmentKind) -> Image {
     let src = part_image(kind);
-    let side = if kind == AttachmentKind::Scope8 { 30 } else { PIXEL_DIM };
+    let side = match kind {
+        // Keep the single emitter pixel visible at both 10 and 11 px on the ground.
+        AttachmentKind::RedDot => 22,
+        AttachmentKind::Scope8 => 30,
+        _ => PIXEL_DIM,
+    };
     let scale = (side as usize - 2) / src.width().max(src.height());
     let mut img = Image::gen_image_color(side, side, BLANK);
     for y in 0..src.height() * scale {

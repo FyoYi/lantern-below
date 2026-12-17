@@ -637,6 +637,22 @@ fn attachment_offscreen_layers() {
     }
     for kind in WeaponKind::ALL.into_iter().skip(3) {
         let bare = load_weapon_image(kind);
+        if let Some(out) = &output {
+            for flip in [false, true] {
+                let aim = if flip { -Vec2::X } else { Vec2::X };
+                let pose = kind.pose(aim, flip, &Default::default(), 0.);
+                let scale = if kind == WeaponKind::Shotgun {
+                    shotgun::SPRITE_SCALE
+                } else {
+                    WEAPON_SCALE
+                };
+                std::fs::write(
+                    out.join(format!("{kind:?}-held-{flip}.txt")),
+                    format!("{} {} {}", pose.offset.x, pose.offset.y, scale),
+                )
+                .unwrap();
+            }
+        }
         for part in crate::attachments::AttachmentKind::ALL {
             let mut kit = WeaponAttachments::new();
             kit.install(part, [true; 6]).unwrap();
@@ -658,6 +674,7 @@ fn attachment_offscreen_layers() {
         for (name, parts) in [
             ("original", &[][..]),
             ("bare", &[][..]),
+            ("dot", &[RedDot]),
             ("extended", &[Extended]),
             ("quick", &[Quick]),
             ("removed", &[Extended, Scope8, Stock]),
@@ -732,6 +749,20 @@ fn attachment_offscreen_layers() {
             }
             if name == "removed" {
                 continue;
+            }
+            if name == "dot" {
+                let mut swapped = kit;
+                for scope in [Scope4, Scope8] {
+                    assert_eq!(swapped.install(scope, [true; 6]), Ok(Some(RedDot)));
+                    let mut single = WeaponAttachments::new();
+                    single.install(scope, [true; 6]).unwrap();
+                    assert_eq!(
+                        compose(kind, swapped, false).0.bytes,
+                        compose(kind, single, false).0.bytes
+                    );
+                    assert_eq!(swapped.install(RedDot, [true; 6]), Ok(Some(scope)));
+                    assert_eq!(compose(kind, swapped, false).0.bytes, img.bytes);
+                }
             }
             for &a in parts {
                 assert_eq!(kit.remove(a.slot()), Some(a));
