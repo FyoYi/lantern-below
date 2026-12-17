@@ -4616,7 +4616,7 @@ mod tests {
         use crate::editor::{
             Setup,
             board::{Board, MAX_SLOTS},
-            combat::{DropItem, Level, MatchRules, Role, Slot},
+            combat::{DropItem, MatchRules, Role, Slot},
         };
         let mut slots: [Slot; MAX_SLOTS] = std::array::from_fn(|_| Slot::empty(ivec2(1, 1)));
         slots[0] = Slot {
@@ -4626,7 +4626,7 @@ mod tests {
             armor: ArmorLevel::None,
         };
         slots[1] = Slot {
-            role: Role::Bot(Level::Easy),
+            role: Role::Human,
             tile: ivec2(16, 5),
             ..slots[0]
         };

@@ -1359,7 +1359,7 @@ fn draw_visible_line(
 fn draw_held(
     weapons: &WeaponSprites,
     kind: WeaponKind,
-    mut kit: crate::attachments::WeaponAttachments,
+    kit: crate::attachments::WeaponAttachments,
     origin: Vec2,
     pose: HeldPose,
     left: bool,
@@ -1372,7 +1372,7 @@ fn draw_held(
         && kind.magazine_art().is_some()
         && g.magazine_detached()
     {
-        kit.remove(crate::attachments::AttachmentSlot::Magazine);
+        weapons.draw_without_magazine(kind, kit, origin, pose, left, tint);
         if let Some(progress) = g.magazine_insertion() {
             let travel = if g.group == "smgs" { 12. } else { 7. };
             let (center, angle) = crate::carbine::magazine_pose(
@@ -1384,8 +1384,9 @@ fn draw_held(
             );
             weapons.draw_magazine(kind, center, angle, tint);
         }
+    } else {
+        weapons.draw_kit(kind, kit, origin, pose, left, tint);
     }
-    weapons.draw_kit(kind, kit, origin, pose, left, tint);
     if kind == WeaponKind::Crossbow
         && let Some(cb) = crossbow
     {

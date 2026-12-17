@@ -340,6 +340,10 @@ pub(crate) fn part_image(kind: AttachmentKind) -> Image {
         ],
         Laser => &["######", "#o+++r", "#::grr", "#####."],
     };
+    part_pixels(rows)
+}
+
+pub(crate) fn part_pixels(rows: &[&str]) -> Image {
     let mut img = Image::gen_image_color(rows[0].len() as u16, rows.len() as u16, BLANK);
     for (y, row) in rows.iter().enumerate() {
         for (x, p) in row.bytes().enumerate() {
