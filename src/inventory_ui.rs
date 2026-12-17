@@ -93,13 +93,10 @@ impl InventoryUi {
         }
     }
 
-    pub fn close(&mut self, game: &mut Game) {
+    pub fn close(&mut self, _game: &mut Game) {
         self.pending = None;
-        if let Some(drag) = self.drag.take() {
-            if !self.online {
-                restore_drag(game, drag);
-            }
-        }
+        self.drag = None;
+        self.source = None;
         self.open = false;
     }
 
@@ -161,23 +158,23 @@ impl InventoryUi {
 
         if self.drag.is_some() {
             if is_mouse_button_pressed(MouseButton::Right) {
-                let cancelled = self.drag.take().unwrap();
-                if !self.online {
-                    restore_drag(game, cancelled);
-                }
+                self.drag = None;
+                self.source = None;
                 self.pending = None;
                 return;
             }
             if is_mouse_button_released(MouseButton::Left) || !is_mouse_button_down(MouseButton::Left)
             {
-                let finished = self.drag.take().unwrap();
+                self.drag = None;
                 if self.online {
                     self.outgoing = self
                         .source
                         .take()
                         .map(|src| InventoryAction::Drag(src, pointer.to_array()));
                 } else {
-                    execute_drop(game, finished, pointer);
+                    if let Some(src) = self.source.take() {
+                        InventoryAction::Drag(src, pointer.to_array()).apply(game);
+                    }
                 }
                 self.pending = None;
             }
@@ -354,71 +351,23 @@ impl InventoryUi {
     }
 
     fn begin_drag_from_pending(&mut self, game: &mut Game, pending: PendingPress) {
-        if self.online {
-            if matches!(pending.origin, PendingOrigin::CombatSlot(i) | PendingOrigin::ModSlot { slot_idx: i, .. } if game.player.loadout.reserved(i)) {
-                return;
-            }
-            self.source = Some(pending.origin);
-            let origin = match pending.origin {
-                PendingOrigin::BagItem(_) => DragOrigin::BagItem,
-                PendingOrigin::CombatSlot(i) => DragOrigin::CombatSlot(i),
-                PendingOrigin::ModSlot { slot_idx, .. } => DragOrigin::ModSlot(slot_idx),
-                PendingOrigin::ArmorSlot => DragOrigin::ArmorSlot,
-                PendingOrigin::BackpackSlot => DragOrigin::BackpackSlot,
-                PendingOrigin::Vicinity(v) => DragOrigin::Vicinity(v),
-            };
-            self.drag = Some(DragState {
-                origin,
-                item: pending.item,
-            });
+        if matches!(pending.origin, PendingOrigin::CombatSlot(i) | PendingOrigin::ModSlot { slot_idx: i, .. } if game.player.loadout.reserved(i))
+        {
             return;
         }
-        match pending.origin {
-            PendingOrigin::BagItem(item_id) => {
-                if let Some(taken) = game.player.inventory.take_item(item_id) {
-                    self.drag = Some(DragState {
-                        origin: DragOrigin::BagItem,
-                        item: taken.kind,
-                    });
-                }
-            }
-            PendingOrigin::CombatSlot(idx) => {
-                if let Some(taken) = game.inv_take_from_slot(idx) {
-                    self.drag = Some(DragState {
-                        origin: DragOrigin::CombatSlot(idx),
-                        item: taken,
-                    });
-                }
-            }
-            PendingOrigin::ModSlot { slot_idx, mod_slot } => {
-                if let Some(att) = game.inv_remove_attachment(slot_idx, mod_slot) {
-                    self.drag = Some(DragState {
-                        origin: DragOrigin::ModSlot(slot_idx),
-                        item: InvItemKind::Attachment(att),
-                    });
-                }
-            }
-            PendingOrigin::ArmorSlot => {
-                if let Some(vest) = game.inv_take_armor() {
-                    self.drag = Some(DragState {
-                        origin: DragOrigin::ArmorSlot,
-                        item: InvItemKind::Armor(vest),
-                    });
-                }
-            }
-            PendingOrigin::BackpackSlot => {
-                self.drag = Some(DragState {
-                    origin: DragOrigin::BackpackSlot,
-                    item: pending.item,
-                });
-            }
-            PendingOrigin::Vicinity(vref) => {
-                self.drag = Some(DragState {
-                    origin: DragOrigin::Vicinity(vref),
-                    item: pending.item,
-                });
-            }
-        }
+        self.source = Some(pending.origin);
+        let origin = match pending.origin {
+            PendingOrigin::BagItem(_) => DragOrigin::BagItem,
+            PendingOrigin::CombatSlot(i) => DragOrigin::CombatSlot(i),
+            PendingOrigin::ModSlot { slot_idx, .. } => DragOrigin::ModSlot(slot_idx),
+            PendingOrigin::ArmorSlot => DragOrigin::ArmorSlot,
+            PendingOrigin::BackpackSlot => DragOrigin::BackpackSlot,
+            PendingOrigin::Vicinity(v) => DragOrigin::Vicinity(v),
+        };
+        self.drag = Some(DragState {
+            origin,
+            item: pending.item,
+        });
     }
 
     fn draw_overlay(
@@ -1081,8 +1030,9 @@ fn draw_combat_slot_contents(
     match entry.item {
         SlotItem::Weapon(kind) => {
             let center = vec2(rect.x + rect.w * 0.5, rect.y + rect.h * 0.52);
-            weapons.draw_sprite_box(
+            weapons.box_kit(
                 kind,
+                entry.attachments,
                 center,
                 vec2(rect.w - 16.0, rect.h - 20.0),
                 1.35,
@@ -1221,8 +1171,10 @@ fn draw_inv_item_visual(
     let center = vec2(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
     let bounds = vec2((rect.w - 4.0).max(6.0), (rect.h - 4.0).max(6.0));
     match item {
-        InvItemKind::Weapon { kind, .. } => {
-            weapons.draw_sprite_box(kind, center, bounds, 1.5, false, WHITE);
+        InvItemKind::Weapon {
+            kind, attachments, ..
+        } => {
+            weapons.box_kit(kind, attachments, center, bounds, 1.5, false, WHITE);
         }
         InvItemKind::Throwable { kind, .. } => {
             let scale = ((rect.w.min(rect.h) - 4.0) / 10.0).clamp(0.85, 1.35);
@@ -1273,7 +1225,7 @@ fn draw_weapon_mod_grid(
         let hovered = cell.contains(pointer);
 
         let compatible_drag = drag.is_some_and(|d| {
-            matches!(d.item, InvItemKind::Attachment(a) if a.slot() == mod_slot)
+            matches!(d.item, InvItemKind::Attachment(a) if a.slot() == mod_slot && weapon_kind.is_some_and(|w|game.player.profiles.allows(w,a)))
         });
         let border = if hovered && matches!(drop_target, Some(DropTarget::ModSlot { valid: false, .. }))
         {

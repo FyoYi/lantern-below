@@ -11,7 +11,7 @@ pub struct GearSprites {
     armor: [Texture2D; 3],
     backpacks: [Texture2D; 3],
     ammo: [Texture2D; AmmoCaliber::ALL.len()],
-    attachments: [Texture2D; 2],
+    attachments: [Texture2D; AttachmentKind::ALL.len()],
 }
 
 impl GearSprites {
@@ -27,10 +27,8 @@ impl GearSprites {
             texture_from_image(&build_backpack_image(BackpackKind::Lv3)),
         ];
         let ammo = AmmoCaliber::ALL.map(|cal| texture_from_image(&build_ammo_image(cal)));
-        let attachments = [
-            texture_from_image(&build_attachment_image(AttachmentKind::MuzzleBrake)),
-            texture_from_image(&build_attachment_image(AttachmentKind::VerticalGrip)),
-        ];
+        let attachments =
+            AttachmentKind::ALL.map(|a| texture_from_image(&build_attachment_image(a)));
         Self {
             armor,
             backpacks,
@@ -310,51 +308,72 @@ fn build_ammo_image(caliber: AmmoCaliber) -> Image {
     image
 }
 
-fn build_attachment_image(kind: AttachmentKind) -> Image {
-    let mut img = Image::gen_image_color(PIXEL_DIM, PIXEL_DIM, Color::new(0.0, 0.0, 0.0, 0.0));
-    let steel = color_u8!(88, 96, 108, 255);
-    let steel_dark = color_u8!(46, 52, 62, 255);
-    let steel_lit = color_u8!(144, 156, 174, 255);
-
-    match kind {
-        AttachmentKind::MuzzleBrake => {
-            let bronze = color_u8!(216, 176, 86, 255);
-            // Threaded mounting collar on left
-            fill_rect(&mut img, 4, 9, 4, 6, steel_dark);
-            fill_rect(&mut img, 5, 10, 2, 4, bronze);
-            // Machined compensator block with dual upper/lower port baffles
-            fill_rect(&mut img, 8, 8, 12, 8, steel);
-            fill_rect(&mut img, 8, 8, 12, 2, steel_lit);
-            fill_rect(&mut img, 8, 14, 12, 2, steel_dark);
-            // Three milled gas baffle slots
-            for x in [10, 13, 16] {
-                fill_rect(&mut img, x, 9, 2, 6, color_u8!(26, 30, 38, 255));
-                paint(&mut img, x, 11, bronze);
-            }
-            // Bore exit
-            fill_rect(&mut img, 19, 10, 2, 4, steel_dark);
-        }
-        AttachmentKind::VerticalGrip => {
-            let polymer = color_u8!(64, 72, 82, 255);
-            let polymer_lit = color_u8!(98, 108, 122, 255);
-            let accent = color_u8!(108, 206, 162, 255);
-            // Picatinny rail mount + quick-detach clamp
-            fill_rect(&mut img, 6, 4, 12, 3, steel);
-            fill_rect(&mut img, 7, 4, 10, 1, steel_lit);
-            fill_rect(&mut img, 15, 5, 3, 2, accent);
-            // Tapered grip collar
-            fill_rect(&mut img, 8, 7, 8, 3, steel_dark);
-            // Knurled vertical body + rounded base cap
-            fill_rect(&mut img, 9, 10, 6, 10, polymer);
-            fill_rect(&mut img, 10, 10, 2, 9, polymer_lit);
-            for y in [12, 15, 18] {
-                fill_rect(&mut img, 9, y, 6, 1, steel_dark);
-            }
-            fill_rect(&mut img, 8, 20, 8, 2, steel_dark);
+// The same pixel designs are used by the inventory and weapon compositor.
+pub(crate) fn part_image(kind: AttachmentKind) -> Image {
+    use AttachmentKind::*;
+    let rows: &[&str] = match kind {
+        MuzzleBrake => &[".#######", "#+o#o#o#", "#g+#g#+#", ".#######"],
+        Suppressor => &[".##########", "#o++++++++#", "#g+::::::+#", ".##########"],
+        VerticalGrip => &["#####", ".#t#.", ".#+#.", ".#:#.", ".#+#.", ".###."],
+        RedDot => &[".####.", "#o..r#", "#:.rr#", "######", ".#++#."],
+        Scope4 => &[
+            ".......###",
+            "########ob",
+            "#b++g+++ob",
+            "##########",
+            "..#:.#:...",
+        ],
+        Scope8 => &[
+            "..........####",
+            "####.##..#oo+b",
+            "#bo#######++gb",
+            "#b++o+g+++:::b",
+            "##############",
+            "...#:#.#:#....",
+        ],
+        Extended => &[
+            "#####", "#o++#", "#g::#", "#o++#", ".#++#", ".#::#", ".####",
+        ],
+        Quick => &["#####", "#o++#", "#ttt#", "#:::#", "#####"],
+        Stock => &[
+            "####....", "#ooo####", "#+::::+#", "#:.####.", "#g##....", "###.....",
+        ],
+        Laser => &["######", "#o+++r", "#::grr", "#####."],
+    };
+    let mut img = Image::gen_image_color(rows[0].len() as u16, rows.len() as u16, BLANK);
+    for (y, row) in rows.iter().enumerate() {
+        for (x, p) in row.bytes().enumerate() {
+            let [r, g, b] = match p {
+                b'#' => [17, 24, 36],
+                b':' => [51, 65, 84],
+                b'+' => [96, 120, 146],
+                b'o' => [191, 215, 222],
+                b't' => [91, 217, 169],
+                b'g' => [244, 183, 73],
+                b'r' => [255, 49, 62],
+                b'b' => [87, 214, 255],
+                _ => continue,
+            };
+            img.set_pixel(x as u32, y as u32, Color::from_rgba(r, g, b, 255));
         }
     }
-
-    outline_image(img)
+    img
+}
+pub(crate) fn build_attachment_image(kind: AttachmentKind) -> Image {
+    let src = part_image(kind);
+    let side = if kind == AttachmentKind::Scope8 { 30 } else { PIXEL_DIM };
+    let scale = (side as usize - 2) / src.width().max(src.height());
+    let mut img = Image::gen_image_color(side, side, BLANK);
+    for y in 0..src.height() * scale {
+        for x in 0..src.width() * scale {
+            img.set_pixel(
+                (x + (side as usize - src.width() * scale) / 2) as u32,
+                (y + (side as usize - src.height() * scale) / 2) as u32,
+                src.get_pixel((x / scale) as u32, (y / scale) as u32),
+            );
+        }
+    }
+    img
 }
 
 #[cfg(test)]

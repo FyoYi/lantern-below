@@ -76,6 +76,7 @@ pub struct NetClient {
     edges: Edges,
     pub last_event_id: u32,
     pub new_events: Vec<NetEvent>,
+    assembly: super::protocol::WorldAssembly,
     recv_buf: Vec<u8>,
 }
 
@@ -120,6 +121,7 @@ impl NetClient {
             edges: Edges::default(),
             last_event_id: 0,
             new_events: Vec::new(),
+            assembly: Default::default(),
             recv_buf: vec![0u8; MAX_PACKET_BYTES],
         };
         client.send_ping();
@@ -294,7 +296,15 @@ impl NetClient {
                         }
                         continue;
                     }
-                    let Some(pkt) = decode_packet::<ServerPacket>(&self.recv_buf[..len]) else {
+                    let packet = if let Some(raw) = self.assembly.receive(bytes) {
+                        super::protocol::decode_limited::<ServerPacket>(
+                            &raw,
+                            super::protocol::MAX_WORLD,
+                        )
+                    } else {
+                        decode_packet::<ServerPacket>(bytes)
+                    };
+                    let Some(pkt) = packet else {
                         continue;
                     };
                     if matches!(pkt, ServerPacket::RoomList(_)) { continue; }

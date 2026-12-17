@@ -759,7 +759,6 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         .iter()
         .filter(|d| d.landing.is_none())
         .filter(|d| !fog_of_war || d.pos.distance_squared(local_pos) <= 420.0 * 420.0)
-        .take(48)
         .map(|d| NetDrop::from_item(d.id, d.pos.x, d.pos.y, d.age, d.ttl, d.item))
         .collect();
 
@@ -930,7 +929,13 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
 
 fn send_pkt(socket: &UdpSocket, addr: SocketAddr, pkt: &ServerPacket) {
     if let Some(bytes) = encode_packet(pkt) {
-        let _ = socket.send_to(&bytes, addr);
+        if bytes.len() > 12_000 {
+            for part in crate::net::protocol::world_datagrams(&bytes) {
+                let _ = socket.send_to(&part, addr);
+            }
+        } else {
+            let _ = socket.send_to(&bytes, addr);
+        }
     }
 }
 

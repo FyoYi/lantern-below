@@ -1,5 +1,5 @@
 use crate::arena::{HEIGHT, WIDTH};
-use crate::attachments::AttachmentSlot;
+use crate::attachments::{AttachmentKind, AttachmentSlot};
 use crate::balance::{BalanceField, CombatBalance, combat_balance};
 use crate::gun_settings::{Field, FireMode, Gun, GunSettings, Tuning};
 use crate::localization::Language;
@@ -248,7 +248,7 @@ impl SystemGroup {
             #[cfg(test)]
             Self::AmmoStart => language.text("RESERVE", "初始备弹"),
             Self::AmmoBox => language.text("AMMO BOX", "补给弹量"),
-            Self::Mods => language.text("MODIFIERS", "配件效果"),
+            Self::Mods => language.text("PARTS", "配件属性"),
             Self::Targets => language.text("TARGETS", "训练标靶"),
             Self::Movement => language.text("MOVEMENT", "移动跳跃"),
             Self::Combat => language.text("COMBAT", "战斗回复"),
@@ -280,7 +280,7 @@ impl SystemGroup {
                 AmmoStartBolt,
             ],
             Self::AmmoBox => &[AmmoBox9, AmmoBox556, AmmoBox762, AmmoBoxShell, AmmoBoxBolt],
-            Self::Mods => &[BrakeRecoil, BrakeSpread, GripRecoil, GripSpread],
+            Self::Mods => &[],
             Self::Targets => &[],
             Self::Movement => &[
                 WalkSpeed, RunSpeed, AimWalkScale, JumpSpeed, Gravity,
@@ -432,6 +432,8 @@ pub struct Menu {
     drag_scroll: Option<DragScroll>,
     dragged: Option<usize>,
     profiles: WeaponProfiles,
+    choosing: Option<(AttachmentSlot, u16)>,
+    property: AttachmentKind,
     draft: Tuning,
     balance_draft: CombatBalance,
     system_group: SystemGroup,
@@ -459,6 +461,8 @@ impl Menu {
             drag_scroll: None,
             dragged: None,
             profiles: WeaponProfiles::default(),
+            choosing: None,
+            property: AttachmentKind::MuzzleBrake,
             draft: tuning,
             balance_draft: combat_balance(),
             system_group: SystemGroup::Movement,
@@ -489,6 +493,7 @@ impl Menu {
         self.page = Page::Developer;
     }
     pub fn close(&mut self) {
+        self.choosing = None;
         self.dragged = None;
         self.drag_scroll = None;
         self.edit = None;
@@ -888,6 +893,9 @@ impl Menu {
             return Event::None;
         }
         if is_key_pressed(KeyCode::Escape) {
+            if self.choosing.take().is_some() {
+                return Event::None;
+            }
             if self.edit.take().is_some() {
                 return Event::None;
             }
@@ -1164,7 +1172,45 @@ impl Menu {
         self.notice = "";
     }
 
+    fn part_cell(i: usize) -> Rect {
+        Rect::new(
+            157. + (i % 3) as f32 * 99.,
+            88. + (i / 3) as f32 * 22.,
+            96.,
+            20.,
+        )
+    }
     fn handle_developer_click(&mut self, pointer: Vec2) -> Event {
+        if let Some((slot, bits)) = self.choosing {
+            for (i, a) in AttachmentKind::category(slot).enumerate() {
+                if Self::part_cell(i).contains(pointer) {
+                    self.choosing = Some((slot, bits ^ a.bit()));
+                    return Event::None;
+                }
+            }
+            if Self::part_cell(6).contains(pointer) {
+                self.choosing = Some((slot, 0));
+            }
+            if Self::part_cell(7).contains(pointer) {
+                self.choosing = None;
+            }
+            if Self::part_cell(8).contains(pointer) {
+                self.profiles.select_parts(self.weapon, slot, bits);
+                self.choosing = None;
+            }
+            return Event::None;
+        }
+        if !self.from_console
+            && self.system_tab().is_some()
+            && self.system_group == SystemGroup::Mods
+        {
+            for a in AttachmentKind::ALL {
+                if Self::part_cell(a.index()).contains(pointer) {
+                    self.property = a;
+                    return Event::None;
+                }
+            }
+        }
         if BACK.contains(pointer) {
             self.back_from_settings();
             return Event::Changed;
@@ -1318,7 +1364,10 @@ impl Menu {
                     if self.section == Section::Attachments {
                         for slot in AttachmentSlot::ALL {
                             if self.attachment_toggle_button(slot).contains(pointer) {
-                                self.profiles.toggle_attachment_slot(self.weapon, slot);
+                                let selected = AttachmentKind::category(slot)
+                                    .filter(|a| self.profiles.allows(self.weapon, *a))
+                                    .fold(0, |m, a| m | a.bit());
+                                self.choosing = Some((slot, selected));
                                 self.notice = "";
                                 return Event::None;
                             }
@@ -1364,8 +1413,14 @@ impl Menu {
                     *self.draft.gun_mut(gun) = GunSettings::factory(gun);
                 } else if let Some(tab) = self.section.as_gun_tab() {
                     restore_gun_tab(self.draft.gun_mut(gun), gun, tab);
+                } else if self.section == Section::Attachments {
+                    self.profiles.reset_parts(self.weapon);
                 } else {
-                    self.profiles.reset_audio_mods(self.weapon);
+                    let factory = WeaponProfiles::factory();
+                    self.profiles
+                        .set_attack_sound(self.weapon, factory.attack_sound(self.weapon));
+                    self.profiles
+                        .set_reload_sound(self.weapon, factory.reload_sound(self.weapon));
                 }
             } else {
                 self.profiles.set_name(self.weapon, "");
@@ -1460,7 +1515,7 @@ impl Menu {
     }
 
     fn attachment_toggle_button(&self, slot: AttachmentSlot) -> Rect {
-        let i = slot.index();
+        let i = slot.display_index();
         let col = (i % 3) as f32;
         let row = (i / 3) as f32;
         Rect::new(
@@ -1738,6 +1793,31 @@ impl Menu {
             }
         }
 
+        if !self.from_console
+            && self.system_tab().is_some()
+            && self.system_group == SystemGroup::Mods
+        {
+            for a in AttachmentKind::ALL {
+                button(
+                    Self::part_cell(a.index()),
+                    a.name(self.language),
+                    pointer,
+                    self.property == a,
+                );
+            }
+            let _properties = self.profiles.properties[self.property.index()];
+            label(
+                &format!(
+                    "{} · {}",
+                    self.property.name(self.language),
+                    tr("NO ATTRIBUTES", "暂无属性")
+                ),
+                158.,
+                182.,
+                0.9,
+                AQUA,
+            );
+        }
         // Shared field parameter rows (Target console OR Region 4 parameters/sound/modes/spread/melee/system)
         let fields = self.detail_fields();
         for (index, field) in fields.into_iter().enumerate() {
@@ -1804,7 +1884,7 @@ impl Menu {
             match sys_tab {
                 SystemTab::Basic => tr(
                     "MOVEMENT · JUMP · SPAWN INVULN · REGEN · HIT WINDOW",
-                    "生命按比例更新，备弹下次发放生效，配件为百分比",
+                    "生命按比例更新，备弹下次发放生效，配件仅外观",
                 ),
                 SystemTab::Sound => tr(
                     "0 = SILENT · RADIUS WHERE SOUND DROPS TO 0 (WRAPS WALLS)",
@@ -1850,8 +1930,8 @@ impl Menu {
                     "0 = 完全静音 · 数值即声波线性衰减至 0 的半径",
                 ),
                 Section::Attachments => tr(
-                    "CLICK ANY OF 6 SLOTS TO LOCK OR UNLOCK",
-                    "点击 6 个固定配件槽位以启用或禁用锁定",
+                    "SELECT PARTS · NONE DISABLES SLOT",
+                    "点击选择允许的配件 · 全不选即关闭该槽",
                 ),
                 _ => tr(
                     "CLICK TO EDIT · WHEEL/DRAG TO SCROLL",
@@ -2042,12 +2122,43 @@ impl Menu {
                 }
             }
             Section::Attachments => {
+                if let Some((slot, bits)) = self.choosing {
+                    for (i, a) in AttachmentKind::category(slot).enumerate() {
+                        button(
+                            Self::part_cell(i),
+                            a.name(self.language),
+                            pointer,
+                            bits & a.bit() != 0,
+                        );
+                    }
+                    label(
+                        &format!(
+                            "{} · {} {}",
+                            slot.label(self.language),
+                            tr("SELECTED", "已选"),
+                            bits.count_ones()
+                        ),
+                        160.,
+                        120.,
+                        1.,
+                        AQUA,
+                    );
+                    button(
+                        Self::part_cell(6),
+                        tr("NONE", "全部关闭"),
+                        pointer,
+                        bits == 0,
+                    );
+                    button(Self::part_cell(7), tr("CANCEL", "取消"), pointer, false);
+                    button(Self::part_cell(8), tr("APPLY", "应用选择"), pointer, true);
+                    return;
+                }
                 let title_y = REGION4_VIEW.y + 5.0 - self.scroll_detail;
                 if title_y >= REGION4_VIEW.y && title_y + 10.0 <= REGION4_VIEW.bottom() {
                     label(
                         tr(
                             "6 FIXED WEAPON ATTACHMENT SLOTS",
-                            "武器 6 个固定配件槽位（单独开关控制）",
+                            "配件白名单 · 点击槽位多选",
                         ),
                         160.0,
                         title_y,
@@ -2061,6 +2172,13 @@ impl Menu {
                     {
                         continue;
                     }
+                    let selection = format!(
+                        "{} / {}",
+                        AttachmentKind::category(slot)
+                            .filter(|a| self.profiles.allows(self.weapon, *a))
+                            .count(),
+                        AttachmentKind::category(slot).count()
+                    );
                     let open = self.profiles.attachment_slot_enabled(self.weapon, slot);
                     let hovered = cell.contains(pointer);
                     let border = if hovered {
@@ -2081,7 +2199,7 @@ impl Menu {
                     );
                     centered(
                         if open {
-                            tr("OPEN", "已启用")
+                            &selection
                         } else {
                             tr("LOCKED x", "已锁定 ×")
                         },
@@ -2265,14 +2383,29 @@ mod tests {
         }
         let file = "config/weapons/carbine.json";
         fs::create_dir("config/weapons").unwrap();
-        fs::write(file, r#"{"damage":7.2,"rate":5,"muzzle_spread":0.6123456789,"custom":47}"#).unwrap();
-        fs::write("config/combat.json", r#"{"smoke_blind_duration":0.8754321}"#).unwrap();
+        fs::write(
+            file,
+            r#"{"damage":7.2,"rate":5,"muzzle_spread":0.6123456789,"custom":47}"#,
+        )
+        .unwrap();
+        fs::write(
+            "config/combat.json",
+            r#"{"smoke_blind_duration":0.8754321,"brake_spread":43,"grip_recoil":28}"#,
+        )
+        .unwrap();
+        fs::write(
+            "config/weapons/melee.json",
+            r#"{"attachment_slots":{"snipers/sniper":[true,false,true,true,true,true]}}"#,
+        )
+        .unwrap();
         let shotgun = crate::balance::embedded_weapon_json("shotgun.json").unwrap();
         fs::write("config/weapons/shotgun.json", shotgun).unwrap();
         let tuning = Tuning::load();
         assert_eq!(tuning.carbine[Field::AutoInterval], 0.2);
         assert_eq!(tuning.carbine[Field::Damage], 7.2);
         let profiles = WeaponProfiles::load();
+        assert!(profiles.allows(WeaponKind::Rifle, AttachmentKind::Scope8));
+        assert!(!profiles.allows(WeaponKind::Rifle, AttachmentKind::VerticalGrip));
         let targets = TargetSettings::default();
         set_combat_balance(CombatBalance::load());
         let mut menu = Menu::new(tuning, Language::SimplifiedChinese);
@@ -2290,6 +2423,14 @@ mod tests {
                 menu.scroll_sections = menu.max_section_scroll();
                 assert!(menu.system_group_button(index).bottom() <= SYSTEM_GROUPS_RECT.bottom());
                 let fields = menu.detail_fields();
+                if group == SystemGroup::Mods {
+                    assert!(fields.is_empty());
+                    for a in AttachmentKind::ALL {
+                        menu.handle_developer_click(Menu::part_cell(a.index()).center());
+                        assert_eq!(menu.property, a);
+                    }
+                    continue;
+                }
                 assert!(!fields.is_empty());
                 for (index, field) in fields.into_iter().enumerate() {
                     menu.scroll_detail = (index as f32 * 20.).min(menu.max_detail_scroll());
@@ -2312,8 +2453,11 @@ mod tests {
             (SystemGroup::Combat, BalanceField::MaxHp, 150.),
             (SystemGroup::AmmoStart, BalanceField::AmmoStart556, 71.),
             (SystemGroup::AmmoBox, BalanceField::AmmoBoxBolt, 9.),
-            (SystemGroup::Mods, BalanceField::BrakeSpread, 87.),
-            (SystemGroup::ArmorDurability, BalanceField::ArmorDurabilityLv2, 181.),
+            (
+                SystemGroup::ArmorDurability,
+                BalanceField::ArmorDurabilityLv2,
+                181.,
+            ),
         ] {
             menu.system_group = group;
             let setting = Setting::Balance(field);
@@ -2333,7 +2477,14 @@ mod tests {
         menu.set_value(Setting::Gun(Field::AutoInterval), 0.12345678);
         menu.weapon = WeaponKind::Saber;
         menu.set_value(Setting::Melee(MeleeField::Damage), 15.);
-        let Event::Apply(t,p,b,targets) = menu.handle_developer_click(APPLY.center()) else {panic!()};
+        menu.profiles.select_parts(
+            WeaponKind::Frost,
+            AttachmentSlot::Optic,
+            AttachmentKind::Scope8.bit(),
+        );
+        let Event::Apply(t, p, b, targets) = menu.handle_developer_click(APPLY.center()) else {
+            panic!()
+        };
         t.save().unwrap();
         p.save().unwrap();
         b.save().unwrap();
@@ -2344,7 +2495,7 @@ mod tests {
         assert_eq!(ArmorLevel::Lv2.max_durability_units(),18100);
         assert_eq!(AmmoCaliber::Mm556.starting_count(),71);
         assert_eq!(AmmoCaliber::Bolt.pickup_box_count(),9);
-        assert_eq!(AttachmentKind::MuzzleBrake.spread_multiplier(),0.87);
+
         assert_eq!(TargetSettings::load().health(),22200);
         assert_eq!(WeaponProfiles::load().saber.thrust().damage,15);
         assert_eq!(Tuning::load().carbine[Field::AutoInterval],0.12345678);
@@ -2354,6 +2505,15 @@ mod tests {
         assert_eq!(loaded.frost_starting_ammo, 10.);
         menu.handle_developer_click(RELOAD.center());
         assert_eq!(menu.balance_draft.max_hp, 150.);
+        assert!(
+            menu.profiles
+                .allows(WeaponKind::Frost, AttachmentKind::Scope8)
+        );
+        assert!(
+            !menu
+                .profiles
+                .allows(WeaponKind::Frost, AttachmentKind::RedDot)
+        );
         let raw = fs::read_to_string(file).unwrap();
         assert!(raw.contains("0.6123456789") && raw.contains("custom"));
         assert_eq!(fs::read_to_string("config/weapons/shotgun.json").unwrap(), shotgun);
@@ -2464,4 +2624,52 @@ mod tests {
         assert_eq!(gun[Field::MuzzleSpread], 8.);
         assert_eq!(gun.curve.points, curve);
     }
+}
+
+#[test]
+fn attachment_menu_click_cancel_apply_and_share() {
+    use AttachmentKind::*;
+    let mut p = crate::profile::Profile::legacy();
+    let mut menu = Menu::new(p.tuning, Language::English);
+    menu.open_developer(p.tuning, &p.weapons, p.targets);
+    menu.weapon = WeaponKind::Frost;
+    menu.section = Section::Attachments;
+    menu.category = CATEGORIES
+        .iter()
+        .position(|(_, _, weapons)| weapons.contains(&menu.weapon))
+        .unwrap();
+    for slot in AttachmentSlot::ALL {
+        let cell = menu.attachment_toggle_button(slot).center();
+        menu.handle_developer_click(cell);
+        assert_eq!(menu.choosing.unwrap().0, slot);
+        menu.handle_developer_click(Menu::part_cell(6).center());
+        menu.handle_developer_click(Menu::part_cell(7).center());
+        assert!(menu.profiles.attachment_slot_enabled(menu.weapon, slot));
+        menu.handle_developer_click(cell);
+        menu.handle_developer_click(Menu::part_cell(6).center());
+        menu.handle_developer_click(Menu::part_cell(8).center());
+        for a in AttachmentKind::category(slot) {
+            assert!(!menu.profiles.allows(menu.weapon, a));
+        }
+    }
+    menu.handle_developer_click(
+        menu.attachment_toggle_button(AttachmentSlot::Optic)
+            .center(),
+    );
+    for i in [0, 2, 8] {
+        menu.handle_developer_click(Menu::part_cell(i).center());
+    }
+    let Event::Apply(_, settings, _, _) = menu.handle_developer_click(APPLY.center()) else {
+        panic!()
+    };
+    p.weapons = settings;
+    let restored = crate::profile::Profile::unpack(&p.compress(), p.crc()).unwrap();
+    for a in AttachmentKind::ALL {
+        assert_eq!(
+            restored.weapons.allows(WeaponKind::Frost, a),
+            matches!(a, RedDot | Scope8)
+        );
+        assert!(restored.weapons.allows(WeaponKind::Rifle, a));
+    }
+    assert_eq!(AttachmentSlot::ALL.map(|s| s.index()), [0, 2, 1, 3, 4, 5]);
 }

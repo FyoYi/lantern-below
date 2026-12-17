@@ -507,6 +507,7 @@ impl OnlineMatchState {
                 .drops
                 .iter()
                 .map(|d| GroundDrop {
+                    death: None,
                     landing: None,
                     id: d.id,
                     origin: vec2(d.x, d.y),
@@ -734,13 +735,13 @@ impl OnlineMatchState {
                     self.game.player.weapon = None;
                 }
                 // Clear the previous weapon modifiers on empty and throwable slots too.
-                let kit = loadout.active_attachments();
-                self.game.player.carbine.recoil_mult = kit.recoil_multiplier();
-                self.game.player.carbine.spread_mult = kit.spread_multiplier();
-                self.game.player.shotgun.recoil_mult = kit.recoil_multiplier();
-                self.game.player.shotgun.spread_mult = kit.spread_multiplier();
-                self.game.player.crossbow.recoil_mult = kit.recoil_multiplier();
-                self.game.player.crossbow.spread_mult = kit.spread_multiplier();
+
+                self.game.player.carbine.recoil_mult = 1.0;
+                self.game.player.carbine.spread_mult = 1.0;
+                self.game.player.shotgun.recoil_mult = 1.0;
+                self.game.player.shotgun.spread_mult = 1.0;
+                self.game.player.crossbow.recoil_mult = 1.0;
+                self.game.player.crossbow.spread_mult = 1.0;
             }
         }
 

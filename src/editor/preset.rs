@@ -456,6 +456,8 @@ mod tests {
         assert!(decode(text).is_none());
         let valid = text.replace("shotguns/missing", "shotgun");
         let mut setup = decode(&valid).unwrap();
+        setup.config.crate_pool |=
+            super::super::combat::excluded_part(crate::attachments::AttachmentKind::Scope8);
         let s = setup.board.side() as i32;
         let tile = (0..s * s)
             .map(|n| crate::sim_math::ivec2(n % s, n / s))

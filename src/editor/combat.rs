@@ -264,6 +264,10 @@ pub fn pool_contains_item(pool: u64, item: CrateItem) -> bool {
     (pool & crate_item_bit(item)) != 0
 }
 
+// Exclusions leave both original default masks and custom legacy pools intact.
+pub const fn excluded_part(a: AttachmentKind) -> u64 {
+    1u64 << (32 + a.index())
+}
 pub fn default_crate_pool() -> u64 {
     let mut mask = 0u64;
     for kind in skirmish_weapons() {
@@ -601,6 +605,8 @@ impl Arm {
 }
 
 pub struct Fighter {
+    loot_owner: u64,
+    death_batch: u64,
     pub melee: crate::spear::Spear,
     pub dagger: crate::weapon::Dagger,
     pub crossbow: Option<crate::crossbow::Crossbow>,
@@ -1038,6 +1044,7 @@ pub enum DropItem {
 
 #[derive(Clone, Copy)]
 pub struct GroundDrop {
+    pub death: Option<(u64, u64)>,
     // A combat throw remains reserved to its owner, outside ordinary loot and backpacks.
     pub landing: Option<(usize, Vec2, f32)>,
     pub id: u32,
@@ -1063,7 +1070,7 @@ pub struct Battle {
     pub config: MatchConfig,
     pub rules: MatchRules,
     tuning: Tuning,
-    profiles: WeaponProfiles,
+    pub(crate) profiles: WeaponProfiles,
     pub obstacle_hp: Vec<u16>,
     pub destroyed_tiles: Vec<IVec2>,
     pub stats: [MatchStats; MAX_SLOTS],
@@ -1086,6 +1093,7 @@ pub struct Battle {
     pub human_skin: HeroSkin,
     pub server_authoritative: bool,
     inventory_slot: Option<usize>,
+    pickup_source: Option<GroundDrop>,
     pub slot_skins: [HeroSkin; MAX_SLOTS],
     pub slot_names: [Option<String>; MAX_SLOTS],
     seats: [Option<Box<human::HumanSeat>>; MAX_SLOTS],
@@ -1313,7 +1321,10 @@ impl Battle {
             } else {
                 max_hp()
             };
+            static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             Some(Fighter {
+                loot_owner: NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                death_batch: 0,
                 slot,
                 pos: spawn,
                 facing: (arena_center - spawn).try_normalize().unwrap_or(Vec2::X),
@@ -1392,6 +1403,7 @@ impl Battle {
             human_skin: HeroSkin::Default,
             server_authoritative: false,
             inventory_slot: None,
+            pickup_source: None,
             slot_skins: std::array::from_fn(|i| HeroSkin::for_role(slots[i].role)),
             slot_names: std::array::from_fn(|_| None),
             seats: std::array::from_fn(|_| None),
@@ -1883,6 +1895,33 @@ impl Battle {
 
     pub fn apply_profiles(&mut self, profiles: &WeaponProfiles) {
         self.profiles = profiles.clone();
+        let mut overflow = Vec::new();
+        for d in &mut self.drops {
+            if let DropItem::Slot(e) = &mut d.item
+                && let SlotItem::Weapon(w) = e.item
+            {
+                let mut loose = Vec::new();
+                e.attachments.detach_invalid(w, profiles, &mut loose);
+                overflow.extend(
+                    loose
+                        .into_iter()
+                        .map(|a| (d.pos, DropItem::Attachment(a), d.death)),
+                );
+            }
+        }
+        for f in self.fighters.iter_mut().flatten() {
+            if self.server_authoritative || f.slot.role != Role::Human {
+                overflow.extend(
+                    f.inventory
+                        .reconcile_parts(&mut f.loadout, profiles)
+                        .into_iter()
+                        .map(|item| (f.pos, item, None)),
+                );
+            }
+        }
+        for (pos, item, batch) in overflow {
+            self.place_loot(pos, pos, item, batch);
+        }
         for fighter in self.fighters.iter_mut().flatten() {
             if let Arm::Blade {
                 profile,
@@ -2771,15 +2810,30 @@ impl Battle {
         pool[roll % pool.len()]
     }
 
+    fn roll_part(&mut self) -> Option<DropItem> {
+        let pool = self.config.crate_pool;
+        let mut parts = AttachmentKind::ALL
+            .into_iter()
+            .filter(|&a| pool & excluded_part(a) == 0);
+        let n = parts.clone().count();
+        if n == 0 {
+            return None;
+        }
+        parts
+            .nth(self.next_u64() as usize % n)
+            .map(DropItem::Attachment)
+    }
+
     fn roll_human_crate_item(&mut self) -> DropItem {
         let roll = self.next_u64();
         if roll.is_multiple_of(6) {
             let pick = (self.next_u64() as usize) % BackpackKind::ALL.len();
             return DropItem::Backpack(BackpackKind::ALL[pick]);
         }
-        if roll.is_multiple_of(5) {
-            let pick = (self.next_u64() as usize) % AttachmentKind::ALL.len();
-            return DropItem::Attachment(AttachmentKind::ALL[pick]);
+        if roll.is_multiple_of(5)
+            && let Some(part) = self.roll_part()
+        {
+            return part;
         }
         if roll.is_multiple_of(4) {
             let pick = (self.next_u64() as usize) % AmmoCaliber::Magnum.index();
@@ -2810,7 +2864,7 @@ impl Battle {
             items.push(DropItem::Armor(ArmorState::from_level(lv)));
         }
         // TDM uses a separate bonus roll. Preserve opt-outs in custom crate pools.
-        if (self.config.crate_pool == default_crate_pool()
+        if ((self.config.crate_pool & !(1023u64 << 32)) == default_crate_pool()
             || self.config.crate_pool & weapon_bit(WeaponKind::Frost) != 0)
             && self.next_u64() % 100 < 50
         {
@@ -2867,23 +2921,48 @@ impl Battle {
                 items.push(DropItem::Slot(SlotEntry::throwable(g, n)));
             }
         }
+        if self.next_u64().is_multiple_of(5)
+            && let Some(part) = self.roll_part()
+        {
+            items.push(part);
+        }
         items
     }
 
     pub(crate) fn push_popped_drop(&mut self, origin: Vec2, target: Vec2, item: DropItem) {
-        if self.drops.len() >= 64 && let Some(i) = self.drops.iter().position(|d| d.landing.is_none()) {
-            self.drops.remove(i);
+        self.place_loot(origin, target, item, None);
+    }
+
+    fn place_loot(
+        &mut self,
+        origin: Vec2,
+        target: Vec2,
+        item: DropItem,
+        death: Option<(u64, u64)>,
+    ) {
+        if death.is_none() {
+            let ordinary = |d: &&GroundDrop| d.death.is_none() && d.landing.is_none();
+            if self.drops.iter().filter(ordinary).count() >= 64
+                && let Some(i) = self.drops.iter().position(|d| ordinary(&d))
+            {
+                self.drops.remove(i);
+            }
         }
         let id = self.next_entity_id;
         self.next_entity_id += 1;
         let drop_pos = self.board.move_body(origin, target - origin);
         self.drops.push(GroundDrop {
+            death,
             landing: None,
             id,
             origin,
             pos: drop_pos,
             item,
-            ttl: GROUND_DROP_TTL,
+            ttl: if death.is_some() {
+                f32::MAX
+            } else {
+                GROUND_DROP_TTL
+            },
             age: 0.0,
         });
     }
@@ -2925,7 +3004,7 @@ impl Battle {
                         let Some(alt_slot) = alt else {
                             return;
                         };
-                        if f.loadout.active == idx && f.slot.weapon == WeaponKind::Frost
+                        if f.loadout.active == idx
                             && let Some(rounds) = f.arm.rounds()
                         {
                             f.loadout.set_active_ammo(rounds);
@@ -3017,6 +3096,7 @@ impl Battle {
             })
             .map(|(i, _)| i);
 
+        self.pickup_source = None;
         let (incoming, opened_crate) = if let Some(idx) = crate_idx {
             let cr = self.crates.swap_remove(idx);
             if self.rules.play_mode == PlayMode::TeamDeathmatch {
@@ -3052,11 +3132,14 @@ impl Battle {
                                     if let Some(rounds) = f.arm.rounds() {
                                         f.loadout.set_active_ammo(rounds);
                                     }
+                                    let old_active = f.loadout.active;
                                     let res = f.loadout.pickup_for_bot(entry, replace_slot);
                                     if res.picked_up
                                         && let Some(active_entry) = f.loadout.active_entry()
                                         && let SlotItem::Weapon(w) = active_entry.item
-                                        && w != f.slot.weapon
+                                        && (w != f.slot.weapon
+                                            || old_active != f.loadout.active
+                                            || active_entry.ammo != f.arm.rounds())
                                     {
                                         f.slot.weapon = w;
                                         f.arm = Arm::new_with_ammo(
@@ -3124,6 +3207,7 @@ impl Battle {
                         .total_cmp(&b.pos.distance_squared(f_pos))
                 })
                 .map(|(i, _)| i)?;
+            self.pickup_source = Some(self.drops[drop_idx]);
             (self.drops.swap_remove(drop_idx).item, false)
         };
 
@@ -3161,6 +3245,7 @@ impl Battle {
                     if let Some(rounds) = f.arm.rounds() {
                         f.loadout.set_active_ammo(rounds);
                     }
+                    let old_active = f.loadout.active;
                     let res = if is_human {
                         f.loadout.pickup(entry)
                     } else {
@@ -3169,7 +3254,9 @@ impl Battle {
                     if res.picked_up
                         && let Some(active_entry) = f.loadout.active_entry()
                         && let SlotItem::Weapon(w) = active_entry.item
-                        && w != f.slot.weapon
+                        && (w != f.slot.weapon
+                            || old_active != f.loadout.active
+                            || active_entry.ammo != f.arm.rounds())
                     {
                         f.slot.weapon = w;
                         f.arm =
@@ -3178,14 +3265,20 @@ impl Battle {
                     (res.picked_up, res.displaced)
                 };
                 if let Some(old) = displaced {
-                    self.push_ground_drop(f_pos, DropItem::Slot(old));
+                    if !accepted
+                        || (matches!(entry.item, SlotItem::Throwable(_)) && old.item == entry.item)
+                    {
+                        self.refund_pickup(f_pos, DropItem::Slot(old));
+                    } else {
+                        self.push_ground_drop(f_pos, DropItem::Slot(old));
+                    }
                 }
                 accepted.then_some(DropItem::Slot(entry))
             }
             DropItem::Ammo { caliber: AmmoCaliber::Magnum, count } if !is_human => {
                 let ammo = crate::inventory::InvItemKind::Ammo { caliber: AmmoCaliber::Magnum, count };
                 if let Some(rest) = self.fighters[slot].as_mut()?.inventory.add_item(ammo) {
-                    self.push_ground_drop(f_pos, rest.to_drop_item());
+                    self.refund_pickup(f_pos, rest.to_drop_item());
                 }
                 Some(incoming)
             }
@@ -3212,8 +3305,8 @@ impl Battle {
         {
             let previous = f.loadout.active_item();
             f.loadout = loadout;
-            if !self.server_authoritative && loadout.active_weapon() == Some(WeaponKind::Frost)
-                && f.slot.weapon == WeaponKind::Frost
+            if !self.server_authoritative
+                && loadout.active_weapon() == Some(f.slot.weapon)
                 && let Some(rounds) = loadout.active_entry().and_then(|e| e.ammo)
                 && let Arm::Magazine(g) = &mut f.arm
             {
@@ -3253,7 +3346,11 @@ impl Battle {
     }
 
     pub fn take_ground_drop(&mut self, drop_id: u32) -> Option<DropItem> {
-        let idx = self.drops.iter().position(|d| d.id == drop_id && d.landing.is_none())?;
+        let idx = self
+            .drops
+            .iter()
+            .position(|d| d.id == drop_id && d.landing.is_none())?;
+        self.pickup_source = Some(self.drops[idx]);
         if let DropItem::Slot(SlotEntry {
             item: SlotItem::Throwable(g),
             count,
@@ -3286,6 +3383,7 @@ impl Battle {
     }
 
     pub fn take_nearest_human_interact(&mut self) -> Option<(Vec2, Option<DropItem>, bool)> {
+        self.pickup_source = None;
         if let Some(result) = self.recover_personal_throw() {
             return Some(result);
         }
@@ -3340,6 +3438,22 @@ impl Battle {
         Some((pos, Some(item), false))
     }
 
+    // Only for an unaccepted remainder, never for a displaced or re-dropped item.
+    pub fn refund_pickup(&mut self, pos: Vec2, item: DropItem) {
+        if let Some(mut src) = self.pickup_source.take().filter(|s| s.death.is_some()) {
+            if let Some(d) = self.drops.iter_mut().find(|d| d.id == src.id) {
+                if let (DropItem::Slot(e), DropItem::Slot(extra)) = (&mut d.item, item) {
+                    e.count += extra.count;
+                }
+            } else {
+                src.item = item;
+                self.drops.push(src);
+            }
+        } else {
+            self.restore_human_drop(pos, item);
+        }
+    }
+
     pub fn restore_human_drop(&mut self, pos: Vec2, item: DropItem) {
         if let DropItem::Slot(SlotEntry {
             item: SlotItem::Throwable(g),
@@ -3347,7 +3461,7 @@ impl Battle {
             ..
         }) = item
             && let Some(existing) = self.drops.iter_mut().find(|d| {
-                d.pos.distance_squared(pos) <= 16.0f32.powi(2)
+                d.death.is_none() && d.pos.distance_squared(pos) <= 16.0f32.powi(2)
                     && matches!(
                         d.item,
                         DropItem::Slot(SlotEntry {
@@ -4014,7 +4128,9 @@ impl Battle {
                 f.hp = (health - dealt) as f32 / f32::from(HEALTH_UNITS_PER_POINT);
             }
             let victim_armor = if dealt == health && dealt > 0 {
-                if let Some(rounds) = f.arm.rounds() {
+                if (self.server_authoritative || f.slot.role != Role::Human)
+                    && let Some(rounds) = f.arm.rounds()
+                {
                     f.loadout.set_active_ammo(rounds);
                 }
                 if f.loadout.thrown {
@@ -4050,7 +4166,7 @@ impl Battle {
                     }
                 }
                 self.streak[target] = 0;
-                self.stats[target].deaths += 1;
+                self.stats[target].deaths = self.stats[target].deaths.saturating_add(1);
                 self.stats[target].eliminated_by = Some((owner, self.time));
                 let killer_weapon = self.fighters[owner]
                     .as_ref()
@@ -4112,41 +4228,24 @@ impl Battle {
                         victim.pending_weapon = first_ok;
                     }
                 }
-                if self.rules.play_mode != PlayMode::ControlPoint {
-                    if let Some(victim) = self.fighters[target].as_mut() {
-                        for item in victim.inventory.take_airdrop_loot() {
-                            self.push_ground_drop(victim_pos + vec2(6., -4.), item);
-                        }
-                    }
-                    for (dropped, entry) in victim_slots.into_iter().flatten().enumerate() {
-                        let offset = if dropped == 0 {
-                            Vec2::ZERO
-                        } else {
-                            vec2(((dropped % 2) as f32) * 9.0, ((dropped / 2) as f32) * 5.0 + 3.0)
-                        };
-                        self.push_ground_drop(victim_pos + offset, DropItem::Slot(entry));
-                    }
-                    if let Some(vest) = victim_armor {
-                        self.push_ground_drop(
-                            victim_pos + vec2(-7.0, 5.0),
-                            DropItem::Armor(vest),
-                        );
-                    }
-                    if let Some(SlotEntry {
-                        item: SlotItem::Weapon(w),
-                        ..
-                    }) = victim_slots[0]
-                        && let Some(cal) = AmmoCaliber::for_weapon(w)
-                        && cal != AmmoCaliber::Magnum
-                    {
-                        self.push_ground_drop(
-                            victim_pos + vec2(8.0, -5.0),
-                            DropItem::Ammo {
-                                caliber: cal,
-                                count: cal.pickup_box_count(),
-                            },
-                        );
-                    }
+                let victim = self.fighters[target].as_mut().unwrap();
+                victim.death_batch += 1;
+                let batch = (victim.loot_owner, victim.death_batch);
+                victim.loadout.slots = [None; 4];
+                let inventory = victim.inventory.take_death_loot();
+                self.drops
+                    .retain(|d| !d.death.is_some_and(|(owner, _)| owner == batch.0));
+                for (n, item) in victim_slots
+                    .into_iter()
+                    .flatten()
+                    .map(DropItem::Slot)
+                    .chain(victim_armor.map(DropItem::Armor))
+                    .chain(inventory)
+                    .enumerate()
+                {
+                    let angle = n as f32 * 2.4;
+                    let pos = victim_pos + Vec2::from_angle(angle) * (n as f32).sqrt().min(3.) * 4.;
+                    self.place_loot(victim_pos, pos, item, Some(batch));
                 }
             }
         }
@@ -4327,6 +4426,9 @@ impl Battle {
                         self.world_cues.push(SoundCue::SpearDrop { pos: d.pos });
                     }
                 }
+                return true;
+            }
+            if d.death.is_some() {
                 return true;
             }
             d.ttl -= dt;
@@ -5122,58 +5224,47 @@ impl Battle {
                 }
             }
 
-            let mut drop_buf = [DropInfo {
-                pos: Vec2::ZERO,
-                weapon: None,
-                throwable: None,
-                armor: None,
-                ammo: None,
-                ttl: 0.,
-            }; 16];
-            let mut drop_len = 0usize;
-            if !smoke_blinded {
-                for dr in self.drops.iter().filter(|d| d.landing.is_none()) {
-                    if drop_len >= drop_buf.len() {
-                        break;
-                    }
-                    let (drop_weapon, drop_throwable, drop_armor, drop_ammo) = match dr.item {
-                        DropItem::Slot(SlotEntry {
-                            item: SlotItem::Weapon(w),
-                            ..
-                        }) => (Some(w), None, None, None),
-                        DropItem::Slot(SlotEntry {
-                            item: SlotItem::Throwable(g),
-                            count,
-                            ..
-                        }) => (None, Some((g, count)), None, None),
-                        DropItem::Armor(vest) => (None, None, Some(vest), None),
-                        DropItem::Ammo { caliber, count } => {
-                            (None, None, None, Some((caliber, count)))
-                        }
-                        _ => continue,
-                    };
-                    if screen_vis.contains(dr.pos)
-                        && (fog::can_see_with_smoke(
-                            &self.board,
-                            f.pos,
-                            f.facing,
-                            f.lift > 0.,
-                            &active_smokes,
-                            dr.pos,
-                        ) || f.pos.distance_squared(dr.pos) <= (INTERACT_RADIUS * 1.4).powi(2))
-                    {
-                        drop_buf[drop_len] = DropInfo {
-                            pos: dr.pos,
-                            weapon: drop_weapon,
-                            throwable: drop_throwable,
-                            armor: drop_armor,
-                            ammo: drop_ammo,
-                            ttl: dr.ttl,
+                let mut drop_buf = Vec::new();
+                if !smoke_blinded {
+                    for dr in self.drops.iter().filter(|d| d.landing.is_none()) {
+                        let (drop_weapon, drop_throwable, drop_armor, drop_ammo) = match dr.item {
+                            DropItem::Slot(SlotEntry {
+                                item: SlotItem::Weapon(w),
+                                ..
+                            }) => (Some(w), None, None, None),
+                            DropItem::Slot(SlotEntry {
+                                item: SlotItem::Throwable(g),
+                                count,
+                                ..
+                            }) => (None, Some((g, count)), None, None),
+                            DropItem::Armor(vest) => (None, None, Some(vest), None),
+                            DropItem::Ammo { caliber, count } => {
+                                (None, None, None, Some((caliber, count)))
+                            }
+                            _ => continue,
                         };
-                        drop_len += 1;
+                        if screen_vis.contains(dr.pos)
+                            && (fog::can_see_with_smoke(
+                                &self.board,
+                                f.pos,
+                                f.facing,
+                                f.lift > 0.,
+                                &active_smokes,
+                                dr.pos,
+                            ) || f.pos.distance_squared(dr.pos)
+                                <= (INTERACT_RADIUS * 1.4).powi(2))
+                        {
+                            drop_buf.push(DropInfo {
+                                pos: dr.pos,
+                                weapon: drop_weapon,
+                                throwable: drop_throwable,
+                                armor: drop_armor,
+                                ammo: drop_ammo,
+                                ttl: dr.ttl,
+                            });
+                        }
                     }
                 }
-            }
 
             let mut teammate_buf = [VisibleTeammate {
                 id: 0,
@@ -5304,7 +5395,7 @@ impl Battle {
                 team_messages: &msg_buf[..msg_len],
                 incoming_shots: &shot_buf[..shot_len],
                 visible_crates: &crate_buf[..crate_len],
-                visible_drops: &drop_buf[..drop_len],
+                visible_drops: &drop_buf,
             };
                 let fresh_input = if let Some(custom) = f.custom_bot.as_mut() {
                     custom.drive(&view)
@@ -5672,7 +5763,7 @@ impl Battle {
             // Firing or attacking immediately removes spawn invulnerability!
             f.invuln_timer = 0.0;
             f.last_attack = self.time;
-            let kit = f.loadout.active_attachments();
+
             let shot_height = GRIP_HEIGHT + f.lift;
             let cadence = if is_server_human {
                 0.0
@@ -5820,8 +5911,7 @@ impl Battle {
                                 })
                             });
                             for _ in 0..pellets {
-                                let dir =
-                                    s.muzzle_direction_scaled(muzzle_base, kit.spread_multiplier());
+                                let dir = s.muzzle_direction_scaled(muzzle_base, 1.0);
                                 if point_blank {
                                     let barrel_distance =
                                         (muzzle_on_floor - f.pos).dot(dir).max(0.0);
@@ -5941,10 +6031,7 @@ impl Battle {
                                 (safe_origin, safe_muzzle, single_muzzle_base)
                             };
                         for _ in 0..pellets {
-                            let dir = s.muzzle_direction_scaled(
-                                single_muzzle_base,
-                                kit.spread_multiplier(),
-                            );
+                            let dir = s.muzzle_direction_scaled(single_muzzle_base, 1.0);
                             let spawn_barrel = (safe_muzzle - safe_origin).dot(dir).max(0.0);
                             let cand_pos = safe_muzzle - dir * spawn_barrel;
                             let (spawn_pos, visible_after) = if spawn_barrel <= 0.01
@@ -7970,6 +8057,7 @@ mod tests {
                         assert_eq!(caliber, AmmoCaliber::Mm556);
                         assert!((20..=40).contains(&count));
                     }
+                    DropItem::Attachment(a) => assert!(AttachmentKind::ALL.contains(&a)),
                     _ => panic!("unexpected drop type from merged airdrop"),
                 }
             }
@@ -8532,8 +8620,8 @@ mod tests {
         let f = battle.fighters[0].as_ref().unwrap();
         assert_eq!(f.arm.rounds(), Some(before - 1));
         let Arm::Magazine(g) = &f.arm else { panic!("expected magazine") };
-        assert!((g.recoil_mult - 0.68).abs() < 0.0001);
-        assert!((g.spread_mult - 0.90).abs() < 0.0001);
+        assert!((g.recoil_mult - 1.0).abs() < 0.0001);
+        assert!((g.spread_mult - 1.0).abs() < 0.0001);
         assert_eq!(impacts.len(), 1);
         let (attacker, victim, damage) = impacts[0];
         assert_eq!((attacker, victim), (0, 1));
@@ -8588,10 +8676,246 @@ mod tests {
             if rounds.is_some() {
                 assert_eq!(f.reserve_ammo(), Some(7), "{w:?}");
                 if let Arm::Magazine(g) = &f.arm {
-                    assert_eq!(g.recoil_mult, kit.recoil_multiplier());
-                    assert_eq!(g.spread_mult, kit.spread_multiplier());
+                    assert_eq!(g.recoil_mult, 1.0);
+                    assert_eq!(g.spread_mult, 1.0);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn server_authoritative_death_kit_owner_transfer_and_empty_batch() {
+        use crate::{
+            attachments::WeaponAttachments,
+            inventory::InvItemKind,
+            net::protocol::{NetDrop, decode_packet, encode_packet},
+        };
+        for mode in [
+            PlayMode::ControlPoint,
+            PlayMode::TeamDeathmatch,
+            PlayMode::Legacy,
+        ] {
+            let mut b = network_duel();
+            b.rules.play_mode = mode;
+            let w = WeaponKind::Frost;
+            let scope = AttachmentKind::Scope8;
+            let mut kit = WeaponAttachments::new();
+            kit.install(scope, [true; 6]).unwrap();
+            let gun = SlotEntry::weapon_with(w, Some(0), kit);
+            let f = b.fighters[1].as_mut().unwrap();
+            f.invuln_timer = 0.;
+            f.armor = ArmorState::NONE;
+            f.slot.weapon = w;
+            f.loadout = Loadout::single_weapon(w);
+            f.loadout.slots[0] = Some(gun);
+            f.arm = Arm::new_with_ammo(w, Some(0), &b.tuning, &b.profiles);
+            f.inventory.clear();
+            f.inventory.equip_backpack(BackpackKind::Lv3);
+            assert!(
+                f.inventory
+                    .add_item(InvItemKind::Attachment(scope))
+                    .is_none()
+            );
+            for caliber in AmmoCaliber::ALL {
+                assert!(
+                    f.inventory
+                        .add_item(InvItemKind::Ammo { caliber, count: 3 })
+                        .is_none()
+                );
+            }
+            let owner = f.loot_owner;
+            assert!(b.score_hit(0, 1, 50000, Vec2::X, DamageSource::Bullet) > 0);
+            assert_eq!(b.score_hit(0, 1, 50000, Vec2::X, DamageSource::Bullet), 0);
+            assert_eq!(b.drops.len(), 9);
+            let data: Vec<_> = b
+                .drops
+                .iter()
+                .map(|d| NetDrop::from_item(d.id, d.pos.x, d.pos.y, d.age, d.ttl, d.item))
+                .collect();
+            let wire: Vec<NetDrop> = decode_packet(&encode_packet(&data).unwrap()).unwrap();
+            assert_eq!(
+                wire.iter()
+                    .filter(|d| matches!(d.to_item(),DropItem::Attachment(a) if a==scope))
+                    .count(),
+                1
+            );
+            assert_eq!(
+                wire.iter()
+                    .filter(|d| matches!(d.to_item(),DropItem::Slot(e) if e==gun))
+                    .count(),
+                1
+            );
+            for cal in AmmoCaliber::ALL {
+                assert!(wire.iter().any(
+                    |d| matches!(d.to_item(),DropItem::Ammo{caliber,count:3} if caliber==cal)
+                ));
+            }
+            let drop = wire.iter().find(|d| d.kind_tag == 0).unwrap();
+            let pos = vec2(drop.x, drop.y);
+            b.fighters[0].as_mut().unwrap().pos = pos;
+            let mut game = Box::new(crate::game::Game::for_map(crate::arena::Map::Combat));
+            game.battle = Some(Box::new(b));
+            game.slot_inventory(0, None);
+            let b = game.battle.as_mut().unwrap();
+            assert!(!b.drops.iter().any(|d| d.id == drop.id));
+            let new = b.fighters[0].as_mut().unwrap();
+            assert_eq!(new.loadout.active_entry(), Some(gun));
+            assert_eq!(new.arm.rounds(), Some(0));
+            assert_eq!(crate::authority::snapshot_fighter(0, new).held_attachments, kit);
+            new.invuln_timer = 0.;
+            new.armor = ArmorState::NONE;
+            b.push_ground_drop(pos, DropItem::Attachment(scope));
+            let old = b.fighters[1].as_mut().unwrap();
+            old.pos = pos;
+            old.hp = max_hp();
+            old.damage_window_timer = 0.;
+            assert_eq!(old.inventory.items.len(), 0);
+            assert!(old.inventory.backpack.is_none());
+            assert!(b.score_hit(0, 1, 50000, Vec2::X, DamageSource::Bullet) > 0);
+            assert!(
+                b.drops
+                    .iter()
+                    .all(|d| d.death.is_none_or(|(o, _)| o != owner))
+            );
+            assert_eq!(b.drops.len(), 1);
+            assert!(b.score_hit(1, 0, 50000, Vec2::X, DamageSource::Bullet) > 0);
+            assert!(
+                b.drops
+                    .iter()
+                    .any(|d| matches!(d.item,DropItem::Slot(e) if e==gun) && d.death.is_some())
+            );
+        }
+    }
+
+    #[test]
+    fn server_authoritative_bot_bag_and_spare_kit_survive_respawn() {
+        use crate::{attachments::WeaponAttachments, inventory::InvItemKind};
+        let mut b = network_duel();
+        let f = b.fighters[1].as_mut().unwrap();
+        f.invuln_timer = 0.;
+        f.slot.role = Role::Bot(Level::Easy);
+        f.inventory.clear();
+        f.inventory.equip_backpack(BackpackKind::Lv3);
+        let mut kit = WeaponAttachments::new();
+        for a in AttachmentKind::ALL {
+            kit.install(a, [true; 6]).unwrap();
+        }
+        let spare = SlotEntry::weapon_with(WeaponKind::Frost, Some(2), kit);
+        f.loadout.slots[1] = Some(spare);
+        f.loadout.slots[3] = Some(SlotEntry::throwable(GrenadeKind::Smoke, 2));
+        assert!(
+            f.inventory
+                .add_item(InvItemKind::from_slot_entry(spare))
+                .is_none()
+        );
+        let pos = f.pos;
+        assert!(b.score_hit(0, 1, 50000, Vec2::X, DamageSource::Bullet) > 0);
+        assert!(
+            !b.drops
+                .iter()
+                .any(|d| matches!(d.item, DropItem::Ammo { .. } | DropItem::Attachment(_)))
+        );
+        for _ in 0..90 {
+            b.push_ground_drop(pos, DropItem::Attachment(AttachmentKind::Laser));
+        }
+        for _ in 0..1200 {
+            b.update_step(None, 1. / 60., false);
+        }
+        assert!(b.fighters[1].as_ref().unwrap().hp > 0.);
+        assert_eq!(
+            b.drops
+                .iter()
+                .filter(|d| matches!(d.item,DropItem::Slot(e) if e==spare))
+                .count(),
+            2
+        );
+        assert!(
+            b.drops
+                .iter()
+                .any(|d| matches!(d.item,DropItem::Slot(e) if e.count==2))
+        );
+        assert!(b.drops.iter().all(|d| d.death.is_some()));
+    }
+
+    #[test]
+    fn server_authoritative_partial_pickup_and_seat_reuse() {
+        use crate::{
+            game::{Game, VicinityRef},
+            inventory::InvItemKind,
+            inventory_action::{InventoryAction, PendingOrigin},
+        };
+        let mut b = network_duel();
+        let pos = b.fighters[0].as_ref().unwrap().pos;
+        let f = b.fighters[1].as_mut().unwrap();
+        f.invuln_timer = 0.;
+        f.hp = 1.;
+        f.pos = pos;
+        f.armor = ArmorState::from_level(ArmorLevel::Lv1);
+        let mut expected = f.armor;
+        expected.absorb(200, DamageSource::Bullet);
+        f.inventory.clear();
+        let mag = AmmoCaliber::Magnum;
+        f.inventory.add_item(InvItemKind::Ammo {
+            caliber: mag,
+            count: 7,
+        });
+        let first = f.loot_owner;
+        b.score_hit(0, 1, 200, Vec2::X, DamageSource::Bullet);
+        assert!(
+            b.drops
+                .iter()
+                .any(|d| matches!(d.item,DropItem::Armor(v) if v==expected))
+        );
+        let ammo = *b
+            .drops
+            .iter()
+            .find(|d| matches!(d.item, DropItem::Ammo { .. }))
+            .unwrap();
+        let f = b.fighters[0].as_mut().unwrap();
+        f.inventory.clear();
+        f.inventory.add_item(InvItemKind::Ammo {
+            caliber: mag,
+            count: 23,
+        });
+        let mut game = Box::new(Game::for_map(crate::arena::Map::Combat));
+        game.battle = Some(Box::new(b));
+        for _ in 0..2 {
+            game.slot_inventory(
+                0,
+                Some(InventoryAction::Quick(PendingOrigin::Vicinity(
+                    VicinityRef::SkirmishDrop(ammo.id),
+                ))),
+            );
+            let b = game.battle.as_ref().unwrap();
+            assert_eq!(
+                b.fighters[0].as_ref().unwrap().inventory.ammo_count(mag),
+                25
+            );
+            assert!(b.drops.iter().any(|d| d.id == ammo.id
+                && d.death == ammo.death
+                && matches!(d.item, DropItem::Ammo { count: 5, .. })));
+        }
+        let b = game.battle.as_mut().unwrap();
+        b.fighters[1] = network_duel().fighters[1].take();
+        let next = b.fighters[1].as_mut().unwrap();
+        next.invuln_timer = 0.;
+        next.pos = pos;
+        assert_ne!(next.loot_owner, first);
+        b.score_hit(0, 1, 50000, Vec2::X, DamageSource::Bullet);
+        assert!(b.drops.iter().any(|d| d.id == ammo.id));
+        assert!(
+            b.drops
+                .iter()
+                .any(|d| d.death.is_some_and(|(owner, _)| owner != first))
+        );
+        for a in AttachmentKind::ALL {
+            b.config.crate_pool |= excluded_part(a);
+        }
+        assert!(b.roll_part().is_none());
+        for a in AttachmentKind::ALL {
+            b.config.crate_pool ^= excluded_part(a);
+            assert!(matches!(b.roll_part(),Some(DropItem::Attachment(actual)) if actual==a));
+            b.config.crate_pool ^= excluded_part(a);
         }
     }
 

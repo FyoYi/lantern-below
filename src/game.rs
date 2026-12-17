@@ -1176,6 +1176,7 @@ impl Game {
         {
             return;
         }
+        game.player.profiles = battle.profiles.clone();
         game.player.pos = f.pos;
         game.player.aim = f.facing;
         game.player.armor = f.armor;
@@ -1514,6 +1515,31 @@ impl Game {
         if let Some(b) = &mut self.battle {
             b.apply_profiles(&profiles);
         }
+        if !self.battle.as_ref().is_some_and(|b| b.server_authoritative) {
+            for item in self
+                .player
+                .inventory
+                .reconcile_parts(&mut self.player.loadout, &profiles)
+            {
+                self.inv_drop_to_ground(InvItemKind::from_drop_item(item));
+            }
+            if let Some(b) = &mut self.battle {
+                b.sync_human_loadout(self.player.loadout);
+            }
+            if let Some(range) = &mut self.training {
+                let mut loose = Vec::new();
+                for d in &mut range.dropped {
+                    if let SlotItem::Weapon(w) = d.entry.item {
+                        let mut parts = Vec::new();
+                        d.entry.attachments.detach_invalid(w, &profiles, &mut parts);
+                        loose.extend(parts.into_iter().map(|a| (a, d.pos)));
+                    }
+                }
+                for (a, pos) in loose {
+                    range.drop_attachment(a, pos, self.time);
+                }
+            }
+        }
         self.player.profiles = profiles;
         self.player.dagger = Dagger::default();
         self.player.dagger_throw = Spear::default();
@@ -1662,6 +1688,14 @@ impl Game {
                 self.player.apply_active_slot(false);
                 if let Some(b) = &mut self.battle {
                     b.sync_human_loadout(self.player.loadout);
+                    if let Some(f) = b
+                        .fighters
+                        .iter_mut()
+                        .flatten()
+                        .find(|f| f.slot.role == crate::editor::Role::Human)
+                    {
+                        f.inventory.clone_from(&self.player.inventory);
+                    }
                     b.detonate_human_grenade_in_hand(gkind, self.player.pos);
                 } else {
                     let det = self.grenades.detonate_immediate(
@@ -1730,7 +1764,7 @@ impl Game {
         } else {
             controls
         };
-        let attack = if active {
+        let mut attack = if active {
             self.update_player(dt, combat_controls)
         } else {
             None
@@ -1740,9 +1774,31 @@ impl Game {
         if let Map::Skirmish(_) = self.map
             && let Some(b) = &mut self.battle
         {
-            if !dedicated && self.player.weapon == Some(WeaponKind::Frost) {
+            if !dedicated && b.human().is_some_and(|f| f.hp > 0.) {
+                if let Some(f) = b
+                    .fighters
+                    .iter_mut()
+                    .flatten()
+                    .find(|f| f.slot.role == crate::editor::Role::Human)
+                {
+                    f.inventory.clone_from(&self.player.inventory);
+                }
                 self.player.save_active_ammo();
-                b.sync_human_loadout(self.player.loadout);
+                let mut mirrored = self.player.loadout;
+                if let Some(SlotEntry {
+                    item: SlotItem::Weapon(w),
+                    ..
+                }) = mirrored.slots[SLOT_SIDEARM]
+                {
+                    mirrored.thrown = match w {
+                        WeaponKind::Spear => !matches!(self.spear_location, ThrowLocation::Carried),
+                        WeaponKind::Dagger => {
+                            !matches!(self.dagger_location, ThrowLocation::Carried)
+                        }
+                        _ => false,
+                    };
+                }
+                b.sync_human_loadout(mirrored);
             }
             if !dedicated && (attack.is_some() || self.player.spear.is_braced()) {
                 b.cancel_human_invuln();
@@ -1881,11 +1937,18 @@ impl Game {
                     }
                 }
             }
-            // Offline players own their inventory outside the authority fighter.
-            if b.human().is_some_and(|f| f.hp <= 0.) {
-                for item in self.player.inventory.take_airdrop_loot() {
-                    b.push_ground_drop(self.player.pos + vec2(6., -4.), item);
-                }
+            // The fighter mirror was drained by the lethal hit. Discard its local copy.
+            if let Some(f) = b
+                .human()
+                .filter(|f| f.hp <= 0. && f.loadout.slots.iter().all(Option::is_none))
+            {
+                self.player.inventory.clear();
+                self.player.loadout = f.loadout;
+                attack = None;
+                self.player.weapon = None;
+                self.spear_location = ThrowLocation::Carried;
+                self.dagger_location = ThrowLocation::Carried;
+                self.player.grenade_hand.reset();
             }
             if hurt_player {
                 if self.player.invulnerable <= 0. {
@@ -2432,9 +2495,9 @@ impl Game {
         let (speed, running) = player.movement_speed(controls.run, controls.movement);
         let step = player.move_intent(map, controls.movement * speed, dt);
         let moving = step.length_squared() > 0.0001;
-        let kit = player.loadout.active_attachments();
-        let recoil_mult = kit.recoil_multiplier();
-        let spread_mult = kit.spread_multiplier();
+
+        let recoil_mult = 1.0;
+        let spread_mult = 1.0;
         player.carbine.recoil_mult = recoil_mult;
         player.carbine.spread_mult = spread_mult;
         player.shotgun.recoil_mult = recoil_mult;
@@ -3249,7 +3312,7 @@ impl Game {
                                 self.sounds.push(SoundCue::Equip(w));
                             }
                         } else {
-                            b.restore_human_drop(at, crate::editor::combat::DropItem::Slot(entry));
+                            b.refund_pickup(at, crate::editor::combat::DropItem::Slot(entry));
                         }
                     }
                     crate::editor::combat::DropItem::Backpack(kind)
@@ -3264,7 +3327,7 @@ impl Game {
                             .inventory
                             .add_item(InvItemKind::from_drop_item(other))
                         {
-                            b.restore_human_drop(at, rem.to_drop_item());
+                            b.refund_pickup(at, rem.to_drop_item());
                         } else {
                             self.sounds.push(SoundCue::SpearPickup);
                         }
@@ -3795,6 +3858,15 @@ impl Game {
         slot_idx: usize,
         item: InvItemKind,
     ) -> Result<Option<InvItemKind>, InvItemKind> {
+        if let InvItemKind::Weapon {
+            kind, attachments, ..
+        } = item
+            && attachments.slots.iter().enumerate().any(|(i, a)| {
+                a.is_some_and(|a| a.slot().index() != i || !self.player.profiles.allows(kind, a))
+            })
+        {
+            return Err(item);
+        }
         let Some(entry) = item.to_slot_entry() else {
             return Err(item);
         };
@@ -3922,6 +3994,9 @@ impl Game {
         else {
             return Err(att);
         };
+        if !self.player.profiles.allows(kind, att) {
+            return Err(att);
+        }
         let enabled = self.player.profiles.attachment_slots(kind);
         let Some(kit) = self.player.loadout.slot_attachments_mut(slot_idx) else {
             return Err(att);
@@ -3968,8 +4043,9 @@ impl Game {
                     None
                 };
                 if let Some(slot_idx) = candidate {
-                    let _ = self.inv_equip_to_slot(slot_idx, item);
-                    return true;
+                    if self.inv_equip_to_slot(slot_idx, item).is_ok() {
+                        return true;
+                    }
                 }
             }
             InvItemKind::Backpack(kind) if self.player.inventory.backpack.is_none() => {
@@ -3982,7 +4058,17 @@ impl Game {
             | InvItemKind::Ammo { .. }
             | InvItemKind::Attachment(_) => {}
         }
-        self.inv_store_or_drop(item);
+        if let VicinityRef::SkirmishDrop(_) = vref {
+            if let Some(rem) = self.player.inventory.add_item(item) {
+                self.battle
+                    .as_mut()
+                    .unwrap()
+                    .refund_pickup(self.player.pos, rem.to_drop_item());
+                return rem != item;
+            }
+        } else {
+            self.inv_store_or_drop(item);
+        }
         true
     }
 
@@ -4503,6 +4589,7 @@ mod tests {
         use crate::inventory_action::{InventoryAction, PendingOrigin, mod_cell_rect};
         use crate::net::protocol::{NetSlotEntry, encode_packet, decode_packet};
         let mut game = training_with_weapon(WeaponKind::Carbine);
+        game.player.inventory.equip_backpack(BackpackKind::Lv3);
         let idx = game.player.loadout.active;
         for att in AttachmentKind::ALL {
             let item = InvItemKind::Attachment(att);
@@ -4521,6 +4608,107 @@ mod tests {
             assert_eq!(game.player.loadout.active_attachments().get(att.slot()), None);
             assert_eq!(game.player.inventory.items.iter().filter(|e| e.kind == item).count(), 1);
         }
+    }
+
+    #[test]
+    fn offline_death_mirror_keeps_one_scope_on_frost_and_one_loose() {
+        use crate::attachments::WeaponAttachments;
+        use crate::editor::{
+            Setup,
+            board::{Board, MAX_SLOTS},
+            combat::{DropItem, Level, MatchRules, Role, Slot},
+        };
+        let mut slots: [Slot; MAX_SLOTS] = std::array::from_fn(|_| Slot::empty(ivec2(1, 1)));
+        slots[0] = Slot {
+            role: Role::Human,
+            weapon: WeaponKind::Carbine,
+            tile: ivec2(4, 5),
+            armor: ArmorLevel::None,
+        };
+        slots[1] = Slot {
+            role: Role::Bot(Level::Easy),
+            tile: ivec2(16, 5),
+            ..slots[0]
+        };
+        let config = crate::editor::MatchConfig::default();
+        let setup = Setup {
+            seed: 12,
+            board: Board::blank(),
+            slots,
+            fog_of_war: false,
+            config,
+            rules: MatchRules::legacy(&slots, config),
+        };
+        let mut game = Game::for_map(Map::Skirmish(setup));
+        let mut kit = WeaponAttachments::new();
+        let scope = AttachmentKind::Scope8;
+        kit.install(scope, [true; 6]).unwrap();
+        let gun = SlotEntry::weapon_with(WeaponKind::Frost, Some(2), kit);
+        game.player.loadout.slots[0] = Some(gun);
+        game.player.loadout.active = 0;
+        game.player.apply_active_slot(true);
+        game.player.inventory.clear();
+        game.player
+            .inventory
+            .add_item(InvItemKind::Attachment(scope));
+        game.update_step(1. / 60., Controls::default(), false, false);
+        let b = game.battle.as_mut().unwrap();
+        b.fighters[0].as_mut().unwrap().invuln_timer = 0.;
+        assert!(b.player_hit(0, 50000, DamageSource::Bullet) > 0);
+        game.update_step(1. / 60., Controls::default(), false, false);
+        let b = game.battle.as_ref().unwrap();
+        assert_eq!(b.drops.len(), 2);
+        assert_eq!(
+            b.drops
+                .iter()
+                .filter(|d| matches!(d.item,DropItem::Slot(e) if e==gun))
+                .count(),
+            1
+        );
+        assert_eq!(
+            b.drops
+                .iter()
+                .filter(|d| matches!(d.item,DropItem::Attachment(a) if a==scope))
+                .count(),
+            1
+        );
+        assert!(game.player.inventory.items.is_empty());
+        assert!(game.player.loadout.slots.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn attachment_hot_change_and_full_bag() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        let idx = game.player.loadout.active;
+        game.player.inventory.clear();
+        let a = AttachmentKind::Scope8;
+        game.inv_install_attachment(idx, a).unwrap();
+        while game
+            .player
+            .inventory
+            .add_item(InvItemKind::Attachment(AttachmentKind::Laser))
+            .is_none()
+        {}
+        let mut profiles = game.player.profiles.clone();
+        profiles.select_parts(WeaponKind::Carbine, a.slot(), AttachmentKind::RedDot.bit());
+        game.apply_profiles(profiles.clone());
+        game.apply_profiles(profiles);
+        assert_eq!(game.inv_install_attachment(idx, a), Err(a));
+        assert_eq!(game.player.loadout.active_attachments().get(a.slot()), None);
+        assert_eq!(
+            game.training
+                .as_ref()
+                .unwrap()
+                .dropped_attachments
+                .iter()
+                .filter(|d| d.kind == a)
+                .count(),
+            1
+        );
+        assert_eq!(
+            game.inv_install_attachment(idx, AttachmentKind::RedDot),
+            Ok(None)
+        );
     }
 
     fn training_with_weapon(kind: WeaponKind) -> Game {
@@ -5219,7 +5407,7 @@ mod tests {
     }
 
     #[test]
-    fn vertical_grip_and_muzzle_brake_reduce_live_weapon_recoil_and_spread() {
+    fn vertical_grip_and_muzzle_brake_leave_live_weapon_unchanged() {
         let mut game = training_with_weapon(WeaponKind::Carbine);
         let dt = 1.0 / 60.0;
         game.update(dt, Controls::default());
@@ -5231,8 +5419,8 @@ mod tests {
         assert_eq!(kit.install(AttachmentKind::VerticalGrip, open), Ok(None));
         assert_eq!(kit.install(AttachmentKind::MuzzleBrake, open), Ok(None));
         game.update(dt, Controls::default());
-        assert!((game.player.carbine.recoil_mult - 0.68).abs() < 1e-5);
-        assert!((game.player.carbine.spread_mult - 0.90).abs() < 1e-5);
+        assert!((game.player.carbine.recoil_mult - 1.0).abs() < 1e-5);
+        assert!((game.player.carbine.spread_mult - 1.0).abs() < 1e-5);
     }
 
     #[test]
@@ -5448,7 +5636,8 @@ mod tests {
             game.update(dt, Controls::default());
         }
         let moving = game.training.as_ref().unwrap().targets[3].pos;
-        game.player.pos = moving + Vec2::Y * 56.0;
+        // Keep the moving contact inside the full-damage segment for every spread roll.
+        game.player.pos = moving + Vec2::Y * 50.0;
         game.update(
             dt,
             Controls {

@@ -455,6 +455,15 @@ mod browser {
             let mut server = local(port);
             let mut browser = local(port);
             let mut custom = crate::profile::Profile::legacy();
+            use crate::{
+                attachments::{AttachmentKind, AttachmentSlot},
+                weapon::WeaponKind,
+            };
+            custom.weapons.select_parts(
+                WeaponKind::Frost,
+                AttachmentSlot::Optic,
+                AttachmentKind::Scope8.bit(),
+            );
             custom.combat.max_hp = 171.;
             custom.combat.frost_starting_ammo = 11.;
             let scope = crate::profile::enter(Some(std::sync::Arc::new(custom)));
@@ -508,6 +517,16 @@ mod browser {
             );
             let local_hp = crate::editor::combat::max_hp();
             {
+                let settings = &g
+                    .as_ref()
+                    .unwrap()
+                    .download
+                    .profile
+                    .as_ref()
+                    .unwrap()
+                    .weapons;
+                assert!(settings.allows(WeaponKind::Frost, AttachmentKind::Scope8));
+                assert!(!settings.allows(WeaponKind::Frost, AttachmentKind::Scope4));
                 let _scope = crate::profile::enter(g.as_ref().unwrap().download.profile.clone());
                 assert_eq!(crate::editor::combat::max_hp(), 171.);
                 assert_eq!(crate::ammo::AmmoCaliber::reserve(crate::weapon::WeaponKind::Frost), 11);

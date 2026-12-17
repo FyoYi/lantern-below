@@ -3,9 +3,7 @@ use crate::arena::{
 };
 use crate::armor::{ArmorLevel, ArmorState};
 use crate::balance::combat_balance;
-use crate::carbine::{
-    CarbineEffects, FLASH_TIME, LoosePart, SMOKE_TIME, TRACE_TIME, magazine_pose,
-};
+use crate::carbine::{CarbineEffects, FLASH_TIME, LoosePart, SMOKE_TIME, TRACE_TIME};
 use crate::editor::ai::{TEAM_MSG_HUD_TTL, TeamSignal};
 use crate::editor::combat::{Battle, DropItem, KillCause, PlayMode, ShopItem, SpawnChoice};
 use crate::game::{
@@ -1096,6 +1094,7 @@ fn draw_player(
         draw_held(
             weapons,
             kind,
+            player.loadout.active_attachments(),
             grip_origin + draw_drop,
             pose,
             player.facing_left,
@@ -1202,6 +1201,9 @@ fn draw_ground_drop(
         DropItem::Ammo { caliber, .. } => gear.draw_ammo(caliber, p, vec2(11.0, 11.0), WHITE),
         DropItem::Attachment(kind) => gear.draw_attachment(kind, p, vec2(11.0, 11.0), WHITE),
     }
+    if dr.ttl == f32::MAX {
+        return;
+    }
     let frac = (dr.ttl / crate::editor::combat::GROUND_DROP_TTL).clamp(0.0, 1.0);
     rect(ground.x - 7.0, ground.y + 3.0, 14.0, 2.0, INK);
     rect(
@@ -1274,6 +1276,7 @@ fn draw_rival(
         Some(SlotItem::Weapon(kind)) => draw_held(
             weapons,
             kind,
+            f.loadout.active_attachments(),
             grip_origin,
             f.pose(),
             left,
@@ -1356,6 +1359,7 @@ fn draw_visible_line(
 fn draw_held(
     weapons: &WeaponSprites,
     kind: WeaponKind,
+    mut kit: crate::attachments::WeaponAttachments,
     origin: Vec2,
     pose: HeldPose,
     left: bool,
@@ -1365,18 +1369,23 @@ fn draw_held(
     crossbow: Option<&crate::crossbow::Crossbow>,
 ) {
     if let Some(g) = gun
-        && let Some(art) = kind.magazine_art()
+        && kind.magazine_art().is_some()
         && g.magazine_detached()
     {
-        weapons.draw_without_magazine(kind, origin, pose, left, tint);
+        kit.remove(crate::attachments::AttachmentSlot::Magazine);
         if let Some(progress) = g.magazine_insertion() {
             let travel = if g.group == "smgs" { 12. } else { 7. };
-            let (center, angle) = magazine_pose(art, origin, pose, left, travel * (1. - progress));
+            let (center, angle) = crate::carbine::magazine_pose(
+                kind.magazine_art().unwrap(),
+                origin,
+                pose,
+                left,
+                travel * (1. - progress),
+            );
             weapons.draw_magazine(kind, center, angle, tint);
         }
-        return;
     }
-    weapons.draw(kind, origin, pose, left, tint);
+    weapons.draw_kit(kind, kit, origin, pose, left, tint);
     if kind == WeaponKind::Crossbow
         && let Some(cb) = crossbow
     {
@@ -1709,10 +1718,22 @@ pub fn draw_ui(
                         fighter_accent(b, i),
                     );
                     if let Some(SlotItem::Weapon(w)) = f.active_item() {
-                        weapons.draw_silhouette(w, vec2(WIDTH - 76., HEIGHT - 13.), IVORY);
+                        weapons.draw_hud(
+                            w,
+                            f.loadout.active_attachments(),
+                            vec2(WIDTH - 76., HEIGHT - 13.),
+                            vec2(32., 13.),
+                            1.,
+                            INK,
+                            IVORY,
+                        );
                         if b.server_authoritative {
                             let mut right = WIDTH - 8.;
-                            for part in f.loadout.active_attachments().slots.into_iter().flatten() {
+                            for part in crate::attachments::AttachmentSlot::ALL
+                                .into_iter()
+                                .rev()
+                                .filter_map(|s| f.loadout.active_attachments().get(s))
+                            {
                                 let text = part.short_name(language);
                                 right -= width(text, 0.62);
                                 outlined_label(text, right, HEIGHT - 27., 0.62, part.accent_color());
@@ -6479,7 +6500,7 @@ fn draw_slot_entry_drop(
     time: f32,
 ) {
     match entry.item {
-        SlotItem::Weapon(kind) => weapons.draw_display(kind, pos, dir),
+        SlotItem::Weapon(kind) => weapons.display_kit(kind, entry.attachments, pos, dir),
         SlotItem::Throwable(gkind) => {
             let p = pos.round();
             rect(p.x - 5.0, p.y - 5.0, 10.0, 9.0, INK);
@@ -6996,7 +7017,15 @@ fn draw_loadout_hud(
         let off_center = vec2(icon_x, y - 1.0 - idx as f32 * 10.0);
         match entry.item {
             SlotItem::Weapon(kind) => {
-                weapons.draw_silhouette_box(kind, off_center, off_bounds, 0.78, INK, off_tint);
+                weapons.draw_hud(
+                    kind,
+                    entry.attachments,
+                    off_center,
+                    off_bounds,
+                    0.78,
+                    INK,
+                    off_tint,
+                );
             }
             SlotItem::Throwable(gkind) => {
                 draw_throwable_silhouette_outlined(gkind, off_center, 1.0, INK, off_tint);
@@ -7018,7 +7047,15 @@ fn draw_loadout_hud(
     };
     match entry.item {
         SlotItem::Weapon(kind) => {
-            weapons.draw_silhouette_box(kind, main_center, main_bounds, 1.0, INK, IVORY);
+            weapons.draw_hud(
+                kind,
+                entry.attachments,
+                main_center,
+                main_bounds,
+                1.0,
+                INK,
+                IVORY,
+            );
 
             if let Some((rounds, reserve, mode, reload, big_txt, sub_txt, big_x, sub_x)) =
                 firearm_layout

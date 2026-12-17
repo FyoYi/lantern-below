@@ -1101,6 +1101,12 @@ impl Editor {
                         self.config.target_kills.saturating_add(step).min(500);
                     return Action::Edit;
                 }
+                for a in crate::attachments::AttachmentKind::ALL {
+                    if part_button(a.index()).contains(p) {
+                        self.config.crate_pool ^= super::combat::excluded_part(a);
+                        return Action::Edit;
+                    }
+                }
                 if INT_DEC.contains(p) {
                     self.config.crate_interval =
                         self.config.crate_interval.saturating_sub(5).max(5);
@@ -1837,6 +1843,22 @@ impl Editor {
                     IVORY,
                 );
                 button(CNT_INC, "+", p, false, self.config.crate_count < 6);
+                fitted(
+                    tr("Airdrop attachments", "空投配件 · 亮色允许"),
+                    246.,
+                    157.,
+                    200.,
+                    MUTED,
+                );
+                for a in crate::attachments::AttachmentKind::ALL {
+                    fitted_button(
+                        part_button(a.index()),
+                        a.short_name(lang),
+                        p,
+                        self.config.crate_pool & super::combat::excluded_part(a) == 0,
+                        true,
+                    );
+                }
             } else {
                 let bal = combat_balance();
                 fitted(tr("Active zones", "同场据点数量"), 246., 123., 130., MUTED);
@@ -2132,4 +2154,13 @@ mod online_editor_tests {
         assert_eq!(edited.rules.zone_count, 2);
         assert!(!edited.fog_of_war);
     }
+}
+
+fn part_button(i: usize) -> Rect {
+    Rect::new(
+        245. + (i % 5) as f32 * 45.,
+        169. + (i / 5) as f32 * 20.,
+        44.,
+        18.,
+    )
 }

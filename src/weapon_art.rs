@@ -1,3 +1,4 @@
+use crate::attachments::{AttachmentSlot, WeaponAttachments};
 use crate::carbine::GRIP as CARBINE_GRIP;
 use crate::shotgun;
 use crate::spear::LENGTH_SCALE;
@@ -44,6 +45,7 @@ fn art(kind: WeaponKind) -> Art {
     Art { png, grip }
 }
 
+#[derive(Clone)]
 struct Sprite {
     texture: Texture2D,
     grip: Vec2,
@@ -57,45 +59,166 @@ struct HeldSprite {
 }
 
 pub struct WeaponSprites {
+    assembled: std::cell::RefCell<std::collections::HashMap<(usize, u16), Sprite>>,
     held: [HeldSprite; WeaponKind::ALL.len()],
 }
 
 fn load_weapon_image(kind: WeaponKind) -> Image {
-    if kind == WeaponKind::Crossbow {
+    let mut raw = if kind == WeaponKind::Crossbow {
         crate::crossbow::build_crossbow_sprite_image()
     } else {
         Image::from_file_with_format(art(kind).png, Some(ImageFormat::Png))
             .expect("embedded weapon sprite is a PNG")
+    };
+    // Keep the receiver, trigger and original hand pivot. Erase baked hardware.
+    use WeaponKind::*;
+    let masks: &[(u32, u32, u32, u32)] = match kind {
+        Frost => &[
+            (0, 0, 44, 2),
+            (13, 2, 26, 3),
+            (0, 2, 9, 10),
+            (16, 6, 22, 10),
+            (39, 0, 44, 10),
+        ],
+        Rifle => &[(0, 0, 37, 2), (0, 2, 8, 9)],
+        Carbine => &[
+            (0, 0, 26, 2),
+            (0, 2, 6, 11),
+            (15, 6, 19, 11),
+            (23, 0, 26, 11),
+        ],
+        Catalog2 => &[(0, 0, 20, 1), (0, 1, 5, 11), (9, 7, 15, 11)],
+        Shotgun => &[(0, 0, 39, 1), (0, 1, 8, 8)],
+        Pistol => &[(0, 0, 16, 1)],
+        Crossbow => &[(0, 0, 4, 12)],
+        _ => &[],
+    };
+    for &(x0, y0, x1, y1) in masks {
+        for x in x0..x1 {
+            for y in y0..y1 {
+                raw.set_pixel(x, y, BLANK);
+            }
+        }
     }
+    // Cap cut edges so the bare receiver has a continuous dark outline.
+    let edges: &[(u32, u32, u32)] = match kind {
+        Frost => &[(9, 3, 7), (38, 3, 5)],
+        Rifle => &[(8, 4, 6)],
+        Catalog2 => &[(5, 3, 5)],
+        Shotgun => &[(8, 4, 5)],
+        Carbine => &[(6, 3, 5), (22, 3, 5)],
+        _ => &[],
+    };
+    for &(x, start, end) in edges {
+        for y in start..=end {
+            raw.set_pixel(x, y, Color::from_rgba(16, 23, 34, 255));
+        }
+    }
+    if kind == WeaponKind::Catalog2 {
+        // Keep the compact V-9 recognizable after removing its stock and long magazine.
+        let dark = Color::from_rgba(17, 24, 36, 255);
+        for (y,x) in [(6,6),(7,6),(8,5),(9,5)] {
+            raw.set_pixel(x,y,dark);
+            raw.set_pixel(x+1,y,Color::from_rgba(95,104,121,255));
+            raw.set_pixel(x+2,y,dark);
+        }
+        for x in 10..14 { raw.set_pixel(x,3,dark); }
+    }
+    if kind == WeaponKind::Shotgun {
+        for pixel in raw
+            .get_image_data_mut()
+            .iter_mut()
+            .filter(|pixel| pixel[3] != 0)
+        {
+            let color = match (pixel[0], pixel[1], pixel[2]) {
+                (0, 0, 0) => [16, 23, 34],
+                (105, 106, 106) => [76, 101, 122],
+                (133, 133, 133) => [146, 171, 185],
+                (155, 173, 183) => [225, 235, 234],
+                (102, 57, 49) => [105, 62, 49],
+                (143, 86, 59) => [195, 143, 78],
+                _ => continue,
+            };
+            pixel[..3].copy_from_slice(&color);
+        }
+    }
+    raw
 }
 
+// Coordinates are relative to the original PNG. Order follows the wire slots.
+// Muzzle aligns to bore, optic sits above the rail, other parts meet the lower edge.
+fn mounts(kind: WeaponKind) -> [(i32, i32); 6] {
+    use WeaponKind::*;
+    match kind {
+        Frost => [(38, 2), (23, 6), (18, 3), (16, 6), (2, 2), (29, 5)],
+        Rifle => [(36, 1), (21, 5), (17, 2), (15, 6), (1, 3), (27, 4)],
+        Carbine => [(22, 2), (19, 5), (12, 2), (14, 5), (-1, 2), (23, 5)],
+        Shotgun => [(38, 0), (23, 6), (18, 1), (16, 5), (1, 3), (29, 5)],
+        Catalog2 => [(19, 1), (14, 5), (11, 1), (9, 6), (-2, 2), (18, 5)],
+        Pistol => [(15, 0), (8, 4), (7, 1), (3, 5), (-6, 2), (12, 4)],
+        Crossbow => [(18, 3), (12, 6), (9, 4), (7, 6), (-3, 4), (16, 6)],
+        _ => [(0, 0); 6],
+    }
+}
+fn compose(kind: WeaponKind, kit: WeaponAttachments) -> (Image, Vec2) {
+    let body = load_weapon_image(kind);
+    let mut layers = Vec::new();
+    let (mut x0, mut y0, mut x1, mut y1) = (0, 0, body.width as i32, body.height as i32);
+    for a in kit.slots.into_iter().flatten() {
+        let part = crate::gear_art::part_image(a);
+        let (mut x, mut y) = mounts(kind)[a.slot().index()];
+        if a.slot() == AttachmentSlot::Optic {
+            x -= part.width as i32 / 2;
+            y -= part.height as i32;
+        }
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x + part.width as i32);
+        y1 = y1.max(y + part.height as i32);
+        layers.push((part, x, y));
+    }
+    let mut out = Image::gen_image_color((x1 - x0) as u16, (y1 - y0) as u16, BLANK);
+    for (layer, x, y) in std::iter::once((body, 0, 0)).chain(layers) {
+        for j in 0..layer.height as u32 {
+            for i in 0..layer.width as u32 {
+                let c = layer.get_pixel(i, j);
+                if c.a > 0. {
+                    out.set_pixel((x - x0) as u32 + i, (y - y0) as u32 + j, c);
+                }
+            }
+        }
+    }
+    (out, art(kind).grip - vec2(x0 as f32, y0 as f32))
+}
 impl WeaponSprites {
+    fn fitted(&self, kind: WeaponKind, kit: WeaponAttachments) -> Sprite {
+        let mask = kit.slots.iter().flatten().fold(0, |m, a| m | a.bit());
+        if mask == 0 {
+            return self.held[kind as usize].sprite.clone();
+        }
+        let mut cache = self.assembled.borrow_mut();
+        cache
+            .entry((kind as usize, mask))
+            .or_insert_with(|| {
+                let (img, grip) = compose(kind, kit);
+                let texture = Texture2D::from_image(&img);
+                texture.set_filter(FilterMode::Nearest);
+                Sprite { texture, grip }
+            })
+            .clone()
+    }
     pub fn load() -> Self {
         let held = WeaponKind::ALL.map(|kind| {
             let spec = art(kind);
-            let mut image = load_weapon_image(kind);
-            if kind == WeaponKind::Shotgun {
-                for pixel in image
-                    .get_image_data_mut()
-                    .iter_mut()
-                    .filter(|pixel| pixel[3] != 0)
-                {
-                    let color = match (pixel[0], pixel[1], pixel[2]) {
-                        (0, 0, 0) => [16, 23, 34],
-                        (105, 106, 106) => [76, 101, 122],
-                        (133, 133, 133) => [146, 171, 185],
-                        (155, 173, 183) => [225, 235, 234],
-                        (102, 57, 49) => [105, 62, 49],
-                        (143, 86, 59) => [195, 143, 78],
-                        _ => continue,
-                    };
-                    pixel[..3].copy_from_slice(&color);
-                }
-            }
+            let image = load_weapon_image(kind);
             let texture = Texture2D::from_image(&image);
             texture.set_filter(FilterMode::Nearest);
             let detachable = kind.magazine_art().map(|(region, grip)| {
-                let (body, magazine) = separate_magazine(image.clone(), region);
+                // The ejecting service magazine is transient reload art only.
+                let original =
+                    Image::from_file_with_format(spec.png, Some(ImageFormat::Png)).unwrap();
+                let (_, magazine) = separate_magazine(original, region);
+                let body = image.clone();
                 let body = Texture2D::from_image(&body);
                 let magazine = Texture2D::from_image(&magazine);
                 body.set_filter(FilterMode::Nearest);
@@ -123,22 +246,43 @@ impl WeaponSprites {
                 detachable,
             }
         });
-        Self { held }
+        Self {
+            held,
+            assembled: Default::default(),
+        }
     }
 
     pub fn draw(&self, kind: WeaponKind, origin: Vec2, pose: HeldPose, flip: bool, tint: Color) {
+        self.draw_kit(kind, Default::default(), origin, pose, flip, tint)
+    }
+    pub fn draw_kit(
+        &self,
+        kind: WeaponKind,
+        kit: WeaponAttachments,
+        origin: Vec2,
+        pose: HeldPose,
+        flip: bool,
+        tint: Color,
+    ) {
         let scale = match kind {
             WeaponKind::Spear => vec2(WEAPON_SCALE * LENGTH_SCALE, WEAPON_SCALE),
             WeaponKind::Shotgun => Vec2::splat(shotgun::SPRITE_SCALE),
             _ => Vec2::splat(WEAPON_SCALE),
         };
-        self.held[kind as usize]
-            .sprite
-            .draw(origin, pose, flip, tint, scale);
+        self.fitted(kind, kit).draw(origin, pose, flip, tint, scale);
     }
 
     pub fn draw_display(&self, kind: WeaponKind, center: Vec2, direction: Vec2) {
-        let sprite = &self.held[kind as usize].sprite;
+        self.display_kit(kind, Default::default(), center, direction)
+    }
+    pub fn display_kit(
+        &self,
+        kind: WeaponKind,
+        kit: WeaponAttachments,
+        center: Vec2,
+        direction: Vec2,
+    ) {
+        let sprite = self.fitted(kind, kit);
         let scale = if kind == WeaponKind::Shotgun {
             shotgun::SPRITE_SCALE / WEAPON_SCALE
         } else {
@@ -228,7 +372,27 @@ impl WeaponSprites {
         rotated: bool,
         tint: Color,
     ) {
-        let texture = &self.held[kind as usize].sprite.texture;
+        self.box_kit(
+            kind,
+            Default::default(),
+            center,
+            bounds,
+            max_scale,
+            rotated,
+            tint,
+        )
+    }
+    pub fn box_kit(
+        &self,
+        kind: WeaponKind,
+        kit: WeaponAttachments,
+        center: Vec2,
+        bounds: Vec2,
+        max_scale: f32,
+        rotated: bool,
+        tint: Color,
+    ) {
+        let texture = &self.fitted(kind, kit).texture;
         let fit_bounds = if rotated {
             vec2(bounds.y, bounds.x)
         } else {
@@ -254,6 +418,22 @@ impl WeaponSprites {
         );
     }
 
+    pub fn draw_hud(
+        &self,
+        kind: WeaponKind,
+        kit: WeaponAttachments,
+        center: Vec2,
+        bounds: Vec2,
+        scale: f32,
+        outline: Color,
+        fill: Color,
+    ) {
+        if kit.slots.iter().any(Option::is_some) {
+            self.box_kit(kind, kit, center, bounds, scale, false, WHITE);
+        } else {
+            self.draw_silhouette_box(kind, center, bounds, scale, outline, fill);
+        }
+    }
     pub fn draw_without_magazine(
         &self,
         kind: WeaponKind,
@@ -383,11 +563,7 @@ mod tests {
                 .iter()
                 .filter(|px| px[3] > 0)
                 .count();
-            let fill_count = fill
-                .get_image_data()
-                .iter()
-                .filter(|px| px[3] > 0)
-                .count();
+            let fill_count = fill.get_image_data().iter().filter(|px| px[3] > 0).count();
             assert!(outline_count > 0, "empty outline for {}", kind.label());
             assert!(fill_count > 0, "empty fill for {}", kind.label());
             assert!(
@@ -444,10 +620,66 @@ fn frost_weapon_preview() {
                 std::fs::write(dir.join(format!("{kind:?}-{tag}.rgba")), layer.bytes).unwrap();
             }
             for flip in [false, true] {
-                let pose = kind.pose(if flip { -Vec2::X } else { Vec2::X }, flip, &Default::default(), 0.);
-                std::fs::write(dir.join(format!("{kind:?}-{flip}.txt")),
-                    format!("{} {} {} {} {}", grip.x, grip.y, pose.offset.x, pose.offset.y, WEAPON_SCALE)).unwrap();
+                let pose = kind.pose(
+                    if flip { -Vec2::X } else { Vec2::X },
+                    flip,
+                    &Default::default(),
+                    0.,
+                );
+                std::fs::write(
+                    dir.join(format!("{kind:?}-{flip}.txt")),
+                    format!(
+                        "{} {} {} {} {}",
+                        grip.x, grip.y, pose.offset.x, pose.offset.y, WEAPON_SCALE
+                    ),
+                )
+                .unwrap();
             }
+        }
+    }
+}
+
+#[test]
+fn attachment_offscreen_layers() {
+    use crate::attachments::AttachmentKind::*;
+    let output = std::env::var_os("LANTERN_ART_OUT").map(std::path::PathBuf::from);
+    for a in crate::attachments::AttachmentKind::ALL {
+        if let Some(out) = &output {
+            crate::gear_art::build_attachment_image(a)
+                .export_png(out.join(format!("{a:?}.png")).to_str().unwrap());
+        }
+    }
+    for kind in WeaponKind::ALL.into_iter().skip(3) {
+        for (name, parts) in [
+            ("bare", &[][..]),
+            ("scope", &[Scope8]),
+            (
+                "full",
+                &[Scope8, Suppressor, VerticalGrip, Extended, Stock, Laser],
+            ),
+            (
+                "alt",
+                &[RedDot, MuzzleBrake, VerticalGrip, Quick, Stock, Laser],
+            ),
+            ("mid", &[Scope4]),
+        ] {
+            let mut kit = WeaponAttachments::new();
+            for &a in parts {
+                kit.install(a, [true; 6]).unwrap();
+            }
+            let (img, grip) = compose(kind, kit);
+            if let Some(out) = &output {
+                img.export_png(out.join(format!("{kind:?}-{name}.png")).to_str().unwrap());
+                std::fs::write(
+                    out.join(format!("{kind:?}-{name}.txt")),
+                    format!("{} {}", grip.x, grip.y),
+                )
+                .unwrap();
+            }
+            for &a in parts {
+                assert_eq!(kit.remove(a.slot()), Some(a));
+            }
+            assert_eq!(compose(kind, kit).0.bytes, load_weapon_image(kind).bytes);
         }
     }
 }
