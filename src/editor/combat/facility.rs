@@ -13,11 +13,13 @@ pub const MARKS: [u16; 14] = [
 pub fn datum() -> Vec2 {
     home(1)
 }
-pub const DOCK: [(i32, i32); 5] = [(8, 6), (31, 19), (9, 20), (9, 28), (26, 35)];
+pub const DOCK: [(i32, i32); 5] = [(10, 6), (31, 19), (9, 20), (9, 28), (26, 35)];
 pub fn dock(room: usize) -> Vec2 {
     let (x, y) = DOCK[room];
     center(ivec2(x, y))
 }
+pub const ARMORY_EAST: i32 = 22;
+pub const CLASSIC_LINE: Vec2 = Vec2::new(896., 344.);
 pub fn zone(p: Vec2) -> usize {
     let t = cell(p);
     if t.x == 24 && (27..37).contains(&t.y) {
@@ -25,6 +27,8 @@ pub fn zone(p: Vec2) -> usize {
     }
     if t.y >= 27 {
         if t.x >= 22 { 4 } else { 3 }
+    } else if t.y < 14 && t.x < ARMORY_EAST {
+        0
     } else if t.x >= 19 {
         1
     } else if t.y >= 14 {
@@ -34,9 +38,9 @@ pub fn zone(p: Vec2) -> usize {
     }
 }
 const HOME: [(i32, i32); 14] = [
-    (8, 6),
+    (10, 6),
     (24, 2),
-    (36, 6),
+    (26, 6),
     (36, 13),
     (4, 31),
     (15, 31),
@@ -75,8 +79,9 @@ pub fn setup() -> Setup {
     for x in 0..44 {
         for y in 0..44 {
             let edge = x == 0 || y == 0 || x == 43 || y == 43;
-            let wall = (x == 19 && y < 27 && !matches!(y, 6 | 7 | 23 | 24))
-                || (y == 14 && x < 19 && !matches!(x, 3 | 4))
+            let wall = (x == ARMORY_EAST && y <= 14 && !matches!(y, 6 | 7))
+                || (x == 19 && (14..27).contains(&y) && !matches!(y, 23 | 24))
+                || (y == 14 && x < ARMORY_EAST && !matches!(x, 3 | 4))
                 || (y == 27 && !matches!(x, 9 | 10 | 24 | 39 | 40))
                 || (x == 22 && y > 27 && !matches!(y, 38 | 39))
                 || (matches!(x, 23 | 25) && (28..=37).contains(&y))
@@ -134,7 +139,7 @@ pub struct Meter {
     pub kills: u32,
     pub ttk: Option<(f32, u32)>,
     pub broken: Option<u32>,
-    pub(super) recent: VecDeque<(f32, u32)>,
+    pub(crate) recent: VecDeque<(f32, u32)>,
     first: f32,
     cycle: u32,
     // Keep aggregation by launch across frames and interleaved contacts.
@@ -360,6 +365,7 @@ pub struct Facility {
     pub room: usize,
     pub meter: Meter,
     pub targets: TargetSettings,
+    pub plates: Vec<crate::training::TrainingTarget>,
     pub tier: u8,
     pub breakable: bool,
     pub count: usize,
@@ -383,13 +389,13 @@ impl Facility {
         let mut racks = vec![];
         for (i, w) in [0, 1, 2, 4, 8, 5, 7, 6, 9, 3].into_iter().enumerate() {
             racks.push((
-                vec2(72. + i as f32 * 48., 96.),
+                vec2(80. + i as f32 * 64., 96.),
                 DropItem::Slot(SlotEntry::weapon(WeaponKind::ALL[w])),
             ))
         }
         for (i, caliber) in AmmoCaliber::ALL.into_iter().enumerate() {
             racks.push((
-                vec2(80. + i as f32 * 44., 160.),
+                vec2(80. + i as f32 * 60., 172.),
                 DropItem::Ammo {
                     caliber,
                     count: caliber.pickup_box_count(),
@@ -397,20 +403,20 @@ impl Facility {
             ))
         }
         for i in 0..3 {
-            let x = 376. + i as f32 * 64.;
+            let x = 488. + i as f32 * 80.;
             racks.push((
-                vec2(x, 160.),
+                vec2(x, 172.),
                 DropItem::Armor(ArmorState::from_level(ArmorLevel::ALL_VESTS[i])),
             ));
-            racks.push((vec2(x, 232.), DropItem::Backpack(BackpackKind::ALL[i])));
+            racks.push((vec2(x, 260.), DropItem::Backpack(BackpackKind::ALL[i])));
             racks.push((
-                vec2(112. + i as f32 * 64., 232.),
+                vec2(108. + i as f32 * 104., 260.),
                 DropItem::Slot(SlotEntry::throwable(GrenadeKind::ALL[i], 1)),
             ))
         }
         for (i, a) in [0, 2, 3, 4, 5, 1, 6, 7, 8, 9].into_iter().enumerate() {
             racks.push((
-                vec2(72. + i as f32 * 48., 336.),
+                vec2(80. + i as f32 * 64., 364.),
                 DropItem::Attachment(AttachmentKind::ALL[a]),
             ))
         }
@@ -420,6 +426,7 @@ impl Facility {
             flight: Default::default(),
             meter: Default::default(),
             targets,
+            plates: Vec::new(),
             tier: 0,
             breakable: false,
             count: 2,
@@ -555,8 +562,34 @@ impl Battle {
         }
         if d.room == 0 {
             for &(pos, item) in &d.racks {
-                if !self.drops.iter().any(|r| r.pos == pos && r.item == item) {
-                    self.push_ground_drop(pos, item);
+                if !self.drops.iter().any(|r| r.rack() && r.pos == pos) {
+                    // A rack is a stable pickup, separate from the timed loot budget.
+                    self.drops.push(GroundDrop {
+                        id: self.next_entity_id,
+                        origin: pos,
+                        pos,
+                        item,
+                        death: None,
+                        landing: None,
+                        age: 0.35,
+                        ttl: f32::MAX,
+                    });
+                    self.next_entity_id += 1;
+                }
+            }
+        }
+        for plate in &mut d.plates {
+            plate.advance(self.time, dt, d.targets);
+            if plate.knocked_at.is_none() {
+                let fire = self
+                    .grenades
+                    .point_in_fire(plate.pos, crate::training::TARGET_RADIUS);
+                let (units, _) = plate
+                    .burn
+                    .step_fire_damage(dt, fire.is_some(), fire.flatten());
+                if units > 0 {
+                    let dealt = plate.hit(self.time, units, Vec2::ZERO, DamageSource::Throwable);
+                    d.meter.recent.push_back((self.time, dealt));
                 }
             }
         }
@@ -700,6 +733,11 @@ impl Battle {
         self.grenades = Default::default();
         self.sound_events.clear();
         if let Some(d) = &mut self.facility {
+            d.plates = if d.room == 1 {
+                crate::training::classic_targets(d.targets, CLASSIC_LINE)
+            } else {
+                Vec::new()
+            };
             // A new body cannot inherit an unfinished 100 HP cycle.
             d.meter.cycle = 0;
             d.meter.cycle_hp = 0;
@@ -815,8 +853,10 @@ mod training_facility {
             pickup(&mut g, w);
             g.teleport(1);
             let p = home(1);
-            g.player.pos = p - Vec2::X * if w == WeaponKind::Saber { 21. } else { 50. };
-            g.player.aim = Vec2::X;
+            // Approach via the long lane. The expanded armory now occupies the west approach.
+            g.player.pos = p + Vec2::Y * if w == WeaponKind::Saber { 21. } else { 50. };
+            g.player.aim = -Vec2::Y;
+            assert!(!g.battle.as_ref().unwrap().board.blocked(g.player.pos, 8.));
             let mut t = Profile::factory().tuning;
             t.carbine.set(Field::Damage, 23.);
             t.carbine.set(Field::Pellets, 4.);
@@ -1294,7 +1334,7 @@ mod training_facility {
             assert_eq!(b.fighters[i].as_ref().unwrap().armor, expected);
         }
         let board = &b.board;
-        let t = ivec2(19, 3);
+        let t = ivec2(22, 3);
         assert!(board.blocked(center(t), 5.));
         assert_eq!(board.blocked_projectile(center(t), 1., 99.), Some(t));
         assert!(crate::editor::fog::has_line_of_sight(
@@ -1305,8 +1345,8 @@ mod training_facility {
         ));
         assert!(!crate::editor::fog::has_line_of_sight(
             board,
-            center(ivec2(18, 2)),
-            center(ivec2(20, 2)),
+            center(ivec2(21, 2)),
+            center(ivec2(23, 2)),
             false
         ));
         assert!(!Board::blank_with_side(44).glass(t));
@@ -1478,5 +1518,130 @@ mod training_facility {
         );
         assert!(g.player.active_throwable().is_none());
         assert_eq!(g.battle.as_ref().unwrap().grenades.active.len(), 1);
+    }
+
+    #[test]
+    fn training_stable_racks() {
+        let mut g = game();
+        let ids = |g: &Game| {
+            g.battle
+                .as_ref()
+                .unwrap()
+                .drops
+                .iter()
+                .filter(|r| r.rack())
+                .map(|d| d.id)
+                .collect::<Vec<_>>()
+        };
+        let first = ids(&g);
+        assert_eq!(first.len(), 35);
+        for frame in 1..=1805 {
+            if frame == 700 {
+                g.teleport(1);
+            }
+            if frame == 1300 {
+                g.teleport(0);
+            }
+            g.update(DT, Controls::default());
+            assert_eq!(ids(&g), first);
+            if matches!(frame, 600 | 1200 | 1800) {
+                println!(
+                    "frame={frame} room={} stable={} first={}",
+                    g.drill().unwrap().room,
+                    first.len(),
+                    first[0]
+                );
+            }
+        }
+        let racks = g.drill().unwrap().racks.clone();
+        for (i, (p, _)) in racks.iter().enumerate() {
+            assert_eq!(zone(*p), 0);
+            assert!(!g.battle.as_ref().unwrap().board.blocked(*p, 8.));
+            assert!(racks[..i].iter().all(|(q, _)| p.distance(*q) > 50.));
+        }
+        let (pos, item) = racks[0];
+        g.player.pos = pos;
+        step(&mut g, 1);
+        let reference = g.vicinity_items()[0].reference;
+        assert!(g.inv_take_from_vicinity(reference).is_some());
+        assert!(g.inv_take_from_vicinity(reference).is_none());
+        step(&mut g, 1);
+        let b = g.battle.as_mut().unwrap();
+        for _ in 0..100 {
+            let id = b
+                .drops
+                .iter()
+                .find(|d| d.rack() && d.pos == pos)
+                .unwrap()
+                .id;
+            assert!(b.take_ground_drop(id) == Some(item));
+            b.refund_pickup(pos, item);
+            b.drill_tick(DT);
+            assert_eq!(b.drops.len(), 35);
+        }
+        for _ in 0..80 {
+            b.push_ground_drop(pos, item);
+        }
+        assert_eq!(b.drops.len(), 99);
+        assert_eq!(b.drops.iter().filter(|d| d.rack()).count(), 35);
+        b.update_step(None, 11., false);
+        assert_eq!(b.drops.len(), 35);
+        pickup(&mut g, WeaponKind::Frost);
+        assert_eq!(ids(&g).len(), 35);
+        g.teleport(2);
+        g.teleport(0);
+        assert_eq!(ids(&g).len(), 35);
+    }
+    #[test]
+    fn training_classic_bullseyes() {
+        let mut g = game();
+        pickup(&mut g, WeaponKind::Carbine);
+        g.teleport(1);
+        let d = g.drill().unwrap();
+        assert_eq!(d.plates.len(), 20);
+        assert_eq!(d.plates.iter().filter(|t| t.track().is_some()).count(), 8);
+        let old = crate::training::TrainingRange::new(d.targets);
+        for (a, b) in d.plates.iter().zip(&old.targets) {
+            assert!(
+                (a.pos - CLASSIC_LINE - (b.pos - Vec2::Y * crate::arena::TRAINING_LINE_Y)).length()
+                    < 0.001
+            );
+            assert_eq!(zone(a.pos), 1);
+            assert!(!g.battle.as_ref().unwrap().board.blocked(a.pos, 13.));
+        }
+        let stationary = d.plates[0].pos;
+        let moving = d.plates[3].pos;
+        g.player.pos = stationary + Vec2::Y * 48.;
+        g.player.aim = -Vec2::Y;
+        g.update(
+            DT,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                aim_at: Some(AimTarget::World(stationary - Vec2::Y * 12.)),
+                ..Default::default()
+            },
+        );
+        step(&mut g, 3);
+        let d = g.drill().unwrap();
+        assert_eq!(d.plates[0].health, 0);
+        assert!(d.plates[0].knocked_at.is_some() && d.plates[0].flash > 0.);
+        assert!(d.plates[0].impact_offset().length() > 0.);
+        assert_ne!(d.plates[3].pos, moving);
+        assert!(!g.damage_popups.is_empty());
+        assert!(d.meter.dps(g.time, 1.) > 0.);
+        step(&mut g, 305);
+        assert!(g.drill().unwrap().plates[0].knocked_at.is_none());
+        let mut targets = g.drill().unwrap().targets;
+        targets.set(TargetField::Armor, 3.);
+        targets.set(TargetField::Speed, 0.);
+        g.exercise_settings(targets);
+        let start = g.drill().unwrap().plates[3].pos;
+        step(&mut g, 10);
+        let plate = &g.drill().unwrap().plates[3];
+        assert_eq!(start, plate.pos);
+        assert_eq!(plate.armor.level, ArmorLevel::Lv3);
+        g.teleport(0);
+        assert!(g.drill().unwrap().plates.is_empty());
     }
 }

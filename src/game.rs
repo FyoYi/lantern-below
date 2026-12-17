@@ -2912,7 +2912,9 @@ impl Game {
             .chain(
                 self.training
                     .iter()
-                    .flat_map(|range| range.targets.iter().enumerate())
+                    .flat_map(|range| range.targets.iter())
+                    .chain(self.drill().into_iter().flat_map(|d| d.plates.iter()))
+                    .enumerate()
                     .filter(|(_, target)| target.knocked_at.is_none())
                     .map(|(index, target)| Damageable {
                         id: TargetId::Training(index),
@@ -3404,10 +3406,23 @@ impl Game {
                 )
             }
             TargetId::Training(index) => {
-                let range = self.training.as_mut().expect("training range exists");
-                let dealt = range.hit(index, self.time, damage, recoil, source);
-                let pos = range.targets[index].pos;
-                let moving = range.targets[index].track().is_some();
+                let (dealt, pos, moving) =
+                    if let Some(d) = self.battle.as_mut().and_then(|b| b.facility.as_mut()) {
+                        let plate = &mut d.plates[index];
+                        let dealt = plate.hit(self.time, damage, recoil, source);
+                        if dealt > 0 {
+                            d.meter.recent.push_back((self.time, dealt));
+                        }
+                        (dealt, plate.pos, plate.track().is_some())
+                    } else {
+                        let range = self.training.as_mut().expect("training range exists");
+                        let dealt = range.hit(index, self.time, damage, recoil, source);
+                        (
+                            dealt,
+                            range.targets[index].pos,
+                            range.targets[index].track().is_some(),
+                        )
+                    };
                 self.sounds
                     .push(SoundCue::HitTrainingTarget { pos, moving, heavy });
                 (pos, dealt, false, None)

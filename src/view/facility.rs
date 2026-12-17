@@ -1,7 +1,7 @@
 use super::*;
 use crate::editor::combat::{
     DropItem,
-    facility::{Facility, MARKS, NAMES, datum, dock},
+    facility::{CLASSIC_LINE, Facility, MARKS, NAMES, datum, dock},
 };
 use crate::grenade::SlotItem;
 const COLORS: [Color; 5] = [
@@ -14,8 +14,8 @@ const COLORS: [Color; 5] = [
 fn nav(i: usize, map: bool) -> Rect {
     if map {
         let (x, y, w, h) = [
-            (0., 0., 19., 14.),
-            (19., 0., 25., 27.),
+            (0., 0., 22., 14.),
+            (22., 0., 22., 27.),
             (0., 14., 19., 13.),
             (0., 27., 22., 17.),
             (22., 27., 22., 17.),
@@ -24,6 +24,9 @@ fn nav(i: usize, map: bool) -> Rect {
     } else {
         Rect::new(12., 38. + i as f32 * 32., 90., 26.)
     }
+}
+fn west_entry() -> Rect {
+    Rect::new(112. + 19. * 5., 18. + 14. * 5., 15., 13. * 5.)
 }
 fn lane() -> Rect {
     Rect::new(112. + 23. * 5., 18. + 27. * 5., 15., 50.)
@@ -76,7 +79,7 @@ pub fn hit(d: &Facility, p: Vec2, map: bool) -> Option<(bool, usize)> {
     if !map {
         return None;
     }
-    if lane().contains(p) {
+    if lane().contains(p) || west_entry().contains(p) {
         return Some((true, 1));
     }
     (0..5)
@@ -128,7 +131,7 @@ pub(super) fn seen(game: &Game, pos: Vec2) -> bool {
     })
 }
 fn mini() -> Rect {
-    Rect::new(WIDTH - 68., 5., 62., 62.)
+    Rect::new(4., 4., 62., 62.)
 }
 fn plan(game: &Game, map: bool) {
     let r = if map {
@@ -138,7 +141,17 @@ fn plan(game: &Game, map: bool) {
     };
     let scale = r.w / 44.;
     let b = game.battle.as_ref().unwrap();
-    rect(r.x, r.y, r.w, r.h, WELL_BG);
+    rect(
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        if map {
+            WELL_BG
+        } else {
+            with_alpha(WELL_BG, 0.78)
+        },
+    );
     for i in 0..5 {
         let z = nav(i, true);
         let a = r.point() + (z.point() - vec2(112., 18.)) * scale / 5.;
@@ -150,6 +163,15 @@ fn plan(game: &Game, map: bool) {
             with_alpha(COLORS[i], if map { 0.32 } else { 0.14 }),
         );
     }
+    let z = west_entry();
+    let a = r.point() + (z.point() - vec2(112., 18.)) * scale / 5.;
+    rect(
+        a.x,
+        a.y,
+        z.w * scale / 5.,
+        z.h * scale / 5.,
+        with_alpha(COLORS[1], if map { 0.32 } else { 0.14 }),
+    );
     if map {
         let z = lane();
         rect(z.x, z.y, z.w, z.h, with_alpha(GOLD, 0.65));
@@ -186,6 +208,16 @@ fn plan(game: &Game, map: bool) {
     {
         let p = at(f.pos);
         draw_circle(p.x, p.y, if map { 2. } else { 1. }, CORAL);
+    }
+    for target in game
+        .drill()
+        .unwrap()
+        .plates
+        .iter()
+        .filter(|t| t.knocked_at.is_none() && seen(game, t.pos))
+    {
+        let p = at(target.pos);
+        draw_circle(p.x, p.y, if map { 1.4 } else { 0.75 }, GOLD);
     }
     if map {
         for i in 0..5 {
@@ -231,7 +263,7 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView) {
         return;
     }
     plan(game, false);
-    outlined_label("M  地图", 420., 70., 0.63, IVORY);
+    outlined_label("M  地图", 14., 70., 0.63, IVORY);
     let msg = match d.room {
         2 if d.feedback > 0. => format!("击杀清点  {:.1}s  连清 {}", d.split, d.clears),
         3 if d.retreat > 0. => "失血撤退 · 已重置状态".into(),
@@ -254,7 +286,7 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView) {
         }
         _ => return,
     };
-    outlined_label(&msg, 10., 10., 0.8, GOLD);
+    outlined_label(&msg, mini().right() + 9., 10., 0.8, GOLD);
 }
 pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
     tiles(visible);
@@ -265,8 +297,8 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
     };
     rect(visible.x, visible.y, visible.w, visible.h, tint);
     for (x, y, s) in [
-        (17, 6, "> 靶场"),
-        (20, 6, "< 军械"),
+        (20, 6, "> 靶场"),
+        (23, 6, "< 军械"),
         (3, 13, "暗室 v"),
         (3, 15, "军械 ^"),
         (17, 23, "> 靶场"),
@@ -285,7 +317,7 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
     }
     for (i, name) in NAMES.iter().enumerate() {
         let p = match i {
-            0 => vec2(253., 258.),
+            0 => vec2(365., 244.),
             3 => vec2(217., 985.),
             4 => vec2(932., 1210.),
             _ => dock(i) + vec2(-36., 35.),
@@ -345,24 +377,43 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
             );
         }
         for (x, y, s) in [
-            (54., 55., "近战"),
-            (209., 55., "手枪 / 冲锋"),
-            (304., 55., "步枪 / 霰弹"),
-            (414., 55., "狙击 / 弩"),
-            (68., 132., "口径补给"),
-            (372., 132., "防护"),
-            (72., 204., "投掷物"),
-            (372., 204., "背包"),
-            (
-                60.,
-                300.,
-                "枪口         倍镜                  握把      弹匣           枪托    下挂",
-            ),
+            (65., 60., "近战"),
+            (266., 60., "手枪 / 冲锋"),
+            (390., 60., "步枪 / 霰弹"),
+            (519., 60., "狙击 / 弩"),
+            (64., 138., "口径补给"),
+            (470., 138., "防护"),
+            (88., 226., "投掷物"),
+            (470., 226., "背包"),
+            (65., 329., "枪口"),
+            (130., 329., "倍镜"),
+            (318., 329., "握把"),
+            (386., 329., "弹匣"),
+            (578., 329., "枪托"),
+            (642., 329., "下挂"),
         ] {
             outlined_label(s, x, y, 0.72, AQUA)
         }
     }
     if d.room == 1 {
+        let line = CLASSIC_LINE;
+        for edge in LANE_EDGES {
+            for offset in (0..270).step_by(12) {
+                rect(line.x + edge, line.y - offset as f32, 1., 6., MUTED);
+            }
+        }
+        for distance in TARGET_DISTANCES {
+            let y = line.y - f32::from(distance);
+            rect(line.x + 16., y + 2., 434., 1., EDGE);
+            outlined_label(&distance.to_string(), line.x + 6., y - 9., 0.78, IVORY);
+        }
+        for (a, b) in d.plates.iter().filter_map(TrainingTarget::track) {
+            rect(a.x - 3., a.y - 2., b.x - a.x + 6., 4., INK);
+            rect(a.x, a.y - 1., b.x - a.x, 1., AQUA);
+        }
+        rect(line.x + 16., line.y, 434., 2., GOLD);
+        outlined_label("经典固定靶", line.x + 114., line.y - 16., 0.8, IVORY);
+        outlined_label("移动靶", line.x + 320., line.y - 16., 0.8, AQUA);
         for i in 0..4 {
             let x = 912. + 64. * i as f32;
             rect(x - 17., 550., 34., 17., INK);
@@ -388,7 +439,8 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
             (806., 648., "射击区"),
             (806., 838., "远距狙击"),
             (810., 688., "向北射击"),
-            (1120., 235., "固定靶"),
+            (832., 235., "固定靶"),
+            (1130., 581., "北侧  经典靶 ↑"),
         ] {
             rect(x - 4., y - 3., width(name, 0.78) + 9., 16., INK);
             outlined_label(name, x, y, 0.78, GOLD);
@@ -423,8 +475,16 @@ fn training_nav_hit_and_export() {
         hit(game.drill().unwrap(), lane().center(), true),
         Some((true, 1))
     );
+    assert_eq!(
+        hit(game.drill().unwrap(), west_entry().center(), true),
+        Some((true, 1))
+    );
+    assert_eq!(
+        hit(game.drill().unwrap(), vec2(215., 52.), true),
+        Some((true, 0))
+    );
     let mut rooms = vec![];
-    assert!(mini().x > WIDTH - 70. && mini().bottom() < 70.);
+    assert!(mini().x < 6. && mini().bottom() < 70.);
     for i in 0..5 {
         game.teleport(i);
         game.advance_frame(1. / 60., Default::default(), |_| {});
@@ -448,6 +508,7 @@ fn training_nav_hit_and_export() {
             .flatten()
             .filter(|f| f.hp > 0.)
             .map(|f| [f.pos.x, f.pos.y])
+            .chain(d.plates.iter().map(|t| [t.pos.x, t.pos.y]))
             .collect::<Vec<_>>();
         let paths = d
             .ear
@@ -537,7 +598,7 @@ fn tiles(v: Rect) {
                     for a in [3., 27.] {
                         rect(x + a, y + 3., 2., 2., seam);
                     }
-                    if j == 8 {
+                    if j == 9 {
                         rect(x, y + 16., 32., 6., EDGE);
                         rect(x, y + 18., 32., 1., GOLD);
                         if i % 4 == 1 {
@@ -590,7 +651,8 @@ fn tiles(v: Rect) {
                     }
                 }
             }
-            if (i == 19 && matches!(j, 6 | 7 | 23 | 24))
+            if (i == 22 && matches!(j, 6 | 7))
+                || (i == 19 && matches!(j, 23 | 24))
                 || (j == 14 && matches!(i, 3 | 4))
                 || (j == 27 && matches!(i, 9 | 10 | 39 | 40))
                 || (i == 22 && matches!(j, 38 | 39))
@@ -622,7 +684,7 @@ fn tiles(v: Rect) {
         rect(x, 1172., 48., 2., IVORY);
     }
     // Terminal and stacked supply bins are painted into the walkable rack pads.
-    for (x, y) in [(48., 185.), (544., 185.)] {
+    for (x, y) in [(48., 185.), (660., 219.)] {
         rect(x - 9., y - 8., 21., 18., PANEL);
         rect(x - 7., y - 6., 17., 12., EDGE);
         for a in 0..4 {
@@ -630,8 +692,8 @@ fn tiles(v: Rect) {
         }
         rect(x - 5., y + 7., 11., 1., GOLD);
     }
-    for x in [320., 330.] {
-        for y in [153., 162.] {
+    for x in [424., 434.] {
+        for y in [164., 173.] {
             rect(x, y, 10., 9., INK);
             rect(x + 1., y + 1., 8., 6., color_u8!(128, 137, 89, 255));
             rect(x + 2., y + 2., 6., 1., GOLD);
@@ -763,7 +825,8 @@ pub(super) fn wall(game: &Game, _: &Facility, t: IVec2, k: CellKind, hp: u16) {
         }
         hazard(x + 4., y + 17., 24);
     }
-    if (t.x == 19 && matches!(t.y, 5 | 8 | 22 | 25))
+    if (t.x == 22 && matches!(t.y, 5 | 8))
+        || (t.x == 19 && matches!(t.y, 22 | 25))
         || (t.y == 27 && matches!(t.x, 8 | 11 | 38 | 41))
         || (t.x == 22 && matches!(t.y, 37 | 40))
         || (t.y == 14 && matches!(t.x, 2 | 5))

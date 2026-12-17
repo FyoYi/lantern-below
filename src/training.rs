@@ -259,7 +259,28 @@ impl TrainingTarget {
         self.impact * strength * swing
     }
 
-    fn advance(&mut self, now: f32, dt: f32, settings: TargetSettings) {
+    pub(crate) fn hit(&mut self, now: f32, damage: u32, recoil: Vec2, source: DamageSource) -> u32 {
+        let target = self;
+        if target.health == 0 || damage == 0 {
+            return 0;
+        }
+        let (hp_damage, _) = target.armor.absorb(damage, source);
+        let dealt = hp_damage.min(target.health);
+        target.flash = 0.10;
+        target.impact_left = IMPACT_TIME;
+        let direction = recoil.normalize_or_zero();
+        let strength = (1.5 + dealt as f32 / 100.0).min(6.0);
+        target.impact = vec2(direction.x + 0.5, direction.y * 0.4) * strength;
+        if dealt == 0 {
+            return 0;
+        }
+        target.health -= dealt;
+        if target.health == 0 {
+            target.knocked_at = Some(now);
+        }
+        dealt
+    }
+    pub(crate) fn advance(&mut self, now: f32, dt: f32, settings: TargetSettings) {
         self.previous_pos = self.pos;
         self.flash = (self.flash - dt).max(0.0);
         self.impact_left = (self.impact_left - dt).max(0.0);
@@ -296,34 +317,39 @@ pub struct TrainingRange {
     recent_hits: VecDeque<(f32, u32)>,
 }
 
+pub(crate) fn classic_targets(settings: TargetSettings, line: Vec2) -> Vec<TrainingTarget> {
+    let health = settings.health();
+    let armor_level = settings.armor_level();
+    let mut targets = Vec::with_capacity(TARGET_DISTANCES.len() * (FIXED_LANES.len() + 2));
+    for (row, distance) in TARGET_DISTANCES.into_iter().enumerate() {
+        let y = line.y - f32::from(distance);
+        let stagger = (row as f32 - 1.0) * 21.0;
+        for x in FIXED_LANES {
+            targets.push(TrainingTarget::stationary(
+                vec2(line.x + x + stagger, y),
+                health,
+                armor_level,
+            ));
+        }
+        for lane in 3..5 {
+            targets.push(TrainingTarget::moving(
+                Patrol {
+                    start: vec2(line.x + LANE_EDGES[lane] + 12.0, y),
+                    end: vec2(line.x + LANE_EDGES[lane + 1] - 12.0, y),
+                    speed: 35.0 + row as f32 * 13.0 + (lane - 3) as f32 * 8.0,
+                    phase: row as f32 * 0.35 + (lane - 3) as f32 * 0.7,
+                },
+                health,
+                armor_level,
+            ));
+        }
+    }
+    targets
+}
+
 impl TrainingRange {
     pub fn new(settings: TargetSettings) -> Self {
-        let health = settings.health();
-        let armor_level = settings.armor_level();
-        let mut targets = Vec::with_capacity(TARGET_DISTANCES.len() * (FIXED_LANES.len() + 2));
-        for (row, distance) in TARGET_DISTANCES.into_iter().enumerate() {
-            let y = TRAINING_LINE_Y - f32::from(distance);
-            let stagger = (row as f32 - 1.0) * 21.0;
-            for x in FIXED_LANES {
-                targets.push(TrainingTarget::stationary(
-                    vec2(x + stagger, y),
-                    health,
-                    armor_level,
-                ));
-            }
-            for lane in 3..5 {
-                targets.push(TrainingTarget::moving(
-                    Patrol {
-                        start: vec2(LANE_EDGES[lane] + 12.0, y),
-                        end: vec2(LANE_EDGES[lane + 1] - 12.0, y),
-                        speed: 35.0 + row as f32 * 13.0 + (lane - 3) as f32 * 8.0,
-                        phase: row as f32 * 0.35 + (lane - 3) as f32 * 0.7,
-                    },
-                    health,
-                    armor_level,
-                ));
-            }
-        }
+        let targets = classic_targets(settings, vec2(0., TRAINING_LINE_Y));
         Self {
             settings,
             targets,
@@ -551,23 +577,9 @@ impl TrainingRange {
         recoil: Vec2,
         source: DamageSource,
     ) -> u32 {
-        let target = &mut self.targets[index];
-        if target.health == 0 || damage == 0 {
-            return 0;
-        }
-        let (hp_damage, _) = target.armor.absorb(damage, source);
-        let dealt = hp_damage.min(target.health);
-        target.flash = 0.10;
-        target.impact_left = IMPACT_TIME;
-        let direction = recoil.normalize_or_zero();
-        let strength = (1.5 + dealt as f32 / 100.0).min(6.0);
-        target.impact = vec2(direction.x + 0.5, direction.y * 0.4) * strength;
+        let dealt = self.targets[index].hit(now, damage, recoil, source);
         if dealt == 0 {
             return 0;
-        }
-        target.health -= dealt;
-        if target.health == 0 {
-            target.knocked_at = Some(now);
         }
         self.total += u64::from(dealt);
         self.dps += u64::from(dealt);

@@ -757,6 +757,15 @@ pub fn draw_world(
                 .map(|obstacle| (obstacle.rect.bottom(), Actor::Obstacle(obstacle))),
         );
     }
+    if let Some(d) = game.drill() {
+        for t in &d.plates {
+            if visible.overlaps(&Rect::new(t.pos.x - 20., t.pos.y - 36., 40., 44.))
+                && facility::seen(game, t.pos)
+            {
+                actors.push((t.pos.y, Actor::Target(t, d.targets)));
+            }
+        }
+    }
     if let Some(range) = &game.training {
         actors.push((TRAINING_BENCH_Y + 7.0, Actor::WeaponTable(range)));
         actors.push((TARGET_CONSOLE_POS.y + 5.0, Actor::TargetConsole));
@@ -810,15 +819,6 @@ pub fn draw_world(
                 draw_rival(
                     hero, weapons, accent, f, skin, &name, false, regen, is_enemy, game.time,
                 );
-                if game.drill().is_some() && f.armor.is_intact() {
-                    rect(
-                        f.pos.x - 8.,
-                        f.pos.y - 28.,
-                        16. * f.armor.durability_ratio(),
-                        1.,
-                        AQUA,
-                    );
-                }
             }
             Actor::Crate(cr) => draw_supply_crate(cr, game.time),
             Actor::Drop(dr) => draw_ground_drop(weapons, gear, dr, game.time),
@@ -1282,6 +1282,19 @@ fn draw_ground_drop(
     );
 }
 
+fn armor_width(armor: ArmorState, span: f32) -> Option<f32> {
+    armor
+        .is_intact()
+        .then(|| (span * armor.durability_ratio()).max(1.).min(span))
+}
+fn armor_strip(armor: ArmorState, x: f32, y: f32, span: f32, h: f32) {
+    if let Some(fill) = armor_width(armor, span) {
+        rect(x - 1., y - 1., span + 2., h + 2., INK);
+        rect(x, y, span, h, EDGE);
+        rect(x, y, fill, h, AQUA);
+    }
+}
+
 fn draw_rival(
     hero: &HeroArt,
     weapons: &WeaponSprites,
@@ -1360,7 +1373,7 @@ fn draw_rival(
     if f.burn.is_burning() {
         draw_burning_fx(f.pos - Vec2::Y * lift, time);
     }
-    let y = f.pos.y - lift - 31.;
+    let y = f.pos.y - lift - 36.;
     rect(f.pos.x - 9., y, 18., 3., INK);
     rect(
         f.pos.x - 8.,
@@ -1370,6 +1383,7 @@ fn draw_rival(
         if regenerating { AQUA } else { accent },
     );
     if f.armor.is_intact() {
+        armor_strip(f.armor, f.pos.x - 8., y + 3., 16., 1.);
         draw_armor_vest_icon(vec2(f.pos.x + 11., y - 2.), 6., f.armor);
     }
     let tag_scale = (76.0 / width(name, 1.).max(1.)).clamp(0.48, 0.70);
@@ -3194,6 +3208,13 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
         );
     }
     if game.player.armor.is_intact() {
+        armor_strip(
+            game.player.armor,
+            bar_x + 1.,
+            bar_y + bar_h + 2.,
+            bar_w - 2.,
+            2.,
+        );
         draw_armor_vest_icon(
             vec2(bar_x + bar_w + 4.0, bar_y - 1.0),
             bar_h + 2.0,
@@ -7300,4 +7321,18 @@ pub fn draw_match(
         minimap_cache,
         result_ui,
     );
+}
+
+#[test]
+fn training_and_match_durability() {
+    for level in ArmorLevel::ALL_VESTS {
+        let mut a = ArmorState::from_level(level);
+        assert_eq!(armor_width(a, 16.), Some(16.));
+        a.durability_units /= 2;
+        assert_eq!(armor_width(a, 16.), Some(8.));
+        assert_eq!(armor_width(a, 102.), Some(51.));
+        a.durability_units = 0;
+        assert_eq!(armor_width(a, 16.), None);
+    }
+    assert_eq!(armor_width(ArmorState::NONE, 102.), None);
 }

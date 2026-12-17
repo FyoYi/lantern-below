@@ -6,7 +6,7 @@ import json
 data = json.loads(Path("base.json").read_text(encoding="utf8"))
 rooms = data["rooms"]
 palette = ["#64e2c2", "#f4bf6c", "#acaaff", "#ff917b", "#77caff"]
-bounds = [(0,0,19,14),(19,0,25,27),(0,14,19,13),(0,27,22,17),(22,27,22,17)]
+bounds = [(0,0,22,14),(19,0,25,27),(0,14,19,13),(0,27,22,17),(22,27,22,17)]
 ink, muted, white = "#0b1520", "#a7b8c8", "#f2f5ef"
 svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1910" viewBox="0 0 1500 1910" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">']
 def box(x,y,w,h,c,r=0,alpha=1):
@@ -26,6 +26,9 @@ def plan(x,y,w,h,room=None):
     selected=range(5) if room is None else [room]
     for i in selected:
         l,t,u,v=bounds[i]
+        if i==1:
+            box(x+22*k,y,22*k,14*k,palette[i],0,.12)
+            t,v=14,13
         box(x+l*k,y+t*k,u*k,v*k,palette[i],0,.12)
     if 1 in selected:
         box(x+23*k,y+27*k,3*k,10*k,palette[1],0,.22)
@@ -48,7 +51,7 @@ def plan(x,y,w,h,room=None):
     if room in (None,0,1,2):
         for row in [3,4,18,19]:
             if b<=row<b+m:
-                box(x+19*k,y+row*k,k-.5,k-.5,"#72ede7")
+                box(x+(22 if row<14 else 19)*k,y+row*k,k-.5,k-.5,"#72ede7")
     if 0 in selected:
         for l,t in data["racks"]:
             box(x+l*k/32-k*.31,y+t*k/32-k*.2,k*.62,k*.4,palette[0],1)
@@ -69,7 +72,7 @@ label(52,96,"离屏数据导览     ·     实测地图与首帧位置     /    
 label(1215,62,"44 × 44    /    32 PX",21,palette[0],700)
 box(48,128,688,668,"#122331",18)
 plan(72,148,640,628)
-label(786,178,"M   基地导览",28,white,700)
+label(786,178,"左上小地图    /    M 基地导览",28,white,700)
 label(786,217,"按住地图键，点色块或左栏传送。右栏可独立开关两项补给。",19,muted)
 for i,room in enumerate(rooms):
     y=257+i*102
@@ -77,7 +80,7 @@ for i,room in enumerate(rooms):
     label(807,y+24,f"0{i+1}    {room['name']}",21,palette[i],700)
     label(807,y+57,"  /  ".join(room["choices"]),16)
 label(786,784,"白点落位   /   青色观察窗与补给架   /   金色长道   /   紫色声路",17,muted)
-captions=["F 取用    ·    I 附近列表    ·    六槽试装","四甲并排    ·    滑轨跟枪    ·    标距换位","绕墙听声    ·    拉枪清点    ·    盲区刷新","默认实弹    ·    致命伤撤回入口","密集阵列    ·    木障与东侧跑道"]
+captions=["F 取用    ·    I 附近列表    ·    六槽试装","四甲  ·  经典靶  ·  滑轨跟枪  ·  标距换位","绕墙听声    ·    拉枪清点    ·    盲区刷新","默认实弹    ·    致命伤撤回入口","密集阵列    ·    木障与东侧跑道"]
 for i in range(6):
     x=48+(i%3)*474
     y=828+(i//3)*316

@@ -96,6 +96,13 @@ enum TextField {
     RoomCode,
 }
 
+fn snapshot_armor(f: &NetFighter) -> ArmorState {
+    ArmorState {
+        level: armor_from_u8(f.armor_lv),
+        durability_units: f.armor_hp.max(0.0) as u32,
+    }
+}
+
 struct InterpFighter {
     render_pos: Vec2,
     target_pos: Vec2,
@@ -2766,10 +2773,7 @@ impl OnlineController {
             for i in 0..MAX_SLOTS {
                 if let (Some(interp), Some(bf)) = (ms.fighters[i].as_ref(), b.fighters[i].as_mut()) {
                     let nf = interp.last;
-                    let arm = ArmorState {
-                        level: armor_from_u8(nf.armor_lv),
-                        durability_units: nf.armor_hp.max(0.0) as u32,
-                    };
+                    let arm = snapshot_armor(&nf);
                     let thr = (nf.throwable_kind < 3 && nf.throwable_count > 0)
                         .then(|| (grenade_from_u8(nf.throwable_kind), nf.throwable_count));
                     let pos = if i == ls_idx { ms.local_pred_pos } else { interp.render_pos };
@@ -2829,10 +2833,7 @@ impl OnlineController {
             }
             p.height = ms.local_pred_height;
             p.health = ((lf.hp / max_hp()).clamp(0.0, 1.0) * f32::from(MAX_HEALTH)).ceil() as u8;
-            p.armor = ArmorState {
-                level: armor_from_u8(lf.armor_lv),
-                durability_units: lf.armor_hp.max(0.0) as u32,
-            };
+            p.armor = snapshot_armor(&lf);
             // Brief hurt flash only (spawn invuln shield is rendered from `b.human().invuln_timer`!)
             p.invulnerable = ms.local_hurt_flash;
             p.burn.remaining = if lf.flags & F_BURNING != 0 { 0.5 } else { 0.0 };
@@ -3549,4 +3550,44 @@ fn navigation_lan_loopback_overlay() {
     );
     guest.leave_all();
     host.leave_all();
+}
+
+#[test]
+fn training_match_armor_snapshot() {
+    let mut setup = crate::editor::combat::facility::setup();
+    setup.slots[2..].fill(Slot::empty(IVec2::ZERO));
+    setup.rules = MatchRules::legacy(&setup.slots, setup.config);
+    let p = crate::profile::Profile::factory();
+    let mut game = Game::with_tuning(Map::Skirmish(setup), p.tuning, p.targets, p.weapons);
+    assert!(game.drill().is_none());
+    let check = |game: &Game, expected| {
+        let f = game.battle.as_ref().unwrap().human().unwrap();
+        assert_eq!(game.player.armor, expected);
+        assert_eq!(
+            snapshot_armor(&crate::authority::snapshot_fighter(0, f)),
+            expected
+        );
+    };
+    for level in ArmorLevel::ALL_VESTS {
+        let mut vest = ArmorState::from_level(level);
+        vest.durability_units /= 2;
+        game.inv_equip_armor(vest);
+        check(&game, vest);
+    }
+    assert!(game.inv_take_armor().is_some());
+    check(&game, ArmorState::NONE);
+    let f = game.battle.as_mut().unwrap().fighters[1].as_mut().unwrap();
+    f.armor = ArmorState::from_level(ArmorLevel::Lv1);
+    f.armor
+        .absorb(1_000_000, crate::armor::DamageSource::Bullet);
+    assert!(!snapshot_armor(&crate::authority::snapshot_fighter(1, f)).is_intact());
+    f.hp = 0.;
+    let dead = crate::authority::snapshot_fighter(1, f);
+    assert_eq!(dead.hp, 0.);
+    f.hp = max_hp();
+    f.armor = ArmorState::from_level(ArmorLevel::Lv3);
+    assert_eq!(
+        snapshot_armor(&crate::authority::snapshot_fighter(1, f)),
+        f.armor
+    );
 }

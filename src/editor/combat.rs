@@ -1080,6 +1080,12 @@ pub struct GroundDrop {
     pub age: f32,
 }
 
+impl GroundDrop {
+    fn rack(&self) -> bool {
+        self.death.is_none() && self.landing.is_none() && self.ttl == f32::MAX
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct SupplyCrate {
     pub id: u32,
@@ -2981,7 +2987,7 @@ impl Battle {
         death: Option<(u64, u64)>,
     ) {
         if death.is_none() {
-            let ordinary = |d: &&GroundDrop| d.death.is_none() && d.landing.is_none();
+            let ordinary = |d: &&GroundDrop| d.death.is_none() && d.landing.is_none() && !d.rack();
             if self.drops.iter().filter(ordinary).count() >= 64
                 && let Some(i) = self.drops.iter().position(|d| ordinary(&d))
             {
@@ -3483,6 +3489,11 @@ impl Battle {
 
     // Only for an unaccepted remainder, never for a displaced or re-dropped item.
     pub fn refund_pickup(&mut self, pos: Vec2, item: DropItem) {
+        if self.facility.is_some() && self.pickup_source.is_some_and(|s| s.rack()) {
+            // Partial or refused pickup: the rack replenishes itself, never spill a second copy.
+            self.pickup_source = None;
+            return;
+        }
         if let Some(mut src) = self.pickup_source.take().filter(|s| s.death.is_some()) {
             if let Some(d) = self.drops.iter_mut().find(|d| d.id == src.id) {
                 if let (DropItem::Slot(e), DropItem::Slot(extra)) = (&mut d.item, item) {
@@ -3504,7 +3515,7 @@ impl Battle {
             ..
         }) = item
             && let Some(existing) = self.drops.iter_mut().find(|d| {
-                d.death.is_none() && d.pos.distance_squared(pos) <= 16.0f32.powi(2)
+                d.death.is_none() && !d.rack() && d.pos.distance_squared(pos) <= 16.0f32.powi(2)
                     && matches!(
                         d.item,
                         DropItem::Slot(SlotEntry {
@@ -4549,7 +4560,7 @@ impl Battle {
                 }
                 return true;
             }
-            if d.death.is_some() {
+            if d.death.is_some() || d.rack() {
                 return true;
             }
             d.ttl -= dt;
@@ -6609,6 +6620,29 @@ impl Battle {
                                 tile,
                                 crate::balance::combat_balance().frag_wood_damage as u32,
                             );
+                        }
+                    }
+                }
+                if let Some(d) = &mut self.facility {
+                    let bal = crate::balance::combat_balance();
+                    for plate in &mut d.plates {
+                        let delta = plate.pos - pos;
+                        let dist = delta.length();
+                        if dist <= bal.frag_radius + crate::training::TARGET_RADIUS
+                            && fog::has_line_of_sight(&self.board, pos, plate.pos, true)
+                        {
+                            let frac = (1. - dist / bal.frag_radius).clamp(0., 1.);
+                            let damage = bal.frag_min_damage
+                                + (bal.frag_max_damage - bal.frag_min_damage) * frac;
+                            let dealt = plate.hit(
+                                self.time,
+                                (damage * f32::from(HEALTH_UNITS_PER_POINT)).round() as u32,
+                                delta,
+                                DamageSource::Throwable,
+                            );
+                            if dealt > 0 {
+                                d.meter.recent.push_back((self.time, dealt));
+                            }
                         }
                     }
                 }

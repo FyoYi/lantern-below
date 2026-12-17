@@ -743,7 +743,7 @@ impl Board {
     }
 
     pub fn glass(&self, t: IVec2) -> bool {
-        self.observation_windows && t.x == 19 && matches!(t.y,3..=4|18..=19)
+        self.observation_windows && matches!((t.x, t.y), (22, 3..=4) | (19, 18..=19))
     }
     pub fn opaque(&self, t: IVec2, jumping: bool) -> bool {
         !self.glass(t) && self.cell_kind(t).blocks_vision(jumping)
