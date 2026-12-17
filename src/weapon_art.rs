@@ -104,16 +104,35 @@ fn load_weapon_image(kind: WeaponKind) -> Image {
     body
 }
 
+// Only the raised sight tips, in factory sprite coordinates. Keep the V-9
+// rail, rifle bolt housing, Frost muzzle collar and crossbow limbs intact.
+fn fold_iron_sights(kind: WeaponKind, body: &mut Image) {
+    use WeaponKind::*;
+    let spans: &[(u32, u32, u32)] = match kind {
+        Pistol => &[(3, 4, 0), (12, 13, 0)],
+        Catalog2 => &[(8, 8, 0), (17, 17, 0)],
+        Carbine => &[(7, 9, 0), (14, 15, 0)],
+        Rifle => &[(13, 15, 0), (33, 34, 1)],
+        Shotgun => &[(15, 16, 0), (34, 34, 0)],
+        _ => &[],
+    };
+    for &(left, right, y) in spans {
+        for x in left..=right {
+            body.set_pixel(x, y, BLANK);
+        }
+    }
+}
+
 // Original sprite coordinates in serialized order. Magazine and stock mark
 // the baseplate and butt pad, not the start of a second magazine or stock.
 fn mounts(kind: WeaponKind) -> [(i32, i32); 6] {
     use WeaponKind::*;
     match kind {
         Frost => [(43, 2), (23, 7), (19, 3), (15, 9), (0, 4), (29, 6)],
-        Rifle => [(36, 1), (21, 6), (18, 2), (16, 6), (0, 3), (27, 5)],
-        Carbine => [(25, 2), (19, 6), (11, 0), (15, 10), (0, 4), (23, 6)],
-        Shotgun => [(38, 0), (23, 7), (19, 1), (34, 4), (0, 4), (28, 6)],
-        Catalog2 => [(19, 2), (14, 6), (11, 0), (10, 10), (0, 3), (18, 5)],
+        Rifle => [(36, 1), (21, 6), (21, 2), (16, 6), (0, 3), (27, 5)],
+        Carbine => [(25, 2), (19, 6), (11, 1), (15, 10), (0, 4), (23, 6)],
+        Shotgun => [(38, 0), (23, 7), (20, 1), (34, 4), (0, 4), (28, 6)],
+        Catalog2 => [(19, 2), (14, 6), (12, 0), (10, 10), (0, 3), (18, 5)],
         Pistol => [(15, 1), (8, 5), (8, 1), (0, 9), (1, 4), (12, 5)],
         Crossbow => [(18, 4), (14, 8), (6, 3), (6, 8), (0, 4), (18, 7)],
         _ => [(0, 0); 6],
@@ -133,7 +152,6 @@ fn mounted_part(kind: WeaponKind, a: crate::attachments::AttachmentKind) -> Imag
         (Scope4, Pistol | Catalog2) => &["####b", "#:::#", "..##."],
         (Scope4, _) => &["######b", "#:+:::#", "..###.."],
         (Scope8, Pistol | Catalog2 | Crossbow) => &[".....##", "#:+::#b", "#######"],
-        (Scope8, Carbine) => &["........##", "########:b", "#:+::::###", "..##....##"],
         (Scope8, _) => &["........##", "########:b", "#:+::::###", "..##..##.."],
         (Extended, Shotgun) => &["#+g#", "####"],
         (Quick, Shotgun) => &["t#", "t#"],
@@ -162,10 +180,9 @@ fn compose(kind: WeaponKind, kit: WeaponAttachments, detached: bool) -> (Image, 
         let part = mounted_part(kind, a);
         let (mut x, mut y) = mounts(kind)[a.slot().index()];
         if a.slot() == AttachmentSlot::Optic {
-            // Seat the small feet on the raised section of each broken rail.
-            use crate::attachments::AttachmentKind::{RedDot, Scope4, Scope8};
+            fold_iron_sights(kind, &mut body);
+            use crate::attachments::AttachmentKind::{RedDot, Scope8};
             x += match (kind, a) {
-                (WeaponKind::Carbine, RedDot | Scope4) => -2,
                 (WeaponKind::Crossbow, Scope8) => -1,
                 (WeaponKind::Crossbow, RedDot) => 1,
                 _ => 0,
@@ -637,6 +654,83 @@ fn frost_weapon_preview() {
                     ),
                 )
                 .unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn iron_sight_layers_restore_after_swaps() {
+    use crate::attachments::AttachmentKind::*;
+    use WeaponKind::*;
+    for (kind, tips) in [
+        (Pistol, &[(3, 0), (4, 0), (12, 0), (13, 0)][..]),
+        (Catalog2, &[(8, 0), (17, 0)]),
+        (Carbine, &[(7, 0), (8, 0), (9, 0), (14, 0), (15, 0)]),
+        (Rifle, &[(13, 0), (14, 0), (15, 0), (33, 1), (34, 1)]),
+        (Shotgun, &[(15, 0), (16, 0), (34, 0)]),
+        (Frost, &[]),
+        (Crossbow, &[]),
+    ] {
+        let bare = load_weapon_image(kind);
+        let mut folded = bare.clone();
+        fold_iron_sights(kind, &mut folded);
+        for y in 0..bare.height as u32 {
+            for x in 0..bare.width as u32 {
+                let original = bare.get_pixel(x, y);
+                let expected = if tips.contains(&(x, y)) {
+                    assert_eq!(original.a, 1.);
+                    BLANK
+                } else {
+                    original
+                };
+                assert_eq!(folded.get_pixel(x, y), expected, "{kind:?} at {x},{y}");
+            }
+        }
+        for detached in [false, true] {
+            for extras in [&[][..], &[Stock, Laser, Suppressor, VerticalGrip]] {
+                let mut kit = WeaponAttachments::new();
+                for &a in extras {
+                    kit.install(a, [true; 6]).unwrap();
+                }
+                let (before, grip) = compose(kind, kit, detached);
+                let mut enabled = [true; 6];
+                enabled[AttachmentSlot::Optic.index()] = false;
+                assert_eq!(kit.install(RedDot, enabled), Err(RedDot));
+                assert_eq!(compose(kind, kit, detached).0.bytes, before.bytes);
+                for a in [RedDot, Scope4, Scope8, RedDot] {
+                    kit.install(a, [true; 6]).unwrap();
+                    let (img, pivot) = compose(kind, kit, detached);
+                    let offset = pivot - art(kind).grip;
+                    let optic = mounted_part(kind, a);
+                    let (cx, base) = mounts(kind)[AttachmentSlot::Optic.index()];
+                    for &(x, y) in tips {
+                        // The lowered carbine mount occupies some former sight pixels.
+                        let i = x as i32 - cx + optic.width as i32 / 2;
+                        let j = y as i32 - base + optic.height as i32;
+                        let expected = if (0..optic.width as i32).contains(&i)
+                            && (0..optic.height as i32).contains(&j)
+                        {
+                            optic.get_pixel(i as u32, j as u32)
+                        } else {
+                            BLANK
+                        };
+                        assert_eq!(
+                            img.get_pixel(x + offset.x as u32, y + offset.y as u32),
+                            expected,
+                            "{kind:?} {a:?} at {x},{y}"
+                        );
+                    }
+                    let mut fresh = WeaponAttachments::new();
+                    for &part in extras.iter().chain([a].iter()) {
+                        fresh.install(part, [true; 6]).unwrap();
+                    }
+                    assert_eq!(img.bytes, compose(kind, fresh, detached).0.bytes);
+                }
+                assert_eq!(kit.remove(AttachmentSlot::Optic), Some(RedDot));
+                let (after, pivot) = compose(kind, kit, detached);
+                assert_eq!(pivot, grip);
+                assert_eq!(after.bytes, before.bytes);
             }
         }
     }
