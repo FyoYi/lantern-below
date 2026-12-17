@@ -126,6 +126,15 @@ fn mounted_part(kind: WeaponKind, a: crate::attachments::AttachmentKind) -> Imag
     use crate::attachments::AttachmentKind::*;
     use WeaponKind::*;
     let rows: &[&str] = match (a, kind) {
+        // Mounted optics are compact silhouettes, independent of the loot icons.
+        (RedDot, Pistol | Catalog2 | Crossbow) => &["...b", "r..:", "####"],
+        (RedDot, _) => &[".....b", "#r...:", "##::##"],
+        (Scope4, Crossbow) => &["####b", "#:::#", "...##"],
+        (Scope4, Pistol | Catalog2) => &["####b", "#:::#", "..##."],
+        (Scope4, _) => &["######b", "#:+:::#", "..###.."],
+        (Scope8, Pistol | Catalog2 | Crossbow) => &[".....##", "#:+::#b", "#######"],
+        (Scope8, Carbine) => &["........##", "########:b", "#:+::::###", "..##....##"],
+        (Scope8, _) => &["........##", "########:b", "#:+::::###", "..##..##.."],
         (Extended, Shotgun) => &["#+g#", "####"],
         (Quick, Shotgun) => &["t#", "t#"],
         (Extended, Frost) => &[".#+:#", "#+g#.", "###.."],
@@ -153,6 +162,14 @@ fn compose(kind: WeaponKind, kit: WeaponAttachments, detached: bool) -> (Image, 
         let part = mounted_part(kind, a);
         let (mut x, mut y) = mounts(kind)[a.slot().index()];
         if a.slot() == AttachmentSlot::Optic {
+            // Seat the small feet on the raised section of each broken rail.
+            use crate::attachments::AttachmentKind::{RedDot, Scope4, Scope8};
+            x += match (kind, a) {
+                (WeaponKind::Carbine, RedDot | Scope4) => -2,
+                (WeaponKind::Crossbow, Scope8) => -1,
+                (WeaponKind::Crossbow, RedDot) => 1,
+                _ => 0,
+            };
             x -= part.width as i32 / 2;
             y -= part.height as i32;
         }
