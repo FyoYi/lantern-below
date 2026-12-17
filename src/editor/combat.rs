@@ -1,3 +1,4 @@
+pub mod facility;
 mod human;
 use super::{
     ai::{
@@ -1088,6 +1089,7 @@ pub struct SupplyCrate {
 }
 
 pub struct Battle {
+    pub facility: Option<Box<facility::Facility>>,
     pub board: Board,
     pub board_version: u32,
     ai_tick_counter: u32,
@@ -1399,6 +1401,7 @@ impl Battle {
         let rng_state = seed ^ 0x9e37_79b9_7f4a_7c15;
         let crate_timer = (f32::from(config.crate_interval.max(1)) * 0.4).min(5.0);
         let mut battle = Self {
+            facility: None,
             board,
             board_version: 0,
             ai_tick_counter: 0,
@@ -1759,6 +1762,9 @@ impl Battle {
     }
 
     pub fn is_finished(&self) -> bool {
+        if self.facility.is_some() {
+            return false;
+        }
         if self.prep_timer > 0.0 {
             return false;
         }
@@ -1859,6 +1865,13 @@ impl Battle {
     }
 
     pub fn damage_obstacle(&mut self, tile: IVec2, units: u32) -> (bool, bool) {
+        if self
+            .facility
+            .as_ref()
+            .is_some_and(|d| d.room != facility::zone(center(tile)))
+        {
+            return (false, false);
+        }
         if !self.board.in_bounds(tile) || !self.board.cell_kind(tile).destructible() || units == 0 {
             return (false, false);
         }
@@ -2653,6 +2666,7 @@ impl Battle {
         true
     }
 
+    #[cfg(any(feature = "client", test))]
     pub(crate) fn send_human_team_message(&mut self, packet: TeamPacket) -> bool {
         let Some(slot) = self
             .fighters
@@ -2664,6 +2678,7 @@ impl Battle {
         self.send_team_message(slot, packet)
     }
 
+    #[cfg(feature = "client")]
     pub(crate) fn upgrade_human_recent_ping(&mut self, packet: TeamPacket) -> bool {
         let Some(slot) = self
             .fighters
@@ -4167,6 +4182,36 @@ impl Battle {
             if dealt > 0 {
                 f.hp = (health - dealt) as f32 / f32::from(HEALTH_UNITS_PER_POINT);
             }
+            if let Some(d) = &mut self.facility {
+                if target == 1 {
+                    let broke = absorbed > 0 && !f.armor.is_intact();
+                    d.meter
+                        .record(self.time, d.shot, dealt, absorbed, broke, dealt == health);
+                    if !d.breakable || dealt == health {
+                        f.armor = d.armor(1);
+                    }
+                    if dealt == health {
+                        f.hp = 100.;
+                        f.damage_window_timer = 0.;
+                    }
+                } else if dealt == health {
+                    if target == 0 {
+                        f.hp = bal.max_hp;
+                        f.damage_window_timer = 0.;
+                    } else {
+                        d.respawn[target] = if target <= 3 {
+                            d.targets.recovery()
+                        } else {
+                            1.
+                        };
+                        if owner == 0 {
+                            self.stats[0].eliminations =
+                                self.stats[0].eliminations.saturating_add(1);
+                        }
+                    }
+                }
+                return dealt;
+            }
             let victim_armor = if dealt == health && dealt > 0 {
                 if (self.server_authoritative || f.slot.role != Role::Human)
                     && let Some(rounds) = f.arm.rounds()
@@ -4426,6 +4471,7 @@ impl Battle {
             return;
         }
         self.time += dt;
+        self.drill_tick(dt);
         self.team_chat_log
             .retain(|m| self.time - m.time <= TEAM_MSG_HUD_TTL);
         self.delivered_team_msgs.clear();
@@ -4510,6 +4556,9 @@ impl Battle {
         let legacy_mode = self.config.mode;
         let play_mode = self.rules.play_mode;
         for i in 0..MAX_SLOTS {
+            if i > 0 && self.facility.is_some() {
+                continue;
+            }
             let needs_respawn = if let Some(f) = self.fighters[i].as_mut() {
                 if f.hp > 0. {
                     f.invuln_timer = (f.invuln_timer - dt).max(0.0);

@@ -21,6 +21,12 @@ const MAGIC: &[u8] = b"LBC9";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct StoreEntry {
+    #[serde(default)]
+    pub schema: u16,
+    #[serde(default)]
+    pub game_version: String,
+    #[serde(default)]
+    pub is_patch: bool,
     pub id: u32,
     pub crc: u32,
     pub title: String,
@@ -35,6 +41,8 @@ pub struct StoreEntry {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct UploadMeta {
+    #[serde(default)]
+    pub is_patch: bool,
     pub title: String,
     pub author: String,
     pub desc: String,
@@ -64,6 +72,7 @@ fn clean_meta(meta: UploadMeta) -> Option<UploadMeta> {
     let author = clean_text(&meta.author, 18);
     let desc = clean_text(&meta.desc, 80);
     Some(UploadMeta {
+        is_patch: meta.is_patch,
         title,
         author: if author.is_empty() {
             "匿名玩家".into()
@@ -297,9 +306,14 @@ impl Service {
             let mut migrated = false;
             idx.entries.retain_mut(|e| {
                 let entry_path = self.workshop_entry_path(e.id);
-                let Ok(profile) = Profile::read(&entry_path) else {
-                    return false;
+                if e.schema == 0 {
+                    e.schema = 1;
+                }
+                let Ok((profile, schema, patch)) = Profile::read_mode(&entry_path) else {
+                    return true;
                 };
+                e.schema = schema;
+                e.is_patch = patch;
                 let new_crc = profile.crc();
                 if e.crc != new_crc {
                     e.crc = new_crc;
@@ -329,7 +343,7 @@ impl Service {
             return;
         };
         let off_crc = off.id;
-        let off_bytes = off.p.bytes();
+        let off_bytes = off.p.package(false);
         let off_stats = off.p.stats();
         if let Some(existing) = self.workshop.entries.iter_mut().find(|e| e.official) {
             if existing.crc == off_crc {
@@ -345,9 +359,12 @@ impl Service {
         let id = self.workshop.next_id.max(1);
         self.workshop.next_id = id + 1;
         if std::fs::create_dir_all(&self.workshop_dir).is_ok()
-            && atomic(&self.workshop_entry_path(id), &off_bytes).is_ok()
+            && crate::profile::create_unique(&self.workshop_entry_path(id), &off_bytes).is_ok()
         {
             self.workshop.entries.push(StoreEntry {
+                schema: crate::profile::CURRENT_SCHEMA,
+                game_version: env!("CARGO_PKG_VERSION").into(),
+                is_patch: false,
                 id,
                 crc: off_crc,
                 title: "官方推荐配置".into(),
@@ -395,16 +412,29 @@ impl Service {
                 existing.updated_at = unix_now();
                 existing.stats = pkg.p.stats();
             }
-            let _ = atomic(&self.workshop_entry_path(existing_id), &pkg.p.bytes());
+            if crate::profile::replace_package(
+                &self.workshop_entry_path(existing_id),
+                &pkg.p.package(false),
+            )
+            .is_ok()
+            {
+                self.workshop.entries[idx].is_patch = false;
+                self.workshop.entries[idx].schema = crate::profile::CURRENT_SCHEMA;
+                self.workshop.entries[idx].game_version = env!("CARGO_PKG_VERSION").into();
+            }
             let _ = self.save_workshop_index();
             return;
         }
         let id = self.workshop.next_id.max(1);
         self.workshop.next_id = id + 1;
         if std::fs::create_dir_all(&self.workshop_dir).is_ok()
-            && atomic(&self.workshop_entry_path(id), &pkg.p.bytes()).is_ok()
+            && crate::profile::create_unique(&self.workshop_entry_path(id), &pkg.p.package(false))
+                .is_ok()
         {
             self.workshop.entries.push(StoreEntry {
+                schema: crate::profile::CURRENT_SCHEMA,
+                game_version: env!("CARGO_PKG_VERSION").into(),
+                is_patch: false,
                 id,
                 crc: pkg.id,
                 title,
@@ -556,7 +586,7 @@ impl Service {
                     && let Some(k) = &self.key
                     && hmac::verify(k, &[&nonce[..], data].concat(), body).is_ok()
                     && let Some(pkg) = self.take(a, id)
-                    && atomic(&self.path, &pkg.p.bytes()).is_ok()
+                    && crate::profile::replace_package(&self.path, &pkg.p.package(false)).is_ok()
                 {
                     self.upsert_official_entry(&pkg, meta);
                     self.official = Some(pkg);
@@ -601,10 +631,17 @@ impl Service {
                 };
                 let new_id = self.workshop.next_id.max(1);
                 if std::fs::create_dir_all(&self.workshop_dir).is_ok()
-                    && atomic(&self.workshop_entry_path(new_id), &pkg.p.bytes()).is_ok()
+                    && crate::profile::create_unique(
+                        &self.workshop_entry_path(new_id),
+                        &pkg.p.package(meta.is_patch),
+                    )
+                    .is_ok()
                 {
                     self.workshop.next_id = new_id + 1;
                     self.workshop.entries.push(StoreEntry {
+                        schema: crate::profile::CURRENT_SCHEMA,
+                        game_version: env!("CARGO_PKG_VERSION").into(),
+                        is_patch: meta.is_patch,
                         id: new_id,
                         crc: pkg.id,
                         title: meta.title,
@@ -633,8 +670,14 @@ impl Service {
                 if let Some(idx) = self.workshop.entries.iter().position(|e| e.id == id)
                     && let Ok(profile) = Profile::read(&self.workshop_entry_path(id))
                 {
-                    let crc = profile.crc();
-                    let wire = profile.compress();
+                    // A v12 client without the opt-in flag needs the original full envelope.
+                    let raw = if body == b"v2" {
+                        profile.package(self.workshop.entries[idx].is_patch)
+                    } else {
+                        profile.bytes()
+                    };
+                    let crc = crc32fast::hash(&raw);
+                    let wire = Profile::compress_raw(&raw);
                     self.workshop.entries[idx].downloads =
                         self.workshop.entries[idx].downloads.saturating_add(1);
                     let _ = self.save_workshop_index();
@@ -675,7 +718,8 @@ impl Service {
                     if hmac::verify(k, &msg, body).is_ok()
                         && self.workshop.entries.iter().any(|e| e.id == id)
                         && let Ok(profile) = Profile::read(&self.workshop_entry_path(id))
-                        && atomic(&self.path, &profile.bytes()).is_ok()
+                        && crate::profile::replace_package(&self.path, &profile.package(false))
+                            .is_ok()
                     {
                         for e in &mut self.workshop.entries {
                             e.official = e.id == id;
@@ -790,6 +834,7 @@ pub enum ResultMsg {
         crc: u32,
     },
     WorkshopDownloaded {
+        patch: bool,
         profile: Profile,
         title: String,
         apply: bool,
@@ -826,8 +871,9 @@ fn request_to(action: Action, addr: SocketAddr) -> Option<ResultMsg> {
 
     // Handle community upload directly (no password challenge needed)
     if let Action::WorkshopUpload(p, meta) = &action {
-        let id = p.crc();
-        let data = p.compress();
+        let raw = p.package(meta.is_patch);
+        let id = crc32fast::hash(&raw);
+        let data = Profile::compress_raw(&raw);
         let meta_bytes = serde_json::to_vec(meta).ok()?;
         if meta_bytes.len() > PART {
             return Some(ResultMsg::Rejected);
@@ -845,7 +891,7 @@ fn request_to(action: Action, addr: SocketAddr) -> Option<ResultMsg> {
                 match r {
                     23 if b.len() == 4 => {
                         let crc = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-                        if crc == id {
+                        if crc == p.crc() {
                             return Some(ResultMsg::WorkshopUploaded { id: c, crc });
                         }
                     }
@@ -894,7 +940,8 @@ fn request_to(action: Action, addr: SocketAddr) -> Option<ResultMsg> {
             }
             s.send(commit).ok()?;
         } else {
-            s.send(&packet(op, id, &[])).ok()?;
+            s.send(&packet(op, id, if op == 24 { b"v2" } else { b"" }))
+                .ok()?;
         }
         for _ in 0..48 {
             let Ok(n) = s.recv(&mut buf) else { break };
@@ -919,9 +966,10 @@ fn request_to(action: Action, addr: SocketAddr) -> Option<ResultMsg> {
                 }
                 (Action::WorkshopDownload { title, apply, .. }, 25) => {
                     if let Some(data) = j.push(c, b)
-                        && let Some(profile) = Profile::unpack(&data, c)
+                        && let Some((profile, _, patch)) = Profile::unpack_mode(&data, c)
                     {
                         return Some(ResultMsg::WorkshopDownloaded {
+                            patch,
                             profile,
                             title: title.clone(),
                             apply: *apply,
@@ -1150,6 +1198,13 @@ mod tests {
 
     #[test]
     fn workshop_store_upload_list_download_like_and_admin() {
+        workshop_roundtrip(false)
+    }
+    #[test]
+    fn workshop_patch_roundtrip() {
+        workshop_roundtrip(true)
+    }
+    fn workshop_roundtrip(patch: bool) {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let addr = socket.local_addr().unwrap();
         socket
@@ -1188,6 +1243,7 @@ mod tests {
             Action::WorkshopUpload(
                 custom.clone(),
                 UploadMeta {
+                    is_patch: patch,
                     title: "极速冲锋局".into(),
                     author: "老王".into(),
                     desc: "160血+高移速爽局".into(),
@@ -1207,6 +1263,14 @@ mod tests {
         };
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, id);
+        assert_eq!(entries[0].is_patch, patch);
+        assert_eq!(entries[0].schema, 2);
+        assert_eq!(
+            Profile::read_mode(&dir.join("workshop/entry-1.json"))
+                .unwrap()
+                .2,
+            patch
+        );
         assert_eq!(entries[0].title, "极速冲锋局");
         assert_eq!(entries[0].author, "老王");
         assert!(!entries[0].official);
@@ -1214,7 +1278,12 @@ mod tests {
         assert!((entries[0].stats.run_speed - 155.0).abs() < 0.01);
 
         // 3. Download increments download counter and matches exact Profile CRC
-        let Some(ResultMsg::WorkshopDownloaded { profile, apply, .. }) = request_to(
+        let Some(ResultMsg::WorkshopDownloaded {
+            profile,
+            apply,
+            patch: downloaded,
+            ..
+        }) = request_to(
             Action::WorkshopDownload {
                 entry_id: id,
                 title: "极速冲锋局".into(),
@@ -1225,6 +1294,7 @@ mod tests {
             panic!("workshop download failed");
         };
         assert!(apply);
+        assert_eq!(downloaded, patch);
         assert_eq!(profile.crc(), expected_crc);
 
         // 4. Like increments once per IP (deduplicated)
@@ -1336,6 +1406,9 @@ mod tests {
         let old_index = WorkshopIndex {
             next_id: 2,
             entries: vec![StoreEntry {
+                schema: crate::profile::CURRENT_SCHEMA,
+                game_version: env!("CARGO_PKG_VERSION").into(),
+                is_patch: false,
                 id: 1,
                 crc: v9_crc,
                 title: "官方推荐配置".into(),
@@ -1348,10 +1421,13 @@ mod tests {
                 stats: p.stats(),
             }],
         };
-        std::fs::write(
-            ws.join("index.json"),
-            serde_json::to_vec_pretty(&old_index).unwrap(),
-        )
+        std::fs::write(ws.join("index.json"), {
+            let mut old = serde_json::to_value(&old_index).unwrap();
+            for key in ["schema", "game_version", "is_patch"] {
+                old["entries"][0].as_object_mut().unwrap().remove(key);
+            }
+            serde_json::to_vec_pretty(&old).unwrap()
+        })
         .unwrap();
 
         let mut svc = Service::new(false);
@@ -1363,6 +1439,7 @@ mod tests {
 
         assert_eq!(svc.workshop.entries.len(), 1);
         assert_eq!(svc.workshop.entries[0].id, 1);
+        assert_eq!(svc.workshop.entries[0].schema, 1);
         assert_eq!(svc.workshop.entries[0].crc, v12_crc);
         assert_eq!(svc.workshop.entries[0].downloads, 7);
         assert_eq!(svc.workshop.entries[0].likes, 3);

@@ -1,0 +1,990 @@
+//! Local-only exercise rules. All bodies occupy passive human seats in Battle.
+use super::*;
+use crate::editor::{
+    Setup,
+    board::{cell, index},
+};
+use crate::training::{TargetField, TargetSettings};
+use std::collections::VecDeque;
+pub const NAMES: [&str; 5] = ["军械库", "测伤靶场", "听声暗室", "模拟赛场", "道具破坏区"];
+pub const DOCK: [(i32, i32); 5] = [(8, 6), (24, 20), (9, 20), (10, 35), (26, 35)];
+pub fn dock(room: usize) -> Vec2 {
+    let (x, y) = DOCK[room];
+    center(ivec2(x, y))
+}
+pub fn zone(p: Vec2) -> usize {
+    let t = cell(p);
+    if t.y >= 27 {
+        if t.x >= 22 { 4 } else { 3 }
+    } else if t.x >= 19 {
+        1
+    } else if t.y >= 14 {
+        2
+    } else {
+        0
+    }
+}
+const HOME: [(i32, i32); 14] = [
+    (8, 6),
+    (24, 17),
+    (30, 17),
+    (36, 13),
+    (4, 31),
+    (15, 31),
+    (4, 38),
+    (15, 38),
+    (31, 34),
+    (32, 34),
+    (33, 34),
+    (31, 35),
+    (32, 35),
+    (33, 35),
+];
+fn home(i: usize) -> Vec2 {
+    let (x, y) = HOME[i];
+    center(ivec2(x, y))
+}
+fn woods() -> impl Iterator<Item = (IVec2, CellKind)> {
+    (30..40)
+        .flat_map(|y| {
+            [28, 36].into_iter().map(move |x| {
+                (
+                    ivec2(x, y),
+                    if y % 3 == 0 {
+                        CellKind::WoodLow
+                    } else {
+                        CellKind::WoodHigh
+                    },
+                )
+            })
+        })
+        .filter(|(p, _)| p.y != 35 && p.y != 36)
+}
+pub fn setup() -> Setup {
+    let mut board = Board::blank_with_side(44);
+    for x in 0..44 {
+        for y in 0..44 {
+            let edge = x == 0 || y == 0 || x == 43 || y == 43;
+            let wall = (x == 19 && y < 27 && !matches!(y, 6 | 7 | 23 | 24))
+                || (y == 14 && x < 19 && !matches!(x, 3 | 4))
+                || (y == 27 && !matches!(x, 9 | 10 | 39 | 40))
+                || (x == 22 && y > 27 && !matches!(y, 34 | 35))
+                || (matches!(x, 7 | 11) && (19..=21).contains(&y))
+                || (matches!(y, 17 | 23) && (8..=10).contains(&x))
+                || (matches!(x, 6 | 16) && matches!(y, 32 | 33 | 39 | 40))
+                || (matches!(x, 10 | 11) && matches!(y, 30 | 40));
+            if edge || wall {
+                board.set_cell(
+                    ivec2(x, y),
+                    if edge {
+                        CellKind::Boundary
+                    } else {
+                        CellKind::StoneHigh
+                    },
+                )
+            }
+        }
+    }
+    for (p, k) in woods().chain([
+        (ivec2(10, 33), CellKind::WoodHigh),
+        (ivec2(11, 37), CellKind::WoodLow),
+        (ivec2(39, 33), CellKind::StoneLow),
+        (ivec2(39, 37), CellKind::StoneLow),
+    ]) {
+        board.set_cell(p, k)
+    }
+    let mut slots = [Slot::empty(IVec2::ZERO); MAX_SLOTS];
+    for (i, &(x, y)) in HOME.iter().enumerate() {
+        slots[i].role = Role::Human;
+        slots[i].tile = ivec2(x, y);
+    }
+    let config = MatchConfig {
+        mode: MatchMode::LoadoutDeathmatch,
+        ..Default::default()
+    };
+    Setup {
+        board,
+        slots,
+        config,
+        seed: 20261217,
+        fog_of_war: false,
+        rules: MatchRules::legacy(&slots, config),
+    }
+}
+#[derive(Default)]
+pub struct Meter {
+    pub total: u64,
+    pub last: u32,
+    pub absorbed: u32,
+    pub hits: u32,
+    pub kills: u32,
+    pub ttk: Option<(f32, u32)>,
+    pub broken: Option<u32>,
+    recent: VecDeque<(f32, u32)>,
+    first: f32,
+    cycle: u32,
+    // Keep aggregation by launch across frames and interleaved contacts.
+    launches: std::collections::HashMap<u64, (u32, u32)>,
+    cycle_hp: u32,
+}
+impl Meter {
+    pub fn retain_flying(&mut self, mut flying: impl FnMut(u64) -> bool) {
+        self.launches.retain(|id, _| flying(*id));
+    }
+    pub fn dps(&self, now: f32, span: f32) -> f32 {
+        self.recent
+            .iter()
+            .rev()
+            .take_while(|(t, _)| now - *t < span)
+            .map(|(_, n)| *n as f32)
+            .sum::<f32>()
+            / 100.
+            / span
+    }
+    pub(super) fn record(
+        &mut self,
+        now: f32,
+        shot: u64,
+        dealt: u32,
+        absorbed: u32,
+        broke: bool,
+        kill: bool,
+    ) {
+        let fresh = shot == 0 || !self.launches.contains_key(&shot);
+        if fresh {
+            self.hits += 1;
+        }
+        if shot == 0 {
+            self.last = dealt;
+            self.absorbed = absorbed;
+        } else {
+            let pair = self.launches.entry(shot).or_default();
+            pair.0 += dealt;
+            pair.1 += absorbed;
+            (self.last, self.absorbed) = *pair;
+        }
+        if self.cycle == 0 {
+            self.first = now;
+        }
+        if fresh || self.cycle == 0 {
+            self.cycle += 1;
+        }
+        self.total += dealt as u64;
+
+        self.cycle_hp += dealt;
+        self.recent.push_back((now, dealt));
+        if broke {
+            self.broken = Some(self.cycle)
+        }
+        if self.cycle_hp >= 10000 || kill {
+            self.ttk = Some((now - self.first, self.cycle));
+            self.cycle = 0;
+            self.cycle_hp = 0;
+        }
+        if kill {
+            self.kills += 1;
+        }
+    }
+}
+#[derive(Default)]
+pub struct Ear {
+    pub mode: usize,
+    pub two: bool,
+    pub blind: bool,
+    pub paths: Vec<Vec<Vec2>>,
+    pub reveal: f32,
+    pub error: f32,
+    pub degrees: f32,
+    pub streak: u32,
+    pub rounds: u32,
+    pub sum: f32,
+    pub mark: Vec2,
+    clock: f32,
+    seed: u32,
+    origins: Vec<Vec2>,
+    beat: usize,
+}
+impl Ear {
+    pub fn grade(&self) -> &'static str {
+        if self.error <= 24. && self.degrees <= 15. {
+            "精准"
+        } else if self.error <= 60. && self.degrees <= 40. {
+            "良好"
+        } else {
+            "偏离"
+        }
+    }
+    pub fn judge(&mut self, p: Vec2) {
+        if self.reveal > 0. {
+            return;
+        }
+        let Some(path) = self.paths.iter().min_by(|a, b| {
+            a.last()
+                .unwrap()
+                .distance_squared(p)
+                .total_cmp(&b.last().unwrap().distance_squared(p))
+        }) else {
+            return;
+        };
+        let a = path[0];
+        let b = *path.last().unwrap();
+        self.mark = p;
+        self.error = b.distance(p);
+        self.degrees = if p == a {
+            180.
+        } else {
+            (p - a).angle_between(b - a).abs().to_degrees()
+        };
+        self.sum += self.error;
+        self.rounds += 1;
+        self.streak = if self.grade() == "偏离" {
+            0
+        } else {
+            self.streak + 1
+        };
+        self.reveal = 2.;
+    }
+    fn tick(&mut self, board: &Board, eye: Vec2, dt: f32, events: &mut Vec<SoundEvent>) {
+        if self.reveal > 0. {
+            self.reveal -= dt;
+            if self.reveal <= 0. {
+                self.paths.clear();
+                self.origins.clear();
+                self.clock = 0.;
+            }
+            return;
+        }
+        self.clock -= dt;
+        if self.clock > 0. {
+            return;
+        }
+        self.clock = 0.72;
+        if self.origins.is_empty() {
+            self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for j in 0..=usize::from(self.two) {
+                let (x, y) =
+                    [(6, 20), (12, 20), (9, 16), (9, 24)][((self.seed >> 16) as usize + j * 2) % 4];
+                self.origins.push(center(ivec2(x, y)));
+            }
+        }
+        self.paths.clear();
+        for (j, &origin) in self.origins.iter().enumerate() {
+            let k = if self.mode == 4 {
+                (self.seed as usize + self.beat + j) % 4
+            } else {
+                self.mode
+            };
+            let kind = match k {
+                0 => SoundKind::WalkStep,
+                1 => SoundKind::RunStep,
+                2 => SoundKind::JumpLand,
+                _ if self.beat % 2 == 0 => SoundKind::Gunshot,
+                _ => SoundKind::Reload,
+            };
+            let axis = if cell(origin).x == 9 {
+                Vec2::X
+            } else {
+                Vec2::Y
+            };
+            let pos =
+                origin + axis * (self.beat as f32 * 0.9).sin() * if k == 1 { 36. } else { 18. };
+            let e = SoundEvent::with_loudness(Some(20 + j), pos, kind, kind.max_dist().max(480.));
+            let mut path = vec![eye];
+            if crate::sound_print::route(board, eye, e, &mut path).is_some() && path.len() > 1 {
+                events.push(e);
+                self.paths.push(path)
+            }
+        }
+        self.beat += 1;
+    }
+}
+pub struct Facility {
+    pub room: usize,
+    pub meter: Meter,
+    pub targets: TargetSettings,
+    pub tier: u8,
+    pub breakable: bool,
+    pub count: usize,
+    pub pace: usize,
+    pub vest: u8,
+    pub fog: bool,
+    pub steps: bool,
+    pub counter: usize,
+    pub ear: Ear,
+    pub shot: u64,
+    route_time: [f32; 4],
+    pub flash: f32,
+    pub racks: Vec<(Vec2, DropItem)>,
+    clock: f32,
+    pub(super) respawn: [f32; 14],
+    fire: f32,
+    restore: f32,
+}
+impl Facility {
+    pub fn new(targets: TargetSettings) -> Self {
+        let mut racks = vec![];
+        for (i, w) in [0, 1, 2, 4, 8, 5, 7, 6, 9, 3].into_iter().enumerate() {
+            racks.push((
+                vec2(72. + i as f32 * 48., 96.),
+                DropItem::Slot(SlotEntry::weapon(WeaponKind::ALL[w])),
+            ))
+        }
+        for (i, caliber) in AmmoCaliber::ALL.into_iter().enumerate() {
+            racks.push((
+                vec2(80. + i as f32 * 44., 160.),
+                DropItem::Ammo {
+                    caliber,
+                    count: caliber.pickup_box_count(),
+                },
+            ))
+        }
+        for i in 0..3 {
+            let x = 376. + i as f32 * 64.;
+            racks.push((
+                vec2(x, 160.),
+                DropItem::Armor(ArmorState::from_level(ArmorLevel::ALL_VESTS[i])),
+            ));
+            racks.push((vec2(x, 232.), DropItem::Backpack(BackpackKind::ALL[i])));
+            racks.push((
+                vec2(112. + i as f32 * 64., 232.),
+                DropItem::Slot(SlotEntry::throwable(GrenadeKind::ALL[i], 1)),
+            ))
+        }
+        for (i, a) in [0, 2, 3, 4, 5, 1, 6, 7, 8, 9].into_iter().enumerate() {
+            racks.push((
+                vec2(72. + i as f32 * 48., 336.),
+                DropItem::Attachment(AttachmentKind::ALL[a]),
+            ))
+        }
+        Self {
+            room: 0,
+            meter: Default::default(),
+            targets,
+            tier: 0,
+            breakable: false,
+            count: 2,
+            pace: 1,
+            vest: 0,
+            fog: true,
+            steps: true,
+            counter: 0,
+            ear: Default::default(),
+            shot: 0,
+            route_time: [0.; 4],
+            flash: 0.,
+            racks,
+            clock: 0.,
+            respawn: [0.; 14],
+            fire: 1.,
+            restore: 0.,
+        }
+    }
+    pub fn visible(&self, i: usize) -> bool {
+        match i {
+            0 => true,
+            1..=3 => self.room == 1,
+            4..=7 => self.room == 3 && i < 4 + self.count,
+            _ => self.room == 4,
+        }
+    }
+    pub fn fog_on(&self) -> bool {
+        self.room == 2 || self.room == 4 || (self.room == 3 && self.fog)
+    }
+    pub fn reset(&mut self) {
+        self.meter = Default::default();
+        self.respawn = [0.; 14];
+        self.clock = 0.;
+    }
+    pub(super) fn armor(&self, i: usize) -> ArmorState {
+        ArmorState::from_level(match i {
+            1 => ArmorLevel::from_u8(self.tier),
+            2 | 3 => self.targets.armor_level(),
+            4..=7 => ArmorLevel::from_u8(self.vest),
+            _ => ArmorLevel::None,
+        })
+    }
+    fn health(&self, i: usize) -> f32 {
+        if matches!(i, 2 | 3) {
+            self.targets.get(TargetField::Health)
+        } else if i == 1 {
+            100.
+        } else {
+            crate::balance::combat_balance().max_hp
+        }
+    }
+    fn route(&self, i: usize) -> Vec2 {
+        let t = self.clock;
+        if i == 3 {
+            return home(i)
+                + Vec2::X * (t * self.targets.get(TargetField::Speed) * 0.008).sin() * 128.;
+        }
+        if !(4..=7).contains(&i) {
+            return home(i);
+        }
+        let u = (self.route_time[i - 4] * [0.24, 0.49, 0.91][self.pace]) % 6.;
+        let way = [(0., 0.), (4., 0.), (4., 1.), (4., 3.), (0., 3.), (0., 1.)];
+        let n = u as usize;
+        let pt = |n: usize| {
+            let (x, y) = way[n % 6];
+            vec2(x, if i % 2 == 0 { y } else { y * 1.1 }) * 32.
+        };
+        home(i)
+            + pt(n).lerp(
+                pt(n + 1),
+                (u.fract() * if self.pace == 2 { 1.7 } else { 1.15 }).min(1.),
+            )
+    }
+}
+impl Battle {
+    pub fn restore_wood(&mut self) {
+        for (p, k) in woods() {
+            if self
+                .fighters
+                .iter()
+                .flatten()
+                .any(|f| f.hp > 0. && cell(f.pos) == p)
+            {
+                continue;
+            }
+            self.board.set_cell(p, k);
+            self.obstacle_hp[index(p)] = k.max_hp();
+        }
+        self.board_version = self.board_version.wrapping_add(1);
+    }
+    pub fn drill_tick(&mut self, dt: f32) {
+        let Some(mut d) = self.facility.take() else {
+            return;
+        };
+        let eye = self.fighters[0].as_ref().unwrap().pos;
+        d.clock += dt;
+        d.flash = (d.flash - dt).max(0.);
+        while d
+            .meter
+            .recent
+            .front()
+            .is_some_and(|(t, _)| self.time - *t >= 5.)
+        {
+            d.meter.recent.pop_front();
+        }
+        if d.room == 0 {
+            for &(pos, item) in &d.racks {
+                if !self.drops.iter().any(|r| r.pos == pos && r.item == item) {
+                    self.push_ground_drop(pos, item);
+                }
+            }
+        }
+        if d.room == 2 && dt > 0. {
+            d.ear.tick(&self.board, eye, dt, &mut self.sound_events)
+        }
+        if d.room == 4 {
+            d.restore += dt;
+            if d.restore >= 20. {
+                self.restore_wood();
+                d.restore = 0.;
+            }
+        }
+        d.fire -= dt;
+        for i in 1..HOME.len() {
+            let f = self.fighters[i].as_mut().unwrap();
+            if !d.visible(i) {
+                f.hp = 0.;
+                continue;
+            }
+            d.respawn[i] -= dt;
+            if d.respawn[i] > 0. {
+                continue;
+            }
+            if (4..=7).contains(&i) {
+                if f.hp <= 0. {
+                    d.route_time[i - 4] = 0.;
+                } else {
+                    d.route_time[i - 4] += dt;
+                }
+            }
+            let pos = d.route(i);
+            if f.hp <= 0. || d.clock <= dt {
+                f.hp = d.health(i);
+                f.armor = d.armor(i);
+                f.pos = if (4..=7).contains(&i) { home(i) } else { pos };
+                f.damage_window_timer = 0.;
+                f.invuln_timer = 0.;
+            }
+            f.previous = f.pos;
+            f.flash = (f.flash - dt).max(0.);
+            f.damage_window_timer = (f.damage_window_timer - dt).max(0.);
+            let delta = pos - f.pos;
+            f.pos = self
+                .board
+                .move_body(f.pos, delta.clamp_length_max(dt * 220.));
+            f.velocity = (f.pos - f.previous) / dt.max(0.001);
+            f.facing = (eye - f.pos).normalize_or_zero();
+            let run = f.velocity.length() > 80.;
+            if let Some(step) =
+                f.animation
+                    .advance_with_motion(dt, f.velocity.length() > 1., run, false, false)
+                && d.room == 3
+                && d.steps
+            {
+                self.sound_events.push(SoundEvent::new(
+                    Some(i),
+                    f.pos,
+                    if matches!(step, Footstep::Run) {
+                        SoundKind::RunStep
+                    } else {
+                        SoundKind::WalkStep
+                    },
+                ));
+            }
+            if d.room == 3
+                && d.counter > 0
+                && d.fire <= 0.
+                && self.board.visible(f.pos, eye)
+                && f.pos.distance(eye) < 420.
+            {
+                d.fire = 1.25;
+                d.flash = 0.25;
+                self.sound_events
+                    .push(SoundEvent::new(Some(i), f.pos, SoundKind::Gunshot));
+                if d.counter == 2 {
+                    self.bullets.push(Projectile {
+                        human_launch: None,
+                        release_distance: 0.,
+                        special: None,
+                        owner: i,
+                        pos: f.pos,
+                        dir: f.facing,
+                        traveled: 0.,
+                        visible_after: 0.,
+                        owner_is_human: false,
+                        range: 420.,
+                        speed: 720.,
+                        damage: 6.,
+                        width: 0.,
+                        height: GRIP_HEIGHT,
+                        settings: None,
+                        source: DamageSource::Bullet,
+                    });
+                }
+            }
+        }
+        self.facility = Some(d);
+    }
+}
+
+impl Ear {
+    pub fn clear_round(&mut self) {
+        self.paths.clear();
+        self.origins.clear();
+        self.reveal = 0.;
+        self.clock = 0.;
+    }
+}
+impl Battle {
+    pub fn change_exercise(&mut self, p: Vec2) {
+        self.drops.retain(|d| d.landing.is_none());
+        self.bullets.clear();
+        self.trails.clear();
+        self.grenades = Default::default();
+        self.sound_events.clear();
+        if let Some(d) = &mut self.facility {
+            // A new body cannot inherit an unfinished 100 HP cycle.
+            d.meter.cycle = 0;
+            d.meter.cycle_hp = 0;
+            d.meter.launches.clear();
+            d.respawn = [0.; 14];
+            d.fire = 1.;
+        }
+        for (i, f) in self.fighters.iter_mut().enumerate() {
+            if let Some(f) = f {
+                f.burn = Default::default();
+                f.smoke_blind = 0.;
+                f.in_smoke = false;
+                if i == 0 {
+                    f.pos = p;
+                    f.previous = p;
+                } else {
+                    f.hp = 0.;
+                }
+            }
+        }
+        self.drill_tick(0.);
+    }
+}
+
+#[cfg(test)]
+mod training_facility {
+    use super::*;
+    use crate::arena::Map;
+    use crate::game::{AimTarget, Controls, Game};
+    use crate::profile::Profile;
+    const DT: f32 = 1. / 60.;
+    fn game() -> Game {
+        let p = Profile::factory();
+        Game::with_tuning(Map::Training, p.tuning, p.targets, p.weapons)
+    }
+    fn step(g: &mut Game, n: usize) {
+        for _ in 0..n {
+            g.advance_frame(DT, Controls::default(), |_| {});
+        }
+    }
+    fn pickup(g: &mut Game, w: WeaponKind) {
+        let p = g
+            .drill()
+            .unwrap()
+            .racks
+            .iter()
+            .find(|(_, item)| matches!(item,DropItem::Slot(e) if e.item==SlotItem::Weapon(w)))
+            .unwrap()
+            .0;
+        g.player.pos = p;
+        step(g, 1);
+        g.advance_frame(
+            DT,
+            Controls {
+                pick_up: true,
+                ..Default::default()
+            },
+            |_| {},
+        );
+        step(g, 40);
+        assert_eq!(g.player.weapon, Some(w));
+    }
+    #[test]
+    fn navigation_supply() {
+        let mut g = game();
+        assert!(matches!(g.map, Map::Skirmish(_)) && g.training.is_none());
+        assert!(
+            g.battle
+                .as_ref()
+                .unwrap()
+                .board
+                .connected_spawns(&[0, 1, 2, 3, 4].map(|i| cell(dock(i))))
+        );
+        assert_eq!(g.drill().unwrap().racks.len(), 35);
+        for i in 0..5 {
+            g.teleport(i);
+            step(&mut g, 1);
+            assert_eq!(g.drill().unwrap().room, i);
+            assert!(!g.battle.as_ref().unwrap().board.blocked(g.player.pos, 4.));
+        }
+        g.teleport(0);
+        pickup(&mut g, WeaponKind::Frost);
+        let slot = g.player.loadout.active;
+        assert!(
+            g.inv_install_attachment(slot, AttachmentKind::Scope8)
+                .is_ok()
+        );
+        g.exercise_action(1);
+        g.exercise_action(0);
+        assert!(g.player.inventory.ammo_count(AmmoCaliber::ALL[5]) > 0);
+        g.exercise_action(2);
+        assert_eq!(g.player.armor.level, ArmorLevel::Lv3);
+    }
+    #[test]
+    fn range_shots() {
+        for w in [
+            WeaponKind::Frost,
+            WeaponKind::Carbine,
+            WeaponKind::Shotgun,
+            WeaponKind::Saber,
+        ] {
+            let mut g = game();
+            pickup(&mut g, w);
+            g.teleport(1);
+            let p = home(1);
+            g.player.pos = p - Vec2::X * if w == WeaponKind::Saber { 21. } else { 50. };
+            g.player.aim = Vec2::X;
+            let mut t = Profile::factory().tuning;
+            t.carbine.set(Field::Damage, 23.);
+            t.carbine.set(Field::Pellets, 4.);
+            t.carbine.set(Field::Offset, 0.);
+            t.carbine.set(Field::MuzzleSpread, 0.);
+            g.apply_tuning(t);
+            for i in 0..50 {
+                g.advance_frame(
+                    DT,
+                    Controls {
+                        attack: i == 0,
+                        attack_pressed: i == 0,
+                        aim_at: Some(AimTarget::World(p - Vec2::Y * 12.)),
+                        ..Default::default()
+                    },
+                    |_| {},
+                );
+            }
+            let m = &g.drill().unwrap().meter;
+            println!("{w:?} {} {}", m.hits, m.total);
+            assert_eq!(m.hits, 1, "{w:?}");
+            assert!(m.total > 0);
+            if w == WeaponKind::Carbine {
+                assert!(m.total > 8000)
+            }
+            if w == WeaponKind::Frost {
+                assert_eq!(m.total, 10000);
+                assert_eq!(m.kills, 1)
+            }
+        }
+    }
+    #[test]
+    fn armor_and_windows() {
+        let mut g = game();
+        g.teleport(1);
+        g.exercise_action(0);
+        let b = g.battle.as_mut().unwrap();
+        let before = b.fighters[1].as_ref().unwrap().armor;
+        let dmg = b.player_hit(1, 5000, DamageSource::Bullet);
+        let d = b.facility.as_ref().unwrap();
+        assert_eq!(d.meter.absorbed + dmg, 5000);
+        assert!(d.meter.absorbed > 0);
+        assert_eq!(b.fighters[1].as_ref().unwrap().armor, before);
+        g.exercise_action(1);
+        let b = g.battle.as_mut().unwrap();
+        for _ in 0..3 {
+            b.player_hit(1, 50000, DamageSource::Bullet);
+        }
+        let m = &b.facility.as_ref().unwrap().meter;
+        assert_eq!(m.kills, 3);
+        assert_eq!(m.ttk, Some((0., 1)));
+        assert_eq!(m.dps(b.time, 1.), 300.);
+        assert_eq!(m.dps(b.time, 5.), 60.);
+        step(&mut g, 65);
+        assert_eq!(g.drill().unwrap().meter.dps(g.time, 1.), 0.);
+        g.exercise_action(2);
+        assert_eq!(g.drill().unwrap().meter.total, 0);
+        g.battle
+            .as_mut()
+            .unwrap()
+            .player_hit(1, 9000, DamageSource::Bullet);
+        g.teleport(2);
+        g.teleport(1);
+        g.battle
+            .as_mut()
+            .unwrap()
+            .player_hit(1, 50000, DamageSource::Bullet);
+        let m = &g.drill().unwrap().meter;
+        assert_eq!(m.ttk, Some((0., 1)));
+        assert!(m.total > 10000);
+    }
+    #[test]
+    fn acoustic() {
+        let mut g = game();
+        g.teleport(2);
+        g.exercise_action(1);
+        g.exercise_action(2);
+        step(&mut g, 50);
+        assert!(g.fog.as_ref().unwrap().fog_enabled());
+        assert!(g.sound_prints.is_empty());
+        let d = g.drill_mut().unwrap();
+        assert_eq!(d.ear.paths.len(), 2);
+        let path = &d.ear.paths[0];
+        assert!(path.len() > 3);
+        let p = *path.last().unwrap();
+        assert!(!setup().board.visible(path[0], p));
+        d.ear.judge(p);
+        assert_eq!(d.ear.error, 0.);
+        assert_eq!(d.ear.grade(), "精准");
+        step(&mut g, 125);
+        assert_eq!(g.drill().unwrap().ear.paths.len(), 2);
+        g.exercise_action(2);
+        step(&mut g, 48);
+        assert!(!g.sound_prints.is_empty());
+    }
+    #[test]
+    fn arena() {
+        let mut g = game();
+        g.teleport(3);
+        g.exercise_action(0);
+        g.exercise_action(0);
+        step(&mut g, 70);
+        let b = g.battle.as_mut().unwrap();
+        assert!(b.bullets.is_empty());
+        assert!(b.fighters[4].as_ref().unwrap().pos.distance(home(4)) > 10.);
+        b.player_hit(4, 999999, DamageSource::Bullet);
+        assert_eq!(b.fighters[4].as_ref().unwrap().hp, 0.);
+        step(&mut g, 65);
+        assert!(g.battle.as_ref().unwrap().fighters[4].as_ref().unwrap().hp > 0.);
+        g.exercise_action(5);
+        step(&mut g, 85);
+        assert!(g.battle.as_ref().unwrap().bullets.is_empty());
+        g.exercise_action(5);
+        let mut seen = false;
+        for _ in 0..180 {
+            step(&mut g, 1);
+            seen |= !g.battle.as_ref().unwrap().bullets.is_empty()
+        }
+        assert!(seen);
+    }
+    #[test]
+    fn utility() {
+        let mut g = game();
+        g.teleport(4);
+        let b = g.battle.as_mut().unwrap();
+        let p = home(8);
+        let hp = b.fighters[8].as_ref().unwrap().hp;
+        b.detonate_human_grenade_in_hand(GrenadeKind::Frag, p);
+        assert!(b.fighters[8].as_ref().unwrap().hp < hp);
+        let tile = ivec2(28, 32);
+        assert!(b.damage_obstacle(tile, 10000).1);
+        g.exercise_action(0);
+        let b = g.battle.as_mut().unwrap();
+        assert!(b.obstacle_hp(tile) > 0);
+        b.detonate_human_grenade_in_hand(GrenadeKind::Smoke, p);
+        b.detonate_human_grenade_in_hand(GrenadeKind::Incendiary, p);
+        assert!(b.grenades.point_in_smoke(p) && !b.grenades.fires.is_empty());
+        g.teleport(1);
+        assert!(g.active_grenades().smokes.is_empty() && g.active_grenades().fires.is_empty());
+        assert_eq!(g.drill().unwrap().meter.total, 0);
+    }
+    #[test]
+    fn performance() {
+        let mut g = game();
+        g.teleport(3);
+        g.exercise_action(0);
+        g.exercise_action(0);
+        g.exercise_action(5);
+        g.exercise_action(5);
+        let mut samples = vec![];
+        for _ in 0..600 {
+            let now = std::time::Instant::now();
+            step(&mut g, 1);
+            samples.push(now.elapsed().as_micros())
+        }
+        samples.sort();
+        println!(
+            "600 frames, us p50 {} p95 {} max {}",
+            samples[300], samples[570], samples[599]
+        );
+    }
+
+    #[test]
+    fn routes_cadence_and_visibility() {
+        let mut g = game();
+        assert!(!g.return_to_editor(false));
+        assert!(g.return_to_editor(true));
+        assert!(g.restart_map() == Map::Training);
+        g.teleport(3);
+        for pace in 0..3 {
+            let b = g.battle.as_mut().unwrap();
+            let d = b.facility.as_mut().unwrap();
+            d.pace = pace;
+            for i in 4..8 {
+                let speed = [0.24, 0.49, 0.91][pace];
+                for t in 0..=600 {
+                    d.route_time[i - 4] = t as f32 / (100. * speed);
+                    let p = d.route(i);
+                    assert!(!b.board.blocked(p, 4.), "{i} {p:?}");
+                    if t == 600 {
+                        assert!(p.distance(home(i)) < 0.01)
+                    }
+                }
+            }
+        }
+        g.exercise_action(3);
+        assert!(!g.fog.as_ref().unwrap().fog_enabled());
+        g.exercise_action(4);
+        for _ in 0..60 {
+            step(&mut g, 1);
+            assert!(
+                g.battle
+                    .as_ref()
+                    .unwrap()
+                    .sound_events
+                    .iter()
+                    .all(|e| e.source == Some(0))
+            );
+        }
+        g.teleport(1);
+        let mut t = TargetSettings::default();
+        t.set(TargetField::Health, 150.);
+        t.set(TargetField::Speed, 0.);
+        t.set(TargetField::Recovery, 0.2);
+        t.set(TargetField::Armor, 2.);
+        g.exercise_settings(t);
+        let b = g.battle.as_mut().unwrap();
+        let f = b.fighters[3].as_ref().unwrap();
+        assert_eq!(f.hp, 150.);
+        assert_eq!(f.armor.level, ArmorLevel::Lv2);
+        b.player_hit(3, 100000, DamageSource::Bullet);
+        step(&mut g, 14);
+        assert_eq!(
+            g.battle.as_ref().unwrap().fighters[3].as_ref().unwrap().hp,
+            150.
+        );
+    }
+    #[test]
+    fn isolation_and_angle() {
+        let mut g = game();
+        g.teleport(4);
+        let b = g.battle.as_mut().unwrap();
+        assert!(!b.damage_obstacle(ivec2(10, 33), 99999).0);
+        b.fighters[0].as_mut().unwrap().smoke_blind = 10.;
+        g.teleport(2);
+        let b = g.battle.as_ref().unwrap();
+        assert_eq!(b.human().unwrap().smoke_blind, 0.);
+        let mut e = Ear::default();
+        e.paths.push(vec![Vec2::ZERO, Vec2::X * 100.]);
+        e.judge(Vec2::Y * 100.);
+        assert!((e.degrees - 90.).abs() < 0.01);
+        assert_eq!(e.grade(), "偏离");
+        assert!((e.error - 141.42136).abs() < 0.01);
+        for k in 0..5 {
+            let mut events = vec![];
+            let mut e = Ear {
+                mode: k,
+                ..Default::default()
+            };
+            e.tick(&b.board, dock(2), DT, &mut events);
+            e.tick(&b.board, dock(2), 1., &mut events);
+            assert_eq!(events.len(), 2);
+            if k < 4 {
+                assert_eq!(
+                    events[0].kind,
+                    [
+                        SoundKind::WalkStep,
+                        SoundKind::RunStep,
+                        SoundKind::JumpLand,
+                        SoundKind::Gunshot
+                    ][k]
+                );
+            }
+            if k == 3 {
+                assert_eq!(events[1].kind, SoundKind::Reload)
+            }
+        }
+    }
+    #[test]
+    fn interleaved_rounds() {
+        let mut m = Meter::default();
+        for id in [1, 2, 1] {
+            m.record(0., id, 100, 25, false, false)
+        }
+        assert_eq!((m.hits, m.total, m.last, m.absorbed), (2, 300, 200, 50));
+    }
+    #[test]
+    fn range_long() {
+        let mut g = game();
+        pickup(&mut g, WeaponKind::Frost);
+        g.teleport(1);
+        let p = home(1);
+        g.player.pos = p - Vec2::Y * 400.;
+        g.player.aim = Vec2::Y;
+        let mut t = Profile::factory().tuning;
+        let gun = &mut t.catalog[WeaponKind::Frost.asset_index().unwrap()];
+        gun.set(Field::Offset, 0.);
+        gun.set(Field::MuzzleSpread, 0.);
+        g.apply_tuning(t);
+        for i in 0..40 {
+            g.advance_frame(
+                DT,
+                Controls {
+                    attack: i == 0,
+                    attack_pressed: i == 0,
+                    aim_at: Some(AimTarget::World(p - Vec2::Y * 12.)),
+                    ..Default::default()
+                },
+                |_| {},
+            );
+        }
+        assert_eq!(g.drill().unwrap().meter.kills, 1);
+    }
+}

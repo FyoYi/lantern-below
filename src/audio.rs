@@ -36,6 +36,7 @@ impl SoundBank {
 }
 
 pub struct GameAudio {
+    spatial: Vec<Sound>,
     pub volume: u8,
     pub master_volume: u8,
     pub sfx_volume: u8,
@@ -140,7 +141,14 @@ impl GameAudio {
         let [pin_wav, throw_wav, bounce_wav, frag_wav, smoke_wav, fire_wav] = synth_grenade_wavs();
         let [cb_fire_wav, cb_draw_wav, cb_latch_wav] = synth_crossbow_wavs();
         let [hit_confirm_wav, kill_confirm_wav] = synth_feedback_wavs();
+        let mut spatial = Vec::new();
+        for src in [STEP_WALK_1, STEP_RUN_1, LAND, SHOT_1, MAGAZINE_INSERT] {
+            for i in -4..=4 {
+                spatial.push(load(&pan_wav(src, i as f32 / 4.)).await);
+            }
+        }
         Self {
+            spatial,
             volume,
             master_volume: volume,
             sfx_volume: 100,
@@ -1118,6 +1126,66 @@ mod tests {
         let wavs = synth_feedback_wavs();
         for (name, bytes) in ["hit_confirm", "kill_confirm"].into_iter().zip(&wavs) {
             assert_valid_pcm_wav(name, bytes);
+        }
+    }
+}
+
+fn pan_wav(src: &[u8], pan: f32) -> Vec<u8> {
+    let pcm = decode_wav_mono(src);
+    let samples = pcm
+        .into_iter()
+        .flat_map(|s| [s * ((1. - pan) * 0.5).sqrt(), s * ((1. + pan) * 0.5).sqrt()])
+        .collect::<Vec<_>>();
+    let mut out = encode_mono_wav(&samples);
+    out[22..24].copy_from_slice(&2u16.to_le_bytes());
+    out[28..32].copy_from_slice(&176400u32.to_le_bytes());
+    out[32..34].copy_from_slice(&4u16.to_le_bytes());
+    out
+}
+impl GameAudio {
+    pub fn exercise(
+        &self,
+        board: &crate::editor::board::Board,
+        eye: Vec2,
+        e: crate::sound_print::SoundEvent,
+        view: crate::arena::MapView,
+    ) {
+        use crate::sound_print::SoundKind::*;
+        let i = match e.kind {
+            WalkStep => 0,
+            RunStep => 1,
+            JumpLand => 2,
+            Gunshot => 3,
+            Reload => 4,
+            _ => return,
+        };
+        if let Some((apparent, dist)) = crate::sound_print::propagate_sound_on_board(board, eye, e)
+        {
+            let pan = view.screen_direction(apparent - eye).normalize_or_zero().x;
+            let channel = (4. + 4. * pan).round() as usize;
+            emit(
+                &self.spatial[i * 9 + channel],
+                self.effective_gain() * (1. - dist / e.loudness) * 0.65,
+            );
+        }
+    }
+}
+
+#[test]
+fn training_stereo_pcm() {
+    for src in [STEP_WALK_1, STEP_RUN_1, LAND, SHOT_1, MAGAZINE_INSERT] {
+        for pan in [-1., 1.] {
+            let data = pan_wav(src, pan);
+            assert_eq!(data[22], 2);
+            let mut energy = [0u64; 2];
+            for pair in data[44..].chunks_exact(4) {
+                for i in 0..2 {
+                    energy[i] +=
+                        i16::from_le_bytes([pair[i * 2], pair[i * 2 + 1]]).unsigned_abs() as u64;
+                }
+            }
+            assert_eq!(energy[(pan < 0.) as usize], 0);
+            assert!(energy[(pan > 0.) as usize] > 0);
         }
     }
 }

@@ -20,6 +20,8 @@ use crate::sound_print::{
     push_sound_print, push_sound_print_on_board, spawn_sound_wave,
 };
 use crate::spear::{Spear, TIP_FROM_GRIP, TIP_RADIUS, brace_contact_tuned, contact_fraction};
+mod exercise;
+use crate::editor::combat::facility;
 use crate::training::{
     GroundWeapon, Pickup, TARGET_RADIUS, TargetSettings, TrainingRange, TrainingVicinity,
     WEAPON_RESET_TIME,
@@ -459,6 +461,7 @@ impl Player {
                 + Vec2::Y * height
                 + shot_dir * crate::crossbow::MUZZLE_OFFSET;
             emit(CrossbowBolt {
+                launch: 0,
                 settings,
                 pos: muzzle_world,
                 vel: shot_dir * speed,
@@ -936,6 +939,7 @@ pub struct KillBanner {
 }
 
 pub(crate) struct Pellet {
+    pub(crate) launch: u64,
     pub(crate) origin: Vec2,
     pub(crate) direction: Vec2,
     pub(crate) distance: f32,
@@ -947,7 +951,7 @@ pub(crate) struct Pellet {
 
 #[derive(Default)]
 pub(crate) struct RoundVolley {
-    hits: Vec<(TargetId, u16, Vec2, Gun, f32)>,
+    hits: Vec<(TargetId, u16, Vec2, Gun, f32, u64)>,
     pub(crate) wood_hits: Vec<(IVec2, u32)>,
     pub(crate) wall_hit: Option<Vec2>,
 }
@@ -1009,6 +1013,7 @@ impl RoundVolley {
                     pellet.direction,
                     pellet.gun,
                     pellet.settings[Field::Push] / pellet.settings[Field::Pellets],
+                    pellet.launch,
                 ));
             }
             false
@@ -1037,9 +1042,12 @@ impl RoundVolley {
         }
     }
 
-    pub(crate) fn groups(&mut self) -> impl Iterator<Item = &[(TargetId, u16, Vec2, Gun, f32)]> {
-        self.hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
-        self.hits.chunk_by(|a, b| a.0 == b.0)
+    pub(crate) fn groups(
+        &mut self,
+    ) -> impl Iterator<Item = &[(TargetId, u16, Vec2, Gun, f32, u64)]> {
+        self.hits
+            .sort_by_key(|hit| (std::cmp::Reverse(hit.0), hit.5));
+        self.hits.chunk_by(|a, b| a.0 == b.0 && a.5 == b.5)
     }
 }
 
@@ -1056,7 +1064,9 @@ impl crate::editor::combat::Battle {
                 let f = f.as_ref()?;
                 if Some(index) == owner
                     || f.hp <= 0.
-                    || (!self.server_authoritative && !f.slot.role.is_bot())
+                    || (self.facility.is_none()
+                        && !self.server_authoritative
+                        && !f.slot.role.is_bot())
                     || (!include_allies && owner.is_some_and(|h| self.same_team(h, index)))
                 {
                     return None;
@@ -1079,7 +1089,7 @@ impl crate::editor::combat::Battle {
 
 #[derive(Default)]
 pub(crate) struct BoltVolley {
-    pub(crate) hits: Vec<(TargetId, Vec2, Vec2, u32, f32)>,
+    pub(crate) hits: Vec<(TargetId, Vec2, Vec2, u32, f32, u64)>,
     pub(crate) wood_hits: Vec<(IVec2, u32)>,
     pub(crate) wall_hits: Vec<Vec2>,
 }
@@ -1128,6 +1138,7 @@ impl BoltVolley {
                     dir,
                     hit_dmg,
                     settings[Field::Push] / settings[Field::Pellets],
+                    bolt.launch,
                 ));
             }
             return false;
@@ -1150,6 +1161,7 @@ impl BoltVolley {
 }
 
 pub struct CrossbowBolt {
+    pub(crate) launch: u64,
     pub settings: GunSettings,
     pub pos: Vec2,
     pub vel: Vec2,
@@ -1166,6 +1178,7 @@ pub struct Tracer {
 pub use crate::sound_cue::SoundCue;
 
 pub struct Game {
+    launch_id: u64,
     pub map: Map,
     pub player: Player,
     pub player_skin: crate::hero::HeroSkin,
@@ -1267,7 +1280,8 @@ impl Game {
 
     #[cfg(test)]
     pub fn for_map(map: Map) -> Self {
-        Self::with_tuning(
+        // Historical chamber fixtures only. Production always enters via with_tuning.
+        Self::construct(
             map,
             Tuning::default(),
             TargetSettings::default(),
@@ -1276,6 +1290,20 @@ impl Game {
     }
 
     pub fn with_tuning(
+        map: Map,
+        tuning: Tuning,
+        targets: TargetSettings,
+        profiles: WeaponProfiles,
+    ) -> Self {
+        if map != Map::Training {
+            return Self::construct(map, tuning, targets, profiles);
+        }
+        let mut g = Self::construct(Map::Skirmish(facility::setup()), tuning, targets, profiles);
+        g.battle.as_mut().unwrap().facility = Some(Box::new(facility::Facility::new(targets)));
+        g.teleport(0);
+        g
+    }
+    fn construct(
         map: Map,
         tuning: Tuning,
         targets: TargetSettings,
@@ -1342,6 +1370,7 @@ impl Game {
             _ => None,
         };
         let mut game = Self {
+            launch_id: 0,
             map,
             player,
             player_skin: crate::hero::HeroSkin::Default,
@@ -1538,8 +1567,12 @@ impl Game {
             }
         }
         if let Some(battle) = &mut self.battle {
-            for f in battle.fighters.iter_mut().flatten() {
-                if f.hp > 0. && old.max_hp != new.max_hp {
+            for (i, slot) in battle.fighters.iter_mut().enumerate() {
+                let Some(f) = slot.as_mut() else { continue };
+                if f.hp > 0.
+                    && old.max_hp != new.max_hp
+                    && !(battle.facility.is_some() && (1..=3).contains(&i))
+                {
                     f.hp = (f.hp / old.max_hp * new.max_hp).clamp(0.01, new.max_hp);
                 }
                 rescale(&mut f.armor);
@@ -1603,7 +1636,11 @@ impl Game {
     }
 
     pub fn can_use_target_console(&self) -> bool {
-        self.map == Map::Training
+        self.drill().is_some_and(|d| {
+            self.player.height < 6.
+                && d.room == 1
+                && self.player.pos.distance(facility::dock(1)) < 32.
+        }) || self.map == Map::Training
             && self.player.height < 6.0
             && self.player.pos.distance_squared(TARGET_CONSOLE_POS) <= 24.0 * 24.0
     }
@@ -1666,12 +1703,24 @@ impl Game {
             return;
         }
 
+        if self
+            .drill()
+            .is_some_and(|d| d.room != facility::zone(self.player.pos))
+        {
+            self.change_room();
+        }
         self.time += dt;
         advance_sound_prints(&mut self.sound_prints, dt);
         if self.dev_overlay.show_sound_waves {
             advance_sound_waves(&mut self.sound_waves, dt);
         } else {
             self.sound_waves.clear();
+        }
+        if let Some(d) = self.battle.as_mut().and_then(|b| b.facility.as_mut()) {
+            d.meter.retain_flying(|id| {
+                self.pellets.iter().any(|p| p.launch == id)
+                    || self.crossbow_bolts.iter().any(|p| p.launch == id)
+            });
         }
         self.carbine_effects.advance(self.map, dt);
         if let Some(range) = &mut self.training {
@@ -1981,7 +2030,7 @@ impl Game {
                 self.damage_popups
                     .push(make_damage_popup(f.pos, units as u16));
                 burst(&mut self.sparks, f.pos - Vec2::Y * 8., SparkKind::Enemy, 3);
-                if f.slot.role == crate::editor::combat::Role::Human {
+                if Some(i) == human_slot {
                     hurt_player = true;
                 } else if Some(attacker) == human_slot
                     && attacker != i
@@ -2130,7 +2179,8 @@ impl Game {
                 }
             }
 
-            if self.dev_overlay.show_sound_waves {
+            if self.dev_overlay.show_sound_waves && b.facility.as_ref().is_none_or(|d| d.room != 2)
+            {
                 for &ev in &b.sound_events {
                     spawn_sound_wave(&mut self.sound_waves, Some(&b.board), ev);
                 }
@@ -2142,6 +2192,12 @@ impl Game {
             };
             if let Some((obs_slot, obs_pos)) = obs {
                 for &ev in &b.sound_events {
+                    if b.facility
+                        .as_ref()
+                        .is_some_and(|d| d.room == 2 && d.ear.blind)
+                    {
+                        continue;
+                    }
                     push_sound_print_on_board(
                         &b.board,
                         &mut self.sound_prints,
@@ -2861,6 +2917,7 @@ impl Game {
     }
 
     fn fire_crossbow(&mut self, direction: Vec2) {
+        self.launch_id += 1;
         let p = &self.player;
         if p.crossbow.settings[Field::Flash] > 0. {
             self.carbine_effects.flash_only(
@@ -2874,8 +2931,10 @@ impl Game {
                 .with_flash(p.crossbow.settings[Field::Flash]),
             );
         }
-        self.player
-            .launch_bolts(self.map, direction, |bolt| self.crossbow_bolts.push(bolt));
+        self.player.launch_bolts(self.map, direction, |mut bolt| {
+            bolt.launch = self.launch_id;
+            self.crossbow_bolts.push(bolt)
+        });
     }
 
     fn advance_crossbow_bolts(&mut self, dt: f32) {
@@ -2896,11 +2955,17 @@ impl Game {
         });
         self.crossbow_bolts = bolts;
 
-        for (id, hit_pos, dir, dmg, push) in volley.hits {
+        for (id, hit_pos, dir, dmg, push, launch) in volley.hits {
+            if let Some(d) = self.drill_mut() {
+                d.shot = launch;
+            }
             let (pos, dealt) =
                 self.apply_target_damage(id, dmg, dir * (3.5 + push), true, DamageSource::Bolt);
             if dealt > 0 {
                 self.projectile_impact(id, dir * push);
+            }
+            if let Some(d) = self.drill_mut() {
+                d.shot = 0;
             }
             self.sounds.push(SoundCue::BoltImpact { pos: hit_pos });
             if dealt > 0 {
@@ -2917,11 +2982,13 @@ impl Game {
     }
 
     fn fire_carbine(&mut self, baseline: Vec2) {
+        self.launch_id += 1;
         let player = &self.player;
         for pellet in 0..player.carbine.settings[Field::Pellets] as usize {
             let (shot, origin, direction, barrel_distance) = player.launch_round(baseline);
             let height = GRIP_HEIGHT + player.height;
             self.pellets.push(Pellet {
+                launch: self.launch_id,
                 origin,
                 direction,
                 distance: 0.0,
@@ -2940,6 +3007,7 @@ impl Game {
     }
 
     fn fire_shotgun(&mut self, baseline: Vec2) {
+        self.launch_id += 1;
         let live_map = self.live_map();
         let height = GRIP_HEIGHT + self.player.height;
         let settings = self.player.shotgun.settings;
@@ -2994,6 +3062,7 @@ impl Game {
             point_blank_t,
             |origin, direction, visible_after| {
                 self.pellets.push(Pellet {
+                    launch: self.launch_id,
                     origin,
                     direction,
                     distance: 0.,
@@ -3035,7 +3104,10 @@ impl Game {
         self.tracers = tracers;
         self.pellets = pellets;
         for group in volley.groups() {
-            let (id, _, direction, _, _) = group[0];
+            let (id, _, direction, _, _, launch) = group[0];
+            if let Some(d) = self.drill_mut() {
+                d.shot = launch;
+            }
             let shotgun = group.iter().any(|hit| hit.3 == Gun::Shotgun);
             let mut remaining = self.apply_target_damage(
                 id,
@@ -3048,7 +3120,10 @@ impl Game {
             if remaining.1 > 0 {
                 self.projectile_impact(id, group.iter().map(|h| h.2 * h.4).sum());
             }
-            for &(_, damage, _, _, _) in group {
+            if let Some(d) = self.drill_mut() {
+                d.shot = 0;
+            }
+            for &(_, damage, _, _, _, _) in group {
                 let amount = remaining.1.min(u32::from(damage));
                 if amount == 0 {
                     break;

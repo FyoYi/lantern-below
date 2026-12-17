@@ -338,6 +338,24 @@ impl<'a> Parser<'a> {
                         let s = std::str::from_utf8(hex).ok()?;
                         let code = u32::from_str_radix(s, 16).ok()?;
                         self.pos += 4;
+                        let code = if (0xd800..=0xdbff).contains(&code) {
+                            if !self.expect_bytes(b"\\u") {
+                                return None;
+                            }
+                            let low = u32::from_str_radix(
+                                std::str::from_utf8(self.bytes.get(self.pos..self.pos + 4)?)
+                                    .ok()?,
+                                16,
+                            )
+                            .ok()?;
+                            self.pos += 4;
+                            if !(0xdc00..=0xdfff).contains(&low) {
+                                return None;
+                            }
+                            0x10000 + ((code - 0xd800) << 10) + low - 0xdc00
+                        } else {
+                            code
+                        };
                         out.push(char::from_u32(code)?);
                     }
                     _ => return None,

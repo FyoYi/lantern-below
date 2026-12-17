@@ -250,6 +250,7 @@ impl Battle {
             let settings = b.settings.expect("human round settings");
             if gun == crate::gun_settings::Gun::Crossbow {
                 let mut bolt = CrossbowBolt {
+                    launch: 0,
                     settings,
                     pos: b.pos,
                     vel: b.dir * b.speed,
@@ -268,6 +269,7 @@ impl Battle {
                 return flying;
             }
             let mut pellet = Pellet {
+                launch: 0,
                 origin,
                 direction: b.dir,
                 distance: b.traveled,
@@ -318,7 +320,7 @@ impl Battle {
         }
 
         for (owner, volley) in bolts.into_iter().enumerate() {
-            for (target, pos, dir, damage, push) in volley.hits {
+            for (target, pos, dir, damage, push, _) in volley.hits {
                 let TargetId::Fighter(target) = target else {
                     unreachable!()
                 };

@@ -68,6 +68,7 @@ struct LocalMeta {
 pub struct Hub {
     pending: Option<Profile>,
     importing: Option<Profile>,
+    import_patch: bool,
     queued: Option<u32>,
     pub store: Store,
     pub open: bool,
@@ -103,6 +104,7 @@ pub struct Hub {
     liked_ids: HashSet<u32>,
     store_loaded: bool,
     // Upload form fields
+    patch: bool,
     upload_title: String,
     upload_author: String,
     upload_desc: String,
@@ -226,6 +228,7 @@ impl Hub {
         Self {
             pending: None,
             importing: None,
+            import_patch: false,
             queued: None,
             store: Store(crate::balance::config_root().join("profiles")),
             open: false,
@@ -259,6 +262,7 @@ impl Hub {
             local_scroll: 0,
             liked_ids: HashSet::new(),
             store_loaded: false,
+            patch: true,
             upload_title: String::new(),
             upload_author: "玩家".into(),
             upload_desc: String::new(),
@@ -393,7 +397,10 @@ impl Hub {
     }
 
     fn apply_new(&mut self, n: &str, p: &Profile) -> io::Result<Profile> {
-        self.store.save(n, p, true)?;
+        self.apply_mode(n, p, false)
+    }
+    fn apply_mode(&mut self, n: &str, p: &Profile, patch: bool) -> io::Result<Profile> {
+        self.store.save_as(n, p, true, patch)?;
         self.store.select(n).inspect_err(|_| {
             if let Ok(path) = self.store.path(n) {
                 let _ = std::fs::remove_file(path);
@@ -427,11 +434,12 @@ impl Hub {
         }
         if let Some(name) = selected {
             let p = Profile::read(&self.store.path(name)?)?;
-            crate::profile::create_unique(&path, &p.bytes())?;
+            crate::profile::create_unique(&path, &p.package(self.patch))?;
             self.set_notice("已导出选中的方案", 1);
             return Ok(());
         }
-        let p = Profile::read(&path)?;
+        let (p, _, patch) = Profile::read_mode(&path)?;
+        self.import_patch = patch;
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let base: String = stem
             .trim()
@@ -468,7 +476,7 @@ impl Hub {
             .as_ref()
             .ok_or(io::ErrorKind::InvalidInput)?
             .clone();
-        let result = self.apply_new(&self.input.clone(), &plan)?;
+        let result = self.apply_mode(&self.input.clone(), &plan, self.import_patch)?;
         self.importing = None;
         self.set_notice("已导入并启用配置方案", 1);
         self.refresh_local();
@@ -536,7 +544,7 @@ impl Hub {
         let msg: String = match e.kind() {
             io::ErrorKind::AlreadyExists => "名称已存在，请换一个名称".into(),
             io::ErrorKind::InvalidInput => "名称无效，请使用字母、数字、汉字、空格或 - _".into(),
-            io::ErrorKind::InvalidData => "配置包无效、不完整或超过 64 KiB".into(),
+            io::ErrorKind::InvalidData => e.to_string(),
             io::ErrorKind::PermissionDenied => "无权读取文件或写入目录".into(),
             _ => format!("失败  {e}").chars().take(34).collect(),
         };
@@ -588,7 +596,7 @@ impl Hub {
         }
         match i {
             0 => out = Some(self.store.select(&selected)?),
-            1 => out = Some(self.apply_new(&n, p)?),
+            1 => out = Some(self.apply_mode(&n, p, self.patch)?),
             2 => {
                 let dest = self.store.path(&n)?;
                 if dest.exists() {
@@ -704,6 +712,7 @@ impl Hub {
                     self.request_store_list();
                 }
                 ResultMsg::WorkshopDownloaded {
+                    patch,
                     profile,
                     title,
                     apply,
@@ -712,9 +721,11 @@ impl Hub {
                         .unique_name(&title)
                         .unwrap_or_else(|_| format!("Store-{:08X}", profile.crc()));
                     let saved = if apply {
-                        self.apply_new(&name, &profile).map(Some)
+                        self.apply_mode(&name, &profile, patch).map(Some)
                     } else {
-                        self.store.save(&name, &profile, true).map(|()| None)
+                        self.store
+                            .save_as(&name, &profile, true, patch)
+                            .map(|_| None)
                     };
                     match saved {
                         Ok(Some(v)) => {
@@ -1053,10 +1064,18 @@ impl Hub {
 
                 // Row 2: Author + CRC + Active tag
                 let author_crc = format!(
-                    "{} · {:08X}",
-                    clip_text(&entry.author, 88.0, 0.54),
-                    entry.crc
+                    "[{}] {} {}",
+                    if entry.is_patch { "补丁" } else { "完整" },
+                    clip_text(&entry.game_version, 42., 0.54),
+                    if entry.schema > crate::profile::CURRENT_SCHEMA {
+                        "需更新客户端"
+                    } else if entry.schema < crate::profile::CURRENT_SCHEMA {
+                        "已自动补齐新版默认"
+                    } else {
+                        &entry.author
+                    }
                 );
+                let author_crc = clip_text(&author_crc, card.w - 56., 0.54);
                 text_c(&author_crc, card.x + 7.0, card.y + 16.0, 0.54, MUTED);
                 if entry.crc == profile.crc() {
                     let aw = text_width("当前使用", 0.50) + 8.0;
@@ -1174,6 +1193,10 @@ impl Hub {
                 ButtonStyle::Primary,
                 busy,
             ) {
+                if entry.schema > crate::profile::CURRENT_SCHEMA {
+                    self.set_notice("该配置需要更高版本游戏才可使用", 3);
+                    return None;
+                }
                 let id = entry.id;
                 let title = entry.title.clone();
                 self.cloud = Some(job(move || {
@@ -1196,6 +1219,10 @@ impl Hub {
                 ButtonStyle::Ghost,
                 busy,
             ) {
+                if entry.schema > crate::profile::CURRENT_SCHEMA {
+                    self.set_notice("该配置需要更高版本游戏才可使用", 3);
+                    return None;
+                }
                 let id = entry.id;
                 let title = entry.title.clone();
                 self.cloud = Some(job(move || {
@@ -1496,11 +1523,12 @@ impl Hub {
             }
         }
 
+        self.mode_button(p, Rect::new(ix + iw * 0.37, row3_y, iw * 0.63, 18.));
         if self.btn_styled(
             p,
             220,
-            Rect::new(ix, row3_y, iw, 18.0),
-            "分享当前生效配置到开源商店",
+            Rect::new(ix, row3_y, iw * 0.36, 18.0),
+            "上传分享",
             ButtonStyle::Ghost,
             false,
         ) {
@@ -1514,6 +1542,22 @@ impl Hub {
         None
     }
 
+    fn mode_button(&mut self, p: Vec2, r: Rect) {
+        if self.btn_styled(
+            p,
+            799,
+            r,
+            if self.patch {
+                "差异补丁包（推荐）"
+            } else {
+                "完整快照包"
+            },
+            ButtonStyle::Ghost,
+            false,
+        ) {
+            self.patch = !self.patch;
+        }
+    }
     fn draw_upload_tab(&mut self, p: Vec2, profile: &Profile) -> Option<Profile> {
         let click = is_mouse_button_pressed(MouseButton::Left);
         let form_rect = Rect::new(22.0, 44.0, 250.0, 190.0);
@@ -1582,6 +1626,7 @@ impl Hub {
                 self.set_notice("上传过于频繁，请稍候再试", 2);
             } else {
                 let meta = UploadMeta {
+                    is_patch: self.patch,
                     title: self.upload_title.clone(),
                     author: self.upload_author.clone(),
                     desc: self.upload_desc.clone(),
@@ -1605,6 +1650,7 @@ impl Hub {
                 self.set_notice("发布过于频繁，请稍候再试", 2);
             } else if let Some(pass) = self.admin_password.clone() {
                 let meta = UploadMeta {
+                    is_patch: false,
                     title: if self.upload_title.trim().is_empty() {
                         format!("官方方案 {:08X}", profile.crc())
                     } else {
@@ -1651,25 +1697,16 @@ impl Hub {
             GOLD,
         );
         self.draw_stat_grid(px, prev_rect.y + 54.0, pw, &stats, &stats);
+        self.mode_button(p, Rect::new(px, prev_rect.y + 125., pw, 18.));
         text_c(
-            "提示：上传的是当前生效的",
+            if self.patch {
+                "仅改动项 · 新枪随版本更新"
+            } else {
+                "完整快照 · 锁定全部数值"
+            },
             px,
-            prev_rect.y + 126.0,
-            0.54,
-            MUTED,
-        );
-        text_c(
-            "全套平衡与武器参数；个人",
-            px,
-            prev_rect.y + 139.0,
-            0.54,
-            MUTED,
-        );
-        text_c(
-            "存档、按键、音量不会上传。",
-            px,
-            prev_rect.y + 152.0,
-            0.54,
+            prev_rect.y + 152.,
+            0.53,
             MUTED,
         );
         None
@@ -1819,6 +1856,7 @@ impl Hub {
                     self.set_notice("正在验证作者管理权限…", 0);
                 } else {
                     let meta = UploadMeta {
+                        is_patch: false,
                         title: if self.upload_title.trim().is_empty() {
                             format!("官方方案 {:08X}", profile.crc())
                         } else {
@@ -2049,6 +2087,7 @@ fn offline(store: Store) -> Hub {
     Hub {
         pending: None,
         importing: None,
+        import_patch: false,
         queued: None,
         store,
         open: false,
@@ -2082,6 +2121,7 @@ fn offline(store: Store) -> Hub {
         local_scroll: 0,
         liked_ids: HashSet::new(),
         store_loaded: true,
+        patch: true,
         upload_title: String::new(),
         upload_author: "玩家".into(),
         upload_desc: String::new(),
@@ -2219,6 +2259,9 @@ fn workshop_sorting_and_glyph_coverage() {
     let stats = Profile::legacy().stats();
     hub.entries = vec![
         StoreEntry {
+            schema: 1,
+            game_version: String::new(),
+            is_patch: false,
             id: 1,
             crc: 0x1111,
             title: "社区热门".into(),
@@ -2231,6 +2274,9 @@ fn workshop_sorting_and_glyph_coverage() {
             stats: stats.clone(),
         },
         StoreEntry {
+            schema: 1,
+            game_version: String::new(),
+            is_patch: false,
             id: 2,
             crc: 0x2222,
             title: "高赞神图".into(),
@@ -2243,6 +2289,9 @@ fn workshop_sorting_and_glyph_coverage() {
             stats: stats.clone(),
         },
         StoreEntry {
+            schema: 1,
+            game_version: String::new(),
+            is_patch: false,
             id: 3,
             crc: 0x3333,
             title: "官方基准".into(),
@@ -2293,4 +2342,24 @@ fn workshop_sorting_and_glyph_coverage() {
             assert!(font.lookup_glyph_index(c) != 0, "missing glyph: {c}");
         }
     }
+}
+
+#[test]
+fn schema_export_modes() {
+    let dir = std::env::temp_dir().join(format!("lb-export-{}", std::process::id()));
+    let mut h = offline(Store(dir.clone()));
+    let mut p = Profile::factory();
+    p.combat.max_hp = 185.;
+    for (patch, n) in [(true, "Patch"), (false, "Full")] {
+        h.patch = patch;
+        h.input = n.into();
+        assert_eq!(h.action(1, &p).unwrap().unwrap().crc(), p.crc());
+        h.refresh_local();
+        h.index = h.names.iter().position(|s| s == n).unwrap();
+        let file = dir.join(format!("{n}.json"));
+        h.share(true, |_| Ok(Some(file.clone()))).unwrap();
+        let (q, schema, mode) = Profile::read_mode(&file).unwrap();
+        assert_eq!((q.crc(), schema, mode), (p.crc(), 2, patch));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

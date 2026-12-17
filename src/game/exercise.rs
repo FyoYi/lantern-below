@@ -1,0 +1,139 @@
+use super::*;
+use crate::editor::combat::facility;
+impl Game {
+    pub fn exercise_settings(&mut self, targets: TargetSettings) {
+        if let Some(d) = self.drill_mut() {
+            d.targets = targets;
+            d.reset();
+            if d.room == 1 {
+                self.change_room();
+            }
+        }
+    }
+    pub fn return_to_editor(&self, from_editor: bool) -> bool {
+        if self.drill().is_some() {
+            from_editor
+        } else {
+            self.battle.is_some()
+        }
+    }
+    pub fn restart_map(&self) -> Map {
+        if self.drill().is_some() {
+            Map::Training
+        } else {
+            self.map
+        }
+    }
+
+    pub fn drill(&self) -> Option<&facility::Facility> {
+        self.battle.as_ref()?.facility.as_deref()
+    }
+    pub fn drill_mut(&mut self) -> Option<&mut facility::Facility> {
+        self.battle.as_mut()?.facility.as_deref_mut()
+    }
+    pub fn teleport(&mut self, i: usize) {
+        if i >= 5 || self.drill().is_none() {
+            return;
+        }
+        self.player.pos = facility::dock(i);
+        self.player.last_clear_pos = self.player.pos;
+        self.player.vertical_speed = 0.;
+        self.player.height = 0.;
+        self.change_room();
+    }
+    pub(super) fn change_room(&mut self) {
+        let p = self.player.pos;
+        let b = self.battle.as_mut().unwrap();
+        let d = b.facility.as_mut().unwrap();
+        d.room = facility::zone(p);
+        d.ear.clear_round();
+        d.flash = 0.;
+        self.fog = Some(crate::editor::fog::FogOfWar::new(d.fog_on()));
+        self.pellets.clear();
+        self.crossbow_bolts.clear();
+        self.tracers.clear();
+        self.sound_prints.clear();
+        self.sound_waves.clear();
+        self.damage_popups.clear();
+        self.player.grenade_hand.reset();
+        self.grenade_preview = None;
+        self.spear_location = ThrowLocation::Carried;
+        self.dagger_location = ThrowLocation::Carried;
+        self.player.loadout.thrown = false;
+        self.smoke_veil = 0.;
+        self.sparks.clear();
+        self.hit_marker = None;
+        self.kill_banner = None;
+        b.change_exercise(p);
+        self.refresh_fog();
+    }
+    pub fn exercise_action(&mut self, index: usize) {
+        let Some(room) = self.drill().map(|d| d.room) else {
+            return;
+        };
+        match (room, index) {
+            (0, 0) => {
+                if let Some(caliber) = self.player.weapon.and_then(AmmoCaliber::for_weapon) {
+                    match self.player.weapon.unwrap() {
+                        WeaponKind::Shotgun => {
+                            self.player.shotgun.rounds = self.player.shotgun.settings.capacity()
+                        }
+                        WeaponKind::Crossbow => {
+                            self.player.crossbow.rounds = self.player.crossbow.settings.capacity()
+                        }
+                        _ => self
+                            .player
+                            .carbine
+                            .set_rounds(self.player.carbine.settings.capacity()),
+                    }
+                    self.player.save_active_ammo();
+                    for _ in 0..16 {
+                        if self
+                            .player
+                            .inventory
+                            .add_item(InvItemKind::Ammo {
+                                caliber,
+                                count: caliber.max_stack(),
+                            })
+                            .is_some()
+                        {
+                            break;
+                        }
+                    }
+                    self.player.sync_inventory_reserve();
+                }
+            }
+            (0, 1) => self.player.inventory.clear(),
+            (0, 2) => {
+                let b = self.battle.as_mut().unwrap();
+                b.fighters[0].as_mut().unwrap().hp = crate::balance::combat_balance().max_hp;
+                self.player.armor =
+                    crate::armor::ArmorState::from_level(crate::armor::ArmorLevel::Lv3);
+                b.sync_human_armor(self.player.armor);
+            }
+            (4, 0) => self.battle.as_mut().unwrap().restore_wood(),
+            _ => {
+                let d = self.drill_mut().unwrap();
+                match (room, index) {
+                    (1, 0) => d.tier = (d.tier + 1) % 4,
+                    (1, 1) => d.breakable = !d.breakable,
+                    (1, 2) => {}
+                    (2, 0) => d.ear.mode = (d.ear.mode + 1) % 5,
+                    (2, 1) => d.ear.two = !d.ear.two,
+                    (2, 2) => d.ear.blind = !d.ear.blind,
+                    (3, 0) => d.count = d.count % 4 + 1,
+                    (3, 1) => d.pace = (d.pace + 1) % 3,
+                    (3, 2) => d.vest = (d.vest + 1) % 4,
+                    (3, 3) => d.fog = !d.fog,
+                    (3, 4) => d.steps = !d.steps,
+                    (3, 5) => d.counter = (d.counter + 1) % 3,
+                    _ => return,
+                }
+                if room == 1 {
+                    d.reset();
+                }
+                self.change_room();
+            }
+        }
+    }
+}

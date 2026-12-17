@@ -250,6 +250,15 @@ fn fighter_display_name(
     slot_idx: usize,
     lang: Language,
 ) -> String {
+    if b.facility.is_some() && slot_idx > 0 {
+        return match slot_idx {
+            1 => "测伤人偶".into(),
+            2 => "固定靶".into(),
+            3 => "移动靶".into(),
+            4..=7 => format!("巡逻 {}", slot_idx - 3),
+            _ => format!("阵列 {}", slot_idx - 7),
+        };
+    }
     if let Some(name) = b.slot_name(slot_idx) {
         return name.to_owned();
     }
@@ -427,6 +436,7 @@ impl WorldVision<'_> {
     }
 }
 
+pub mod facility;
 pub fn draw_world(
     game: &Game,
     hero: &HeroArt,
@@ -438,7 +448,7 @@ pub fn draw_world(
     free_cam: bool,
 ) {
     let active_fog = if free_cam
-        || game.dev_overlay.disable_player_fog
+        || (game.dev_overlay.disable_player_fog && game.drill().is_none_or(|d| d.room != 2))
         || matches!(game.phase, Phase::Won | Phase::Lost)
     {
         None
@@ -462,7 +472,17 @@ pub fn draw_world(
     });
     if let Map::Skirmish(setup) = game.map {
         let board = game.battle.as_ref().map_or(&setup.board, |b| &b.board);
-        match_floor(visible, board, &setup, active_fog, language, game.battle.as_deref());
+        match_floor(
+            visible,
+            board,
+            &setup,
+            active_fog,
+            language,
+            game.battle.as_deref(),
+        );
+        if let Some(d) = game.drill() {
+            facility::floor(game, d, visible, language);
+        }
         if let Some(b) = &game.battle {
             if !b.zones.is_empty() {
                 draw_control_zones(b, game.time);
@@ -673,13 +693,23 @@ pub fn draw_world(
                 }
             }
             for dr in &b.drops {
-                if vision_mask.is_none_or(|v| v.is_world_visible(dr.pos)) {
+                if visible.contains(dr.pos)
+                    && vision_mask.is_none_or(|v| v.is_world_visible(dr.pos))
+                {
                     actors.push((dr.pos.y, Actor::Drop(dr)));
                 }
             }
             let local_human = setup.human();
             for (i, f) in b.fighters.iter().enumerate() {
                 if let Some(f) = f
+                    && (game.drill().is_none()
+                        || Rect::new(
+                            visible.x - 32.,
+                            visible.y - 32.,
+                            visible.w + 64.,
+                            visible.h + 64.,
+                        )
+                        .contains(f.pos))
                     && Some(i) != local_human
                     && f.hp > 0.
                 {
@@ -1605,6 +1635,15 @@ pub fn draw_ui(
         if let Some(banner) = game.kill_banner {
             draw_kill_banner(banner, game.battle.as_deref(), language);
         }
+    }
+    if let Some(d) = game.drill() {
+        if !paused {
+            facility::hud(game, d, pointer, show_map, world_view);
+            if !show_map {
+                draw_training_skin_picker(game.player_skin, pointer, language);
+            }
+        }
+        return;
     }
     if let Some(b) = &game.battle {
         if !paused {

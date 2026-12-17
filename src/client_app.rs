@@ -11,7 +11,7 @@ use crate::menu::{
     config::{AppSettings, BindAction, CareerStats, KeyBindings, ScaleMode},
 };
 use crate::training::TargetSettings;
-use crate::weapon::{HEALTH_UNITS_PER_POINT, WeaponKind};
+use crate::weapon::WeaponKind;
 use crate::weapon_settings::{Module, WeaponProfiles};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,7 +100,7 @@ impl PlaySession {
         keybinds: &KeyBindings,
     ) -> Box<Self> {
         let game = Game::with_tuning(map, tuning, targets, profiles.clone());
-        let camera = MapView::follow(map, game.camera_subject());
+        let camera = MapView::follow(game.map, game.camera_subject());
         let atk_was_down = keybinds.is_down(BindAction::Attack);
         let ui_holds_trigger = is_mouse_button_down(MouseButton::Left);
         let spectator_pos = game.camera_subject();
@@ -360,9 +360,7 @@ pub async fn run_client() {
                     session
                         .game
                         .rescale_vitals(&balance::combat_balance(), &p.combat);
-                    if let Some(range) = &mut session.game.training {
-                        range.apply_settings(p.targets);
-                    }
+                    session.game.exercise_settings(p.targets);
                     tuning = p.tuning;
                     targets = p.targets;
                     profiles = p.weapons;
@@ -406,9 +404,7 @@ pub async fn run_client() {
                 let targets_changed = targets != target_values;
                 if targets_changed {
                     targets = target_values;
-                    if let Some(range) = &mut session.game.training {
-                        range.apply_settings(targets);
-                    }
+                    session.game.exercise_settings(targets);
                 }
                 tuning = values;
                 profiles = weapon_profiles;
@@ -435,9 +431,7 @@ pub async fn run_client() {
             }
             Event::ApplyTargets(values) => {
                 targets = values;
-                if let Some(range) = &mut session.game.training {
-                    range.apply_settings(targets);
-                }
+                session.game.exercise_settings(targets);
                 gun_menu.report_saved(hub.store.active().is_some_and(|n| {
                     hub.store
                         .save(
@@ -893,8 +887,8 @@ pub async fn run_client() {
             stats_dirty = false;
             let _ = stats.save();
         }
-        if let Some(range) = &session.game.training {
-            let dps = range.dps as f32 / f32::from(HEALTH_UNITS_PER_POINT);
+        if let Some(d) = session.game.drill() {
+            let dps = d.meter.dps(session.game.time, 1.);
             if dps > stats.best_training_dps {
                 stats.best_training_dps = dps;
                 stats_dirty = true;
@@ -930,9 +924,7 @@ pub async fn run_client() {
         {
             menu_sys.stack.replace(MenuPage::Pause(PauseContext {
                 online: false,
-                is_skirmish: session.game.battle.is_some()
-                    || (training_from_editor
-                        && matches!(session.game.map, Map::Training | Map::Combat)),
+                is_skirmish: session.game.return_to_editor(training_from_editor),
             }));
             game_audio.play_ui_sfx(UiSfx::Click, now_clock);
             just_opened_pause = true;
@@ -1146,15 +1138,41 @@ pub async fn run_client() {
         let raw_atk_down = attack_bind.is_down();
         let raw_atk_pressed = attack_bind.is_pressed();
         let mut training_skin_ui_hit = false;
-        if session.game.map == Map::Training && !paused && !was_menu_open && !restart_match && !inv_open {
+        if session.game.drill().is_some()
+            && !paused
+            && !was_menu_open
+            && !restart_match
+            && !inv_open
+        {
             let (skin_panel, skin_prev, skin_next) = view::training_skin_picker_rects();
-            training_skin_ui_hit = skin_panel.contains(pointer);
+            let hit = view::facility::hit(session.game.drill().unwrap(), pointer, show_map);
+            training_skin_ui_hit = show_map || hit.is_some() || skin_panel.contains(pointer);
+            if let Some((nav, i)) = hit
+                && is_mouse_button_pressed(MouseButton::Left)
+            {
+                if nav {
+                    session.game.teleport(i);
+                    session.camera =
+                        MapView::follow(session.game.map, session.game.camera_subject());
+                } else if i == 3 && session.game.drill().unwrap().room == 1 {
+                    gun_menu.open_targets(targets);
+                } else {
+                    session.game.exercise_action(i);
+                }
+            }
+            if !show_map
+                && is_key_pressed(KeyCode::V)
+                && let Some(d) = session.game.drill_mut()
+                && d.room == 2
+            {
+                d.ear.judge(world_view.world_at(pointer));
+            }
             let mut next_skin = None;
             if is_key_pressed(KeyCode::F6) || is_key_pressed(KeyCode::RightBracket) {
                 next_skin = Some(selected_player_skin.next());
             } else if is_key_pressed(KeyCode::LeftBracket) {
                 next_skin = Some(selected_player_skin.prev());
-            } else if is_mouse_button_pressed(MouseButton::Left) {
+            } else if !show_map && is_mouse_button_pressed(MouseButton::Left) {
                 if skin_prev.contains(pointer) {
                     next_skin = Some(selected_player_skin.prev());
                 } else if skin_next.contains(pointer) {
@@ -1496,6 +1514,13 @@ pub async fn run_client() {
             session.game.advance_frame(dt, input, |game| {
                 if let Some(b) = &game.battle {
                     let listener = game.camera_subject();
+                    if b.facility.is_some() {
+                        for &event in &b.sound_events {
+                            if event.source.is_some_and(|i| i != 0) {
+                                game_audio.exercise(&b.board, listener, event, world_view);
+                            }
+                        }
+                    }
                     for &(id, cue) in &b.cues {
                         let f = b.fighters[id].as_ref().unwrap();
                         game_audio.play_rival(cue, f.slot.weapon, f.pos, listener, game.time);
@@ -1662,7 +1687,7 @@ pub async fn run_client() {
             }
             loading!("正在重新准备对局…");
             session = PlaySession::launch(
-                session.game.map,
+                session.game.restart_map(),
                 tuning,
                 targets,
                 &profiles,

@@ -175,6 +175,14 @@ pub fn propagate_sound_on_board(
     listener_pos: Vec2,
     event: SoundEvent,
 ) -> Option<(Vec2, f32)> {
+    route(board, listener_pos, event, &mut Vec::new())
+}
+pub fn route(
+    board: &crate::editor::board::Board,
+    listener_pos: Vec2,
+    event: SoundEvent,
+    path: &mut Vec<Vec2>,
+) -> Option<(Vec2, f32)> {
     use crate::editor::board::{CELLS, SIDE, TILE, cell, center, index};
     if event.loudness <= 0.0 {
         return None;
@@ -185,6 +193,9 @@ pub fn propagate_sound_on_board(
         return Some((event.pos, straight_dist));
     }
     if crate::editor::fog::has_line_of_sight(board, listener_pos, event.pos, true) {
+        if !path.is_empty() {
+            path.push(event.pos);
+        }
         return (straight_dist < event.loudness).then_some((event.pos, straight_dist));
     }
 
@@ -258,30 +269,32 @@ pub fn propagate_sound_on_board(
         if effective_dist >= event.loudness {
             return None;
         }
-        // Step back 1..=3 tiles along lowest acoustic cost to recover wrap-around direction.
+        // Retrace only optimal edges legal under the forward corner rule.
         let mut trace = dst_tile;
-        let mut best_trace = dst_tile;
-        for _ in 0..3 {
-            let mut next_best = trace;
-            let mut best_c = dist[index(trace)];
-            for (dx, dy, _) in DIRS {
-                let cand = ivec2(trace.x + dx, trace.y + dy);
-                if !board.in_bounds(cand) || blocks_sound(board.cell_kind(cand)) {
-                    continue;
-                }
-                let c = dist[index(cand)];
-                if c < best_c {
-                    best_c = c;
-                    next_best = cand;
-                }
-            }
-            if next_best == trace {
+        let mut best_trace = trace;
+        for step in 0..CELLS {
+            if trace == src_tile || (step >= 3 && path.is_empty()) {
                 break;
             }
-            trace = next_best;
-            best_trace = trace;
-            if trace == src_tile {
-                break;
+            let (dx, dy, _) = DIRS.into_iter().find(|&(dx, dy, cost)| {
+                let next = trace + ivec2(dx, dy);
+                board.in_bounds(next)
+                    && dist[index(next)].checked_add(cost) == Some(dist[index(trace)])
+                    && (dx == 0
+                        || dy == 0
+                        || (!blocks_sound(board.cell_kind(trace + ivec2(dx, 0)))
+                            && !blocks_sound(board.cell_kind(trace + ivec2(0, dy)))))
+            })?;
+            trace += ivec2(dx, dy);
+            if step < 3 {
+                best_trace = trace;
+            }
+            if !path.is_empty() {
+                path.push(if trace == src_tile {
+                    event.pos
+                } else {
+                    center(trace)
+                });
             }
         }
         let raw_dir = if best_trace == src_tile {

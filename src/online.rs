@@ -641,6 +641,7 @@ impl OnlineMatchState {
             let dir = Vec2::from_array(dir);
             if kind == WeaponKind::Crossbow {
                 self.game.crossbow_bolts.push(crate::game::CrossbowBolt {
+                    launch: 0,
                     settings: self.game.player.crossbow.settings,
                     pos,
                     vel: dir,

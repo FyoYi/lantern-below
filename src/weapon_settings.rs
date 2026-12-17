@@ -318,7 +318,7 @@ fn weapon_storage_key(kind: WeaponKind) -> String {
     .to_owned()
 }
 
-fn weapon_from_storage_key(key: &str) -> Option<WeaponKind> {
+pub(crate) fn weapon_from_storage_key(key: &str) -> Option<WeaponKind> {
     WeaponKind::ALL
         .into_iter()
         .find(|&kind| weapon_storage_key(kind) == key)
