@@ -51,7 +51,35 @@ struct Sprite {
     grip: Vec2,
 }
 
+// Use the visible pixels of the same bare texture as the codex. In particular,
+// Frost retains transparent rows where the detachable optic used to be.
+fn visible_pixels(image: &Image) -> Rect {
+    let mut lo = vec2(image.width as f32, image.height as f32);
+    let mut hi = Vec2::ZERO;
+    for (i, pixel) in image.get_image_data().iter().enumerate() {
+        if pixel[3] != 0 {
+            let w = usize::from(image.width);
+            let p = vec2((i % w) as f32, (i / w) as f32);
+            lo = lo.min(p);
+            hi = hi.max(p + Vec2::ONE);
+        }
+    }
+    Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+}
+
+fn selector_rect(source: Rect, cell: Rect, raster: f32) -> Rect {
+    let native = vec2(source.w, source.h);
+    let room = vec2(cell.w - 4., cell.h - 3.) * raster;
+    // Snap both the origin and the scale in render-target pixels. Small blades
+    // and sidearms stay distinct from the longer weapons.
+    let fit = (room / native).min_element().min(2. * raster);
+    let size = native * if fit >= 1. { fit.floor() } else { fit };
+    let corner = (cell.center() * raster - size * 0.5).round();
+    Rect::new(corner.x / raster, corner.y / raster, size.x / raster, size.y / raster)
+}
+
 struct HeldSprite {
+    visible: Rect,
     sprite: Sprite,
     silhouette_outline: Texture2D,
     silhouette_fill: Texture2D,
@@ -277,6 +305,7 @@ impl WeaponSprites {
             silhouette_outline.set_filter(FilterMode::Nearest);
             silhouette_fill.set_filter(FilterMode::Nearest);
             HeldSprite {
+                visible: visible_pixels(&image),
                 sprite: Sprite {
                     texture,
                     grip: spec.grip,
@@ -398,6 +427,22 @@ impl WeaponSprites {
             fill,
             DrawTextureParams {
                 dest_size: Some(size),
+                ..Default::default()
+            },
+        );
+    }
+
+    pub(crate) fn draw_selector(&self, kind: WeaponKind, cell: Rect) {
+        let held = &self.held[kind as usize];
+        let dest = selector_rect(held.visible, cell, crate::pixel_text::raster_scale());
+        draw_texture_ex(
+            &held.sprite.texture,
+            dest.x,
+            dest.y,
+            WHITE,
+            DrawTextureParams {
+                source: Some(held.visible),
+                dest_size: Some(vec2(dest.w, dest.h)),
                 ..Default::default()
             },
         );
@@ -964,6 +1009,39 @@ fn attachment_offscreen_layers() {
                 compose(kind, kit, false).0.bytes,
                 load_weapon_image(kind).bytes
             );
+        }
+    }
+}
+
+#[test]
+fn selector_icons_native_pixels() {
+    let out = std::env::var_os("LANTERN_SELECTOR_OUT").map(std::path::PathBuf::from);
+    for kind in WeaponKind::ALL {
+        let image = load_weapon_image(kind);
+        let codex = preview_image(kind, Default::default());
+        assert_eq!(image.bytes, codex.bytes);
+        let src = visible_pixels(&image);
+        assert!(src.w > 0. && src.h > 0.);
+        for scale in 1..=8 {
+            let raster = scale as f32;
+            let cell = Rect::new(0., 0., 51., 23.);
+            let dest = selector_rect(src, cell, raster);
+            let ratio = dest.w * raster / src.w;
+            assert!((ratio - ratio.round()).abs() < 0.001 && ratio >= 1.);
+            assert!((ratio - dest.h * raster / src.h).abs() < 0.001);
+            assert!(dest.x >= 1. && dest.y >= 1.);
+            assert!(dest.right() <= 50. && dest.bottom() <= 22.);
+            assert!((dest.center() - cell.center()).abs().max_element() * raster <= 0.501);
+            if scale == 3 {
+                println!("{kind:?} {src:?} -> {dest:?} {ratio}x");
+                if let Some(out) = &out {
+                    // Top-down RGBA, unlike export_png's render-target row order.
+                    std::fs::write(out.join(format!("{kind:?}.rgba")), &image.bytes).unwrap();
+                    let meta = [image.width as f32, image.height as f32, src.x, src.y, src.w,
+                        src.h, dest.x * raster, dest.y * raster, ratio].map(|v| v.round() as u32);
+                    std::fs::write(out.join(format!("{kind:?}.json")), serde_json::to_vec(&meta).unwrap()).unwrap();
+                }
+            }
         }
     }
 }

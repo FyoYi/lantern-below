@@ -1732,7 +1732,7 @@ impl Menu {
                 draw_line(80.0, 66.0, 80.0, 218.0, 1.0, EDGE);
                 draw_line(150.0, 66.0, 150.0, 218.0, 1.0, EDGE);
 
-                // Region 2: Narrow left vertical weapon icon column (52x23 cards + scrollbar)
+                // Region 2: Bare weapon icons (51x23 cards + scrollbar)
                 for (index, &weapon) in CATEGORIES[self.category].2.iter().enumerate() {
                     let cell = self.weapon_button(index);
                     if cell.y < REGION2_RECT.y - 1.0 || cell.bottom() > REGION2_RECT.bottom() + 1.0 {
@@ -1749,14 +1749,7 @@ impl Menu {
                             if weapon == self.weapon { AQUA } else { GOLD },
                         );
                     }
-                    weapons.draw_sprite_box(
-                        weapon,
-                        vec2(cell.x + cell.w * 0.5, cell.y + cell.h * 0.5),
-                        vec2(44.0, 17.0),
-                        1.35,
-                        false,
-                        WHITE,
-                    );
+                    weapons.draw_selector(weapon, cell);
                 }
                 draw_v_scrollbar(
                     Rect::new(REGION2_RECT.right() - 2.0, REGION2_RECT.y, 2.0, REGION2_RECT.h),
@@ -2836,5 +2829,36 @@ fn gun_lab_menu() {
             }
         }
         println!("{w:?} {count} edits, all visible and reset");
+    }
+}
+
+#[test]
+fn selector_icons_click_and_scroll() {
+    for lang in [Language::English, Language::SimplifiedChinese] {
+        let t = Tuning::default();
+        let mut menu = Menu::new(t, lang);
+        menu.open_developer(t, &WeaponProfiles::default(), TargetSettings::default());
+        let mut count = 0;
+        for (category, &(_, _, weapons)) in CATEGORIES.iter().enumerate() {
+            menu.scroll_cat = (category as f32 * 73.).min(menu.max_cat_scroll());
+            menu.handle_developer_click(menu.category_button(category).center());
+            assert_eq!(menu.category, category);
+            menu.scroll_weapons = 999.;
+            menu.clamp_scrolls();
+            assert_eq!(menu.scroll_weapons, menu.max_weapon_scroll());
+            for (index, &weapon) in weapons.iter().enumerate().rev() {
+                let cell = menu.weapon_button(index);
+                assert_eq!((cell.w, cell.h), (51., 23.));
+                assert!(cell.y >= REGION2_RECT.y && cell.bottom() <= REGION2_RECT.bottom());
+                menu.handle_developer_click(cell.center());
+                assert_eq!(menu.weapon, weapon);
+                assert!(menu.sections().contains(&menu.section));
+                menu.handle_developer_click(vec2(cell.x + 1., cell.y + 1.));
+                assert_eq!(menu.weapon, weapon);
+                count += 1;
+            }
+        }
+        assert_eq!(count, WeaponKind::ALL.len());
+        println!("{count} weapons, category scroll and selection OK");
     }
 }
