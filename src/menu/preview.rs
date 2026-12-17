@@ -18,6 +18,7 @@ use macroquad::prelude::*;
 #[derive(Default)]
 pub(super) struct Preview {
     details: bool,
+    popup: Option<(WeaponKind, AttachmentSlot, u16)>,
     kits: [WeaponAttachments; WeaponKind::ALL.len()],
 }
 
@@ -28,15 +29,89 @@ pub(super) struct Frame {
     pub kit: WeaponAttachments,
     toggle: Option<Rect>,
     reset: Option<Rect>,
-    choices: Vec<(AttachmentKind, Rect)>,
+    allowed: u16,
+    popup: Option<Picker>,
+}
+
+fn mask(w: WeaponKind, p: &WeaponProfiles) -> u16 {
+    AttachmentKind::ALL
+        .into_iter()
+        .filter(|&a| p.allows(w, a))
+        .fold(0, |m, a| m | a.bit())
+}
+
+fn enabled(slot: AttachmentSlot, allowed: u16) -> bool {
+    AttachmentKind::category(slot).any(|a| allowed & a.bit() != 0)
+}
+
+fn cell(detail: Rect, slot: AttachmentSlot) -> Rect {
+    let i = slot.display_index();
+    Rect::new(
+        detail.right() - 154. + (i % 2) as f32 * 76.,
+        detail.y + 5. + (i / 2) as f32 * 24.,
+        22.,
+        22.,
+    )
+}
+
+struct Picker {
+    slot: AttachmentSlot,
+    bounds: Rect,
+    options: Vec<(Option<AttachmentKind>, Rect)>,
+}
+
+impl Picker {
+    fn new(detail: Rect, slot: AttachmentSlot, allowed: u16) -> Self {
+        let bounds = Rect::new(detail.right() - 157., detail.y + 79., 152., 57.);
+        let items = || {
+            AttachmentKind::category(slot)
+                .filter(|a| allowed & a.bit() != 0)
+                .map(Some)
+                .chain([None])
+        };
+        let count = items().count();
+        let options = items()
+            .enumerate()
+            .map(|(i, a)| {
+                let x = bounds.center().x - (count as f32 * 35. - 4.) / 2. + i as f32 * 35.;
+                (a, Rect::new(x, bounds.y + 19., 31., 31.))
+            })
+            .collect();
+        Self {
+            slot,
+            bounds,
+            options,
+        }
+    }
 }
 
 impl Preview {
     pub(super) fn show_overview(&mut self) {
         self.details = false;
+        self.popup = None;
+    }
+
+    pub(super) fn page_input(&self, ui: UiInput) -> UiInput {
+        if self.popup.is_some() {
+            UiInput {
+                click: false,
+                down: false,
+                esc: false,
+                pointer: vec2(-1., -1.),
+                ..ui
+            }
+        } else {
+            ui
+        }
     }
 
     pub(super) fn revalidate(&mut self, profiles: &WeaponProfiles) {
+        if self
+            .popup
+            .is_some_and(|(w, _, old)| mask(w, profiles) != old)
+        {
+            self.popup = None;
+        }
         for w in WeaponKind::ALL {
             let kit = &mut self.kits[w as usize];
             for slot in AttachmentSlot::ALL {
@@ -56,44 +131,46 @@ impl Preview {
         detail: Rect,
         ui: UiInput,
     ) -> Frame {
+        let captured = self.popup.is_some();
         self.revalidate(profiles);
+        let allowed = mask(w, profiles);
         let supports = default_attachment_slots(w).into_iter().any(|v| v);
         let footer = detail.bottom() + 5.;
         let toggle = supports.then(|| Rect::new(detail.x, footer, 90., 20.));
-        let clicked = |r: Rect| ui.click && r.contains(ui.pointer);
+        let clicked = |r: Rect| !captured && ui.click && !ui.esc && r.contains(ui.pointer);
         if toggle.is_some_and(clicked) {
             self.details = !self.details;
         }
         let active = supports && !self.details;
-        let mut choices = Vec::new();
+        let reset = (active && allowed != 0).then(|| Rect::new(detail.x + 96., footer, 68., 20.));
         let kit = &mut self.kits[w as usize];
-        if active {
-            for slot in AttachmentSlot::ALL {
-                let allowed = || AttachmentKind::category(slot).filter(|&a| profiles.allows(w, a));
-                let step = (detail.w - 52.) / allowed().count().max(1) as f32;
-                for (idx, a) in allowed().enumerate() {
-                    let rect = Rect::new(
-                        detail.x + 48. + step * idx as f32,
-                        detail.y + 80. + slot.display_index() as f32 * 19.,
-                        step - 3.,
-                        18.,
-                    );
-                    if clicked(rect) {
-                        if kit.get(slot) == Some(a) {
-                            kit.remove(slot);
-                        } else {
-                            kit.install(a, profiles.attachment_slots(w))
-                                .expect("allowed slot");
-                        }
-                    }
-                    choices.push((a, rect));
-                }
-            }
-        }
-        let reset =
-            (active && !choices.is_empty()).then(|| Rect::new(detail.x + 96., footer, 68., 20.));
         if reset.is_some_and(clicked) {
             *kit = WeaponAttachments::new();
+        }
+        if !active || ui.esc || self.popup.is_some_and(|(owner, _, _)| owner != w) {
+            self.popup = None;
+        } else if let Some((_, slot, _)) = self.popup {
+            if ui.click {
+                let picker = Picker::new(detail, slot, allowed);
+                if let Some(&(item, _)) =
+                    picker.options.iter().find(|(_, r)| r.contains(ui.pointer))
+                {
+                    if let Some(a) = item {
+                        kit.install(a, profiles.attachment_slots(w))
+                            .expect("allowed slot");
+                    } else {
+                        kit.remove(slot);
+                    }
+                    self.popup = None;
+                } else if !picker.bounds.contains(ui.pointer) {
+                    self.popup = None;
+                }
+            }
+        } else if let Some(slot) = AttachmentSlot::ALL
+            .into_iter()
+            .find(|&slot| enabled(slot, allowed) && clicked(cell(detail, slot)))
+        {
+            self.popup = Some((w, slot, allowed));
         }
         Frame {
             weapon: w,
@@ -102,7 +179,10 @@ impl Preview {
             kit: *kit,
             toggle,
             reset,
-            choices,
+            allowed,
+            popup: self
+                .popup
+                .map(|(_, slot, _)| Picker::new(detail, slot, allowed)),
         }
     }
 }
@@ -127,9 +207,11 @@ impl Frame {
         &self,
         lang: Language,
         ui: UiInput,
+        popup_pointer: Vec2,
         weapons: &WeaponSprites,
         gear: &GearSprites,
         rows: &[Row],
+        name: &str,
         hover: &mut UiHoverTracker,
     ) -> Option<UiSfx> {
         let toggle = self.toggle?;
@@ -164,18 +246,37 @@ impl Frame {
             false,
             WHITE,
         );
-        for (i, row) in rows.iter().take(6).enumerate() {
-            draw_row(
-                row,
-                Rect::new(art.right() + 6., art.y + i as f32 * 12., 148., 12.),
-            );
-        }
-        let hint = if self.choices.is_empty() {
-            lang.text("ALL SLOTS OFF", "配件槽全部关闭")
+        let d = self.detail;
+        fit(name, d.x + 8., d.y + 89., 145., 1.15, GOLD);
+        let count = self.kit.slots.iter().flatten().count();
+        let slots = AttachmentSlot::ALL
+            .into_iter()
+            .filter(|&s| enabled(s, self.allowed))
+            .count();
+        let summary = if slots == 0 {
+            lang.text("ALL SLOTS OFF", "配件槽全部关闭").to_owned()
         } else {
-            lang.text("PREVIEW ONLY", "仅预览 · 再点卸下")
+            format!("{}  {count} / {slots}", lang.text("EQUIPPED", "已装配件"))
         };
-        label(hint, toggle.x - 126., toggle.y + 5., 1., MUTED);
+        fit(&summary, d.x + 165., d.y + 89., 145., 0.95, AQUA);
+        draw_line(
+            d.x + 7.,
+            d.y + 99.,
+            d.right() - 7.,
+            d.y + 99.,
+            1.,
+            BORDER_DIM,
+        );
+        for (i, row) in rows.iter().enumerate() {
+            let x = d.x + 8. + (i % 2) as f32 * 155.;
+            let y = d.y + 102. + (i / 2) as f32 * 18.;
+            draw_row(row, Rect::new(x, y, 146., 17.));
+        }
+        let mut hint = if self.allowed == 0 {
+            lang.text("PREVIEW ONLY", "仅预览")
+        } else {
+            lang.text("SELECT SLOT", "点击配件格试装")
+        };
         if let Some(r) = self.reset {
             let action = rpg_button(
                 r,
@@ -190,70 +291,133 @@ impl Frame {
             sfx = sfx.or(action.1);
         }
         for slot in AttachmentSlot::ALL {
-            let y = self.detail.y + 84. + slot.display_index() as f32 * 19.;
-            let on = self.kit.get(slot).is_some();
-            label(
-                slot.label(lang),
-                self.detail.x + 7.,
-                y,
-                0.92,
-                if on { GOLD } else { MUTED },
-            );
-            if !self.choices.iter().any(|(a, _)| a.slot() == slot) {
-                label(
-                    lang.text("OFF", "已关闭"),
-                    self.detail.x + 54.,
-                    y,
-                    0.92,
-                    MUTED,
-                );
-            }
-        }
-        for &(a, r) in &self.choices {
-            let selected = self.kit.get(a.slot()) == Some(a);
-            let hot = r.contains(ui.pointer);
+            let r = cell(d, slot);
+            let on = enabled(slot, self.allowed);
+            let installed = self.kit.get(slot);
+            let hot = self.popup.is_none() && r.contains(ui.pointer);
+            let focus = self.popup.as_ref().is_some_and(|m| m.slot == slot);
             if hot {
-                let sound = hover.mark_hover(540 + a.index() as u64);
-                sfx = if ui.click {
-                    Some(UiSfx::Click)
+                hint = if !on {
+                    lang.text("OFF", "已关闭")
                 } else {
-                    sfx.or(sound)
+                    installed.map_or(slot.label(lang), |a| a.name(lang))
                 };
+                if on {
+                    sfx = sfx.or(hover.mark_hover(540 + slot.index() as u64));
+                }
             }
-            let bg = if selected {
-                color_u8!(22, 77, 80, 255)
-            } else if hot {
-                color_u8!(45, 59, 76, 255)
+            let border = if !on {
+                Color::new(0.45, 0.24, 0.24, 0.85)
+            } else if focus || hot {
+                GOLD
+            } else if installed.is_some() {
+                color_u8!(102, 198, 228, 255)
             } else {
-                color_u8!(30, 40, 56, 255)
+                color_u8!(44, 56, 72, 185)
+            };
+            let bg = if on {
+                color_u8!(14, 20, 28, 210)
+            } else {
+                color_u8!(18, 12, 16, 220)
             };
             draw_rectangle(r.x, r.y, r.w, r.h, bg);
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, 1., border);
+            if let Some(a) = installed {
+                gear.draw_attachment(a, r.center(), r.size() - vec2(2., 2.), WHITE);
+            } else {
+                let mark = if on { slot.short_label(lang) } else { "x" };
+                let scale = if on { 0.91 } else { 1.12 };
+                label(
+                    mark,
+                    r.center().x - width(mark, scale) / 2.,
+                    r.center().y - height(mark, scale) / 2.,
+                    scale,
+                    if on {
+                        MUTED
+                    } else {
+                        color_u8!(210, 100, 100, 255)
+                    },
+                );
+            }
+            fit(
+                slot.label(lang),
+                r.right() + 5.,
+                r.center().y,
+                46.,
+                0.93,
+                if !on {
+                    MUTED
+                } else if focus {
+                    GOLD
+                } else if installed.is_some() {
+                    AQUA
+                } else {
+                    IVORY
+                },
+            );
+        }
+        fit(hint, toggle.x - 126., toggle.y + 10., 116., 1., MUTED);
+        if let Some(picker) = &self.popup {
+            picker.draw(lang, gear, self.kit, popup_pointer);
+        }
+        sfx
+    }
+}
+
+impl Picker {
+    fn draw(&self, lang: Language, gear: &GearSprites, kit: WeaponAttachments, pointer: Vec2) {
+        let b = self.bounds;
+        draw_rectangle(b.x + 2., b.y + 2., b.w, b.h, color_u8!(0, 0, 0, 150));
+        draw_rectangle(b.x, b.y, b.w, b.h, color_u8!(22, 32, 47, 255));
+        draw_rectangle_lines(b.x, b.y, b.w, b.h, 1., BORDER_GOLD);
+        let mut title = self.slot.label(lang);
+        for &(item, r) in &self.options {
+            let selected = kit.get(self.slot) == item;
+            let hot = r.contains(pointer);
+            if hot {
+                title = item.map_or(lang.text("NONE", "不装"), |a| a.name(lang));
+            }
+            draw_rectangle(
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                if selected {
+                    color_u8!(24, 76, 82, 255)
+                } else {
+                    color_u8!(12, 19, 28, 255)
+                },
+            );
             draw_rectangle_lines(
                 r.x,
                 r.y,
                 r.w,
                 r.h,
-                1.,
+                if selected { 2. } else { 1. },
                 if selected {
-                    BORDER_GOLD
+                    GOLD
                 } else if hot {
                     AQUA
                 } else {
                     BORDER_DIM
                 },
             );
-            gear.draw_attachment(a, vec2(r.x + 11., r.center().y), vec2(18., 18.), WHITE);
-            let text = a.name(lang);
-            let scale = ((r.w - 25.) / width(text, 1.).max(1.)).min(1.);
-            label(
-                text,
-                r.x + 22.,
-                r.center().y - height(text, scale) / 2.,
-                scale,
-                if selected { GOLD } else { IVORY },
-            );
+            if let Some(a) = item {
+                gear.draw_attachment(a, r.center(), vec2(27., 27.), WHITE);
+            } else {
+                let c = r.center();
+                let red = color_u8!(199, 57, 65, 255);
+                draw_rectangle(c.x - 11., c.y - 8., 22., 16., red);
+                draw_rectangle(c.x - 8., c.y - 11., 16., 22., red);
+                for x in [-8., 8.] {
+                    for y in [-8., 8.] {
+                        draw_circle(c.x + x, c.y + y, 3., red);
+                    }
+                }
+                draw_line(c.x - 6., c.y + 6., c.x + 6., c.y - 6., 2.3, WHITE);
+            }
         }
-        sfx
+        fit(title, b.x + 7., b.y + 9., b.w - 14., 1., GOLD);
     }
 }
 
@@ -298,8 +462,20 @@ mod tests {
         state.update(w, p, Rect::new(145., 27., 320., 199.), ui)
     }
 
-    fn button(frame: &Frame, item: AttachmentKind) -> Rect {
-        frame.choices.iter().find(|(a, _)| *a == item).unwrap().1
+    fn choose(
+        state: &mut Preview,
+        w: WeaponKind,
+        p: &WeaponProfiles,
+        slot: AttachmentSlot,
+        item: Option<AttachmentKind>,
+    ) -> Frame {
+        let f = input(state, w, p, None);
+        let f = input(state, w, p, Some(cell(f.detail, slot)));
+        let picker = f.popup.unwrap();
+        let r = picker.options.iter().find(|(a, _)| *a == item).unwrap().1;
+        let result = input(state, w, p, Some(r));
+        assert!(result.popup.is_none());
+        result
     }
 
     fn export(frame: &Frame, tag: &str) {
@@ -321,21 +497,32 @@ mod tests {
         crate::weapon_art::preview_image(frame.weapon, frame.kit)
             .export_png(path.join(format!("{tag}.png")).to_str().unwrap());
         let mut stats = String::new();
-        for r in rows.iter().take(6) {
+        for r in rows.iter() {
             stats.push_str(&format!("{}\t{}\t{:?}\n", r.title, r.value, r.better));
         }
         std::fs::write(path.join(format!("{tag}-stats.tsv")), stats).unwrap();
         let mut layout = String::new();
-        for &(a, r) in &frame.choices {
-            let selected = frame.kit.get(a.slot()) == Some(a);
+        for slot in AttachmentSlot::ALL {
+            let r = cell(frame.detail, slot);
             layout.push_str(&format!(
-                "{a:?}\t{}\t{}\t{}\t{}\t{}\t{selected}\n",
-                a.name(Language::SimplifiedChinese),
+                "{}\t{}\t{}\t{}\t{:?}\n",
+                slot.label(Language::SimplifiedChinese),
                 r.x,
                 r.y,
-                r.w,
-                r.h
+                enabled(slot, frame.allowed),
+                frame.kit.get(slot)
             ));
+        }
+        if let Some(picker) = &frame.popup {
+            for (a, r) in &picker.options {
+                layout.push_str(&format!(
+                    "option\t{}\t{}\t{}\t{:?}\n",
+                    r.x,
+                    r.y,
+                    *a == frame.kit.get(picker.slot),
+                    a
+                ));
+            }
         }
         std::fs::write(path.join(format!("{tag}.tsv")), layout).unwrap();
     }
@@ -389,7 +576,7 @@ mod tests {
         let base = view(&f, &p);
         export(&f, "bare");
         for a in [Suppressor, Scope8, VerticalGrip, Extended, Stock, Laser] {
-            f = input(&mut state, Carbine, &p, Some(button(&f, a)));
+            f = choose(&mut state, Carbine, &p, a.slot(), Some(a));
         }
         export(&f, "test-only");
         let r = view(&f, &p);
@@ -411,12 +598,12 @@ mod tests {
                 .all(|(a, b)| a.value == b.value && a.better.is_none())
         );
         for _ in 0..20 {
-            f = input(&mut state, Carbine, &p, Some(button(&f, Quick)));
+            f = choose(&mut state, Carbine, &p, Quick.slot(), Some(Quick));
             let q = view(&f, &p);
             assert_eq!(q[2].value, base[2].value);
             assert_eq!(q[3].value, "1.2 -> 1 s (-0.2)");
             assert_eq!(q[3].better, Some(true));
-            f = input(&mut state, Carbine, &p, Some(button(&f, Quick)));
+            f = choose(&mut state, Carbine, &p, Quick.slot(), None);
             assert_eq!(view(&f, &p)[3].value, base[3].value);
         }
         let other = input(&mut state, Rifle, &p, None);
@@ -459,13 +646,19 @@ mod tests {
         assert!(start.active);
         let mut f = start;
         for a in [Suppressor, Scope8, VerticalGrip, Extended, Stock, Laser] {
-            f = input(&mut state, Carbine, &p, Some(button(&f, a)));
+            f = choose(&mut state, Carbine, &p, a.slot(), Some(a));
         }
         assert!(f.kit.slots.iter().all(Option::is_some));
         export(&f, "six");
         let mut expected = f.kit;
         for a in [Scope4, Scope4, Scope8] {
-            f = input(&mut state, Carbine, &p, Some(button(&f, a)));
+            f = choose(
+                &mut state,
+                Carbine,
+                &p,
+                a.slot(),
+                (expected.get(Optic) != Some(a)).then_some(a),
+            );
             if expected.get(Optic) == Some(a) {
                 expected.remove(Optic);
             } else {
@@ -475,30 +668,30 @@ mod tests {
         }
         let other = input(&mut state, Rifle, &p, None);
         assert_eq!(other.kit, WeaponAttachments::new());
-        let other = input(&mut state, Rifle, &p, Some(button(&other, Scope8)));
+        let other = choose(&mut state, Rifle, &p, Optic, Some(Scope8));
         assert_eq!(other.kit.get(Optic), Some(Scope8));
         let closed = input(&mut state, Rifle, &p, other.toggle);
-        assert!(!closed.active && closed.choices.is_empty());
+        assert!(!closed.active && closed.popup.is_none());
         p.select_parts(Carbine, Optic, RedDot.bit() | Scope4.bit());
         state.revalidate(&p);
         let again = input(&mut state, Carbine, &p, closed.toggle);
         expected.remove(Optic);
         assert_eq!(again.kit, expected);
-        assert!(again.choices.iter().all(|(a, _)| *a != Scope8));
+        assert!(again.allowed & Scope8.bit() == 0);
         export(&again, "limited");
         let other = input(&mut state, Rifle, &p, None);
         assert_eq!(other.kit.get(Optic), Some(Scope8));
-        assert!(other.choices.iter().any(|(a, _)| *a == Scope8));
+        assert!(other.allowed & Scope8.bit() != 0);
         p.select_parts(Carbine, Optic, 0);
-        let off = input(&mut state, Carbine, &p, Some(button(&f, Scope8)));
-        assert!(off.choices.iter().all(|(a, _)| a.slot() != Optic));
+        let off = input(&mut state, Carbine, &p, Some(cell(f.detail, Optic)));
+        assert!(off.popup.is_none() && !enabled(Optic, off.allowed));
         assert_eq!(off.kit, expected);
         export(&off, "slot-off");
         for slot in AttachmentSlot::ALL {
             p.select_parts(Carbine, slot, 0);
         }
-        let empty = input(&mut state, Carbine, &p, Some(button(&f, Laser)));
-        assert!(empty.choices.is_empty() && empty.reset.is_none());
+        let empty = input(&mut state, Carbine, &p, Some(cell(f.detail, Laser.slot())));
+        assert!(empty.allowed == 0 && empty.reset.is_none());
         assert_eq!(empty.kit, WeaponAttachments::new());
         export(&empty, "all-off");
         p = WeaponProfiles::default();
@@ -508,6 +701,44 @@ mod tests {
         );
         let reset = input(&mut state, Rifle, &p, other.reset);
         assert_eq!(reset.kit, WeaponAttachments::new());
+    }
+
+    #[test]
+    fn popup_routing_and_permissions() {
+        let mut p = WeaponProfiles::default();
+        let mut state = Preview::default();
+        let start = choose(&mut state, Carbine, &p, Optic, Some(Scope8));
+        let open = Some(cell(start.detail, Optic));
+        let modal = input(&mut state, Carbine, &p, open);
+        export(&modal, "picker");
+        assert_eq!(modal.popup.unwrap().options.len(), 4);
+        for esc in [false, true] {
+            let ui = UiInput {
+                pointer: start.reset.unwrap().center(),
+                click: !esc,
+                down: true,
+                esc,
+                open_t: 1.,
+            };
+            let page = state.page_input(ui);
+            assert!(!page.click && !page.esc && !page.down && page.pointer.x < 0.);
+            let closed = state.update(Carbine, &p, start.detail, ui);
+            assert!(closed.popup.is_none() && closed.kit == start.kit && closed.active);
+            assert_eq!(state.page_input(ui).esc, esc);
+            input(&mut state, Carbine, &p, open);
+        }
+        p.select_parts(Carbine, Optic, Scope4.bit());
+        let stale = input(&mut state, Carbine, &p, None);
+        assert!(stale.popup.is_none() && stale.kit.get(Optic).is_none());
+        let limited = input(&mut state, Carbine, &p, open);
+        let choices = limited.popup.unwrap().options;
+        assert_eq!(choices.len(), 2);
+        assert_eq!(choices[0].0, Some(Scope4));
+        assert!(choices[1].0.is_none());
+        let switched = input(&mut state, Rifle, &p, None);
+        assert!(switched.popup.is_none());
+        let other = input(&mut state, Rifle, &p, open);
+        assert_eq!(other.popup.unwrap().options.len(), 4);
     }
 
     #[test]
@@ -538,13 +769,31 @@ mod tests {
                 }
             }
             if !f.active {
-                assert!(f.toggle.is_none() && f.choices.is_empty());
+                assert!(f.toggle.is_none() && f.allowed == 0);
                 continue;
             }
             guns += 1;
-            assert_eq!(f.choices.len(), 10);
+            assert_eq!(f.allowed.count_ones(), 10);
             for a in AttachmentKind::ALL {
-                let r = button(&f, a);
+                let slot = cell(f.detail, a.slot());
+                assert!(slot.x > f.art().right() && slot.right() < f.detail.right());
+                let picker = input(&mut state, w, &p, Some(slot)).popup.unwrap();
+                let r = picker
+                    .options
+                    .iter()
+                    .find(|(item, _)| *item == Some(a))
+                    .unwrap()
+                    .1;
+                assert!(
+                    picker.bounds.right() < f.detail.right()
+                        && picker.bounds.bottom() < f.detail.bottom()
+                );
+                for (_, option) in &picker.options {
+                    assert!(option.x >= picker.bounds.x && option.right() <= picker.bounds.right());
+                    assert!(
+                        option.y >= picker.bounds.y && option.bottom() <= picker.bounds.bottom()
+                    );
+                }
                 assert!(
                     r.y > f.art().bottom()
                         && r.bottom() < f.detail.bottom()
@@ -559,7 +808,7 @@ mod tests {
                             font.metrics(c, 11.).advance_width
                         })
                         .sum::<f32>();
-                    assert!(size * 0.75 < r.w - 25.);
+                    assert!(size < picker.bounds.w - 14.);
                 }
                 for screen in [vec2(360., 640.), vec2(640., 360.), vec2(1280., 720.)] {
                     let (origin, scale) = crate::client_app::fit_viewport(

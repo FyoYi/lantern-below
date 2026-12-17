@@ -267,13 +267,14 @@ impl CodexState {
         profiles: &WeaponProfiles,
         hover: &mut UiHoverTracker,
     ) -> (Option<UiSfx>, bool) {
+        let page_ui = self.preview.page_input(ui);
         let UiInput {
             pointer,
             click,
             esc: esc_pressed,
             open_t,
             ..
-        } = ui;
+        } = page_ui;
         draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
         let panel = draw_rpg_panel(
             Rect::new(7., 10., 466., 250.),
@@ -389,7 +390,10 @@ impl CodexState {
 
         let frame = self.preview.update(self.selected, profiles, detail, ui);
         let rows = frame.rows(tuning, profiles, language, super::codex_stats::live_changes);
-        sfx = sfx.or(frame.draw(language, ui, weapons, gear, &rows, hover));
+        sfx = sfx.or(frame.draw(
+            language, page_ui, ui.pointer, weapons, gear, &rows,
+            profiles.name(self.selected, language), hover,
+        ));
         if !frame.active {
             self.draw_info(detail, language, weapons, &rows, profiles, frame.kit);
         }
