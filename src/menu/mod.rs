@@ -43,7 +43,7 @@ const NAV_ITEMS: [(&str, &str, ButtonStyle, usize, f32, f32); 10] = [
         87.0,
         16.0,
     ),
-    ("PROFILES", "配置中心", ButtonStyle::Primary, 9, 105.0, 16.0),
+    ("WORKSHOP", "配置商店", ButtonStyle::Primary, 9, 105.0, 16.0),
     (
         "DEPLOYMENTS",
         "布置存档管理",

@@ -1,10 +1,11 @@
 use crate::{
     balance::CombatBalance,
-    gun_settings::{Gun, Tuning, gun_json_filename},
+    gun_settings::{Field, Gun, Tuning, gun_json_filename},
     json_io::JsonValue as J,
     training::{TargetField, TargetSettings},
     weapon_settings::WeaponProfiles,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
     fs,
@@ -12,6 +13,20 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProfileStats {
+    pub max_hp: f32,
+    pub armor_dur: u32,
+    pub armor_dr: [u8; 3],
+    pub carbine_dmg: f32,
+    pub carbine_int: f32,
+    pub sniper_dmg: f32,
+    pub saber_dmg: f32,
+    pub frag_dmg: f32,
+    pub walk_speed: f32,
+    pub run_speed: f32,
+}
 
 #[derive(Clone)]
 pub struct Profile {
@@ -74,6 +89,34 @@ impl Profile {
     }
     pub fn crc(&self) -> u32 {
         crc32fast::hash(&self.bytes())
+    }
+    pub fn stats(&self) -> ProfileStats {
+        let mut t = self.tuning;
+        let carbine = *t.gun_mut(Gun::Carbine);
+        let sniper_dmg = crate::weapon::FIREARMS
+            .iter()
+            .position(|f| f.id == "sniper")
+            .map(|idx| t.gun_mut(Gun::Catalog(idx))[Field::Damage])
+            .unwrap_or(95.0);
+        ProfileStats {
+            max_hp: self.combat.max_hp,
+            armor_dur: self.combat.armor_durability_points[2],
+            armor_dr: [
+                self.combat.armor_bullet_reduction_pct[1].min(100) as u8,
+                self.combat.armor_bullet_reduction_pct[2].min(100) as u8,
+                self.combat.armor_bullet_reduction_pct[3].min(100) as u8,
+            ],
+            carbine_dmg: carbine[Field::Damage],
+            carbine_int: carbine[Field::AutoInterval],
+            sniper_dmg,
+            saber_dmg: self
+                .weapons
+                .saber
+                .value(crate::weapon_settings::MeleeField::Damage),
+            frag_dmg: self.combat.frag_max_damage,
+            walk_speed: self.combat.walk_speed,
+            run_speed: self.combat.run_speed,
+        }
     }
     pub fn parse(data: &[u8]) -> Option<Self> {
         if data.len() > LIMIT {
