@@ -74,6 +74,10 @@ fn emit_firearms(manifest_dir: &Path, out_dir: &Path) {
             else {
                 continue;
             };
+            // Append exclusives after the legacy catalog to keep save and wire IDs stable.
+            if group == "snipers" && id == "frost" {
+                continue;
+            }
             let idx = firearms.len();
             let kind_variant = match (group.as_str(), id.as_str()) {
                 ("pistols", "pistol") => "Pistol".to_owned(),
@@ -106,6 +110,15 @@ fn emit_firearms(manifest_dir: &Path, out_dir: &Path) {
             });
         }
     }
+
+    variants.push("Frost".into());
+    firearms.push(FirearmSpec {
+        kind_variant: "Frost".into(),
+        id: "frost".into(),
+        group: "snipers".into(),
+        image: firearms_root.join("snipers/frost.png"),
+        shots: vec![firearms_root.join("snipers/sniper.wav")],
+    });
 
     let enum_body = variants
         .iter()

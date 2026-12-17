@@ -737,6 +737,8 @@ fn udp_profile_two_simultaneous_rooms_restore() {
     for (i, h) in hosts.iter_mut().enumerate() {
         let mut profile = base.clone();
         profile.combat.max_hp = values[i];
+        let frost = lantern_below::weapon::WeaponKind::Frost.asset_index().unwrap();
+        profile.tuning.catalog[frost].set(Field::Damage, values[i]);
         profile
             .tuning
             .carbine
@@ -785,6 +787,8 @@ fn udp_profile_two_simultaneous_rooms_restore() {
         }));
         let remote = late.download.profile.clone().unwrap();
         assert_eq!(remote.combat.max_hp, values[i]);
+        let frost = lantern_below::weapon::WeaponKind::Frost.asset_index().unwrap();
+        assert_eq!(remote.tuning.catalog[frost][Field::Damage], values[i]);
         assert_eq!(remote.tuning.carbine[Field::AutoInterval], [0.19, 0.37][i]);
         {
             let _scope = enter(Some(remote));

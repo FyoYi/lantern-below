@@ -485,6 +485,13 @@ fn weapon_codex_info(kind: WeaponKind, language: Language) -> (&'static str, &'s
                 "支持全自动/连发/单点，中距离交火主力步枪。",
             ),
         ),
+        WeaponKind::Frost => (
+            language.text("AIRDROP · HEAVY SNIPER", "空投专属 · 重型狙击枪"),
+            language.text(
+                "Slow bolt action. Collect the matching .300 Magnum rounds from the drop.",
+                "栓动重狙，射击间隔长。记得拾取空投中的马格南弹。",
+            ),
+        ),
         WeaponKind::Rifle => (
             language.text("BOLT SNIPER", "栓动狙击枪"),
             language.text(

@@ -1326,8 +1326,15 @@ fn draw_visible_line(
     fog: Option<WorldVision<'_>>,
     ground_offset: Option<f32>,
 ) {
+    // Grade the existing tracer inside its visibility segments. No extra geometry in fog.
+    let segment = |a: Vec2, z: Vec2, fraction: f32| {
+        let alpha = color.a * (0.56 + 0.44 * fraction);
+        draw_line(a.x, a.y, z.x, z.y, thickness, Color { a: alpha, ..color });
+    };
     let Some(fog) = fog else {
-        draw_line(from.x, from.y, to.x, to.y, thickness, color);
+        let split = from.lerp(to, 0.65);
+        segment(from, split, 0.25);
+        segment(split, to, 1.);
         return;
     };
     let steps = (from.distance(to) / 6.0).ceil().max(1.0) as usize;
@@ -1340,7 +1347,7 @@ fn draw_visible_line(
             None => fog.is_world_visible(mid) || fog.is_world_visible(mid + Vec2::Y * GRIP_HEIGHT),
         };
         if visible {
-            draw_line(prev.x, prev.y, next.x, next.y, thickness, color);
+            segment(prev, next, step as f32 / steps as f32);
         }
         prev = next;
     }
@@ -2981,6 +2988,7 @@ fn draw_casing(casing: &LoosePart) {
         1.2,
         Color { a: opacity, ..GOLD },
     );
+    draw_line(from.x, from.y, center.x, center.y, 1., Color { a: opacity, ..WHITE });
 }
 
 fn damage_popup(popup: &DamagePopup, world_width: f32) {

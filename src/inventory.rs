@@ -341,6 +341,21 @@ impl PlayerInventory {
         None
     }
 
+    /// Preserve actual stacks and the saved magazine when a rare item is in the bag.
+    pub(crate) fn take_airdrop_loot(&mut self) -> Vec<DropItem> {
+        let mut loot = Vec::new();
+        self.items.retain(|entry| {
+            let rare = matches!(entry.kind,
+                InvItemKind::Ammo { caliber: AmmoCaliber::Magnum, .. }
+                | InvItemKind::Weapon { kind: WeaponKind::Frost, .. });
+            if rare {
+                loot.push(entry.kind.to_drop_item());
+            }
+            !rare
+        });
+        loot
+    }
+
     pub fn ammo_count(&self, caliber: AmmoCaliber) -> u16 {
         self.items
             .iter()
@@ -541,4 +556,22 @@ mod tests {
         assert_eq!(inv.items.len(), 1);
         assert_eq!(inv.ammo_count(AmmoCaliber::Mm556), 85);
     }
+}
+
+#[test]
+fn frost_magnum_bag_split_and_recover() {
+    let mut bag = PlayerInventory::new();
+    let caliber = AmmoCaliber::Magnum;
+    assert_eq!(caliber.index(), 5);
+    assert_eq!(bag.add_item(InvItemKind::Ammo { caliber, count: 25 }), None);
+    assert_eq!((bag.items.len(), bag.used_capacity()), (3, 50));
+    assert_eq!(bag.consume_ammo(caliber, 5), 5);
+    assert_eq!(bag.ammo_count(caliber), 20);
+    let bytes = bincode::serialize(&bag).unwrap();
+    let mut remote: PlayerInventory = bincode::deserialize(&bytes).unwrap();
+    for item in remote.take_airdrop_loot() {
+        assert!(matches!(item, DropItem::Ammo { caliber: AmmoCaliber::Magnum, count: 1..=12 }));
+    }
+    assert_eq!(remote.ammo_count(caliber), 0);
+    assert!(remote.take_airdrop_loot().is_empty());
 }

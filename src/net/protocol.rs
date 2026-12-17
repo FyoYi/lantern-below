@@ -19,7 +19,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-pub const PROTOCOL_VERSION: u16 = 9;
+// v10 appends Frost and Magnum. A v9 client would decode unknown drops as
+// carbine / 5.56, so reject mixed peers before reading their payload.
+pub const PROTOCOL_VERSION: u16 = 10;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;

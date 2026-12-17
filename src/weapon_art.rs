@@ -430,3 +430,24 @@ mod tests {
         }
     }
 }
+
+#[test]
+fn frost_weapon_preview() {
+    for kind in [WeaponKind::Rifle, WeaponKind::Frost] {
+        let image = load_weapon_image(kind);
+        let (edge, fill) = build_silhouette_images(&image);
+        let grip = art(kind).grip;
+        assert_eq!(image.get_pixel(grip.x as u32, grip.y as u32).a, 1.);
+        if let Some(out) = std::env::var_os("LANTERN_ART_OUT") {
+            let dir = std::path::Path::new(&out);
+            for (tag, layer) in [("sprite", image), ("edge", edge), ("fill", fill)] {
+                std::fs::write(dir.join(format!("{kind:?}-{tag}.rgba")), layer.bytes).unwrap();
+            }
+            for flip in [false, true] {
+                let pose = kind.pose(if flip { -Vec2::X } else { Vec2::X }, flip, &Default::default(), 0.);
+                std::fs::write(dir.join(format!("{kind:?}-{flip}.txt")),
+                    format!("{} {} {} {} {}", grip.x, grip.y, pose.offset.x, pose.offset.y, WEAPON_SCALE)).unwrap();
+            }
+        }
+    }
+}

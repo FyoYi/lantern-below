@@ -3300,6 +3300,8 @@ mod parity_tests {
     fn server_authoritative_balance_room_prediction() {
         let mut package = crate::profile::Profile::legacy();
         package.combat.max_hp = 173.;
+        let frost = WeaponKind::Frost.asset_index().unwrap();
+        package.tuning.catalog[frost].set(Field::SingleInterval, 2.5);
         package.tuning.carbine.set(Field::AutoInterval, 0.37);
         let p = crate::profile::Profile::unpack(&package.compress(), package.crc()).unwrap();
         let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
@@ -3323,6 +3325,11 @@ mod parity_tests {
         }
         assert!(fire(23));
         assert_eq!(crate::editor::combat::max_hp(), 173.);
+        let settings = crate::bots::sdk::active_tuning_and_profiles().0.catalog[frost];
+        for (tick, rounds, expected) in [(0, 4, true), (149, 3, false), (150, 3, true), (300, 0, false)] {
+            assert_eq!(pred.trigger(tick + 1, tick as f32 / 60., WeaponKind::Frost,
+                FireMode::Single, settings, rounds, true, true), expected);
+        }
         drop(_scope);
         assert!(crate::profile::current(|_| ()).is_none());
     }

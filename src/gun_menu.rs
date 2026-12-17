@@ -609,6 +609,10 @@ impl Menu {
                 BalanceField::Catalog2StartingAmmo,
                 BalanceField::Catalog2Caliber,
             ],
+            WeaponKind::Frost => [
+                BalanceField::FrostStartingAmmo,
+                BalanceField::FrostCaliber,
+            ],
             _ => unreachable!(),
         }
     }
@@ -2322,6 +2326,9 @@ mod tests {
         menu.system_group = SystemGroup::Targets;
         menu.set_value(Setting::Target(TargetField::Health), 222.);
         menu.category = 0;
+        menu.weapon = WeaponKind::Frost;
+        menu.set_value(Setting::Gun(Field::Damage), 163.);
+        menu.set_value(Setting::Balance(BalanceField::FrostStartingAmmo), 10.);
         menu.weapon = WeaponKind::Carbine;
         menu.set_value(Setting::Gun(Field::AutoInterval), 0.12345678);
         menu.weapon = WeaponKind::Saber;
@@ -2343,6 +2350,8 @@ mod tests {
         assert_eq!(Tuning::load().carbine[Field::AutoInterval],0.12345678);
         assert_eq!(Tuning::load().carbine[Field::SingleInterval],0.2);
         assert_eq!(loaded.smoke_blind_duration,0.8754321);
+        assert_eq!(Tuning::load().catalog[WeaponKind::Frost.asset_index().unwrap()][Field::Damage], 163.);
+        assert_eq!(loaded.frost_starting_ammo, 10.);
         menu.handle_developer_click(RELOAD.center());
         assert_eq!(menu.balance_draft.max_hp, 150.);
         let raw = fs::read_to_string(file).unwrap();

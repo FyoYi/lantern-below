@@ -456,6 +456,7 @@ mod browser {
             let mut browser = local(port);
             let mut custom = crate::profile::Profile::legacy();
             custom.combat.max_hp = 171.;
+            custom.combat.frost_starting_ammo = 11.;
             let scope = crate::profile::enter(Some(std::sync::Arc::new(custom)));
             let mut h = Some(server.host(1).unwrap());
             drop(scope);
@@ -509,6 +510,7 @@ mod browser {
             {
                 let _scope = crate::profile::enter(g.as_ref().unwrap().download.profile.clone());
                 assert_eq!(crate::editor::combat::max_hp(), 171.);
+                assert_eq!(crate::ammo::AmmoCaliber::reserve(crate::weapon::WeaponKind::Frost), 11);
             }
             browser.cancel(&mut g, "");
             assert!(g.is_none());

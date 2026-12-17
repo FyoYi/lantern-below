@@ -181,8 +181,7 @@ impl MatchRules {
     }
 }
 
-/// Future airdrop-exclusive power weapons; currently empty until high-tier firearms are added.
-pub const AIRDROP_WEAPONS: &[WeaponKind] = &[];
+pub const AIRDROP_WEAPONS: &[WeaponKind] = &[WeaponKind::Frost];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ShopItem {
@@ -216,6 +215,7 @@ pub struct MatchConfig {
 pub fn skirmish_weapons() -> Vec<WeaponKind> {
     WeaponKind::ALL
         .into_iter()
+        .filter(|k| !AIRDROP_WEAPONS.contains(k))
         .filter(|k| {
             k.magazine_fed()
                 || matches!(
@@ -1183,6 +1183,11 @@ impl Battle {
         let world_size = board.size();
         let arena_center = Vec2::splat(world_size / 2.);
         let mut owned_weapon = [WeaponKind::Pistol; MAX_SLOTS];
+        for slot in &mut slots {
+            if AIRDROP_WEAPONS.contains(&slot.weapon) {
+                slot.weapon = WeaponKind::Carbine;
+            }
+        }
         let spawned_weapon: [WeaponKind; MAX_SLOTS] =
             std::array::from_fn(|i| slots[i].weapon);
         let pending_armor = [ArmorLevel::None; MAX_SLOTS];
@@ -2161,7 +2166,7 @@ impl Battle {
     }
 
     pub fn set_slot_respawn_weapon(&mut self, slot: usize, kind: WeaponKind) -> bool {
-        if slot >= MAX_SLOTS || self.fighters[slot].is_none() {
+        if AIRDROP_WEAPONS.contains(&kind) || slot >= MAX_SLOTS || self.fighters[slot].is_none() {
             return false;
         }
         if self.rules.play_mode == PlayMode::TeamDeathmatch && self.is_weapon_locked(slot, kind) {
@@ -2234,7 +2239,7 @@ impl Battle {
         };
         match item {
             ShopItem::Weapon(w) => {
-                if self.owned_weapon[slot] == w {
+                if AIRDROP_WEAPONS.contains(&w) || self.owned_weapon[slot] == w {
                     return false;
                 }
                 self.gold[slot] -= price;
@@ -2777,7 +2782,7 @@ impl Battle {
             return DropItem::Attachment(AttachmentKind::ALL[pick]);
         }
         if roll.is_multiple_of(4) {
-            let pick = (self.next_u64() as usize) % AmmoCaliber::ALL.len();
+            let pick = (self.next_u64() as usize) % AmmoCaliber::Magnum.index();
             let cal = AmmoCaliber::ALL[pick];
             return DropItem::Ammo {
                 caliber: cal,
@@ -2804,12 +2809,15 @@ impl Battle {
             };
             items.push(DropItem::Armor(ArmorState::from_level(lv)));
         }
-        // 2. Sequential power weapon check (empty until power firearms are added; bound 40..=60 ammo).
-        if !AIRDROP_WEAPONS.is_empty() && (self.next_u64() % 100) < 50 {
+        // TDM uses a separate bonus roll. Preserve opt-outs in custom crate pools.
+        if (self.config.crate_pool == default_crate_pool()
+            || self.config.crate_pool & weapon_bit(WeaponKind::Frost) != 0)
+            && self.next_u64() % 100 < 50
+        {
             let pick = AIRDROP_WEAPONS[(self.next_u64() as usize) % AIRDROP_WEAPONS.len()];
             items.push(DropItem::Slot(SlotEntry::weapon(pick)));
-            if let Some(cal) = AmmoCaliber::for_weapon(pick) {
-                let count = 40 + (self.next_u64() % 21) as u16;
+            let count = AmmoCaliber::reserve(pick);
+            if count > 0 && let Some(cal) = AmmoCaliber::for_weapon(pick) {
                 items.push(DropItem::Ammo {
                     caliber: cal,
                     count,
@@ -2840,6 +2848,7 @@ impl Battle {
         }
         // 4. Opener weapon reserve ammo check (60% chance: 20..=40 rounds for currently held gun).
         if let Some(cal) = AmmoCaliber::for_weapon(opener_weapon)
+            && cal != AmmoCaliber::Magnum
             && (self.next_u64() % 100) < 60
         {
             let count = 20 + (self.next_u64() % 21) as u16;
@@ -2916,6 +2925,11 @@ impl Battle {
                         let Some(alt_slot) = alt else {
                             return;
                         };
+                        if f.loadout.active == idx && f.slot.weapon == WeaponKind::Frost
+                            && let Some(rounds) = f.arm.rounds()
+                        {
+                            f.loadout.set_active_ammo(rounds);
+                        }
                         let Some(dropped) = f.loadout.slots[idx].take() else {
                             return;
                         };
@@ -3060,6 +3074,14 @@ impl Battle {
                             }
                             leftover.push(DropItem::Slot(entry));
                         }
+                        DropItem::Ammo { caliber: AmmoCaliber::Magnum, count } if !is_human => {
+                            let ammo = crate::inventory::InvItemKind::Ammo {
+                                caliber: AmmoCaliber::Magnum, count,
+                            };
+                            if let Some(rest) = self.fighters[slot].as_mut()?.inventory.add_item(ammo) {
+                                leftover.push(rest.to_drop_item());
+                            }
+                        }
                         other => leftover.push(other),
                     }
                 }
@@ -3090,6 +3112,7 @@ impl Battle {
                                         && matches!(entry.item, SlotItem::Throwable(_)))
                             }
                             DropItem::Armor(vest) => is_human || vest.is_upgrade_over(f_armor),
+                            DropItem::Ammo { caliber: AmmoCaliber::Magnum, .. } => !is_human,
                             DropItem::Backpack(_)
                             | DropItem::Ammo { .. }
                             | DropItem::Attachment(_) => false,
@@ -3159,6 +3182,13 @@ impl Battle {
                 }
                 accepted.then_some(DropItem::Slot(entry))
             }
+            DropItem::Ammo { caliber: AmmoCaliber::Magnum, count } if !is_human => {
+                let ammo = crate::inventory::InvItemKind::Ammo { caliber: AmmoCaliber::Magnum, count };
+                if let Some(rest) = self.fighters[slot].as_mut()?.inventory.add_item(ammo) {
+                    self.push_ground_drop(f_pos, rest.to_drop_item());
+                }
+                Some(incoming)
+            }
             DropItem::Backpack(_) | DropItem::Ammo { .. } | DropItem::Attachment(_) => None,
         }
     }
@@ -3182,6 +3212,13 @@ impl Battle {
         {
             let previous = f.loadout.active_item();
             f.loadout = loadout;
+            if !self.server_authoritative && loadout.active_weapon() == Some(WeaponKind::Frost)
+                && f.slot.weapon == WeaponKind::Frost
+                && let Some(rounds) = loadout.active_entry().and_then(|e| e.ammo)
+                && let Arm::Magazine(g) = &mut f.arm
+            {
+                g.set_rounds(rounds);
+            }
             if let Some(entry) = loadout.active_entry()
                 && let SlotItem::Weapon(w) = entry.item
                 && (f.slot.weapon != w
@@ -4076,6 +4113,11 @@ impl Battle {
                     }
                 }
                 if self.rules.play_mode != PlayMode::ControlPoint {
+                    if let Some(victim) = self.fighters[target].as_mut() {
+                        for item in victim.inventory.take_airdrop_loot() {
+                            self.push_ground_drop(victim_pos + vec2(6., -4.), item);
+                        }
+                    }
                     for (dropped, entry) in victim_slots.into_iter().flatten().enumerate() {
                         let offset = if dropped == 0 {
                             Vec2::ZERO
@@ -4095,6 +4137,7 @@ impl Battle {
                         ..
                     }) = victim_slots[0]
                         && let Some(cal) = AmmoCaliber::for_weapon(w)
+                        && cal != AmmoCaliber::Magnum
                     {
                         self.push_ground_drop(
                             victim_pos + vec2(8.0, -5.0),
@@ -4499,6 +4542,11 @@ impl Battle {
                                 Role::Empty | Role::Bot(_) | Role::Author(_) => f.slot.weapon,
                             },
                         },
+                    };
+                    let next_weapon = if AIRDROP_WEAPONS.contains(&next_weapon) {
+                        WeaponKind::Carbine
+                    } else {
+                        next_weapon
                     };
                     f.slot.weapon = next_weapon;
                     f.pos = spawn;
@@ -5568,7 +5616,21 @@ impl Battle {
                     f.facing = input.aim.normalize();
                 }
                 let saber = (f.slot.weapon == WeaponKind::Saber).then_some(&mut f.dagger);
-                f.arm.trigger(input, f.facing, f.lift > 0., dt, saber, emit)
+                // Ordinary bots retain virtual reserves. Scarce Magnum comes from actual loot.
+                let magnum = AmmoCaliber::Magnum;
+                let finite = f.slot.weapon == WeaponKind::Frost
+                    && AmmoCaliber::for_weapon(f.slot.weapon) == Some(magnum);
+                if finite && let Arm::Magazine(g) = &mut f.arm {
+                    g.set_reserve(Some(f.inventory.ammo_count(magnum)));
+                }
+                let fired = f.arm.trigger(input, f.facing, f.lift > 0., dt, saber, emit);
+                if finite && let Some(left) = f.reserve_ammo() {
+                    let spent = f.inventory.ammo_count(magnum).saturating_sub(left);
+                    if spent > 0 {
+                        f.inventory.consume_ammo(magnum, spent);
+                    }
+                }
+                fired
             };
             if triggered_reload {
                 push_sound(
@@ -7887,7 +7949,7 @@ mod tests {
             .drops
             .iter()
             .any(|d| matches!(d.item, DropItem::Slot(SlotEntry { item: SlotItem::Weapon(WeaponKind::Shotgun), .. }))));
-        // Opening a crate rolls guaranteed multi-item airdrop loot (only Lv2/Lv3 armor, grenades, or ammo; never Lv1/powerless guns while AIRDROP_WEAPONS is empty).
+        // Opening a crate rolls guaranteed multi-item airdrop loot (only Lv2/Lv3 armor, grenades, or ammo or exclusive weapons).
         for _ in 0..20 {
             let loot = battle.roll_airdrop_loot(WeaponKind::Carbine);
             assert!(!loot.is_empty(), "airdrop must never drop 0 items");
@@ -7901,6 +7963,10 @@ mod tests {
                         SlotItem::Weapon(w) => assert!(AIRDROP_WEAPONS.contains(&w)),
                     },
                     DropItem::Ammo { caliber, count } => {
+                        if caliber == AmmoCaliber::Magnum {
+                            assert_eq!(count, 8);
+                            continue;
+                        }
                         assert_eq!(caliber, AmmoCaliber::Mm556);
                         assert!((20..=40).contains(&count));
                     }
@@ -8274,7 +8340,7 @@ mod tests {
 
     #[test]
     fn server_authoritative_magazines_shells_and_bolts_spend_only_their_caliber() {
-        for w in skirmish_weapons().into_iter().filter(|w| AmmoCaliber::for_weapon(*w).is_some()) {
+        for w in WeaponKind::ALL.into_iter().filter(|w| AmmoCaliber::for_weapon(*w).is_some()) {
             let mut battle = network_duel();
             let cal = AmmoCaliber::for_weapon(w).unwrap();
             let f = battle.fighters[0].as_mut().unwrap();
@@ -8494,7 +8560,7 @@ mod tests {
             assert_eq!(NetSlotEntry::from_engine(entry).to_engine(), entry);
             let drop = NetDrop::from_item(1, 0., 0., 0., 30., DropItem::Slot(entry));
             assert!(matches!(drop.to_item(),DropItem::Slot(e) if e==entry));
-            assert!(skirmish_weapons().contains(&w));
+            assert_eq!(skirmish_weapons().contains(&w), w != WeaponKind::Frost);
             let f = battle.fighters[0].as_mut().unwrap();
             f.loadout = Loadout::single_weapon(w);
             let idx = f.loadout.active;

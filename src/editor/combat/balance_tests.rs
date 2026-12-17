@@ -114,6 +114,7 @@ fn balance_distance_and_cadence() {
                 0.10 => 6,
                 0.45 => 27,
                 1.8 => 108,
+                2.2 => 132,
                 1.9 => 114,
                 0.08 => 5,
                 0.18 => 11,
@@ -656,4 +657,162 @@ fn repair_bot_crossbow_keeps_virtual_reserve() {
         assert_eq!(arm.rounds(), Some(p.tuning.crossbow.capacity()));
         assert!(matches!(arm, Arm::Magazine(g) if g.reserve.is_none()));
     }
+}
+
+#[test]
+fn server_authoritative_frost_balance_range() {
+    use crate::gun_settings::Gun;
+    let gun = Gun::Catalog(WeaponKind::Frost.asset_index().unwrap());
+    let s = GunSettings::factory(gun);
+    assert_eq!((s[Field::Damage], s[Field::Range]), (160., 1000.));
+    let source = DamageSource::Bullet;
+    for role in [Role::Human, Role::Bot(Level::Easy)] {
+        for distance in [48_f32, 156., 500., 900., 1000., 1020.] {
+            for tier in 0..=3 {
+                let mut b = network_duel();
+                let f = b.fighters[1].as_mut().unwrap();
+                f.slot.role = role;
+                f.invuln_timer = 0.;
+                f.armor = ArmorState::from_level(ArmorLevel::from_u8(tier));
+                // Resume the last segment on the small duel map.
+                let prior = (distance - 48.).clamp(0., 970.);
+                let origin = center(ivec2(7, 10)) - Vec2::X * prior;
+                f.pos = origin + Vec2::X * distance;
+                f.previous = f.pos;
+                for shot in 1..=2 {
+                    b.fighters[1].as_mut().unwrap().damage_window_timer = 0.;
+                    b.bullets.push(Projectile {
+                        human_launch: Some((origin, gun)),
+                        release_distance: 0.,
+                        special: None,
+                        owner: 0,
+                        pos: origin + Vec2::X * prior,
+                        dir: Vec2::X,
+                        traveled: prior,
+                        visible_after: 0.,
+                        owner_is_human: true,
+                        range: s[Field::Range],
+                        speed: s[Field::Speed],
+                        damage: s[Field::Damage],
+                        width: 0.,
+                        height: GRIP_HEIGHT,
+                        settings: Some(s),
+                        source,
+                    });
+                    b.advance_human_rounds(1. / 60.);
+                    let f = b.fighters[1].as_ref().unwrap();
+                    println!("FROST {role:?} {distance} {tier} {shot} hp={} armor={}", f.hp, f.armor.durability_units);
+                    if distance > 1000. {
+                        assert_eq!(f.hp, 100.);
+                        break;
+                    }
+                    assert_eq!(f.alive(), tier >= 2 && shot == 1);
+                    if !f.alive() { break; }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn server_authoritative_frost_crate_lifecycle() {
+    use crate::{game::Game, net::protocol::NetDrop};
+    let w = WeaponKind::Frost;
+    let mag = AmmoCaliber::Magnum;
+    let mut b = network_duel();
+    assert!(!b.set_slot_respawn_weapon(0, w));
+    assert!(!bot_weapons().contains(&w));
+    assert!(!skirmish_weapons().contains(&w));
+    b.rules.play_mode = PlayMode::ControlPoint;
+    b.gold[0] = 5000;
+    b.fighters[0].as_mut().unwrap().hp = 0.;
+    assert!(!b.buy_shop_item(0, ShopItem::Weapon(w)));
+    b.fighters[0].as_mut().unwrap().hp = max_hp();
+    b.rules.play_mode = PlayMode::TeamDeathmatch;
+    b.config.crate_pool = weapon_bit(WeaponKind::Rifle);
+    for _ in 0..128 {
+        for item in b.roll_airdrop_loot(w).into_iter().chain([b.roll_human_crate_item()]) {
+            assert!(!matches!(item, DropItem::Ammo { caliber: AmmoCaliber::Magnum, .. }
+                | DropItem::Slot(SlotEntry { item: SlotItem::Weapon(WeaponKind::Frost), .. })));
+        }
+    }
+    b.config.crate_pool = default_crate_pool();
+    let gun = |d: &GroundDrop| matches!(d.item, DropItem::Slot(e) if e.item == SlotItem::Weapon(w));
+    let ammo = |d: &GroundDrop| matches!(d.item, DropItem::Ammo { caliber, .. } if caliber == mag);
+    for _ in 0..32 {
+        b.drops.clear();
+        b.crates.clear();
+        b.spawn_crates(1);
+        let id = b.crates[0].id;
+        b.open_crate_by_id(id);
+        if b.drops.iter().any(gun) { break; }
+    }
+    assert_eq!(b.drops.iter().filter(|d| ammo(d)).count(), 1);
+    let mut game = Box::new(Game::for_map(Map::Combat));
+    game.battle = Some(Box::new(b));
+    let pick = |game: &mut Game, seat: usize, pred: &dyn Fn(&GroundDrop) -> bool| {
+        let b = game.battle.as_mut().unwrap();
+        let d = *b.drops.iter().find(|d| pred(d)).unwrap();
+        let wire = NetDrop::from_item(d.id, 0., 0., 0., 30., d.item);
+        let mut copy = d;
+        copy.item = wire.to_item();
+        assert!(pred(&copy));
+        b.fighters[seat].as_mut().unwrap().pos = d.pos;
+        game.slot_inventory(seat, None);
+        assert!(game.battle.as_mut().unwrap().take_ground_drop(d.id).is_none());
+    };
+    pick(&mut game, 0, &gun);
+    pick(&mut game, 0, &ammo);
+    let b = game.battle.as_mut().unwrap();
+    let f = b.fighters[0].as_mut().unwrap();
+    assert_eq!(f.inventory.ammo_count(mag), 8);
+    assert_eq!(f.loadout.active_weapon(), Some(w));
+    let dt = 1. / 60.;
+    for _ in 0..30 { b.update(None, dt); }
+    b.set_slot_input(0, BotInput { aim: Vec2::Y, held: true, pressed: true, ..Default::default() });
+    b.update(None, dt);
+    assert_eq!(b.fighters[0].as_ref().unwrap().arm.rounds(), Some(3));
+    b.set_slot_input(0, BotInput::default());
+    for _ in 0..145 { b.update(None, dt); }
+    b.set_slot_input(0, BotInput { reload: true, ..Default::default() });
+    for _ in 0..120 { b.update(None, dt); }
+    let f = b.fighters[0].as_mut().unwrap();
+    assert_eq!(f.arm.rounds(), Some(4));
+    assert_eq!(f.inventory.ammo_count(mag), 7);
+    f.invuln_timer = 0.;
+    b.score_hit(1, 0, 50000, Vec2::X, DamageSource::Bullet);
+    assert_eq!(b.fighters[0].as_ref().unwrap().inventory.ammo_count(mag), 0);
+    pick(&mut game, 1, &gun);
+    pick(&mut game, 1, &ammo);
+    let other = game.battle.as_ref().unwrap().fighters[1].as_ref().unwrap();
+    assert_eq!(other.inventory.ammo_count(mag), 7);
+    assert_eq!(other.arm.rounds(), Some(4));
+}
+
+#[test]
+fn server_authoritative_frost_bot_loot_and_reload() {
+    struct Reload;
+    impl crate::bots::sdk::BotController for Reload {
+        fn name(&self) -> &'static str { "reload" }
+        fn drive(&mut self, _: &BotView<'_>) -> BotInput {
+            BotInput { reload: true, aim: Vec2::X, ..Default::default() }
+        }
+    }
+    let mut b = network_duel();
+    let f = b.fighters[0].as_mut().unwrap();
+    f.slot.role = Role::Bot(Level::Easy);
+    f.slot.weapon = WeaponKind::Frost;
+    f.loadout = Loadout::single_weapon(WeaponKind::Frost);
+    f.arm = Arm::new_with_ammo(WeaponKind::Frost, Some(0), &b.tuning, &b.profiles);
+    f.inventory.clear();
+    let pos = f.pos;
+    b.set_custom_bot(0, Box::new(Reload));
+    for _ in 0..150 { b.update(None, 1. / 60.); }
+    assert_eq!(b.fighters[0].as_ref().unwrap().arm.rounds(), Some(0));
+    b.push_ground_drop(pos, DropItem::Ammo { caliber: AmmoCaliber::Magnum, count: 3 });
+    b.interact_fighter(0);
+    for _ in 0..180 { b.update(None, 1. / 60.); }
+    let f = b.fighters[0].as_ref().unwrap();
+    assert_eq!(f.arm.rounds(), Some(3));
+    assert_eq!(f.inventory.ammo_count(AmmoCaliber::Magnum), 0);
 }

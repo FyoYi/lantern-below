@@ -419,6 +419,7 @@ impl WeaponProfiles {
             WeaponKind::Spear => language.text("SPEAR", "长矛"),
             WeaponKind::Carbine => language.text("CARBINE", "突击步枪"),
             WeaponKind::Shotgun => language.text("SHOTGUN", "霰弹枪"),
+            WeaponKind::Frost => language.text("FROST", "霜降"),
             WeaponKind::Rifle => language.text("SNIPER", "狙击枪"),
             WeaponKind::Saber => language.text(weapon.label(), "军刀"),
             WeaponKind::Crossbow => language.text("CROSSBOW", "十字弩"),

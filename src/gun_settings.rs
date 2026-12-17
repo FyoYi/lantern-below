@@ -667,7 +667,13 @@ pub struct Tuning {
 impl Default for Tuning {
     fn default() -> Self {
         Self {
-            catalog: std::array::from_fn(|i| GunSettings::defaults(Gun::Catalog(i))),
+            catalog: std::array::from_fn(|i| {
+                if crate::weapon::FIREARMS[i].kind == crate::weapon::WeaponKind::Frost {
+                    GunSettings::factory(Gun::Catalog(i))
+                } else {
+                    GunSettings::defaults(Gun::Catalog(i))
+                }
+            }),
             carbine: GunSettings::defaults(Gun::Carbine),
             shotgun: GunSettings::defaults(Gun::Shotgun),
             crossbow: GunSettings::defaults(Gun::Crossbow),

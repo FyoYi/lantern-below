@@ -1740,6 +1740,10 @@ impl Game {
         if let Map::Skirmish(_) = self.map
             && let Some(b) = &mut self.battle
         {
+            if !dedicated && self.player.weapon == Some(WeaponKind::Frost) {
+                self.player.save_active_ammo();
+                b.sync_human_loadout(self.player.loadout);
+            }
             if !dedicated && (attack.is_some() || self.player.spear.is_braced()) {
                 b.cancel_human_invuln();
             }
@@ -1875,6 +1879,12 @@ impl Game {
                         });
                         self.sounds.push(SoundCue::HitConfirm);
                     }
+                }
+            }
+            // Offline players own their inventory outside the authority fighter.
+            if b.human().is_some_and(|f| f.hp <= 0.) {
+                for item in self.player.inventory.take_airdrop_loot() {
+                    b.push_ground_drop(self.player.pos + vec2(6., -4.), item);
                 }
             }
             if hurt_player {
@@ -4525,6 +4535,32 @@ mod tests {
         );
         assert_eq!(game.player.weapon, Some(kind));
         game
+    }
+
+    #[test]
+    fn frost_training_magnum_reload() {
+        let mut game = training_with_weapon(WeaponKind::Rifle);
+        approach_bench(&mut game, WeaponKind::Frost);
+        game.update(1., Controls { pick_up: true, ..Default::default() });
+        assert_eq!(game.player.weapon, Some(WeaponKind::Frost));
+        let dt = 1. / 60.;
+        game.player.inventory.clear();
+        game.player.inventory.add_item(InvItemKind::Ammo { caliber: AmmoCaliber::Mm762, count: 9 });
+        for _ in 0..60 { game.update(dt, Controls::default()); }
+        game.update(dt, Controls { attack: true, attack_pressed: true, ..Default::default() });
+        assert_eq!(game.player.carbine.rounds(), 3);
+        for _ in 0..150 { game.update(dt, Controls::default()); }
+        game.update(dt, Controls { reload: true, ..Default::default() });
+        for _ in 0..130 { game.update(dt, Controls::default()); }
+        assert_eq!(game.player.carbine.rounds(), 3);
+        game.player.pos = game.training.as_ref().unwrap().ammo_racks[5].pos;
+        game.update(dt, Controls { pick_up: true, ..Default::default() });
+        assert_eq!(game.player.inventory.ammo_count(AmmoCaliber::Magnum), 8);
+        game.update(dt, Controls { reload: true, ..Default::default() });
+        for _ in 0..130 { game.update(dt, Controls::default()); }
+        assert_eq!(game.player.carbine.rounds(), 4);
+        assert_eq!(game.player.inventory.ammo_count(AmmoCaliber::Magnum), 7);
+        assert_eq!(game.player.inventory.ammo_count(AmmoCaliber::Mm762), 9);
     }
 
     #[test]
