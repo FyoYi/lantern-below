@@ -885,6 +885,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
             crate::net::protocol::LocalMotion {
                 vertical_speed,
                 last_clear: clear.to_array(),
+                switch_left: b.fighters[ls].as_ref().map_or(0., |f| f.switch_left()),
                 ..human.motion
             }
         },
@@ -979,6 +980,8 @@ pub fn dedicated() {
 }
 
 pub(crate) struct Local {
+    #[cfg(test)]
+    pub empty_lobby: bool,
     pub owner: SocketAddr,
     pub stop: std::sync::mpsc::Receiver<()>,
     pub addresses: Vec<(std::net::Ipv4Addr, std::net::Ipv4Addr)>,
@@ -1168,7 +1171,14 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                                 running: None,
                             };
                             // Default-add 2 friendly bots so even 1-2 friends can test immediately!
-                            for bi in 0..2usize {
+                            let initial_slots = 2usize;
+                            #[cfg(test)]
+                            let initial_slots = if local.as_ref().is_some_and(|l| l.empty_lobby) {
+                                0
+                            } else {
+                                initial_slots
+                            };
+                            for bi in 0..initial_slots {
                                 if let Some(slot) = room.first_free_slot() {
                                     let preset = ((bi + 1) % crate::net::protocol::bot_preset_count()) as u8;
                                     room.bots.push(BotMember {

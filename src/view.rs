@@ -2930,11 +2930,11 @@ fn draw_carbine_effects(
         }
         let muzzle = shot.muzzle.round();
         if shot.age < FLASH_TIME {
-            let strength = 1.0 - shot.age / FLASH_TIME;
+            let strength = (1.0 - shot.age / FLASH_TIME) * shot.intensity;
             let side = vec2(-shot.aim.y, shot.aim.x);
             let core = muzzle + shot.aim * 2.0;
             let flare = Color {
-                a: strength,
+                a: strength.min(1.),
                 ..color_u8!(255, 153, 48, 255)
             };
             draw_triangle(
@@ -2948,7 +2948,7 @@ fn draw_carbine_effects(
                 (muzzle + side * 2.0).round(),
                 (core + shot.aim * 5.0).round(),
                 Color {
-                    a: strength,
+                    a: strength.min(1.),
                     ..IVORY
                 },
             );

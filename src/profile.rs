@@ -56,6 +56,9 @@ impl Profile {
         self.canonical(false)
     }
     fn canonical(&self, legacy: bool) -> Vec<u8> {
+        self.project(legacy, legacy)
+    }
+    fn project(&self, legacy: bool, old_guns: bool) -> Vec<u8> {
         let mut t = self.tuning;
         let mut fields = vec![
             ("schema".into(), J::Number(1.)),
@@ -71,7 +74,14 @@ impl Profile {
             ),
         ];
         for g in guns() {
-            fields.push((gun_json_filename(g), t.gun_mut(g).to_json()));
+            fields.push((
+                gun_json_filename(g),
+                if old_guns {
+                    t.gun_mut(g).legacy_json()
+                } else {
+                    t.gun_mut(g).to_json()
+                },
+            ));
         }
         if legacy {
             // Project only the exact v9 shape. Partial new records remain invalid.
@@ -140,7 +150,10 @@ impl Profile {
         {
             p.targets.set(f, v.as_f32()?);
         }
-        let canonical: serde_json::Value = serde_json::from_slice(&p.canonical(legacy)).ok()?;
+        let canonical: serde_json::Value = serde_json::from_slice(
+            &p.project(legacy, root.get("carbine.json")?.get("zoom").is_none()),
+        )
+        .ok()?;
         (canonical == raw).then_some(p)
     }
     pub fn compress(&self) -> Vec<u8> {
@@ -160,7 +173,8 @@ impl Profile {
         if crc32fast::hash(&out) != crc {
             return None;
         }
-        Self::parse(&out).filter(|p| p.crc() == crc || p.canonical(true) == out)
+        Self::parse(&out)
+            .filter(|p| p.crc() == crc || p.canonical(true) == out || p.project(false, true) == out)
     }
     pub fn read(path: &Path) -> io::Result<Self> {
         let mut b = Vec::new();
@@ -311,4 +325,27 @@ fn frost_v9_active_and_share_migration() {
     assert!(Profile::parse(&serde_json::to_vec(&broken).unwrap()).is_none());
     assert_eq!(store.startup().bytes(), migrated.bytes());
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn gun_lab_profiles() {
+    use crate::gun_settings::Field;
+    let mut p = Profile::legacy();
+    let old = p.project(false, true);
+    let q = Profile::parse(&old).unwrap();
+    assert_eq!(q.project(false, true), old);
+    for g in guns() {
+        let gun = p.tuning.gun_mut(g);
+        for f in &Field::ALL[33..] {
+            gun.set(*f, f.limits().1 * 0.75);
+        }
+    }
+    let q = Profile::unpack(&p.compress(), p.crc()).unwrap();
+    assert_eq!(p.bytes(), q.bytes());
+    println!(
+        "v11 {} v12 {} compressed {}",
+        old.len(),
+        p.bytes().len(),
+        p.compress().len()
+    );
 }

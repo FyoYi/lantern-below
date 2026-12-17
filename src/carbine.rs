@@ -61,15 +61,25 @@ pub struct CarbineStep {
 
 pub(crate) struct Recoil {
     direction: Vec2,
+    hold: f32,
     elapsed: f32,
 }
 
 impl Recoil {
     pub(crate) fn new(direction: Vec2) -> Self {
-        Self { direction, elapsed: 0. }
+        Self {
+            direction,
+            hold: 0.,
+            elapsed: 0.,
+        }
     }
 
-    pub(crate) fn step(state: &mut Option<Self>, dt: f32, distance: f32) -> Vec2 {
+    pub(crate) fn step(
+        state: &mut Option<Self>,
+        dt: f32,
+        distance: f32,
+        settings: GunSettings,
+    ) -> Vec2 {
         let mut delta = Vec2::ZERO;
         if let Some(recoil) = state.as_mut() {
             let travel = |time: f32| {
@@ -77,7 +87,9 @@ impl Recoil {
                 1.0 - (1.0 - progress).powi(2)
             };
             let before = travel(recoil.elapsed);
-            recoil.elapsed += dt;
+            let wait = (settings[Field::RecoveryDelay] - recoil.hold).clamp(0., dt);
+            recoil.hold += wait;
+            recoil.elapsed += (dt - wait) * settings[Field::Recovery];
             delta = -recoil.direction * (distance * (travel(recoil.elapsed) - before));
             if recoil.elapsed >= GUN_RECOVERY.max(BODY_DELAY + BODY_RECOVERY) {
                 *state = None;
@@ -178,6 +190,7 @@ impl Carbine {
             &mut self.recoil,
             dt,
             self.settings[Field::Recoil] * self.recoil_mult,
+            self.settings,
         );
         let queued_reload_started = if self.reload_queued && self.bolt_shot_interval == 0. {
             self.reload_queued = false;
@@ -226,7 +239,7 @@ impl Carbine {
         if dir != Vec2::ZERO {
             self.recoil = Some(Recoil::new(dir));
         }
-        self.aim.fired();
+        self.aim.fired(self.settings);
     }
 
     pub fn bolt_progress(&self) -> Option<f32> {
@@ -241,6 +254,9 @@ impl Carbine {
     }
 
     pub fn holster(&mut self) {
+        self.recoil = None;
+        self.aim = Default::default();
+        self.fire_control.cancel_burst();
         self.bolt_shot_interval = 0.;
         self.reload_queued = false;
         self.cancel_reload();
@@ -313,7 +329,7 @@ impl Carbine {
         }
         let shot = random_direction(aim, self.spread_angle() * 0.5);
         self.rounds -= 1;
-        self.aim.fired();
+        self.aim.fired(self.settings);
         let interval = self.fire_control.after_shot(mode, self.settings, self.rounds);
         self.cooldown.start(interval);
         if self.group == "snipers" {
@@ -410,6 +426,7 @@ pub fn magazine_pose(
 }
 
 pub struct ShotOrigin {
+    pub intensity: f32,
     pub muzzle: Vec2,
     pub aim: Vec2,
     pub(crate) ejection_port: Vec2,
@@ -418,12 +435,17 @@ pub struct ShotOrigin {
 }
 
 impl ShotOrigin {
+    pub fn with_flash(mut self, intensity: f32) -> Self {
+        self.intensity = intensity;
+        self
+    }
     pub fn new(origin: Vec2, pose: HeldPose, facing_left: bool, height: f32) -> Self {
         let pivot = (origin + pose.offset).round();
         let aim = pose.direction;
         let side = vec2(-aim.y, aim.x) * if facing_left { -1.0 } else { 1.0 };
         // Offsets are measured in the native sprite from the grip to the barrel and receiver.
         Self {
+            intensity: 1.,
             muzzle: pivot + (aim * 17.5 - side * 2.5) * WEAPON_SCALE,
             ejection_port: pivot + (aim * 6.0 - side * 3.0) * WEAPON_SCALE,
             ejection_side: -side,
@@ -460,6 +482,7 @@ impl ShotOrigin {
 }
 
 pub struct ShotFlash {
+    pub intensity: f32,
     pub muzzle: Vec2,
     pub aim: Vec2,
     pub age: f32,
@@ -527,11 +550,18 @@ impl CarbineEffects {
     }
 
     pub fn spawn_muzzle(&mut self, origin: &ShotOrigin) {
+        self.flash_only(origin);
+        self.spawn_smoke(origin);
+    }
+    pub fn flash_only(&mut self, origin: &ShotOrigin) {
         self.shots.push(ShotFlash {
+            intensity: origin.intensity,
             muzzle: origin.muzzle,
             aim: origin.aim,
             age: 0.0,
         });
+    }
+    fn spawn_smoke(&mut self, origin: &ShotOrigin) {
         for index in 0..3 {
             let scatter = (index as f32 - 1.0) * 8.0 + rand::gen_range(-3.0, 3.0);
             self.smoke.push(Smoke {
@@ -821,4 +851,53 @@ mod tests {
             assert!(effects.shots.is_empty() && effects.smoke.is_empty());
         }
     }
+}
+
+#[test]
+fn gun_lab_recovery_load() {
+    use crate::gun_settings::Gun;
+    let mut s = GunSettings::factory(Gun::Carbine);
+    let sample = |s: GunSettings| {
+        let mut g = Carbine::new(s, None, None);
+        g.trigger_shot_visual(Vec2::X);
+        g.advance(0.04);
+        g.recoil.map_or(1., |r| r.elapsed)
+    };
+    let base = sample(s);
+    s.set(Field::Recovery, 2.);
+    let fast = sample(s);
+    s.set(Field::RecoveryDelay, 0.05);
+    let held = sample(s);
+    assert_eq!([base, fast, held], [0.04, 0.08, 0.]);
+    s.set(Field::Capacity, 7.);
+    s.set(Field::ReloadTime, 0.4);
+    s.set(Field::RoundLoadTime, 0.15);
+    for (kind, rounds, duration) in [
+        ("rifles", 2, 0.4),
+        ("snipers", 2, 0.15),
+        ("snipers", 0, 0.4),
+    ] {
+        let mut g = Carbine::new(s, Some(20), Some(rounds));
+        g.group = kind;
+        assert!(g.start_reload());
+        g.advance(duration - 0.01);
+        assert_eq!(g.rounds(), rounds);
+        g.advance(0.011);
+        assert_eq!(g.rounds(), if duration == 0.15 { 3 } else { 7 });
+    }
+    let mut sg = crate::shotgun::Shotgun::new(s, Some(10), Some(1));
+    sg.start_reload();
+    sg.advance(0.39);
+    assert_eq!(sg.rounds, 1);
+    sg.advance(0.02);
+    assert_eq!(sg.rounds, 2);
+    let mut cb = crate::crossbow::Crossbow::new(s, Some(10), Some(0));
+    assert!(cb.begin_reload());
+    cb.advance(0.39, Vec2::X, false, false, false);
+    assert_eq!(cb.rounds, 0);
+    cb.advance(0.02, Vec2::X, false, false, false);
+    assert_eq!(cb.rounds, 7);
+    println!(
+        "recovery @40ms {base} -> {fast}, 50ms delay -> {held}; reload 0.4, sniper top-up 0.15"
+    );
 }

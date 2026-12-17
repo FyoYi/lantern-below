@@ -69,24 +69,38 @@ const BALLISTICS_FIELDS: [Field; 4] = [
     Field::Range,
 ];
 
-const HANDLING_BASE_FIELDS: [Field; 5] = [
+const HANDLING_BASE_FIELDS: [Field; 12] = [
     Field::Capacity,
     Field::ReloadTime,
     Field::Weight,
     Field::AimTime,
     Field::AimLook,
+    Field::MoveScale,
+    Field::AdsMove,
+    Field::ReloadMove,
+    Field::AdsTurn,
+    Field::Zoom,
+    Field::DrawTime,
+    Field::StowTime,
 ];
 
-const HANDLING_SNIPER_FIELDS: [Field; 6] = [
+const HANDLING_SNIPER_FIELDS: [Field; 13] = [
     Field::Capacity,
     Field::ReloadTime,
     Field::RoundLoadTime,
     Field::Weight,
     Field::AimTime,
     Field::AimLook,
+    Field::MoveScale,
+    Field::AdsMove,
+    Field::ReloadMove,
+    Field::AdsTurn,
+    Field::Zoom,
+    Field::DrawTime,
+    Field::StowTime,
 ];
 
-const RECOIL_SPREAD_FIELDS: [Field; 15] = [
+const RECOIL_SPREAD_FIELDS: [Field; 25] = [
     Field::Recoil,
     Field::CameraShake,
     Field::Offset,
@@ -102,6 +116,16 @@ const RECOIL_SPREAD_FIELDS: [Field; 15] = [
     Field::AimWalkMin,
     Field::AimWalkMax,
     Field::AirSpread,
+    Field::Recovery,
+    Field::RecoveryDelay,
+    Field::Bloom,
+    Field::Decay,
+    Field::DecayDelay,
+    Field::HipSpread,
+    Field::AdsSpread,
+    Field::Push,
+    Field::Stability,
+    Field::Flash,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -380,6 +404,7 @@ pub enum Event {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Setting {
     Gun(Field),
+    Rate(FireMode),
     Melee(MeleeField),
     AttackSound,
     ReloadSound,
@@ -391,10 +416,15 @@ enum Setting {
 impl Setting {
     fn label(self, language: Language) -> &'static str {
         match self {
+            Self::Rate(m) => match m {
+                FireMode::Auto => language.text("AUTO R/S", "自动发/秒"),
+                FireMode::Burst => language.text("BURST AVG R/S", "连发均发/秒"),
+                FireMode::Single => language.text("SINGLE R/S", "单发发/秒"),
+            },
             Self::Gun(field) => field.label(language),
             Self::Melee(field) => field.label(language),
-            Self::AttackSound => language.text("ATK SOUND", "攻击声噪"),
-            Self::ReloadSound => language.text("RLD SOUND", "换弹声噪"),
+            Self::AttackSound => language.text("ATK SOUND", "攻击声距px"),
+            Self::ReloadSound => language.text("RLD SOUND", "换弹声距px"),
             Self::Name => language.text("NAME", "武器名称"),
             Self::Target(field) => field.label(language),
             Self::Balance(field) => field.label(language),
@@ -403,6 +433,7 @@ impl Setting {
 
     fn step(self) -> f32 {
         match self {
+            Self::Rate(_) => 0.1,
             Self::Gun(field) => field.limits().2,
             Self::Melee(field) => field.limits().2,
             Self::AttackSound => 25.0,
@@ -659,6 +690,7 @@ impl Menu {
                     .into_iter()
                     .filter(|mode| mode.supported(gun) && settings.mode_enabled(*mode))
                 {
+                    out.push(Setting::Rate(mode));
                     match mode {
                         FireMode::Burst => {
                             out.push(Setting::Gun(Field::BurstSpacing));
@@ -825,6 +857,7 @@ impl Menu {
 
     fn value(&self, setting: Setting) -> f32 {
         match setting {
+            Setting::Rate(m) => self.gun_settings(self.gun().unwrap()).rate(m),
             Setting::Gun(field) => match self.gun().expect("firearm field") {
                 Gun::Carbine => self.draft.carbine[field],
                 Gun::Shotgun => self.draft.shotgun[field],
@@ -842,6 +875,7 @@ impl Menu {
 
     fn set_value(&mut self, setting: Setting, value: f32) {
         match setting {
+            Setting::Rate(m) => self.draft.gun_mut(self.gun().unwrap()).set_rate(m, value),
             Setting::Gun(field) => {
                 let gun = self.gun().expect("firearm field");
                 self.draft.gun_mut(gun).set(field, value);
@@ -1819,6 +1853,7 @@ impl Menu {
             );
         }
         // Shared field parameter rows (Target console OR Region 4 parameters/sound/modes/spread/melee/system)
+        let mut range_hint = None;
         let fields = self.detail_fields();
         for (index, field) in fields.into_iter().enumerate() {
             let (minus, cell, plus, origin) = self.detail_controls(index, field);
@@ -1827,7 +1862,37 @@ impl Menu {
             {
                 continue;
             }
-            let title = field.label(self.language);
+            let title = match (field, self.weapon) {
+                (Setting::Gun(Field::MuzzleSpread), WeaponKind::Crossbow) => {
+                    self.language.text("EXTRA BOLTS °", "副箭散布度")
+                }
+                (Setting::Gun(Field::ReloadTime), WeaponKind::Shotgun) => {
+                    self.language.text("SHELL S", "逐发装填秒")
+                }
+                (Setting::Gun(Field::ReloadTime), WeaponKind::Crossbow) => {
+                    self.language.text("COCK S", "上弦秒")
+                }
+                (Setting::Gun(Field::ReloadTime), WeaponKind::Rifle | WeaponKind::Frost) => {
+                    self.language.text("EMPTY S", "空仓换弹秒")
+                }
+                _ => field.label(self.language),
+            };
+            if self.gun().is_some() && self.system_tab().is_none() && !self.from_console
+                && (Rect::new(origin.x, cell.y, plus.right()-origin.x, cell.h).contains(pointer)
+                    || self.edit.as_ref().is_some_and(|e| e.field==field))
+            {
+                let limits = match field {
+                    Setting::Gun(f) => Some(f.limits()),
+                    Setting::Rate(_) => Some(Field::Rate.limits()),
+                    Setting::Balance(f) => Some(f.limits()),
+                    Setting::AttackSound => Some((0., MAX_ATTACK_SOUND, 25.)),
+                    Setting::ReloadSound => Some((0., MAX_RELOAD_SOUND, 20.)),
+                    _ => None,
+                };
+                if let Some((lo, hi, step)) = limits {
+                    range_hint = Some(format!("{title}  {lo} – {hi}    ±{step}"));
+                }
+            }
             let label_w = if self.from_console {
                 80.0
             } else if self.system_tab().is_some()
@@ -1913,13 +1978,17 @@ impl Menu {
                     "DAMAGE · PELLETS · PROJECTILE SPEED · MAX RANGE",
                     "基础弹丸伤害 · 每次发射弹丸数 · 初速与射程",
                 ),
+                Section::Modes => tr(
+                    "R/S FOLLOWS GAPS · BURST = 3 / (2 INNER + OUTER)",
+                    "发/秒与间隔联动 · 三连发均速 = 3 ÷ (2 × 组内 + 组间)",
+                ),
                 Section::Handling => tr(
-                    "MAGAZINE · RELOAD · WEIGHT · ADS ZOOM",
-                    "弹匣容量 · 换弹耗时 · 枪重与开镜瞄准参数",
+                    "SCALE × GLOBAL · ZOOM IS SEPARATE FROM LOOK",
+                    "移速与转速乘全局值 · 前探移动镜头，倍率放大视野",
                 ),
                 Section::RecoilSpread => tr(
                     "RECOIL · MUZZLE SPREAD · POSTURE MIN/MAX (SCROLL)",
-                    "后坐与基础散布 · 各姿势最小/最大散布（可上下滚动）",
+                    "姿势值乘基础偏移 · 稳定100%无扰动 · 击退按整发分摊",
                 ),
                 Section::Curve => tr(
                     "DRAG CONTROL POINTS TO EDIT DAMAGE CURVE",
@@ -1939,11 +2008,13 @@ impl Menu {
                 ),
             }
         };
+        let notice_text = range_hint.as_deref().unwrap_or(notice_text);
+        let scale = (294. / width(notice_text, 1.).max(1.)).min(0.9);
         label(
             notice_text,
             if self.from_console { 28.0 } else { 155.0 },
             207.0,
-            0.90,
+            scale,
             AQUA,
         );
 
@@ -2543,6 +2614,8 @@ mod tests {
         menu.edit = Some(Edit {field: Setting::Gun(Field::AutoInterval),
             input: "0.1001".into(), replace: false});
         menu.finish_edit();
+        menu.set_value(Setting::Gun(Field::Zoom), 2.75);
+        menu.set_value(Setting::Gun(Field::Bloom), 0.42);
         menu.section = Section::Curve;
         menu.drag_curve_point(Gun::Carbine, 2, plot_point(vec2(0.4, 0.51)));
         let Event::Apply(changed, ..) = menu.handle_developer_click(APPLY.center()) else {panic!()};
@@ -2550,6 +2623,9 @@ mod tests {
         changed.save().unwrap();
         let after = Tuning::load();
         assert_eq!(after.carbine[Field::AutoInterval], 0.1001);
+        assert_eq!(after.carbine[Field::SingleInterval], 0.2);
+        assert_eq!(after.carbine[Field::Zoom], 2.75);
+        assert_eq!(after.carbine[Field::Bloom], 0.42);
         assert_eq!(after.carbine.curve.points, changed.carbine.curve.points);
         for field in [Field::Capacity, Field::Pellets, Field::MuzzleSpread] {
             assert_eq!(after.carbine[field], changed.carbine[field]);
@@ -2672,4 +2748,93 @@ fn attachment_menu_click_cancel_apply_and_share() {
         assert!(restored.weapons.allows(WeaponKind::Rifle, a));
     }
     assert_eq!(AttachmentSlot::ALL.map(|s| s.index()), [0, 2, 1, 3, 4, 5]);
+}
+
+#[test]
+fn gun_lab_menu() {
+    use WeaponKind::*;
+    let mut menu = Menu::new(Tuning::load(), Language::SimplifiedChinese);
+    for w in [Carbine, Shotgun, Crossbow, Pistol, Rifle, Catalog2, Frost] {
+        menu.weapon = w;
+        let g = menu.gun().unwrap();
+        for mode in FireMode::ALL {
+            menu.draft.gun_mut(g).set_mode_enabled(mode, true);
+        }
+        let mut count = 0;
+        for section in [
+            Section::Ballistics,
+            Section::Handling,
+            Section::Modes,
+            Section::RecoilSpread,
+            Section::Sound,
+        ] {
+            menu.section = section;
+            for (i, f) in menu.detail_fields().into_iter().enumerate() {
+                menu.scroll_detail = 0.;
+                let rect = menu.detail_controls(i, f).1;
+                menu.scroll_detail =
+                    (rect.y - REGION4_VIEW.y - 2.).clamp(0., menu.max_detail_scroll());
+                let (minus, cell, plus, _) = menu.detail_controls(i, f);
+                assert!(
+                    cell.y >= REGION4_VIEW.y - 1.
+                        && cell.bottom() <= REGION4_VIEW.bottom() + 1.
+                        && plus.right() <= REGION4_VIEW.right() + 1.
+                        && minus.x >= REGION4_VIEW.x - 1.
+                );
+                let old = menu.value(f);
+                let v = if old > 0.1 { old * 0.63 } else { old + 0.31 };
+                menu.edit = Some(Edit {
+                    field: f,
+                    input: v.to_string(),
+                    replace: false,
+                });
+                menu.finish_edit();
+                if menu.value(f) == old {
+                    menu.set_value(f, old + 1.);
+                }
+                assert_ne!(menu.value(f), old, "{w:?} {}", f.label(menu.language));
+                count += 1;
+            }
+        }
+        let s = menu.gun_settings(g);
+        for i in 0..6 {
+            let point = s.curve.points[i];
+            menu.drag_curve_point(g, i, plot_point(vec2(point.x, 0.35)));
+            assert!((menu.gun_settings(g).curve.sample(point.x) - 0.35).abs() < 0.001);
+        }
+        restore_gun_tab(menu.draft.gun_mut(g), g, GunTab::Curve);
+        for m in FireMode::ALL {
+            menu.draft.gun_mut(g).set_mode_enabled(m, false);
+            menu.section = Section::Modes;
+            assert!(!menu.detail_fields().contains(&Setting::Rate(m)));
+            menu.draft.gun_mut(g).set_mode_enabled(m, true);
+        }
+        for f in [Setting::AttackSound, Setting::ReloadSound] {
+            let radius = menu.value(f);
+            assert!(
+                crate::sound_print::SoundKind::intensity_for_loudness(radius, radius - 1.)
+                    .is_some()
+            );
+            assert!(
+                crate::sound_print::SoundKind::intensity_for_loudness(radius, radius + 1.)
+                    .is_none()
+            );
+        }
+        assert_eq!(s[Field::Zoom], 2.);
+        for tab in [
+            GunTab::Ballistics,
+            GunTab::Handling,
+            GunTab::Modes,
+            GunTab::RecoilSpread,
+        ] {
+            restore_gun_tab(menu.draft.gun_mut(g), g, tab);
+        }
+        let d = GunSettings::factory(g);
+        for f in Field::ALL {
+            if f != Field::Rate {
+                assert_eq!(menu.gun_settings(g)[f], d[f], "{}", f.json_key());
+            }
+        }
+        println!("{w:?} {count} edits, all visible and reset");
+    }
 }

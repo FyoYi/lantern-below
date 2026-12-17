@@ -113,6 +113,8 @@ mod browser {
         skin: u8,
     }
     pub struct Lan {
+        #[cfg(test)]
+        empty_lobby: bool,
         nets: Vec<Network>,
         bind: Ipv4Addr,
         port: u16,
@@ -152,6 +154,8 @@ mod browser {
 
         fn init(bind: Ipv4Addr, port: u16, nets: Vec<Network>) -> Self {
             Self {
+                #[cfg(test)]
+                empty_lobby: false,
                 bind,
                 port,
                 nets,
@@ -246,6 +250,8 @@ mod browser {
             let mut c = NetClient::connect(&target.to_string())?;
             let (tx, stop) = mpsc::channel();
             let local = authority::Local {
+                #[cfg(test)]
+                empty_lobby: self.empty_lobby,
                 owner: c.socket.local_addr().map_err(|_| "无法获取房主地址")?,
                 stop,
                 addresses: self.nets.clone(),
@@ -438,6 +444,96 @@ mod browser {
                 c.poll()
             }
             lan.update(c).unwrap()
+        }
+        #[test]
+        fn gun_lab_loopback() {
+            let port = unused();
+            let mut server = local(port);
+            server.empty_lobby = true;
+            let mut browser = local(port);
+            let mut custom = crate::profile::Profile::legacy();
+            use crate::gun_settings::Field;
+            custom.tuning.crossbow.set(Field::Zoom, 2.75);
+            custom.tuning.carbine.set(Field::Push, 17.);
+            custom.combat.max_hp = 171.;
+            custom.combat.frost_starting_ammo = 11.;
+            let scope = crate::profile::enter(Some(std::sync::Arc::new(custom)));
+            let mut h = Some(server.host(1).unwrap());
+            drop(scope);
+            wait(|| {
+                pump(&mut server, &mut h);
+                !server.busy()
+            });
+            let mut g = None;
+            browser.input = format!("127.0.0.1:{port}");
+            browser.direct(2).unwrap();
+            wait(|| {
+                pump(&mut browser, &mut g);
+                g.as_ref().is_some_and(|c| c.download.profile.is_some())
+            });
+            let local_hp = crate::editor::combat::max_hp();
+            {
+                let _scope = crate::profile::enter(g.as_ref().unwrap().download.profile.clone());
+                let remote = crate::profile::current(|p| p.tuning).unwrap();
+                assert_eq!(crate::editor::combat::max_hp(), 171.);
+                assert_eq!(remote.crossbow[Field::Zoom], 2.75);
+                assert_eq!(remote.carbine[Field::Push], 17.);
+            }
+            let host = h.as_mut().unwrap();
+            let guest = g.as_mut().unwrap();
+            assert!(guest.lobby.as_ref().unwrap().slots.iter().all(|s| s.is_human));
+            guest.update_player(2, Some(1), true);
+            host.update_player(1, Some(0), true);
+            wait(|| {
+                host.poll();
+                guest.poll();
+                host.lobby
+                    .as_ref()
+                    .unwrap()
+                    .slots
+                    .iter()
+                    .all(|s| s.is_human && s.ready)
+            });
+            host.host_start_match();
+            wait(|| {
+                host.poll();
+                guest.poll();
+                host.pending_match_start.is_some() && guest.pending_match_start.is_some()
+            });
+            let a=host.pending_match_start.take().unwrap();
+            let b=guest.pending_match_start.take().unwrap();
+            assert_ne!(a.local_slot,b.local_slot);
+            for c in [&*host, &*guest] {
+                c.send_prep_action(NetPrepAction::RequestDeploy);
+            }
+            wait(|| {
+                host.poll();
+                guest.poll();
+                [&*host, &*guest].iter().all(|c| {
+                    c.latest_snapshot.as_ref().is_some_and(|s| {
+                        s.tick > 2 && s.fighters.iter().any(|f| f.slot == s.local_slot && f.hp > 0.)
+                    })
+                })
+            });
+            use crate::net::protocol::{INPUT_HELD, INPUT_PRESSED, NetInput};
+            wait(|| {
+                host.send_input(NetInput {
+                    aim_x: 1.,
+                    flags: INPUT_HELD | INPUT_PRESSED,
+                    ..Default::default()
+                });
+                host.poll();
+                guest.poll();
+                host.latest_snapshot.as_ref().unwrap().local_shots > 0
+            });
+            println!(
+                "two seated humans, authoritative shots={}",
+                host.latest_snapshot.as_ref().unwrap().local_shots
+            );
+            browser.cancel(&mut g, "");
+            assert_eq!(crate::editor::combat::max_hp(), local_hp);
+            assert!(crate::profile::current(|_| ()).is_none());
+            println!("127.0.0.1 two clients: zoom=2.75 push=17 restored");
         }
         #[test]
         fn lan_loopback() {

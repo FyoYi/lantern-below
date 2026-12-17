@@ -184,6 +184,7 @@ pub struct Player {
     pub in_smoke: bool,
     pub smoke_blind: f32,
     pub switch_timer: f32,
+    stow_left: f32,
     pub switch_duration: f32,
     pub scroll_cooldown: f32,
     pub armor: ArmorState,
@@ -284,6 +285,7 @@ impl Player {
             in_smoke: false,
             smoke_blind: 0.0,
             switch_timer: 0.0,
+            stow_left: 0.,
             switch_duration: 0.0,
             scroll_cooldown: 0.0,
             armor: ArmorState::NONE,
@@ -316,8 +318,44 @@ impl Player {
         }
     }
 
+    pub(crate) fn gun_for(&self, w: WeaponKind) -> Option<GunSettings> {
+        match w {
+            WeaponKind::Shotgun => Some(self.shotgun.settings),
+            WeaponKind::Crossbow => Some(self.crossbow.settings),
+            w if w.magazine_fed() => {
+                let i = w.asset_index().unwrap_or(self.holstered.len() - 1);
+                Some(if i == self.magazine_slot {
+                    self.carbine.settings
+                } else {
+                    self.holstered[i].settings
+                })
+            }
+            _ => None,
+        }
+    }
+    pub(crate) fn active_stat(&self, field: Field, fallback: f32) -> f32 {
+        self.weapon
+            .and_then(|w| self.gun_for(w))
+            .map_or(fallback, |s| s[field])
+    }
+    pub(crate) fn advance_switch(&mut self, dt: f32) {
+        self.stow_left = (self.stow_left - dt).max(0.);
+        self.switch_timer = (self.switch_timer - dt).max(0.);
+    }
     pub(crate) fn start_switch(&mut self) {
-        let dur = Self::switch_duration_for(self.loadout.active_item());
+        self.stow_left = self
+            .stow_left
+            .min(self.switch_timer)
+            .max(self.active_stat(Field::StowTime, 0.));
+        let dur = self.stow_left
+            + self
+                .loadout
+                .active_weapon()
+                .and_then(|w| self.gun_for(w))
+                .map_or_else(
+                    || Self::switch_duration_for(self.loadout.active_item()),
+                    |s| s[Field::DrawTime],
+                );
         self.switch_duration = dur;
         self.switch_timer = dur;
     }
@@ -410,6 +448,7 @@ impl Player {
         let pellets = (settings[Field::Pellets] as usize).max(1);
         let height = GRIP_HEIGHT + self.height;
         let spread_mult = self.crossbow.spread_mult;
+        // The leading bolt follows the sight line. Additional bolts fan out.
         for idx in 0..pellets {
             let shot_dir = if idx == 0 {
                 dir
@@ -420,6 +459,7 @@ impl Player {
                 + Vec2::Y * height
                 + shot_dir * crate::crossbow::MUZZLE_OFFSET;
             emit(CrossbowBolt {
+                settings,
                 pos: muzzle_world,
                 vel: shot_dir * speed,
                 height,
@@ -442,7 +482,8 @@ impl Player {
         let grip = self.render_grip_origin();
         let pose = self.weapon_pose(WeaponKind::Shotgun);
         let shot =
-            ShotOrigin::for_weapon(WeaponKind::Shotgun, grip, pose, self.facing_left, height);
+            ShotOrigin::for_weapon(WeaponKind::Shotgun, grip, pose, self.facing_left, height)
+                .with_flash(self.shotgun.settings[Field::Flash]);
         let muzzle_on_floor = shot.muzzle + Vec2::Y * height;
         let barrel = muzzle_on_floor - self.pos;
         let barrel_len = barrel.length();
@@ -509,7 +550,8 @@ impl Player {
             player.weapon_pose(kind),
             player.facing_left,
             height,
-        );
+        )
+        .with_flash(player.carbine.settings[Field::Flash]);
         let muzzle_on_floor = shot.muzzle + Vec2::Y * height;
         let direction = player
             .carbine
@@ -541,7 +583,7 @@ impl Player {
                 || self.shotgun.reload_progress().is_some()
                 || self.crossbow.reload_progress().is_some()
             {
-                bal.reload_scale
+                bal.reload_scale * self.active_stat(Field::ReloadMove, 1.)
             } else {
                 1.
             }
@@ -557,7 +599,7 @@ impl Player {
                 bal.run_speed
             }
         } else if aiming {
-            bal.walk_speed * bal.aim_walk_scale
+            bal.walk_speed * bal.aim_walk_scale * self.active_stat(Field::AdsMove, 1.)
         } else {
             bal.walk_speed
         } * movement_scale;
@@ -582,7 +624,7 @@ impl Player {
                     || self.shotgun.aim.ready()
                     || self.crossbow.aim.ready()
                 {
-                    crate::balance::combat_balance().ads_turn
+                    crate::balance::combat_balance().ads_turn * self.active_stat(Field::AdsTurn, 1.)
                 } else {
                     1.
                 };
@@ -905,7 +947,7 @@ pub(crate) struct Pellet {
 
 #[derive(Default)]
 pub(crate) struct RoundVolley {
-    hits: Vec<(TargetId, u16, Vec2, Gun)>,
+    hits: Vec<(TargetId, u16, Vec2, Gun, f32)>,
     pub(crate) wood_hits: Vec<(IVec2, u32)>,
     pub(crate) wall_hit: Option<Vec2>,
 }
@@ -961,7 +1003,13 @@ impl RoundVolley {
                 * factor)
                 .round() as u16;
             if damage > 0 {
-                self.hits.push((id, damage, pellet.direction, pellet.gun));
+                self.hits.push((
+                    id,
+                    damage,
+                    pellet.direction,
+                    pellet.gun,
+                    pellet.settings[Field::Push] / pellet.settings[Field::Pellets],
+                ));
             }
             false
         } else if open < travel {
@@ -989,7 +1037,7 @@ impl RoundVolley {
         }
     }
 
-    pub(crate) fn groups(&mut self) -> impl Iterator<Item = &[(TargetId, u16, Vec2, Gun)]> {
+    pub(crate) fn groups(&mut self) -> impl Iterator<Item = &[(TargetId, u16, Vec2, Gun, f32)]> {
         self.hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
         self.hits.chunk_by(|a, b| a.0 == b.0)
     }
@@ -1031,7 +1079,7 @@ impl crate::editor::combat::Battle {
 
 #[derive(Default)]
 pub(crate) struct BoltVolley {
-    pub(crate) hits: Vec<(TargetId, Vec2, Vec2, u32)>,
+    pub(crate) hits: Vec<(TargetId, Vec2, Vec2, u32, f32)>,
     pub(crate) wood_hits: Vec<(IVec2, u32)>,
     pub(crate) wall_hits: Vec<Vec2>,
 }
@@ -1074,7 +1122,13 @@ impl BoltVolley {
         if let Some((id, frac)) = target_hit {
             let hit_pos = from + dir * (open * frac);
             if hit_dmg > 0 {
-                self.hits.push((id, hit_pos, dir, hit_dmg));
+                self.hits.push((
+                    id,
+                    hit_pos,
+                    dir,
+                    hit_dmg,
+                    settings[Field::Push] / settings[Field::Pellets],
+                ));
             }
             return false;
         }
@@ -1096,6 +1150,7 @@ impl BoltVolley {
 }
 
 pub struct CrossbowBolt {
+    pub settings: GunSettings,
     pub pos: Vec2,
     pub vel: Vec2,
     pub height: f32,
@@ -1184,6 +1239,7 @@ impl Game {
         game.player.loadout = f.loadout;
         game.player.inventory = std::mem::take(&mut f.inventory);
         game.player.apply_active_slot(true);
+        let stow = game.player.active_stat(Field::StowTime, 0.);
         battle.set_inventory_slot(Some(slot));
         if let Some(action) = action {
             action.apply(game)
@@ -1194,7 +1250,7 @@ impl Game {
         battle.sync_human_loadout(game.player.loadout);
         let f = battle.fighters[slot].as_mut().unwrap();
         if f.loadout.active_item() != old {
-            f.finish_inventory_switch();
+            f.finish_inventory_switch(stow);
         }
         f.inventory = std::mem::take(&mut game.player.inventory);
         f.armor = game.player.armor;
@@ -1633,18 +1689,14 @@ impl Game {
         let dedicated = self.battle.as_ref().is_some_and(|b| b.server_authoritative);
         let active = !dedicated && self.has_live_player();
         let live_map = self.live_map();
-        self.player.switch_timer = (self.player.switch_timer - dt).max(0.0);
+        self.player.advance_switch(dt);
         self.player.scroll_cooldown = (self.player.scroll_cooldown - dt).max(0.0);
 
         let target_slot = if active {
             if let Some(idx) = controls.switch_slot {
                 let idx = idx.min(COMBAT_SLOTS - 1);
-                let elapsed_since_start = self.player.switch_duration - self.player.switch_timer;
-                let allow = !self.player.is_switching() || elapsed_since_start >= 0.06;
-                (allow
-                    && idx != self.player.loadout.active
-                    && self.player.loadout.slot(idx).is_some())
-                .then_some(idx)
+                (idx != self.player.loadout.active && self.player.loadout.slot(idx).is_some())
+                    .then_some(idx)
             } else if controls.scroll_slot != 0 && self.player.scroll_cooldown <= 0.0 {
                 self.player.loadout.next_slot_in_dir(controls.scroll_slot)
             } else {
@@ -1808,6 +1860,13 @@ impl Game {
                 dt,
                 allow_ai_think,
             );
+            if !dedicated
+                && active
+                && let Some(f) = b.human().filter(|f| f.hp > 0.)
+            {
+                self.player.pos = f.pos;
+                self.player.aim = f.facing;
+            }
             if dedicated {
                 // The transport drains the same battle events after this step.
                 return;
@@ -1880,10 +1939,18 @@ impl Game {
                         f.facing.x < 0.,
                         shot_height,
                     )
+                    .with_flash(
+                        self.player
+                            .gun_for(f.slot.weapon)
+                            .map_or(1., |s| s[Field::Flash]),
+                    )
                 };
                 match cue {
                     WeaponCue::Gun(CarbineSound::Shot) => {
                         self.carbine_effects.spawn_shot_visuals(origin())
+                    }
+                    WeaponCue::Action(SoundCue::CrossbowFire) => {
+                        self.carbine_effects.flash_only(&origin())
                     }
                     WeaponCue::Action(SoundCue::ShotgunBlast) => {
                         self.carbine_effects.spawn_muzzle(&origin())
@@ -2621,37 +2688,6 @@ impl Game {
                 charge_sounds(sounds, prev_charge, player.spear.charge_fraction());
                 atk
             }
-            Some(WeaponKind::Crossbow) => {
-                if controls.cycle_fire_mode
-                    && player.crossbow.fire_control.cycle(player.crossbow.settings)
-                {
-                    sounds.push(SoundCue::ModeSelector);
-                }
-                player.crossbow.aim.set_movement(moving, running);
-                let cb_before = player.crossbow.reserve;
-                let (fired_dir, cb_sounds) = player.crossbow.advance(
-                    dt,
-                    player.aim,
-                    controls.attack,
-                    controls.attack_pressed,
-                    controls.reload,
-                );
-                if let Some(cal) = active_cal
-                    && let (Some(b), Some(a)) = (cb_before, player.crossbow.reserve)
-                    && b > a
-                {
-                    player.inventory.consume_ammo(cal, b - a);
-                }
-                for cs in cb_sounds {
-                    sounds.push(match cs {
-                        CrossbowSound::Fire => SoundCue::CrossbowFire,
-                        CrossbowSound::Draw => SoundCue::CrossbowDraw,
-                        CrossbowSound::Latch => SoundCue::CrossbowLatch,
-                        CrossbowSound::DryFire => SoundCue::CarbineDryFire,
-                    });
-                }
-                fired_dir.map(Attack::FireCrossbow)
-            }
             _ => None,
         };
 
@@ -2666,6 +2702,37 @@ impl Game {
             Some(AimTarget::World(target)) => player.turn_to(target - player.grip_origin(), 0.1, dt, turn_scale),
             Some(AimTarget::Direction(dir)) => player.turn_to(dir, 0.1, dt, turn_scale),
             None => player.turn_to(controls.movement, 0.1, dt, turn_scale),
+        }
+        if player.weapon == Some(WeaponKind::Crossbow) {
+            if controls.cycle_fire_mode
+                && player.crossbow.fire_control.cycle(player.crossbow.settings)
+            {
+                sounds.push(SoundCue::ModeSelector);
+            }
+            player.crossbow.aim.set_movement(moving, running);
+            let cb_before = player.crossbow.reserve;
+            let (fired_dir, cb_sounds) = player.crossbow.advance(
+                dt,
+                player.aim,
+                controls.attack,
+                controls.attack_pressed,
+                controls.reload,
+            );
+            if let Some(cal) = active_cal
+                && let (Some(b), Some(a)) = (cb_before, player.crossbow.reserve)
+                && b > a
+            {
+                player.inventory.consume_ammo(cal, b - a);
+            }
+            for cs in cb_sounds {
+                sounds.push(match cs {
+                    CrossbowSound::Fire => SoundCue::CrossbowFire,
+                    CrossbowSound::Draw => SoundCue::CrossbowDraw,
+                    CrossbowSound::Latch => SoundCue::CrossbowLatch,
+                    CrossbowSound::DryFire => SoundCue::CarbineDryFire,
+                });
+            }
+            return fired_dir.map(Attack::FireCrossbow);
         }
         if player.weapon.is_some_and(WeaponKind::magazine_fed) {
             if controls.cycle_fire_mode
@@ -2794,6 +2861,19 @@ impl Game {
     }
 
     fn fire_crossbow(&mut self, direction: Vec2) {
+        let p = &self.player;
+        if p.crossbow.settings[Field::Flash] > 0. {
+            self.carbine_effects.flash_only(
+                &ShotOrigin::for_weapon(
+                    WeaponKind::Crossbow,
+                    p.render_grip_origin(),
+                    p.weapon_pose(WeaponKind::Crossbow),
+                    p.facing_left,
+                    p.height + GRIP_HEIGHT,
+                )
+                .with_flash(p.crossbow.settings[Field::Flash]),
+            );
+        }
         self.player
             .launch_bolts(self.map, direction, |bolt| self.crossbow_bolts.push(bolt));
     }
@@ -2802,18 +2882,26 @@ impl Game {
         if dt <= 0.0 || self.crossbow_bolts.is_empty() {
             return;
         }
-        let settings = self.player.crossbow.settings;
         let live_map = self.live_map();
         let mut bolts = std::mem::take(&mut self.crossbow_bolts);
         let mut volley = BoltVolley::default();
         bolts.retain_mut(|bolt| {
-            volley.advance(bolt, settings, live_map, dt, self.targets_filtered(true))
+            volley.advance(
+                bolt,
+                bolt.settings,
+                live_map,
+                dt,
+                self.targets_filtered(true),
+            )
         });
         self.crossbow_bolts = bolts;
 
-        for (id, hit_pos, dir, dmg) in volley.hits {
+        for (id, hit_pos, dir, dmg, push) in volley.hits {
             let (pos, dealt) =
-                self.apply_target_damage(id, dmg, dir * 3.5, true, DamageSource::Bolt);
+                self.apply_target_damage(id, dmg, dir * (3.5 + push), true, DamageSource::Bolt);
+            if dealt > 0 {
+                self.projectile_impact(id, dir * push);
+            }
             self.sounds.push(SoundCue::BoltImpact { pos: hit_pos });
             if dealt > 0 {
                 self.push_damage_popup(pos, dealt as u16);
@@ -2926,6 +3014,13 @@ impl Game {
         );
     }
 
+    fn projectile_impact(&mut self, id: TargetId, push: Vec2) {
+        if let TargetId::Fighter(i) = id
+            && let Some(b) = &mut self.battle
+        {
+            b.projectile_impact(i, push);
+        }
+    }
     fn advance_pellets(&mut self, dt: f32) {
         if dt <= 0.0 || self.pellets.is_empty() {
             return;
@@ -2940,16 +3035,20 @@ impl Game {
         self.tracers = tracers;
         self.pellets = pellets;
         for group in volley.groups() {
-            let (id, _, direction, _) = group[0];
+            let (id, _, direction, _, _) = group[0];
             let shotgun = group.iter().any(|hit| hit.3 == Gun::Shotgun);
             let mut remaining = self.apply_target_damage(
                 id,
                 group.iter().map(|hit| u32::from(hit.1)).sum(),
-                direction * if shotgun { 4.0 } else { 2.0 },
+                direction * if shotgun { 4.0 } else { 2.0 }
+                    + group.iter().map(|h| h.2 * h.4).sum::<Vec2>(),
                 shotgun && group.len() >= 3,
                 DamageSource::Bullet,
             );
-            for &(_, damage, _, _) in group {
+            if remaining.1 > 0 {
+                self.projectile_impact(id, group.iter().map(|h| h.2 * h.4).sum());
+            }
+            for &(_, damage, _, _, _) in group {
                 let amount = remaining.1.min(u32::from(damage));
                 if amount == 0 {
                     break;
@@ -3141,7 +3240,15 @@ impl Game {
                     self.sounds.push(SoundCue::EnemyDeath { pos: position });
                 } else {
                     enemy.hit = 0.1;
-                    enemy.pos = self.map.move_body(enemy.pos, recoil, enemy.radius(), 0.0);
+                    let steps = (recoil.length() / 8.).ceil().max(1.) as usize;
+                    for _ in 0..steps {
+                        enemy.pos = self.map.move_body(
+                            enemy.pos,
+                            recoil / steps as f32,
+                            enemy.radius(),
+                            0.,
+                        );
+                    }
                     self.sounds.push(SoundCue::HitEnemy {
                         pos: position,
                         heavy,
@@ -3607,8 +3714,8 @@ impl Game {
         }
         self.player.save_active_ammo();
         if self.player.loadout.select_slot(next_idx) {
-            self.player.apply_active_slot(false);
             self.player.start_switch();
+            self.player.apply_active_slot(false);
             if let Some(w) = self.player.weapon {
                 self.sounds.push(SoundCue::Equip(w));
             }
@@ -3902,8 +4009,8 @@ impl Game {
         }
         if self.player.loadout.active == slot_idx {
             self.player.grenade_hand.reset();
-            self.player.apply_active_slot(true);
             self.player.start_switch();
+            self.player.apply_active_slot(true);
         }
         if let Some(b) = &mut self.battle {
             b.sync_human_loadout(self.player.loadout);
@@ -4723,6 +4830,194 @@ mod tests {
         );
         assert_eq!(game.player.weapon, Some(kind));
         game
+    }
+
+    #[cfg(feature = "client")]
+    #[test]
+    fn gun_lab_client() {
+        let mut game = training_with_weapon(WeaponKind::Carbine);
+        let p = &mut game.player;
+        let base = p.movement_speed(false, Vec2::X).0;
+        assert_eq!(p.carbine.settings[Field::Flash],1.);
+        assert_eq!(p.shotgun.settings[Field::DrawTime],0.32);
+        assert_eq!(p.carbine.settings[Field::StowTime],0.);
+        p.carbine.aim.advance(1.,true,false,0.2);
+        let normal = p.movement_speed(false,Vec2::X).0/base;
+        assert!((normal-crate::balance::combat_balance().aim_walk_scale).abs()<0.001);
+        p.carbine.aim=Default::default();
+        for (f, v) in [
+            (Field::MoveScale, 0.8),
+            (Field::AdsMove, 0.5),
+            (Field::ReloadMove, 0.6),
+            (Field::Zoom, 2.5),
+            (Field::AdsTurn, 0.25),
+            (Field::AimLook, 75.),
+            (Field::CameraShake, 2.),
+            (Field::Flash, 3.),
+            (Field::Pellets, 4.),
+            (Field::Speed, 2222.),
+            (Field::Range, 300.),
+            (Field::StowTime, 0.45),
+        ] {
+            p.carbine.settings.set(f, v);
+        }
+        assert!((p.movement_speed(false, Vec2::X).0 / base - 0.8).abs() < 0.001);
+        p.carbine.aim.advance(1., true, false, 0.2);
+        let ads = p.movement_speed(false, Vec2::X).0 / base;
+        assert!((ads - 0.4 * crate::balance::combat_balance().aim_walk_scale).abs() < 0.001);
+        p.aim = Vec2::X;
+        p.track_pointer(p.render_grip_origin() + Vec2::Y * 100., 0.01, 1.);
+        let angle = p.aim.y.asin();
+        p.carbine.settings.set(Field::AdsTurn, 1.);
+        p.aim = Vec2::X;
+        p.track_pointer(p.render_grip_origin() + Vec2::Y * 100., 0.01, 1.);
+        assert!((p.aim.y.asin() / angle - 4.).abs() < 0.001);
+        let pos = p.pos;
+        let mut view = MapView::follow(game.map, pos);
+        let pt = vec2(390., 120.);
+        crate::client_app::follow_player(&mut view, &game, pos, true, pt, 0.1);
+        assert_eq!(view.zoom, 2.5);
+        assert!(view.screen_at(view.world_at(pt)).distance(pt) < 0.001);
+        let mut shake = crate::arena::CameraShake::default();
+        crate::client_app::shot_shake(&mut shake, &game, WeaponKind::Carbine);
+        assert_eq!(shake.rotation(), 2.);
+        game.fire_carbine(Vec2::X);
+        assert_eq!(game.carbine_effects.shots[0].intensity, 3.);
+        assert_eq!(game.pellets.len(), 4);
+        game.advance_pellets(0.001);
+        assert!((game.pellets[0].distance - 2.222).abs() < 0.001);
+        let p = &mut game.player;
+        p.carbine.aim = Default::default();
+        p.carbine.set_rounds(1);
+        p.carbine.set_reserve(Some(30));
+        assert!(p.carbine.start_reload());
+        assert!(
+            (p.movement_speed(false, Vec2::X).0 / base
+                - 0.48 * crate::balance::combat_balance().reload_scale)
+                .abs()
+                < 0.001
+        );
+        p.shotgun.settings.set(Field::DrawTime, 0.65);
+        p.loadout = Loadout::single_weapon(WeaponKind::Shotgun);
+        p.start_switch();
+        p.apply_active_slot(false);
+        assert!((p.switch_timer - 1.1).abs() < 0.001);
+        assert!(p.carbine.reload_progress().is_none());
+        p.advance_switch(0.1);
+        p.loadout = Loadout::single_weapon(WeaponKind::Carbine);
+        p.start_switch();
+        assert!((p.switch_timer - 0.67).abs() < 0.001);
+        p.apply_active_slot(false);
+        let rounds = p.carbine.rounds();
+        game.update(
+            0.01,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                reload: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(game.player.carbine.rounds(), rounds);
+        assert!(game.player.carbine.reload_progress().is_none());
+        println!(
+            "walk=.8 ads={ads} reload=.48 turn=.25 zoom=2.5 shake=2 flash=3 switch=1.1 flight=2.222"
+        );
+    }
+    #[test]
+    fn gun_lab_seven_clocks() {
+        use WeaponKind::*;
+        for w in [Carbine, Shotgun, Crossbow, Pistol, Rifle, Catalog2, Frost] {
+            for mode in FireMode::ALL {
+                let mut t = Tuning::load();
+                let g = match w {
+                    Carbine => Gun::Carbine,
+                    Shotgun => Gun::Shotgun,
+                    Crossbow => Gun::Crossbow,
+                    _ => Gun::Catalog(w.asset_index().unwrap()),
+                };
+                let s = t.gun_mut(g);
+                for m in FireMode::ALL {
+                    s.set_mode_enabled(m, m == mode);
+                }
+                s.set(Field::Capacity, 12.);
+                s.set(Field::Offset, 0.);
+                s.set(Field::BurstSpacing, 0.05);
+                s.set_rate(mode, 10.);
+                let mut p = Player::new(Map::Combat, t, WeaponProfiles::default());
+                p.equip_fresh(w);
+                p.aim = Vec2::X;
+                let mut ticks = Vec::new();
+                for tick in 0..20 {
+                    let pressed = match mode {
+                        FireMode::Auto => tick == 0,
+                        FireMode::Single => tick % 6 == 0,
+                        FireMode::Burst => tick % 18 == 0,
+                    };
+                    let controls = Controls {
+                        attack: true,
+                        attack_pressed: pressed,
+                        aim_at: Some(AimTarget::Direction(Vec2::Y)),
+                        ..Default::default()
+                    };
+                    let shot = Game::step_human(
+                        Map::Combat, &mut p, &ThrowLocation::Carried, &ThrowLocation::Carried,
+                        &mut CarbineEffects::default(), &mut Vec::new(), &mut Vec::new(),
+                        crate::net::protocol::SIM_STEP, controls,
+                    );
+                    if let Some(Attack::FireCarbine(dir) | Attack::FireCrossbow(dir) | Attack::FireShotgun(dir)) = shot {
+                        assert!(dir.distance(p.aim) < 0.001);
+                        ticks.push(tick);
+                    }
+                }
+                println!("{w:?} {} {ticks:?}", mode.letter());
+                assert_eq!(ticks, if mode == FireMode::Burst { [0, 3, 6, 18] } else { [0, 6, 12, 18] });
+            }
+        }
+    }
+
+    #[cfg(feature="client")]
+    #[test]
+    fn gun_lab_seven_views() {
+        use WeaponKind::*;
+        let mut game=Game::for_map(Map::Combat);
+        let mut tuning=Tuning::load();
+        let weapons=[Carbine,Shotgun,Crossbow,Pistol,Rifle,Catalog2,Frost];
+        for (i,w) in weapons.into_iter().enumerate() {
+            let g=match w {
+                Carbine=>Gun::Carbine, Shotgun=>Gun::Shotgun,Crossbow=>Gun::Crossbow,
+                _=>Gun::Catalog(w.asset_index().unwrap()),
+            };
+            let s=tuning.gun_mut(g);
+            s.set(Field::Zoom,1.5+i as f32/4.);
+            s.set(Field::AimTime,0.2);
+            s.set(Field::AimLook,120.);
+            s.set(Field::Weight,2.);
+            s.set(Field::MoveScale,0.56);
+        }
+        game.apply_tuning(tuning);
+        for (i,w) in weapons.into_iter().enumerate() {
+            let p=&mut game.player;
+            p.equip(w);
+            let s=p.gun_for(w).unwrap();
+            assert!((s.move_scale()-0.5).abs()<0.001);
+            let aim=match w {
+                Shotgun=>&mut p.shotgun.aim,Crossbow=>&mut p.crossbow.aim,_=>&mut p.carbine.aim,
+            };
+            aim.advance(0.1,true,false,s[Field::AimTime]);
+            assert!((aim.pose_progress()-0.5).abs()<0.001);
+            aim.advance(0.1,true,false,s[Field::AimTime]);
+            let pos=p.pos;
+            let mut view=MapView::follow(game.map,pos);
+            let pt=vec2(399.,130.);
+            assert_eq!(view.zoom,1.);
+            crate::client_app::follow_player(&mut view,&game,pos,true,pt,0.1);
+            assert_eq!(view.zoom,1.5+i as f32/4.);
+            assert!(view.screen_at(view.world_at(pt)).distance(pt)<0.001);
+            println!("{w:?} zoom 1 -> {}, offset {:?}",view.zoom,view.offset);
+            crate::client_app::follow_player(&mut view,&game,pos,false,pt,0.1);
+            assert_eq!(view.zoom,1.);
+        }
     }
 
     #[test]

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v11 carries model IDs and supports fragmented world snapshots.
-pub const PROTOCOL_VERSION: u16 = 11;
+pub const PROTOCOL_VERSION: u16 = 12;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -952,6 +952,7 @@ pub fn team_signal_from_u8(v: u8) -> TeamSignal {
 /// Private to the receiving seat. No client motion state is accepted upstream.
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct LocalMotion {
+    pub switch_left: f32,
     pub vertical_speed: f32,
     pub last_clear: [f32; 2],
     pub ack_tick: u32,

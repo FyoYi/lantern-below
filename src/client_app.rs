@@ -1512,6 +1512,9 @@ pub async fn run_client() {
                 let listener = game.camera_subject();
                 for &cue in &game.sounds {
                     match cue {
+                        SoundCue::CrossbowFire => {
+                            shot_shake(&mut session.camera_shake, game, WeaponKind::Crossbow)
+                        }
                         SoundCue::ShotgunBlast => {
                             shot_shake(&mut session.camera_shake, game, WeaponKind::Shotgun);
                         }
@@ -1697,21 +1700,18 @@ pub(crate) fn follow_player(
     dt: f32,
 ) {
     let mut target = MapView::follow(game.map, focus);
+    camera.zoom = 1.;
     if live
-        && (game.player.weapon.is_some_and(WeaponKind::magazine_fed)
-            || game.player.weapon == Some(WeaponKind::Crossbow))
+        && let Some(w) = game.player.weapon
+        && let Some(settings) = game.player.gun_for(w)
     {
-        let (progress, reach) = if game.player.weapon == Some(WeaponKind::Crossbow) {
-            (
-                game.player.crossbow.aim.pose_progress(),
-                game.player.crossbow.settings[Field::AimLook],
-            )
-        } else {
-            (
-                game.player.carbine.aim.pose_progress(),
-                game.player.carbine.settings[Field::AimLook],
-            )
+        let progress = match w {
+            WeaponKind::Shotgun => game.player.shotgun.aim.pose_progress(),
+            WeaponKind::Crossbow => game.player.crossbow.aim.pose_progress(),
+            _ => game.player.carbine.aim.pose_progress(),
         };
+        camera.zoom = 1. + progress * (settings[Field::Zoom] - 1.);
+        let reach = settings[Field::AimLook];
         let lead = ((pointer - vec2(WIDTH, HEIGHT) * 0.5) * 0.8).clamp_length_max(reach)
             * progress
             * balance::combat_balance().ads_view;
@@ -1734,6 +1734,13 @@ pub(crate) fn follow_player(
         );
     }
     camera.ease_toward(target, game.map, dt);
+    if camera.zoom > 1. {
+        // Keep the grip on screen even near a map boundary at maximum magnification.
+        let center = vec2(WIDTH, HEIGHT) * 0.5;
+        let limit = (center / camera.zoom - Vec2::splat(12.)).max(Vec2::ZERO);
+        let anchor = game.player.render_grip_origin() - center;
+        camera.offset = camera.offset.clamp(anchor - limit, anchor + limit);
+    }
 }
 
 fn present(
@@ -1799,7 +1806,9 @@ pub(crate) fn combat_input(keys: &KeyBindings, inventory_open: bool) -> Controls
 }
 
 pub(crate) fn shot_shake(shake: &mut CameraShake, game: &Game, weapon: WeaponKind) {
-    if weapon == WeaponKind::Shotgun {
+    if weapon == WeaponKind::Crossbow {
+        shake.start(game.player.crossbow.settings[Field::CameraShake], 0.12);
+    } else if weapon == WeaponKind::Shotgun {
         shake.start(game.player.shotgun.settings[Field::CameraShake], 0.16);
     } else if weapon.magazine_fed() {
         shake.start(game.player.carbine.settings[Field::CameraShake], 0.12);

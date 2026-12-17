@@ -57,7 +57,15 @@ impl HumanSeat {
         match &mut f.arm {
             Arm::Magazine(g) if weapon == Some(WeaponKind::Crossbow) => {
                 let cb = f.crossbow.get_or_insert_with(|| {
-                    crate::crossbow::Crossbow::from_saved(g.settings, Some(g.rounds()), g.reserve)
+                    let mut cb = crate::crossbow::Crossbow::from_saved(
+                        g.settings,
+                        Some(g.rounds()),
+                        g.reserve,
+                    );
+                    if let Some(mode) = g.fire_control.mode() {
+                        cb.fire_control.set_mode(mode, g.settings);
+                    }
+                    cb
                 });
                 std::mem::swap(&mut p.crossbow, cb);
             }
@@ -242,6 +250,7 @@ impl Battle {
             let settings = b.settings.expect("human round settings");
             if gun == crate::gun_settings::Gun::Crossbow {
                 let mut bolt = CrossbowBolt {
+                    settings,
                     pos: b.pos,
                     vel: b.dir * b.speed,
                     height: b.height,
@@ -296,7 +305,9 @@ impl Battle {
                     unreachable!()
                 };
                 let damage = group.iter().map(|hit| u32::from(hit.1)).sum();
-                self.human_hit(owner, target, damage, DamageSource::Bullet);
+                if self.human_hit(owner, target, damage, DamageSource::Bullet) > 0 {
+                    self.projectile_impact(target, group.iter().map(|h| h.2 * h.4).sum());
+                }
             }
             for (tile, units) in volley.wood_hits {
                 self.damage_obstacle(tile, units);
@@ -307,11 +318,13 @@ impl Battle {
         }
 
         for (owner, volley) in bolts.into_iter().enumerate() {
-            for (target, pos, _, damage) in volley.hits {
+            for (target, pos, dir, damage, push) in volley.hits {
                 let TargetId::Fighter(target) = target else {
                     unreachable!()
                 };
-                self.human_hit(owner, target, damage, DamageSource::Bolt);
+                if self.human_hit(owner, target, damage, DamageSource::Bolt) > 0 {
+                    self.projectile_impact(target, dir * push);
+                }
                 self.world_cues.push(SoundCue::BoltImpact { pos });
             }
             for (tile, units) in volley.wood_hits {

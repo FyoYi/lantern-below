@@ -639,6 +639,7 @@ pub struct Fighter {
     gun_trigger: Option<crate::gun_settings::ShotClock>,
     grenade_cooldown: f32,
     switch_cooldown: f32,
+    stow_left: f32,
     drop_cooldown: f32,
     pub inventory: crate::inventory::PlayerInventory,
     pub loadout: Loadout,
@@ -653,12 +654,28 @@ pub struct Fighter {
     last_think_us: u32,
 }
 impl Fighter {
-    pub fn finish_inventory_switch(&mut self) {
+    pub fn finish_inventory_switch(&mut self, stow: f32) {
         self.reset_special();
         self.grenade_hand.reset();
-        self.switch_cooldown = crate::game::Player::switch_duration_for(self.active_item());
+        self.begin_switch(stow);
     }
 
+    pub(crate) fn switch_left(&self) -> f32 {
+        if self.hp > 0. { self.switch_cooldown } else { 0. }
+    }
+    fn begin_switch(&mut self, stow: f32) {
+        self.stow_left = self.stow_left.min(self.switch_cooldown).max(stow);
+        self.switch_cooldown = self.stow_left + self.draw_duration();
+    }
+    fn draw_duration(&self) -> f32 {
+        self.loadout
+            .active_weapon()
+            .and_then(|_| self.arm.settings())
+            .map_or_else(
+                || crate::game::Player::switch_duration_for(self.active_item()),
+                |s| s[Field::DrawTime],
+            )
+    }
     fn restore_mode(&mut self) {
         use crate::gun_settings::FireMode;
         let w = self.slot.weapon;
@@ -671,6 +688,10 @@ impl Fighter {
                 }
             });
             g.set_fire_mode(mode);
+        } else if let Arm::Shells(g) = &mut self.arm
+            && let Some(mode) = self.fire_modes[w as usize]
+        {
+            g.fire_control.set_mode(mode, g.settings);
         }
     }
     pub fn cancel_trigger(&mut self) {
@@ -758,6 +779,9 @@ impl Fighter {
     }
 
     pub fn aim_pose_val(&self) -> f32 {
+        if let Some(cb) = &self.crossbow {
+            return cb.aim.pose_progress();
+        }
         match &self.arm {
             Arm::Magazine(g) => g.aim.pose_progress(),
             Arm::Shells(g) => g.aim.pose_progress(),
@@ -1351,6 +1375,7 @@ impl Battle {
                 gun_trigger: None,
                 grenade_cooldown: 0.,
                 switch_cooldown: 0.,
+                stow_left: 0.,
                 drop_cooldown: 0.,
                 grenade_hand: Default::default(),
                 fire_modes: [None; WeaponKind::ALL.len()],
@@ -4028,6 +4053,21 @@ impl Battle {
         self.human_hit(owner, target, damage, source)
     }
 
+    pub(crate) fn projectile_impact(&mut self, target: usize, push: Vec2) {
+        let Some(f) = self.fighters[target].as_mut().filter(|f| f.hp > 0.) else {
+            return;
+        };
+        let steps = (push.length() / 2.).ceil() as usize;
+        for _ in 0..steps {
+            f.pos = self.board.move_body(f.pos, push / steps as f32);
+        }
+        if let Some(settings) = f.loadout.active_weapon().and_then(|_| f.arm.settings()) {
+            let kick = (100. - settings[Field::Stability]) * 0.18;
+            if kick > 0. {
+                f.facing = f.facing.rotate(Vec2::from_angle(kick.to_radians()));
+            }
+        }
+    }
     fn human_hit(&mut self, owner: usize, target: usize, damage: u32, source: DamageSource) -> u32 {
         let from_dir = match (self.fighters[owner].as_ref(), self.fighters[target].as_ref()) {
             (Some(a), Some(b)) => (a.pos - b.pos).normalize_or_zero(),
@@ -5062,6 +5102,7 @@ impl Battle {
             }
             f.grenade_cooldown = (f.grenade_cooldown - dt).max(0.0);
             f.switch_cooldown = (f.switch_cooldown - dt).max(0.0);
+            f.stow_left = (f.stow_left - dt).max(0.);
             f.drop_cooldown = (f.drop_cooldown - dt).max(0.0);
 
             let input = if is_server_human {
@@ -5450,6 +5491,11 @@ impl Battle {
                         );
                         f.loadout.consume_active_throwable();
                     }
+                    let stow = f
+                        .loadout
+                        .active_weapon()
+                        .and_then(|_| f.arm.settings())
+                        .map_or(0., |s| s[Field::StowTime]);
                     f.reset_special();
                     f.loadout.select_slot(target);
                     if let SlotItem::Weapon(w) = entry.item {
@@ -5458,7 +5504,7 @@ impl Battle {
                         f.restore_mode();
                         self.cues.push((i, WeaponCue::Action(SoundCue::Equip(w))));
                     }
-                    f.switch_cooldown = crate::game::Player::switch_duration_for(Some(entry.item));
+                    f.begin_switch(stow);
                 }
             } else if let Some(target_slot) = input.switch_slot
                 && f.switch_cooldown <= 0.0
@@ -5585,7 +5631,11 @@ impl Battle {
                 triggered_reload |= matches!(
                     cue,
                     WeaponCue::Gun(CarbineSound::ReloadStart)
-                        | WeaponCue::Action(SoundCue::ShotgunShellLoad | SoundCue::SniperRoundLoad)
+                        | WeaponCue::Action(
+                            SoundCue::ShotgunShellLoad
+                                | SoundCue::SniperRoundLoad
+                                | SoundCue::CrossbowDraw
+                        )
                 );
                 triggered_brace |= matches!(cue, WeaponCue::Action(SoundCue::SpearBrace));
                 self.cues.push((i, cue));
@@ -6186,6 +6236,7 @@ impl Battle {
 
         // Resolve Spear braced sprint charge collisions.
         let mut impact_dirs = [Vec2::ZERO; 64];
+        let mut pushes = [Vec2::ZERO; 64];
         let mut hit_records: [(usize, usize, u32, DamageSource); 64] =
             [(0, 0, 0, DamageSource::Bullet); 64];
         let mut hit_count = 0usize;
@@ -6336,14 +6387,21 @@ impl Battle {
                         * b.settings
                             .map_or(1., |s| s.curve.sample(b.traveled / b.range));
                     let units = (amount * f32::from(HEALTH_UNITS_PER_POINT)).round() as u32;
-                    if let Some(idx) = hit_records[..hit_count].iter().position(|&(o, t, _, src)| {
-                        o == b.owner
-                            && t == i
-                            && src == b.source
-                            && matches!(b.source, DamageSource::Bullet | DamageSource::Bolt)
-                    }) {
+                    let push = b
+                        .settings
+                        .map_or(Vec2::ZERO, |s| b.dir * (s[Field::Push] / s[Field::Pellets]));
+                    if let Some(idx) =
+                        hit_records[..hit_count].iter().position(|&(o, t, _, src)| {
+                            o == b.owner
+                                && t == i
+                                && src == b.source
+                                && matches!(b.source, DamageSource::Bullet | DamageSource::Bolt)
+                        })
+                    {
+                        pushes[idx] += push;
                         hit_records[idx].2 = hit_records[idx].2.saturating_add(units);
                     } else if hit_count < hit_records.len() {
+                        pushes[hit_count] = push;
                         impact_dirs[hit_count] = -b.dir;
                         hit_records[hit_count] = (b.owner, i, units, b.source);
                         hit_count += 1;
@@ -6364,10 +6422,15 @@ impl Battle {
         for (tile, units) in wood_hits {
             self.damage_obstacle(tile, units);
         }
-        for (&(owner, target, units, source), &from_dir) in
-            hit_records[..hit_count].iter().zip(&impact_dirs[..hit_count])
+        for (idx, (&(owner, target, units, source), &from_dir)) in hit_records[..hit_count]
+            .iter()
+            .zip(&impact_dirs[..hit_count])
+            .enumerate()
         {
             let amount = self.score_hit(owner, target, units, from_dir, source);
+            if amount > 0 && matches!(source, DamageSource::Bullet | DamageSource::Bolt) {
+                self.projectile_impact(target, pushes[idx]);
+            }
             self.impacts.push((owner, target, amount));
             if amount > 0 {
                 self.last_damage = self.time;
@@ -8561,6 +8624,70 @@ mod tests {
 
     include!("combat/balance_tests.rs");
 
+    #[test]
+    fn gun_lab_humans() {
+        let mut b = network_duel();
+        let start = center(ivec2(11, 10));
+        for i in 0..2 {
+            let f = b.fighters[i].as_mut().unwrap();
+            assert!(f.slot.role == Role::Human);
+            f.pos = start - Vec2::X * (1 - i) as f32 * 32.;
+            f.previous = f.pos;
+            f.invuln_timer = 0.;
+            f.facing = Vec2::X;
+            f.armor = ArmorState::NONE;
+            if let Arm::Magazine(g) = &mut f.arm {
+                g.settings
+                    .set(Field::Stability, if i == 1 { 50. } else { 100. });
+            }
+        }
+        let before=b.fighters[0].as_ref().unwrap().pos;
+        b.projectile_impact(0,Vec2::ZERO);
+        assert_eq!(b.fighters[0].as_ref().unwrap().pos,before);
+        assert_eq!(b.fighters[0].as_ref().unwrap().facing,Vec2::X);
+        let mut settings = b.tuning.carbine;
+        settings.set(Field::Push, 12.);
+        settings.set(Field::Pellets, 4.);
+        settings.set(Field::Damage, 2.);
+        for _ in 0..4 {
+            let pos = start - Vec2::X * 32.;
+            b.bullets.push(Projectile {
+                human_launch: Some((pos, crate::gun_settings::Gun::Carbine)),
+                release_distance: 0.,
+                special: None,
+                owner: 0,
+                pos,
+                dir: Vec2::X,
+                traveled: 0.,
+                visible_after: 0.,
+                owner_is_human: true,
+                range: 500.,
+                speed: 6000.,
+                damage: 2.,
+                width: 0.,
+                height: 0.,
+                settings: Some(settings),
+                source: DamageSource::Bullet,
+            });
+        }
+        b.advance_human_rounds(1. / 60.);
+        let f = b.fighters[1].as_ref().unwrap();
+        println!(
+            "four pellets: hp={} push={} kick={}",
+            f.hp,
+            f.pos.x - start.x,
+            f.facing.y.asin().to_degrees()
+        );
+        assert_eq!(f.pos, start + Vec2::X * 12.);
+        assert!((f.facing.y.asin().to_degrees() - 9.).abs() < 0.01);
+        b.projectile_impact(1, -Vec2::X * 1000.);
+        let f = b.fighters[1].as_mut().unwrap();
+        assert!(f.pos.x > 0.);
+        let last = f.pos;
+        f.hp = 0.;
+        b.projectile_impact(1, Vec2::X * 10.);
+        assert_eq!(b.fighters[1].as_ref().unwrap().pos, last);
+    }
     fn network_duel() -> Battle {
         let mut slots = test_slots();
         for i in 0..2 {

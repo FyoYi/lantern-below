@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="810" viewBox="0 0 480 270"><title>霜降 · 后坐散布滚动至底部的布局示意</title><style>text{font-family:"Microsoft YaHei",sans-serif;font-size:7px;dominant-baseline:central}</style>
+<rect x="0" y="0" width="480" height="270" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<rect x="18" y="23" width="444" height="225" fill="#151d2a" stroke="#30404e" stroke-width=".6"/>
+<text x="22" y="34" fill="#ffc97c" text-anchor="start">开发者模式   /   枪械参数</text>
+<text x="455" y="34" fill="#75e0cd" text-anchor="end">布局示意   ·   后坐散布已滚到底部</text>
+<rect x="22" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="47.5" y="54.5" fill="#ede9d7" text-anchor="middle">突击步枪</text>
+<rect x="77" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="102.5" y="54.5" fill="#ede9d7" text-anchor="middle">霰弹枪</text>
+<rect x="132" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="157.5" y="54.5" fill="#ede9d7" text-anchor="middle">冲锋枪</text>
+<rect x="187" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="212.5" y="54.5" fill="#ede9d7" text-anchor="middle">手枪</text>
+<rect x="242" y="46" width="51" height="17" fill="#75e0cd" stroke="#30404e" stroke-width=".6"/>
+<text x="267.5" y="54.5" fill="#0b0f18" text-anchor="middle">狙击枪</text>
+<rect x="297" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="322.5" y="54.5" fill="#ede9d7" text-anchor="middle">冷兵器</text>
+<rect x="352" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="377.5" y="54.5" fill="#ede9d7" text-anchor="middle">基础设置</text>
+<rect x="407" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="432.5" y="54.5" fill="#ede9d7" text-anchor="middle">声音设置</text>
+<rect x="22" y="67" width="56" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="50.0" y="75.5" fill="#ede9d7" text-anchor="middle">狙击枪</text>
+<rect x="22" y="87" width="56" height="17" fill="#75e0cd" stroke="#30404e" stroke-width=".6"/>
+<text x="50.0" y="95.5" fill="#0b0f18" text-anchor="middle">霜降</text>
+<rect x="82" y="67" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="76.0" fill="#ede9d7" text-anchor="middle">弹道伤害</text>
+<rect x="82" y="88" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="97.0" fill="#ede9d7" text-anchor="middle">装填机动</text>
+<rect x="82" y="109" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="118.0" fill="#ede9d7" text-anchor="middle">模式射速</text>
+<rect x="82" y="130" width="66" height="18" fill="#75e0cd" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="139.0" fill="#0b0f18" text-anchor="middle">后坐散布</text>
+<rect x="82" y="151" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="160.0" fill="#ede9d7" text-anchor="middle">伤害曲线</text>
+<rect x="82" y="172" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="181.0" fill="#ede9d7" text-anchor="middle">声噪设置</text>
+<rect x="82" y="193" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="202.0" fill="#ede9d7" text-anchor="middle">配件槽位</text>
+<text x="155" y="76" fill="#ede9d7" text-anchor="start">武器名称</text>
+<rect x="192" y="68" width="263" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="323.5" y="75.5" fill="#ede9d7" text-anchor="middle">霜降</text>
+<text x="156" y="96.5" fill="#ede9d7" text-anchor="start">跳跃倍率</text>
+<rect x="227" y="89" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="96.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="89" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="96.5" fill="#ede9d7" text-anchor="middle">33.600002</text>
+<rect x="285" y="89" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="96.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="306" y="96.5" fill="#ede9d7" text-anchor="start">后坐恢复×</text>
+<rect x="377" y="89" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="384.0" y="96.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="392" y="89" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="413.0" y="96.5" fill="#ede9d7" text-anchor="middle">1</text>
+<rect x="435" y="89" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="442.0" y="96.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="156" y="115.5" fill="#ede9d7" text-anchor="start">后坐延迟秒</text>
+<rect x="227" y="108" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="115.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="108" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="115.5" fill="#ede9d7" text-anchor="middle">0</text>
+<rect x="285" y="108" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="115.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="306" y="115.5" fill="#ede9d7" text-anchor="start">扩散量/发</text>
+<rect x="377" y="108" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="384.0" y="115.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="392" y="108" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="413.0" y="115.5" fill="#ede9d7" text-anchor="middle">0.1667</text>
+<rect x="435" y="108" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="442.0" y="115.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="156" y="134.5" fill="#ede9d7" text-anchor="start">散布恢复/秒</text>
+<rect x="227" y="127" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="134.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="127" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="134.5" fill="#ede9d7" text-anchor="middle">1.2</text>
+<rect x="285" y="127" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="134.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="306" y="134.5" fill="#ede9d7" text-anchor="start">恢复延迟秒</text>
+<rect x="377" y="127" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="384.0" y="134.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="392" y="127" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="413.0" y="134.5" fill="#ede9d7" text-anchor="middle">0.22</text>
+<rect x="435" y="127" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="442.0" y="134.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="156" y="153.5" fill="#ede9d7" text-anchor="start">腰射偏移×</text>
+<rect x="227" y="146" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="153.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="146" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="153.5" fill="#ede9d7" text-anchor="middle">1</text>
+<rect x="285" y="146" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="153.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="306" y="153.5" fill="#ede9d7" text-anchor="start">开镜偏移×</text>
+<rect x="377" y="146" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="384.0" y="153.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="392" y="146" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="413.0" y="153.5" fill="#ede9d7" text-anchor="middle">1</text>
+<rect x="435" y="146" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="442.0" y="153.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="156" y="172.5" fill="#ede9d7" text-anchor="start">击退距离px</text>
+<rect x="227" y="165" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="172.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="165" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="172.5" fill="#ede9d7" text-anchor="middle">0</text>
+<rect x="285" y="165" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="172.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="306" y="172.5" fill="#ede9d7" text-anchor="start">受击稳定%</text>
+<rect x="377" y="165" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="384.0" y="172.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="392" y="165" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="413.0" y="172.5" fill="#ede9d7" text-anchor="middle">100</text>
+<rect x="435" y="165" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="442.0" y="172.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="156" y="191.5" fill="#ede9d7" text-anchor="start">枪口火光×</text>
+<rect x="227" y="184" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="191.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="184" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="191.5" fill="#ede9d7" text-anchor="middle">1</text>
+<rect x="285" y="184" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="191.5" fill="#ede9d7" text-anchor="middle">+</text>
+<rect x="452" y="86" width="4" height="116" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<rect x="452" y="151" width="4" height="51" fill="#75e0cd" stroke="#30404e" stroke-width=".6"/>
+<text x="155" y="211" fill="#75e0cd" text-anchor="start">姿势值乘基础偏移 · 稳定100%无扰动 · 击退按整发分摊</text>
+<rect x="22" y="222" width="56" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="50.0" y="231.0" fill="#ede9d7" text-anchor="middle">返回</text>
+<rect x="80" y="222" width="37" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="98.5" y="231.0" fill="#ede9d7" text-anchor="middle">重读</text>
+<rect x="119" y="222" width="45" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="141.5" y="231.0" fill="#ede9d7" text-anchor="middle">对局规则</text>
+<rect x="166" y="222" width="96" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="214.0" y="231.0" fill="#ede9d7" text-anchor="middle">整把恢复默认</text>
+<rect x="268" y="222" width="96" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="316.0" y="231.0" fill="#ede9d7" text-anchor="middle">本页恢复默认</text>
+<rect x="370" y="222" width="88" height="18" fill="#75e0cd" stroke="#30404e" stroke-width=".6"/>
+<text x="414.0" y="231.0" fill="#0b0f18" text-anchor="middle">应用并保存</text>
+</svg>

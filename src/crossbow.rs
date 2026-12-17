@@ -25,6 +25,7 @@ pub struct Crossbow {
     draw_cued: bool,
     pub fire_anim: f32,
     recoil_offset: f32,
+    recoil_hold: f32,
     pub recoil_mult: f32,
     pub spread_mult: f32,
 }
@@ -49,6 +50,7 @@ impl Crossbow {
             draw_cued: false,
             fire_anim: 0.0,
             recoil_offset: 0.0,
+            recoil_hold: 0.,
             recoil_mult: 1.0,
             spread_mult: 1.0,
         }
@@ -111,13 +113,17 @@ impl Crossbow {
     }
 
     pub(crate) fn trigger_shot_visual(&mut self) {
-        self.aim.fired();
+        self.aim.fired(self.settings);
+        self.recoil_hold = self.settings[Field::RecoveryDelay];
         self.fire_anim = 0.18;
         self.recoil_offset = (1.4 + self.settings[Field::Recoil] * 0.55)
             * self.recoil_mult.clamp(0.4, 1.5);
     }
 
     pub fn holster(&mut self) {
+        self.aim = Default::default();
+        self.recoil_offset = 0.;
+        self.fire_anim = 0.;
         self.reload_elapsed = None;
         self.draw_cued = false;
         self.fire_control.cancel_burst();
@@ -154,7 +160,10 @@ impl Crossbow {
         let mut sounds = Vec::new();
         self.cooldown.advance(dt);
         self.fire_anim = (self.fire_anim - dt).max(0.0);
-        self.recoil_offset = (self.recoil_offset - dt * 16.0).max(0.0);
+        self.recoil_offset = (self.recoil_offset
+            - (dt - self.recoil_hold).max(0.) * 16.0 * self.settings[Field::Recovery])
+            .max(0.0);
+        self.recoil_hold = (self.recoil_hold - dt).max(0.);
 
         if let Some(elapsed) = &mut self.reload_elapsed {
             if !self.draw_cued {
