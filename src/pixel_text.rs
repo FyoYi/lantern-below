@@ -1,9 +1,20 @@
 use macroquad::prelude::*;
-use std::{cell::Cell, sync::OnceLock};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    sync::OnceLock,
+};
 
 thread_local! {
     static RASTER_SCALE: Cell<f32> = const { Cell::new(1.0) };
+    static SEEN_GLYPHS: RefCell<HashSet<(char, u16)>> = RefCell::new(HashSet::new());
 }
+
+/// Target physical glyph raster height in pixels.
+/// Keeping all UI text in a single crisp raster bucket prevents Macroquad's
+/// single Font atlas from caching dozens of fractional sizes per CJK glyph and
+/// overflowing GPU texture limits into permanent solid-black boxes.
+const CJK_RASTER_PX: f32 = 32.0;
 
 pub fn set_raster_scale(scale: u32) {
     RASTER_SCALE.set(scale as f32);
@@ -28,10 +39,38 @@ fn has_cjk(text: &str) -> bool {
     !text.contains('∞')
 }
 
+fn cjk_font_params(scale: f32, dpi: f32) -> (u16, f32) {
+    let dpi = dpi.max(1.0);
+    let font_size = (CJK_RASTER_PX / dpi).round().max(8.0) as u16;
+    let actual_raster = (font_size as f32 * dpi).ceil().max(1.0);
+    let font_scale = (11.0 * scale * dpi) / actual_raster;
+    (font_size, font_scale)
+}
+
+fn flush_before_new_glyphs(text: &str, font_size: u16) {
+    let needs_flush = SEEN_GLYPHS.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        let mut added = false;
+        for ch in text.chars() {
+            if seen.insert((ch, font_size)) {
+                added = true;
+            }
+        }
+        added
+    });
+    if needs_flush {
+        // Flush already-queued quads before Macroquad potentially resizes the
+        // font atlas and deletes the previous GL texture ID mid-frame.
+        unsafe {
+            get_internal_gl().flush();
+        }
+    }
+}
+
 fn cjk_metrics(text: &str, scale: f32) -> (u16, f32, TextDimensions) {
-    let raster_scale = RASTER_SCALE.get();
-    let size = (11.0 * scale * raster_scale).round().max(1.0) as u16;
-    let font_scale = raster_scale.recip();
+    let dpi = miniquad::window::dpi_scale();
+    let (size, font_scale) = cjk_font_params(scale, dpi);
+    flush_before_new_glyphs(text, size);
     let dimensions = measure_text(text, Some(cjk_font()), size, font_scale);
     (size, font_scale, dimensions)
 }
@@ -66,7 +105,8 @@ pub fn label_shadow(text: &str, x: f32, y: f32, scale: f32, color: Color) {
 pub fn label(text: &str, x: f32, y: f32, scale: f32, color: Color) {
     if has_cjk(text) {
         let (font_size, font_scale, dimensions) = cjk_metrics(text, scale);
-        let align = |point: f32| (point / font_scale).round() * font_scale;
+        let snap = RASTER_SCALE.get().max(1.0);
+        let align = |point: f32| (point * snap).round() / snap;
         draw_text_ex(
             text,
             align(x),
@@ -148,5 +188,38 @@ fn glyph(character: char) -> [u8; 7] {
         '%' => [24, 25, 2, 4, 8, 19, 3],
         '∞' => [0, 0, 10, 21, 21, 10, 0],
         _ => [0; 7],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cjk_font_params_single_atlas_bucket_and_exact_logical_size() {
+        for dpi in [1.0f32, 1.25, 1.5, 2.0] {
+            let mut sizes = HashSet::new();
+            for step in 4..=35 {
+                let scale = step as f32 * 0.1;
+                let (font_size, font_scale) = cjk_font_params(scale, dpi);
+                sizes.insert(font_size);
+                let actual_raster = (font_size as f32 * dpi).ceil();
+                assert!(
+                    actual_raster <= 36.0,
+                    "raster height {actual_raster} too large at dpi={dpi}"
+                );
+                let logical_em = (actual_raster / dpi) * font_scale;
+                assert!(
+                    (logical_em - 11.0 * scale).abs() < 1e-4,
+                    "logical em mismatch: {logical_em} vs {}",
+                    11.0 * scale
+                );
+            }
+            assert_eq!(
+                sizes.len(),
+                1,
+                "all scales at dpi={dpi} must share one atlas raster size"
+            );
+        }
     }
 }
