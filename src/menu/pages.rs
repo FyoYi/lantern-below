@@ -239,6 +239,7 @@ impl DeploymentsState {
 pub struct CodexState {
     pub scroll: usize,
     pub selected: WeaponKind,
+    preview: super::preview::Preview,
 }
 
 impl Default for CodexState {
@@ -246,16 +247,22 @@ impl Default for CodexState {
         Self {
             scroll: 0,
             selected: WeaponKind::Carbine,
+            preview: Default::default(),
         }
     }
 }
 
 impl CodexState {
+    pub(crate) fn revalidate(&mut self, profiles: &WeaponProfiles) {
+        self.preview.revalidate(profiles);
+    }
+
     pub fn draw_and_update(
         &mut self,
         language: Language,
         ui: UiInput,
         weapons: &WeaponSprites,
+        gear: &crate::gear_art::GearSprites,
         tuning: &Tuning,
         profiles: &WeaponProfiles,
         hover: &mut UiHoverTracker,
@@ -334,11 +341,45 @@ impl CodexState {
         draw_rectangle(detail.x, detail.y, detail.w, detail.h, PANEL_INNER);
         draw_rectangle_lines(detail.x, detail.y, detail.w, detail.h, 1.0, BORDER_DIM);
 
+        let frame = self.preview.update(self.selected, profiles, detail, ui);
+        sfx = sfx.or(frame.draw(language, ui, weapons, gear, hover));
+        if !frame.active {
+            self.draw_info(detail, language, weapons, tuning, profiles, frame.kit);
+        }
+
+        let back_r = Rect::new(panel.right() - 100.0, panel.bottom() - 32.0, 88.0, 20.0);
+        let (b_hit, sb) = rpg_button(
+            back_r,
+            language.text("BACK", "返回"),
+            ButtonStyle::Normal,
+            false,
+            pointer,
+            click,
+            hover,
+            599,
+        );
+        sfx = sfx.or(sb);
+        if b_hit {
+            return (Some(UiSfx::Cancel), true);
+        }
+        (sfx, false)
+    }
+
+    fn draw_info(
+        &self,
+        detail: Rect,
+        language: Language,
+        weapons: &WeaponSprites,
+        tuning: &Tuning,
+        profiles: &WeaponProfiles,
+        kit: crate::attachments::WeaponAttachments,
+    ) {
         let art_box = Rect::new(detail.x + 8.0, detail.y + 8.0, detail.w - 16.0, 52.0);
         draw_rectangle(art_box.x, art_box.y, art_box.w, art_box.h, color_u8!(12, 16, 26, 255));
         draw_rectangle_lines(art_box.x, art_box.y, art_box.w, art_box.h, 1.0, BORDER_GOLD);
-        weapons.draw_display(
+        weapons.display_kit(
             self.selected,
+            kit,
             vec2(art_box.x + 56.0, art_box.y + art_box.h * 0.5),
             Vec2::X,
         );
@@ -428,23 +469,6 @@ impl CodexState {
                 MUTED,
             );
         }
-
-        let back_r = Rect::new(panel.right() - 100.0, panel.bottom() - 32.0, 88.0, 20.0);
-        let (b_hit, sb) = rpg_button(
-            back_r,
-            language.text("BACK", "返回"),
-            ButtonStyle::Normal,
-            false,
-            pointer,
-            click,
-            hover,
-            599,
-        );
-        sfx = sfx.or(sb);
-        if b_hit {
-            return (Some(UiSfx::Cancel), true);
-        }
-        (sfx, false)
     }
 }
 

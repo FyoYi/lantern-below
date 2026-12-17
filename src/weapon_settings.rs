@@ -294,7 +294,7 @@ fn default_reload_sound(kind: WeaponKind) -> f32 {
     }
 }
 
-fn default_attachment_slots(kind: WeaponKind) -> [bool; ATTACHMENT_SLOTS] {
+pub(crate) fn default_attachment_slots(kind: WeaponKind) -> [bool; ATTACHMENT_SLOTS] {
     match kind {
         WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear => [false; ATTACHMENT_SLOTS],
         _ => [true; ATTACHMENT_SLOTS],

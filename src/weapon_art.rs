@@ -677,6 +677,11 @@ fn frost_weapon_preview() {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn preview_image(kind: WeaponKind, kit: WeaponAttachments) -> Image {
+    compose(kind, kit, false).0
+}
+
 #[test]
 fn iron_sight_layers_restore_after_swaps() {
     use crate::attachments::AttachmentKind::*;

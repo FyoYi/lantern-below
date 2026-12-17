@@ -366,6 +366,7 @@ pub async fn run_client() {
                     tuning = p.tuning;
                     targets = p.targets;
                     profiles = p.weapons;
+                    menu_sys.codex.revalidate(&profiles);
                     balance::set_combat_balance(p.combat);
                     bots::sdk::sync_weapon_specs(&tuning, &profiles);
                     session.game.apply_tuning(tuning);
@@ -411,6 +412,7 @@ pub async fn run_client() {
                 }
                 tuning = values;
                 profiles = weapon_profiles;
+                menu_sys.codex.revalidate(&profiles);
                 bots::sdk::sync_weapon_specs(&tuning, &profiles);
                 session.game.apply_tuning(tuning);
                 session.game.apply_profiles(profiles.clone());
@@ -510,6 +512,7 @@ pub async fn run_client() {
                     pointer,
                     esc_allowed: true,
                     weapons: &weapons,
+                    gear: &gear,
                     tuning: &tuning,
                     profiles: &profiles,
                     stats,
@@ -590,6 +593,7 @@ pub async fn run_client() {
                         pointer,
                         esc_allowed: !just_opened_pause,
                         weapons: &weapons,
+                        gear: &gear,
                         tuning: &tuning,
                         profiles: &profiles,
                         stats,
@@ -726,6 +730,7 @@ pub async fn run_client() {
                         pointer,
                         esc_allowed: true,
                         weapons: &weapons,
+                        gear: &gear,
                         tuning: &tuning,
                         profiles: &profiles,
                         stats,
@@ -1576,6 +1581,7 @@ pub async fn run_client() {
                     pointer,
                     esc_allowed: !just_opened_pause,
                     weapons: &weapons,
+                    gear: &gear,
                     tuning: &tuning,
                     profiles: &profiles,
                     stats,
