@@ -1,3 +1,4 @@
+use super::codex_stats::{self, Row};
 use super::widgets::{
     AQUA, BORDER_DIM, BORDER_GOLD, ButtonStyle, GOLD, IVORY, MUTED, UiHoverTracker, UiInput,
     rpg_button,
@@ -16,7 +17,7 @@ use macroquad::prelude::*;
 
 #[derive(Default)]
 pub(super) struct Preview {
-    open: bool,
+    details: bool,
     kits: [WeaponAttachments; WeaponKind::ALL.len()],
 }
 
@@ -31,6 +32,10 @@ pub(super) struct Frame {
 }
 
 impl Preview {
+    pub(super) fn show_overview(&mut self) {
+        self.details = false;
+    }
+
     pub(super) fn revalidate(&mut self, profiles: &WeaponProfiles) {
         for w in WeaponKind::ALL {
             let kit = &mut self.kits[w as usize];
@@ -53,13 +58,13 @@ impl Preview {
     ) -> Frame {
         self.revalidate(profiles);
         let supports = default_attachment_slots(w).into_iter().any(|v| v);
-        let footer = detail.bottom() + 10.;
+        let footer = detail.bottom() + 5.;
         let toggle = supports.then(|| Rect::new(detail.x, footer, 90., 20.));
         let clicked = |r: Rect| ui.click && r.contains(ui.pointer);
         if toggle.is_some_and(clicked) {
-            self.open = !self.open;
+            self.details = !self.details;
         }
-        let active = supports && self.open;
+        let active = supports && !self.details;
         let mut choices = Vec::new();
         let kit = &mut self.kits[w as usize];
         if active {
@@ -69,7 +74,7 @@ impl Preview {
                 for (idx, a) in allowed().enumerate() {
                     let rect = Rect::new(
                         detail.x + 48. + step * idx as f32,
-                        detail.y + 55. + slot.display_index() as f32 * 20.,
+                        detail.y + 80. + slot.display_index() as f32 * 19.,
                         step - 3.,
                         18.,
                     );
@@ -105,7 +110,17 @@ impl Preview {
 impl Frame {
     fn art(&self) -> Rect {
         let d = self.detail;
-        Rect::new(d.x + 6., d.y + 5., d.w - 12., 46.)
+        Rect::new(d.x + 5., d.y + 4., d.w - 165., 72.)
+    }
+
+    pub(super) fn rows(
+        &self,
+        t: &crate::gun_settings::Tuning,
+        p: &WeaponProfiles,
+        l: Language,
+        lookup: codex_stats::Lookup,
+    ) -> Vec<Row> {
+        codex_stats::rows(self.weapon, self.kit, t, p, l, lookup)
     }
 
     pub(super) fn draw(
@@ -114,13 +129,14 @@ impl Frame {
         ui: UiInput,
         weapons: &WeaponSprites,
         gear: &GearSprites,
+        rows: &[Row],
         hover: &mut UiHoverTracker,
     ) -> Option<UiSfx> {
         let toggle = self.toggle?;
         let title = if self.active {
-            lang.text("STATS", "武器信息")
+            lang.text("DETAILS", "详细信息")
         } else {
-            lang.text("ATTACHMENTS", "配件试装")
+            lang.text("BACK TO KIT", "返回试装")
         };
         let mut sfx = rpg_button(
             toggle,
@@ -148,12 +164,18 @@ impl Frame {
             false,
             WHITE,
         );
+        for (i, row) in rows.iter().take(6).enumerate() {
+            draw_row(
+                row,
+                Rect::new(art.right() + 6., art.y + i as f32 * 12., 148., 12.),
+            );
+        }
         let hint = if self.choices.is_empty() {
             lang.text("ALL SLOTS OFF", "配件槽全部关闭")
         } else {
             lang.text("PREVIEW ONLY", "仅预览 · 再点卸下")
         };
-        label(hint, toggle.x - 140., toggle.y + 5., 1., MUTED);
+        label(hint, toggle.x - 126., toggle.y + 5., 1., MUTED);
         if let Some(r) = self.reset {
             let action = rpg_button(
                 r,
@@ -168,7 +190,7 @@ impl Frame {
             sfx = sfx.or(action.1);
         }
         for slot in AttachmentSlot::ALL {
-            let y = self.detail.y + 59. + slot.display_index() as f32 * 20.;
+            let y = self.detail.y + 84. + slot.display_index() as f32 * 19.;
             let on = self.kit.get(slot).is_some();
             label(
                 slot.label(lang),
@@ -235,6 +257,29 @@ impl Frame {
     }
 }
 
+pub(super) fn fit(text: &str, x: f32, cy: f32, limit: f32, max: f32, color: Color) {
+    let s = (limit / width(text, 1.).max(1.)).min(max);
+    label(text, x, cy - height(text, s) * 0.5, s, color);
+}
+
+pub(super) fn draw_row(row: &Row, r: Rect) {
+    let color = match row.better {
+        Some(true) => AQUA,
+        Some(false) => color_u8!(255, 147, 123, 255),
+        None => IVORY,
+    };
+    let split = width(row.title, 0.9).min(r.w * 0.4) + 5.;
+    fit(row.title, r.x, r.center().y, split - 5., 0.9, MUTED);
+    let s = ((r.w - split) / width(&row.value, 1.).max(1.)).min(0.94);
+    label(
+        &row.value,
+        r.right() - width(&row.value, s),
+        r.center().y - height(&row.value, s) / 2.,
+        s,
+        color,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,7 +295,7 @@ mod tests {
             esc: false,
             open_t: 1.,
         };
-        state.update(w, p, Rect::new(176., 34., 270., 178.), ui)
+        state.update(w, p, Rect::new(145., 27., 320., 199.), ui)
     }
 
     fn button(frame: &Frame, item: AttachmentKind) -> Rect {
@@ -258,12 +303,28 @@ mod tests {
     }
 
     fn export(frame: &Frame, tag: &str) {
+        let lookup = if tag == "test-only" {
+            simulated as codex_stats::Lookup
+        } else {
+            codex_stats::live_changes
+        };
+        let rows = frame.rows(
+            &Default::default(),
+            &Default::default(),
+            Language::SimplifiedChinese,
+            lookup,
+        );
         let Some(path) = std::env::var_os("LANTERN_ART_OUT") else {
             return;
         };
         let path = std::path::PathBuf::from(path);
         crate::weapon_art::preview_image(frame.weapon, frame.kit)
             .export_png(path.join(format!("{tag}.png")).to_str().unwrap());
+        let mut stats = String::new();
+        for r in rows.iter().take(6) {
+            stats.push_str(&format!("{}\t{}\t{:?}\n", r.title, r.value, r.better));
+        }
+        std::fs::write(path.join(format!("{tag}-stats.tsv")), stats).unwrap();
         let mut layout = String::new();
         for &(a, r) in &frame.choices {
             let selected = frame.kit.get(a.slot()) == Some(a);
@@ -279,13 +340,124 @@ mod tests {
         std::fs::write(path.join(format!("{tag}.tsv")), layout).unwrap();
     }
 
+    fn simulated(
+        a: AttachmentKind,
+        _: &crate::attachments::AttachmentProperties,
+    ) -> codex_stats::Changes {
+        use codex_stats::Changes;
+        match a {
+            Suppressor => Changes {
+                damage: -2.,
+                range: 25.,
+                ..Default::default()
+            },
+            VerticalGrip => Changes {
+                damage: 3.,
+                spread: -0.2,
+                ..Default::default()
+            },
+            Extended => Changes {
+                rounds: 8,
+                reload: 0.3,
+                ..Default::default()
+            },
+            Quick => Changes {
+                reload: -0.2,
+                ..Default::default()
+            },
+            Scope8 => Changes {
+                range: 50.,
+                ..Default::default()
+            },
+            Stock => Changes {
+                rpm: -30.,
+                ..Default::default()
+            },
+            _ => Default::default(),
+        }
+    }
+
+    #[test]
+    fn live_stat_comparisons() {
+        use crate::gun_settings::{Field, Tuning};
+        let mut p = WeaponProfiles::default();
+        let mut t = Tuning::default();
+        let mut state = Preview::default();
+        let mut f = input(&mut state, Carbine, &p, None);
+        let view =
+            |f: &Frame, p: &WeaponProfiles| f.rows(&t, p, Language::SimplifiedChinese, simulated);
+        let base = view(&f, &p);
+        export(&f, "bare");
+        for a in [Suppressor, Scope8, VerticalGrip, Extended, Stock, Laser] {
+            f = input(&mut state, Carbine, &p, Some(button(&f, a)));
+        }
+        export(&f, "test-only");
+        let r = view(&f, &p);
+        assert_eq!(r[0].value, "10 -> 11 (+1)");
+        assert_eq!(r[1].better, Some(false));
+        assert_eq!(r[2].value, "30 -> 38发 (+8)");
+        assert_eq!(r[3].better, Some(false));
+        assert_eq!(r[4].value, "390 -> 465 px (+75)");
+        assert_eq!(r[5].better, Some(true));
+        let live = f.rows(
+            &t,
+            &p,
+            Language::SimplifiedChinese,
+            codex_stats::live_changes,
+        );
+        assert!(
+            live.iter()
+                .zip(&base)
+                .all(|(a, b)| a.value == b.value && a.better.is_none())
+        );
+        for _ in 0..20 {
+            f = input(&mut state, Carbine, &p, Some(button(&f, Quick)));
+            let q = view(&f, &p);
+            assert_eq!(q[2].value, base[2].value);
+            assert_eq!(q[3].value, "1.2 -> 1 s (-0.2)");
+            assert_eq!(q[3].better, Some(true));
+            f = input(&mut state, Carbine, &p, Some(button(&f, Quick)));
+            assert_eq!(view(&f, &p)[3].value, base[3].value);
+        }
+        let other = input(&mut state, Rifle, &p, None);
+        assert!(view(&other, &p).iter().all(|r| r.better.is_none()));
+        p.select_parts(Carbine, Optic, Scope4.bit());
+        f = input(&mut state, Carbine, &p, None);
+        assert_eq!(view(&f, &p)[4].value, "390 -> 415 px (+25)");
+        assert_eq!(f.kit.get(Optic), None);
+        f = input(&mut state, Carbine, &p, f.reset);
+        assert!(
+            view(&f, &p)
+                .iter()
+                .zip(&base)
+                .all(|(a, b)| a.value == b.value)
+        );
+        t.carbine.set(Field::Damage, 19.5);
+        assert_eq!(
+            f.rows(&t, &p, Language::English, simulated)[0].value,
+            "19.5"
+        );
+        t.shotgun.set(Field::Pellets, 9.);
+        let shot = input(&mut state, WeaponKind::Shotgun, &p, None);
+        assert!(
+            shot.rows(&t, &p, Language::English, simulated)[0]
+                .value
+                .ends_with("x9")
+        );
+        let bow = input(&mut state, WeaponKind::Crossbow, &p, None);
+        assert_eq!(
+            bow.rows(&t, &p, Language::English, simulated)[5].title,
+            "SPEED"
+        );
+    }
+
     #[test]
     fn clicks_and_live_rules() {
         let mut p = WeaponProfiles::default();
         let mut state = Preview::default();
         let start = input(&mut state, Carbine, &p, None);
-        assert!(!start.active);
-        let mut f = input(&mut state, Carbine, &p, start.toggle);
+        assert!(start.active);
+        let mut f = start;
         for a in [Suppressor, Scope8, VerticalGrip, Extended, Stock, Laser] {
             f = input(&mut state, Carbine, &p, Some(button(&f, a)));
         }
@@ -347,11 +519,24 @@ mod tests {
             Default::default(),
         )
         .unwrap();
-        let first = input(&mut state, Carbine, &p, None);
-        input(&mut state, Carbine, &p, first.toggle);
+
         let mut guns = 0;
         for w in WeaponKind::ALL {
             let mut f = input(&mut state, w, &p, None);
+            if let Some(out) = std::env::var_os("LANTERN_ART_OUT") {
+                let file = std::path::PathBuf::from(out).join(format!("thumb-{w:?}.png"));
+                crate::weapon_art::preview_image(w, Default::default())
+                    .export_png(file.to_str().unwrap());
+            }
+            for lang in [Language::English, Language::SimplifiedChinese] {
+                let rows = f.rows(&Default::default(), &p, lang, codex_stats::live_changes);
+                assert!(!rows.is_empty() && rows.len() <= 10);
+                for row in rows {
+                    for c in row.title.chars().chain(row.value.chars()) {
+                        assert_ne!(font.lookup_glyph_index(c), 0, "{w:?} {c}");
+                    }
+                }
+            }
             if !f.active {
                 assert!(f.toggle.is_none() && f.choices.is_empty());
                 continue;
@@ -395,7 +580,8 @@ mod tests {
             );
         }
         assert_eq!(guns, 7);
-        for c in "配件试装武器信息仅预览再点卸下一键裸枪配件槽全部关闭已关闭".chars()
+        for c in
+            "详细信息返回试装配件试装武器信息仅预览再点卸下一键裸枪配件槽全部关闭已关闭".chars()
         {
             assert_ne!(font.lookup_glyph_index(c), 0, "{c}");
         }

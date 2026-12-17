@@ -1,4 +1,5 @@
 pub mod backdrop;
+mod codex_stats;
 pub mod config;
 pub mod pages;
 mod preview;

@@ -10,12 +10,12 @@ use super::{
 };
 use crate::audio::UiSfx;
 use crate::editor::{MatchMode, Role, preset};
-use crate::gun_settings::{Field, Gun, GunSettings, Tuning};
+use crate::gun_settings::Tuning;
 use crate::localization::Language;
 use crate::pixel_text::{height, label, label_shadow, width};
 use crate::weapon::WeaponKind;
 use crate::weapon_art::WeaponSprites;
-use crate::weapon_settings::{MeleeField, WeaponProfiles};
+use crate::weapon_settings::WeaponProfiles;
 use macroquad::prelude::*;
 
 #[derive(Default)]
@@ -276,11 +276,12 @@ impl CodexState {
         } = ui;
         draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
         let panel = draw_rpg_panel(
-            Rect::new(22.0, 16.0, 436.0, 238.0),
-            open_t,
+            Rect::new(7., 10., 466., 250.),
+            open_t.max(0.7),
             Some(language.text("WEAPON CODEX", "武器图鉴")),
         );
         if esc_pressed {
+            self.preview.show_overview();
             return (Some(UiSfx::Cancel), true);
         }
         if open_t < 0.35 {
@@ -290,9 +291,22 @@ impl CodexState {
         let mut sfx = None;
         let all = WeaponKind::ALL;
         let visible = 8usize;
-        let list_rect = Rect::new(panel.x + 12.0, panel.y + 18.0, 134.0, 178.0);
-        draw_rectangle(list_rect.x, list_rect.y, list_rect.w, list_rect.h, color_u8!(13, 18, 28, 235));
-        draw_rectangle_lines(list_rect.x, list_rect.y, list_rect.w, list_rect.h, 1.0, BORDER_DIM);
+        let list_rect = Rect::new(panel.x + 8., panel.y + 17., 124., 199.);
+        draw_rectangle(
+            list_rect.x,
+            list_rect.y,
+            list_rect.w,
+            list_rect.h,
+            color_u8!(13, 18, 28, 235),
+        );
+        draw_rectangle_lines(
+            list_rect.x,
+            list_rect.y,
+            list_rect.w,
+            list_rect.h,
+            1.0,
+            BORDER_DIM,
+        );
 
         let max_scroll = all.len().saturating_sub(visible);
         if list_rect.contains(pointer) {
@@ -310,10 +324,15 @@ impl CodexState {
             let Some(&kind) = all.get(idx) else {
                 break;
             };
-            let btn = Rect::new(list_rect.x + 4.0, list_rect.y + 4.0 + row as f32 * 21.0, list_rect.w - 18.0, 19.0);
+            let btn = Rect::new(
+                list_rect.x + 4.0,
+                list_rect.y + 4.0 + row as f32 * 24.,
+                list_rect.w - 18.,
+                22.,
+            );
             let (hit, bsfx) = rpg_button(
                 btn,
-                profiles.name(kind, language),
+                " ",
                 if self.selected == kind {
                     ButtonStyle::Primary
                 } else {
@@ -325,29 +344,57 @@ impl CodexState {
                 hover,
                 500 + idx as u64,
             );
+            weapons.draw_sprite_box(
+                kind,
+                vec2(btn.x + 26., btn.center().y),
+                vec2(43., 16.),
+                1.6,
+                false,
+                WHITE,
+            );
+            super::preview::fit(
+                profiles.name(kind, language),
+                btn.x + 51.,
+                btn.center().y,
+                btn.w - 54.,
+                1.,
+                if self.selected == kind { GOLD } else { IVORY },
+            );
             sfx = sfx.or(bsfx);
             if hit {
+                self.preview.show_overview();
                 self.selected = kind;
             }
         }
         rpg_scrollbar(
-            Rect::new(list_rect.right() - 11.0, list_rect.y + 4.0, 7.0, list_rect.h - 8.0),
+            Rect::new(
+                list_rect.right() - 11.0,
+                list_rect.y + 4.0,
+                7.0,
+                list_rect.h - 8.0,
+            ),
             self.scroll,
             visible,
             all.len(),
         );
 
-        let detail = Rect::new(list_rect.right() + 8.0, list_rect.y, panel.right() - list_rect.right() - 20.0, 178.0);
+        let detail = Rect::new(
+            list_rect.right() + 6.,
+            list_rect.y,
+            panel.right() - list_rect.right() - 14.,
+            list_rect.h,
+        );
         draw_rectangle(detail.x, detail.y, detail.w, detail.h, PANEL_INNER);
         draw_rectangle_lines(detail.x, detail.y, detail.w, detail.h, 1.0, BORDER_DIM);
 
         let frame = self.preview.update(self.selected, profiles, detail, ui);
-        sfx = sfx.or(frame.draw(language, ui, weapons, gear, hover));
+        let rows = frame.rows(tuning, profiles, language, super::codex_stats::live_changes);
+        sfx = sfx.or(frame.draw(language, ui, weapons, gear, &rows, hover));
         if !frame.active {
-            self.draw_info(detail, language, weapons, tuning, profiles, frame.kit);
+            self.draw_info(detail, language, weapons, &rows, profiles, frame.kit);
         }
 
-        let back_r = Rect::new(panel.right() - 100.0, panel.bottom() - 32.0, 88.0, 20.0);
+        let back_r = Rect::new(panel.right() - 100.0, detail.bottom() + 5., 88.0, 20.0);
         let (b_hit, sb) = rpg_button(
             back_r,
             language.text("BACK", "返回"),
@@ -360,6 +407,7 @@ impl CodexState {
         );
         sfx = sfx.or(sb);
         if b_hit {
+            self.preview.show_overview();
             return (Some(UiSfx::Cancel), true);
         }
         (sfx, false)
@@ -370,103 +418,63 @@ impl CodexState {
         detail: Rect,
         language: Language,
         weapons: &WeaponSprites,
-        tuning: &Tuning,
+        rows: &[super::codex_stats::Row],
         profiles: &WeaponProfiles,
         kit: crate::attachments::WeaponAttachments,
     ) {
         let art_box = Rect::new(detail.x + 8.0, detail.y + 8.0, detail.w - 16.0, 52.0);
-        draw_rectangle(art_box.x, art_box.y, art_box.w, art_box.h, color_u8!(12, 16, 26, 255));
+        draw_rectangle(
+            art_box.x,
+            art_box.y,
+            art_box.w,
+            art_box.h,
+            color_u8!(12, 16, 26, 255),
+        );
         draw_rectangle_lines(art_box.x, art_box.y, art_box.w, art_box.h, 1.0, BORDER_GOLD);
-        weapons.display_kit(
+        weapons.box_kit(
             self.selected,
             kit,
-            vec2(art_box.x + 56.0, art_box.y + art_box.h * 0.5),
-            Vec2::X,
+            vec2(art_box.x + 56., art_box.center().y),
+            vec2(100., 46.),
+            3.,
+            false,
+            WHITE,
         );
-
-        let name = profiles.name(self.selected, language);
         let (class_label, desc) = weapon_codex_info(self.selected, language);
-        label(name, art_box.x + 110.0, art_box.y + 10.0, 1.2, GOLD);
-        label(class_label, art_box.x + 110.0, art_box.y + 30.0, 1.0, AQUA);
-
-        label(desc, detail.x + 10.0, art_box.bottom() + 8.0, 1.0, IVORY);
-
-        // Numerical parameters grid
-        let stat_y = art_box.bottom() + 30.0;
-        let gun_opt: Option<GunSettings> = match self.selected {
-            WeaponKind::Carbine => Some(tuning.carbine),
-            WeaponKind::Shotgun => Some(tuning.shotgun),
-            k => k.asset_index().map(|i| tuning.catalog[i]),
-        };
-        if let Some(gs) = gun_opt {
-            let gun_kind = match self.selected {
-                WeaponKind::Carbine => Gun::Carbine,
-                WeaponKind::Shotgun => Gun::Shotgun,
-                k => Gun::Catalog(k.asset_index().unwrap()),
-            };
-            let rpm = if gun_kind == Gun::Shotgun {
-                60.0 / gs[Field::SingleInterval].max(0.05)
-            } else {
-                let min_iv = [Field::AutoInterval, Field::BurstInterval, Field::SingleInterval]
-                    .into_iter()
-                    .map(|f| gs[f])
-                    .fold(f32::MAX, f32::min);
-                60.0 / min_iv.max(0.04)
-            };
-            let rows = [
-                (
-                    format!("{}: {:.1}x{}", language.text("DMG", "单发伤害"), gs[Field::Damage], gs[Field::Pellets] as u8),
-                    format!("{}: {}", language.text("MAG", "弹匣容量"), gs.capacity()),
+        super::preview::fit(
+            profiles.name(self.selected, language),
+            art_box.x + 112.,
+            art_box.y + 17.,
+            art_box.w - 118.,
+            1.2,
+            GOLD,
+        );
+        super::preview::fit(
+            class_label,
+            art_box.x + 112.,
+            art_box.y + 36.,
+            art_box.w - 118.,
+            1.,
+            AQUA,
+        );
+        super::preview::fit(
+            desc,
+            detail.x + 10.,
+            art_box.bottom() + 14.,
+            detail.w - 20.,
+            1.,
+            IVORY,
+        );
+        let cell = (detail.w - 30.) * 0.5;
+        for (i, row) in rows.iter().enumerate() {
+            super::preview::draw_row(
+                row,
+                Rect::new(
+                    detail.x + 10. + (i % 2) as f32 * (cell + 10.),
+                    detail.y + 90. + (i / 2) as f32 * 20.,
+                    cell,
+                    18.,
                 ),
-                (
-                    format!("{}: {:.0}px", language.text("RANGE", "有效射程"), gs[Field::Range]),
-                    format!("{}: {:.0}", language.text("RPM", "射速/分"), rpm),
-                ),
-                (
-                    format!("{}: {:.2}s", language.text("RELOAD", "换弹时间"), gs[Field::ReloadTime]),
-                    format!("{}: {:.0}px", language.text("AIM LOOK", "开镜探视野"), gs[Field::AimLook]),
-                ),
-                (
-                    format!("{}: {:.2}s", language.text("ADS", "举镜耗时"), gs[Field::AimTime]),
-                    format!("{}: {:.0}%", language.text("WT MOVE", "持枪移速"), gs.move_scale() * 100.0),
-                ),
-            ];
-            for (r, (left_s, right_s)) in rows.into_iter().enumerate() {
-                let y = stat_y + r as f32 * 18.0;
-                label(&left_s, detail.x + 12.0, y, 1.0, IVORY);
-                label(&right_s, detail.x + detail.w * 0.52, y, 1.0, MUTED);
-            }
-        } else if matches!(self.selected, WeaponKind::Dagger | WeaponKind::Spear) {
-            let prof = profiles.melee(self.selected);
-            let rows = [
-                (
-                    format!("{}: {:.0}", language.text("THRUST DMG", "突刺伤害"), prof.value(MeleeField::Damage)),
-                    format!("{}: {:.0}px", language.text("REACH", "攻击距离"), prof.value(MeleeField::Reach)),
-                ),
-                (
-                    format!("{}: {:.0}..{:.0}", language.text("THROW DMG", "投掷伤害"), prof.value(MeleeField::MinDamage), prof.value(MeleeField::MaxDamage)),
-                    format!("{}: {:.0}px", language.text("THROW RNG", "投掷射程"), prof.value(MeleeField::MaxRange)),
-                ),
-                (
-                    format!("{}: {:.2}s", language.text("CHARGE", "满蓄时间"), prof.value(MeleeField::Charge)),
-                    format!("{}: {:.0}%", language.text("BRACE SPD", "冲刺移速"), prof.value(MeleeField::ChargeSpeed)),
-                ),
-            ];
-            for (r, (left_s, right_s)) in rows.into_iter().enumerate() {
-                let y = stat_y + r as f32 * 20.0;
-                label(&left_s, detail.x + 12.0, y, 1.0, IVORY);
-                label(&right_s, detail.x + detail.w * 0.52, y, 1.0, MUTED);
-            }
-        } else {
-            label(
-                language.text(
-                    "Legacy armament reserved for special loadout tuning.",
-                    "特殊冷兵器图鉴展示武器，具体竞技参数可在编辑模式查看。",
-                ),
-                detail.x + 12.0,
-                stat_y + 8.0,
-                1.0,
-                MUTED,
             );
         }
     }
@@ -526,8 +534,8 @@ fn weapon_codex_info(kind: WeaponKind, language: Language) -> (&'static str, &'s
         WeaponKind::Shotgun => (
             language.text("PUMP SHOTGUN", "泵动霰弹枪"),
             language.text(
-                "Devastating 7-pellet close blast; manual shell-by-shell load.",
-                "近战7弹丸爆发极高；支持逐发装填打断。",
+                "Close-range blast with interruptible shell loading.",
+                "近距离弹丸爆发；支持逐发装填打断。",
             ),
         ),
         _ => match kind.asset_index().map(|i| crate::weapon::FIREARMS[i].group) {
