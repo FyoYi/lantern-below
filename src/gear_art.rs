@@ -10,8 +10,8 @@ const PIXEL_DIM: u16 = 24;
 pub struct GearSprites {
     armor: [Texture2D; 3],
     backpacks: [Texture2D; 3],
-    ammo: [Texture2D; 5],
-    attachments: [Texture2D; 2],
+    ammo: [Texture2D; AmmoCaliber::ALL.len()],
+    attachments: [Texture2D; AttachmentKind::ALL.len()],
 }
 
 impl GearSprites {
@@ -26,17 +26,9 @@ impl GearSprites {
             texture_from_image(&build_backpack_image(BackpackKind::Lv2)),
             texture_from_image(&build_backpack_image(BackpackKind::Lv3)),
         ];
-        let ammo = [
-            texture_from_image(&build_ammo_image(AmmoCaliber::Mm9)),
-            texture_from_image(&build_ammo_image(AmmoCaliber::Mm556)),
-            texture_from_image(&build_ammo_image(AmmoCaliber::Mm762)),
-            texture_from_image(&build_ammo_image(AmmoCaliber::Gauge12)),
-            texture_from_image(&build_ammo_image(AmmoCaliber::Bolt)),
-        ];
-        let attachments = [
-            texture_from_image(&build_attachment_image(AttachmentKind::MuzzleBrake)),
-            texture_from_image(&build_attachment_image(AttachmentKind::VerticalGrip)),
-        ];
+        let ammo = AmmoCaliber::ALL.map(|cal| texture_from_image(&build_ammo_image(cal)));
+        let attachments =
+            AttachmentKind::ALL.map(|a| texture_from_image(&build_attachment_image(a)));
         Self {
             armor,
             backpacks,
@@ -268,129 +260,137 @@ fn build_backpack_image(kind: BackpackKind) -> Image {
     outline_image(img)
 }
 
+// One texel per ground pixel. Keep the tip, shoulder and rim on distinct rows.
 fn build_ammo_image(caliber: AmmoCaliber) -> Image {
-    let mut img = Image::gen_image_color(PIXEL_DIM, PIXEL_DIM, Color::new(0.0, 0.0, 0.0, 0.0));
-    let brass = color_u8!(222, 184, 88, 255);
-    let brass_dark = color_u8!(158, 122, 46, 255);
-    let copper = color_u8!(202, 118, 68, 255);
-    let box_dark = color_u8!(48, 52, 58, 255);
-    let box_mid = color_u8!(74, 80, 88, 255);
-
-    match caliber {
-        AmmoCaliber::Mm9 => {
-            // Compact 9x19mm cardboard box + 3 visible brass-cased rounds
-            fill_rect(&mut img, 5, 9, 14, 11, box_dark);
-            fill_rect(&mut img, 6, 10, 12, 9, box_mid);
-            fill_rect(&mut img, 6, 13, 12, 2, color_u8!(224, 184, 72, 255));
-            for x in [7, 11, 15] {
-                fill_rect(&mut img, x, 5, 2, 4, brass);
-                fill_rect(&mut img, x, 4, 2, 1, copper);
-                fill_rect(&mut img, x, 8, 2, 1, brass_dark);
-            }
-        }
-        AmmoCaliber::Mm556 => {
-            // Tall NATO green carton + 3 bottlenecked spitzer cartridges
-            let olive = color_u8!(68, 110, 74, 255);
-            let olive_lit = color_u8!(98, 156, 104, 255);
-            fill_rect(&mut img, 5, 10, 14, 10, olive);
-            fill_rect(&mut img, 6, 11, 12, 8, olive_lit);
-            fill_rect(&mut img, 6, 14, 12, 2, color_u8!(108, 214, 136, 255));
-            for x in [7, 11, 15] {
-                fill_rect(&mut img, x, 6, 2, 4, brass);
-                fill_rect(&mut img, x, 4, 2, 2, copper);
-                paint(&mut img, x, 3, color_u8!(92, 198, 108, 255));
-            }
-        }
-        AmmoCaliber::Mm762 => {
-            // Heavy 7.62x51mm long rifle rounds in bronze-trimmed box
-            fill_rect(&mut img, 4, 11, 16, 9, box_dark);
-            fill_rect(&mut img, 5, 12, 14, 7, color_u8!(110, 82, 54, 255));
-            fill_rect(&mut img, 5, 15, 14, 2, color_u8!(224, 142, 68, 255));
-            for x in [6, 11, 16] {
-                fill_rect(&mut img, x, 5, 2, 6, brass);
-                fill_rect(&mut img, x, 3, 2, 2, copper);
-                paint(&mut img, x, 2, color_u8!(242, 198, 124, 255));
-                fill_rect(&mut img, x, 10, 2, 1, brass_dark);
-            }
-        }
-        AmmoCaliber::Gauge12 => {
-            // Crimson ribbed 12-gauge shells with heavy brass rims
-            let red = color_u8!(196, 54, 52, 255);
-            let red_lit = color_u8!(230, 84, 78, 255);
-            fill_rect(&mut img, 5, 12, 14, 8, box_dark);
-            fill_rect(&mut img, 6, 13, 12, 6, color_u8!(118, 42, 44, 255));
-            for x in [6, 10, 14] {
-                fill_rect(&mut img, x, 5, 3, 5, red);
-                fill_rect(&mut img, x + 1, 5, 1, 5, red_lit);
-                fill_rect(&mut img, x, 10, 3, 2, brass);
-                fill_rect(&mut img, x, 4, 3, 1, color_u8!(234, 224, 198, 255));
-            }
-        }
-        AmmoCaliber::Bolt => {
-            // Carbon crossbow bolts with steel broadheads and cyan fletching
-            let shaft = color_u8!(56, 62, 72, 255);
-            let fletch = color_u8!(98, 206, 232, 255);
-            let tip = color_u8!(214, 224, 236, 255);
-            fill_rect(&mut img, 5, 13, 14, 7, box_dark);
-            fill_rect(&mut img, 6, 14, 12, 5, color_u8!(46, 78, 96, 255));
-            for x in [7, 11, 15] {
-                fill_rect(&mut img, x, 5, 2, 8, shaft);
-                fill_rect(&mut img, x, 3, 2, 2, tip);
-                paint(&mut img, x.saturating_sub(1), 4, tip);
-                paint(&mut img, x + 2, 4, tip);
-                fill_rect(&mut img, x.saturating_sub(1), 10, 4, 2, fletch);
-            }
+    let rows = match caliber {
+        AmmoCaliber::Mm9 => [
+            "...........", "...........", "..##.##.##.", ".#oc#oc#oc#", ".#yg#yg#yg#",
+            ".#wg#wg#wg#", "###########", "#yyggggggb#", "#bb#ww#bbb#", "#bbbbbbbba#", ".#########.",
+        ],
+        AmmoCaliber::Mm556 => [
+            ".....#.....", "..#.#l#.#..", ".#l##o##l#.", ".#o##y##o#.", ".#y##g##y#.",
+            ".#g##g##g#.", "###########", "#llvvvvvva#", "#vvaalaava#", "#vaalaavaa#", ".#########.",
+        ],
+        AmmoCaliber::Mm762 => [
+            "...#...#...", "..#o#.#o#..", "..#c#.#c#..", "..#y#.#y#..", ".#wyg#wyg#.",
+            ".#ygb#ygb#.", ".#ygb#ygb#.", ".#bbb#bbb#.", "#ygggggggb#", "#cccooocca#", ".#########.",
+        ],
+        AmmoCaliber::Gauge12 => [
+            "...........", ".####.####.", "#wwss#wwss#", "#prrd#prrd#", "#prrd#prrd#",
+            "#rddd#rddd#", "#prrd#prrd#", "#prrd#prrd#", "#bbbb#bbbb#", "#wygg#wygg#", ".####.####.",
+        ],
+        AmmoCaliber::Bolt => [
+            "...#...#...", "..#w#.#w#..", ".#ws###ws#.", "#wsssaisss#", ".##s###s##.",
+            "..#i#.#i#..", "..#i#.#i#..", ".#ti###it#.", ".#uti#itu#.", ".#u##.##u#.", ".##.....##.",
+        ],
+        AmmoCaliber::Magnum => [
+            ".....#.....", "....#w#....", "...#wti#...", "...#tsi#...", "...#isi#...",
+            "..#wwtsi#..", "..#wttsi#..", "..#wttsi#..", "..#ggyyg#..", "..#wttsi#..", "..#######..",
+        ],
+    };
+    let mut image = Image::gen_image_color(11, 11, BLANK);
+    for (y, row) in rows.iter().enumerate() {
+        assert_eq!(row.len(), 11);
+        for (x, code) in row.bytes().enumerate() {
+            let rgb = match code {
+                b'.' => continue,
+                b'#' => 0x101722, b'a' => 0x293340, b'b' => 0x86502d,
+                b'g' => 0xd99039, b'y' => 0xffd875, b'w' => 0xf0faf4,
+                b'c' => 0xb75531, b'o' => 0xfa9351, b'l' => 0xb8ed82,
+                b'v' => 0x48875e, b'p' => 0xff9780, b'r' => 0xe04740,
+                b'd' => 0x8d2e39, b's' => 0x89a7bc, b'i' => 0x44617e,
+                b't' => 0x8ce4f6, b'u' => 0x278aa8,
+                _ => unreachable!(),
+            };
+            image.set_pixel(x as u32, y as u32, Color::from_hex(rgb));
         }
     }
-
-    outline_image(img)
+    image
 }
 
-fn build_attachment_image(kind: AttachmentKind) -> Image {
-    let mut img = Image::gen_image_color(PIXEL_DIM, PIXEL_DIM, Color::new(0.0, 0.0, 0.0, 0.0));
-    let steel = color_u8!(88, 96, 108, 255);
-    let steel_dark = color_u8!(46, 52, 62, 255);
-    let steel_lit = color_u8!(144, 156, 174, 255);
+// The same pixel designs are used by the inventory and weapon compositor.
+pub(crate) fn part_image(kind: AttachmentKind) -> Image {
+    use AttachmentKind::*;
+    let rows: &[&str] = match kind {
+        MuzzleBrake => &[".#######", "#+o#o#o#", "#g+#g#+#", ".#######"],
+        Suppressor => &[".##########", "#o++++++++#", "#g+::::::+#", ".##########"],
+        VerticalGrip => &["#####", ".#t#.", ".#+#.", ".#:#.", ".#+#.", ".###."],
+        // Open reflex sight. The entire weapon flips, so the pane faces right here.
+        RedDot => &[
+            "........+#",
+            "........o#",
+            ".++.....b#",
+            "#::r...b#.",
+            "#++::::+#.",
+            ".#######..",
+        ],
+        Scope4 => &[
+            ".......###",
+            "########ob",
+            "#b++g+++ob",
+            "##########",
+            "..#:.#:...",
+        ],
+        Scope8 => &[
+            "..........####",
+            "####.##..#oo+b",
+            "#bo#######++gb",
+            "#b++o+g+++:::b",
+            "##############",
+            "...#:#.#:#....",
+        ],
+        Extended => &[
+            "#####", "#o++#", "#g::#", "#o++#", ".#++#", ".#::#", ".####",
+        ],
+        Quick => &["#####", "#o++#", "#ttt#", "#:::#", "#####"],
+        Stock => &[
+            "####....", "#ooo####", "#+::::+#", "#:.####.", "#g##....", "###.....",
+        ],
+        Laser => &["######", "#o+++r", "#::grr", "#####."],
+    };
+    part_pixels(rows)
+}
 
-    match kind {
-        AttachmentKind::MuzzleBrake => {
-            let bronze = color_u8!(216, 176, 86, 255);
-            // Threaded mounting collar on left
-            fill_rect(&mut img, 4, 9, 4, 6, steel_dark);
-            fill_rect(&mut img, 5, 10, 2, 4, bronze);
-            // Machined compensator block with dual upper/lower port baffles
-            fill_rect(&mut img, 8, 8, 12, 8, steel);
-            fill_rect(&mut img, 8, 8, 12, 2, steel_lit);
-            fill_rect(&mut img, 8, 14, 12, 2, steel_dark);
-            // Three milled gas baffle slots
-            for x in [10, 13, 16] {
-                fill_rect(&mut img, x, 9, 2, 6, color_u8!(26, 30, 38, 255));
-                paint(&mut img, x, 11, bronze);
-            }
-            // Bore exit
-            fill_rect(&mut img, 19, 10, 2, 4, steel_dark);
-        }
-        AttachmentKind::VerticalGrip => {
-            let polymer = color_u8!(64, 72, 82, 255);
-            let polymer_lit = color_u8!(98, 108, 122, 255);
-            let accent = color_u8!(108, 206, 162, 255);
-            // Picatinny rail mount + quick-detach clamp
-            fill_rect(&mut img, 6, 4, 12, 3, steel);
-            fill_rect(&mut img, 7, 4, 10, 1, steel_lit);
-            fill_rect(&mut img, 15, 5, 3, 2, accent);
-            // Tapered grip collar
-            fill_rect(&mut img, 8, 7, 8, 3, steel_dark);
-            // Knurled vertical body + rounded base cap
-            fill_rect(&mut img, 9, 10, 6, 10, polymer);
-            fill_rect(&mut img, 10, 10, 2, 9, polymer_lit);
-            for y in [12, 15, 18] {
-                fill_rect(&mut img, 9, y, 6, 1, steel_dark);
-            }
-            fill_rect(&mut img, 8, 20, 8, 2, steel_dark);
+pub(crate) fn part_pixels(rows: &[&str]) -> Image {
+    let mut img = Image::gen_image_color(rows[0].len() as u16, rows.len() as u16, BLANK);
+    for (y, row) in rows.iter().enumerate() {
+        for (x, p) in row.bytes().enumerate() {
+            let [r, g, b] = match p {
+                b'#' => [17, 24, 36],
+                b':' => [51, 65, 84],
+                b'+' => [96, 120, 146],
+                b'o' => [191, 215, 222],
+                b't' => [91, 217, 169],
+                b'g' => [244, 183, 73],
+                b'r' => [255, 49, 62],
+                b'b' => [87, 214, 255],
+                _ => continue,
+            };
+            img.set_pixel(x as u32, y as u32, Color::from_rgba(r, g, b, 255));
         }
     }
-
-    outline_image(img)
+    img
+}
+pub(crate) fn build_attachment_image(kind: AttachmentKind) -> Image {
+    let src = part_image(kind);
+    let side = match kind {
+        // Keep the single emitter pixel visible at both 10 and 11 px on the ground.
+        AttachmentKind::RedDot => 22,
+        AttachmentKind::Scope8 => 30,
+        _ => PIXEL_DIM,
+    };
+    let scale = (side as usize - 2) / src.width().max(src.height());
+    let mut img = Image::gen_image_color(side, side, BLANK);
+    for y in 0..src.height() * scale {
+        for x in 0..src.width() * scale {
+            img.set_pixel(
+                (x + (side as usize - src.width() * scale) / 2) as u32,
+                (y + (side as usize - src.height() * scale) / 2) as u32,
+                src.get_pixel((x / scale) as u32, (y / scale) as u32),
+            );
+        }
+    }
+    img
 }
 
 #[cfg(test)]
@@ -418,6 +418,18 @@ mod tests {
             let img = build_attachment_image(att);
             let opaque = img.get_image_data().iter().filter(|px| px[3] > 0).count();
             assert!(opaque > 40, "attachment {:?} too sparse: {opaque}", att);
+        }
+    }
+}
+
+#[test]
+fn frost_ammo_sprites() {
+    let images = AmmoCaliber::ALL.map(build_ammo_image);
+    for (i, image) in images.iter().enumerate() {
+        assert_eq!((image.width, image.height), (11, 11));
+        assert!(images[..i].iter().all(|other| other.bytes != image.bytes));
+        if let Some(out) = std::env::var_os("LANTERN_ART_OUT") {
+            std::fs::write(std::path::Path::new(&out).join(format!("ammo{i}.rgba")), &image.bytes).unwrap();
         }
     }
 }

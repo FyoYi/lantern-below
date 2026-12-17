@@ -24,6 +24,7 @@ pub struct Shotgun {
     pub reserve: Option<u16>,
     pub recoil_mult: f32,
     pub spread_mult: f32,
+    kick_age: f32,
     action: Action,
     cooldown: ShotClock,
     pub fire_control: FireControl,
@@ -40,6 +41,7 @@ impl Shotgun {
             reserve,
             recoil_mult: 1.0,
             spread_mult: 1.0,
+            kick_age: f32::INFINITY,
             action: Action::Ready,
             cooldown: ShotClock::default(),
             fire_control: FireControl::new(FireMode::Single, settings),
@@ -63,6 +65,7 @@ impl Shotgun {
 
     pub fn advance(&mut self, dt: f32) -> Option<Cue> {
         self.cooldown.advance(dt);
+        self.kick_age += dt;
         match self.action {
             Action::Cycling { elapsed, duration } => {
                 let after = elapsed + f64::from(dt);
@@ -150,8 +153,11 @@ impl Shotgun {
         }
         let baseline = random_direction(aim, self.aim.half_angle(self.settings) * self.spread_mult);
         self.rounds -= 1;
-        self.aim.fired();
-        let interval = self.fire_control.after_shot(mode, self.settings, self.rounds);
+        self.aim.fired(self.settings);
+        self.kick_age = -self.settings[Field::RecoveryDelay];
+        let interval = self
+            .fire_control
+            .after_shot(mode, self.settings, self.rounds);
         self.cooldown.start(interval);
         self.action = Action::Cycling {
             elapsed: 0.0,
@@ -177,7 +183,8 @@ impl Shotgun {
     }
 
     pub fn trigger_shot_visual(&mut self) {
-        self.aim.fired();
+        self.aim.fired(self.settings);
+        self.kick_age = -self.settings[Field::RecoveryDelay];
         self.action = Action::Cycling {
             elapsed: 0.0,
             duration: 0.42,
@@ -185,6 +192,7 @@ impl Shotgun {
     }
 
     pub fn holster(&mut self) {
+        self.kick_age = f32::INFINITY;
         self.fire_control.cancel_burst();
         self.aim = Aim::default();
         if matches!(self.action, Action::Loading { .. }) {
@@ -195,13 +203,15 @@ impl Shotgun {
     pub fn pose(&self, mut pose: HeldPose, facing_left: bool) -> HeldPose {
         let side = if facing_left { -1.0 } else { 1.0 };
         pose = shouldered_pose(pose, facing_left, self.aim.pose_progress());
+        let kick = (1. - self.kick_age.max(0.) * self.settings[Field::Recovery] / 0.14).max(0.);
+        pose.offset -=
+            pose.direction * self.settings[Field::Recoil] * self.recoil_mult * (5. / 3.) * kick;
         match self.action {
             Action::Cycling { elapsed, .. } => {
                 let elapsed = elapsed as f32;
-                let kick = (1.0 - elapsed / 0.14).max(0.0);
                 let pump = (1.0 - ((elapsed - 0.28) / 0.12).abs()).max(0.0);
                 let recoil = self.settings[Field::Recoil] * self.recoil_mult;
-                pose.offset -= pose.direction * recoil * ((5.0 / 3.0) * kick + (2.0 / 3.0) * pump);
+                pose.offset -= pose.direction * recoil * ((2.0 / 3.0) * pump);
             }
             Action::Loading {
                 remaining,

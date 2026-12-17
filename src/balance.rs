@@ -116,7 +116,9 @@ pub struct CombatBalance {
     pub rifle_starting_ammo: f32,
     pub rifle_caliber: f32,
     pub catalog2_starting_ammo: f32,
+    pub frost_starting_ammo: f32,
     pub catalog2_caliber: f32,
+    pub frost_caliber: f32,
     pub regen_rate: f32,
     pub hit_merge_window: f32,
     pub walk_speed: f32,
@@ -231,7 +233,9 @@ impl Default for CombatBalance {
             rifle_starting_ammo: 20.0,
             rifle_caliber: 2.0,
             catalog2_starting_ammo: 45.0,
+            frost_starting_ammo: 8.0,
             catalog2_caliber: 0.0,
+            frost_caliber: 5.0,
             regen_rate: 0.8,
             hit_merge_window: 0.035,
             walk_speed: 74.0,
@@ -461,8 +465,14 @@ impl CombatBalance {
         if let Some(v) = root.f32_field("catalog2_starting_ammo") {
             BalanceField::Catalog2StartingAmmo.set(self, v)
         }
+        if let Some(v) = root.f32_field("frost_starting_ammo") {
+            BalanceField::FrostStartingAmmo.set(self, v)
+        }
         if let Some(v) = root.f32_field("catalog2_caliber") {
             BalanceField::Catalog2Caliber.set(self, v)
+        }
+        if let Some(v) = root.f32_field("frost_caliber") {
+            BalanceField::FrostCaliber.set(self, v)
         }
         read_f32("regen_rate", &mut self.regen_rate, 0.0, 10.0);
         read_f32("hit_merge_window", &mut self.hit_merge_window, 0.0, 0.25);
@@ -678,7 +688,12 @@ impl CombatBalance {
                 "catalog2_starting_ammo".into(),
                 num(self.catalog2_starting_ammo),
             ),
+            (
+                "frost_starting_ammo".into(),
+                num(self.frost_starting_ammo),
+            ),
             ("catalog2_caliber".into(), num(self.catalog2_caliber)),
+            ("frost_caliber".into(), num(self.frost_caliber)),
             ("regen_rate".into(), num(self.regen_rate)),
             ("hit_merge_window".into(), num(self.hit_merge_window)),
             ("walk_speed".into(), num(self.walk_speed)),
@@ -788,7 +803,9 @@ pub enum BalanceField {
     RifleStartingAmmo,
     RifleCaliber,
     Catalog2StartingAmmo,
+    FrostStartingAmmo,
     Catalog2Caliber,
+    FrostCaliber,
     RegenRate,
     HitMergeWindow,
     SoundWalkStep,
@@ -912,7 +929,9 @@ impl BalanceField {
             RifleStartingAmmo => ("RIFLE_STARTING_AMMO", "初始备弹"),
             RifleCaliber => ("RIFLE_CALIBER", "口径0九1步2狙3霰4弩"),
             Catalog2StartingAmmo => ("CATALOG2_STARTING_AMMO", "初始备弹"),
+            FrostStartingAmmo => ("FROST_STARTING_AMMO", "初始备弹"),
             Catalog2Caliber => ("CATALOG2_CALIBER", "口径0九1步2狙3霰4弩"),
+            FrostCaliber => ("FROST_CALIBER", "口径0九1步2狙3霰4弩5马"),
             RegenRate => ("REGEN RATE", "回血速率/秒"),
             HitMergeWindow => ("HIT MERGE S", "同帧合并(秒)"),
             SoundWalkStep => ("WALK SOUND", "步行脚步半径"),
@@ -1021,7 +1040,9 @@ impl BalanceField {
             RifleStartingAmmo => (0.0, 300.0, 1.0),
             RifleCaliber => (0.0, 4.0, 1.0),
             Catalog2StartingAmmo => (0.0, 300.0, 1.0),
+            FrostStartingAmmo => (0.0, 300.0, 1.0),
             Catalog2Caliber => (0.0, 4.0, 1.0),
+            FrostCaliber => (0.0, 5.0, 1.0),
             RegenRate => (0.0, 10.0, 0.1),
             HitMergeWindow => (0.0, 0.25, 0.005),
             SoundWalkStep | SoundRunStep | SoundJumpLand | SoundGrenadeBounce | SoundCrate => {
@@ -1143,7 +1164,9 @@ impl BalanceField {
             RifleStartingAmmo => b.rifle_starting_ammo,
             RifleCaliber => b.rifle_caliber,
             Catalog2StartingAmmo => b.catalog2_starting_ammo,
+            FrostStartingAmmo => b.frost_starting_ammo,
             Catalog2Caliber => b.catalog2_caliber,
+            FrostCaliber => b.frost_caliber,
             RegenRate => b.regen_rate,
             HitMergeWindow => b.hit_merge_window,
             SoundWalkStep => b.sound_walk_step,
@@ -1269,7 +1292,9 @@ impl BalanceField {
             RifleStartingAmmo => b.rifle_starting_ammo = v.round(),
             RifleCaliber => b.rifle_caliber = v.round(),
             Catalog2StartingAmmo => b.catalog2_starting_ammo = v.round(),
+            FrostStartingAmmo => b.frost_starting_ammo = v.round(),
             Catalog2Caliber => b.catalog2_caliber = v.round(),
+            FrostCaliber => b.frost_caliber = v.round(),
             RegenRate => b.regen_rate = v,
             HitMergeWindow => b.hit_merge_window = v,
             SoundWalkStep => b.sound_walk_step = v,

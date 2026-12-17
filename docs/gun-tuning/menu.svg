@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="810" viewBox="0 0 480 270"><title>霜降 · 后坐散布滚动至底部的布局示意</title><style>text{font-family:"Microsoft YaHei",sans-serif;font-size:7px;dominant-baseline:central}</style>
+<rect x="0" y="0" width="480" height="270" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<rect x="18" y="23" width="444" height="225" fill="#151d2a" stroke="#30404e" stroke-width=".6"/>
+<text x="22" y="34" fill="#ffc97c" text-anchor="start">开发者模式   /   枪械参数</text>
+<text x="455" y="34" fill="#75e0cd" text-anchor="end">布局示意   ·   后坐散布已滚到底部</text>
+<rect x="22" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="47.5" y="54.5" fill="#ede9d7" text-anchor="middle">突击步枪</text>
+<rect x="77" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="102.5" y="54.5" fill="#ede9d7" text-anchor="middle">霰弹枪</text>
+<rect x="132" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="157.5" y="54.5" fill="#ede9d7" text-anchor="middle">冲锋枪</text>
+<rect x="187" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="212.5" y="54.5" fill="#ede9d7" text-anchor="middle">手枪</text>
+<rect x="242" y="46" width="51" height="17" fill="#75e0cd" stroke="#30404e" stroke-width=".6"/>
+<text x="267.5" y="54.5" fill="#0b0f18" text-anchor="middle">狙击枪</text>
+<rect x="297" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="322.5" y="54.5" fill="#ede9d7" text-anchor="middle">冷兵器</text>
+<rect x="352" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="377.5" y="54.5" fill="#ede9d7" text-anchor="middle">基础设置</text>
+<rect x="407" y="46" width="51" height="17" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="432.5" y="54.5" fill="#ede9d7" text-anchor="middle">声音设置</text>
+<rect x="23" y="68" width="51" height="23" fill="#151d2a" stroke="#30404e" stroke-width="1"/>
+<g id="Rifle" transform="translate(30 75) scale(1)" shape-rendering="crispEdges">
+<path fill="#101722" d="M13 0h1v1h-1zM14 0h1v1h-1zM15 0h1v1h-1zM12 1h1v1h-1zM14 1h1v1h-1zM15 1h1v1h-1zM33 1h1v1h-1zM34 1h1v1h-1zM1 2h1v1h-1zM2 2h1v1h-1zM3 2h1v1h-1zM4 2h1v1h-1zM11 2h1v1h-1zM12 2h1v1h-1zM14 2h1v1h-1zM15 2h1v1h-1zM16 2h1v1h-1zM17 2h1v1h-1zM18 2h1v1h-1zM19 2h1v1h-1zM20 2h1v1h-1zM21 2h1v1h-1zM22 2h1v1h-1zM23 2h1v1h-1zM24 2h1v1h-1zM25 2h1v1h-1zM26 2h1v1h-1zM27 2h1v1h-1zM28 2h1v1h-1zM29 2h1v1h-1zM30 2h1v1h-1zM31 2h1v1h-1zM32 2h1v1h-1zM33 2h1v1h-1zM34 2h1v1h-1zM35 2h1v1h-1zM36 2h1v1h-1zM0 3h1v1h-1zM5 3h1v1h-1zM6 3h1v1h-1zM7 3h1v1h-1zM8 3h1v1h-1zM9 3h1v1h-1zM10 3h1v1h-1zM11 3h1v1h-1zM36 3h1v1h-1zM0 4h1v1h-1zM28 4h1v1h-1zM29 4h1v1h-1zM30 4h1v1h-1zM31 4h1v1h-1zM32 4h1v1h-1zM33 4h1v1h-1zM34 4h1v1h-1zM35 4h1v1h-1zM36 4h1v1h-1zM0 5h1v1h-1zM27 5h1v1h-1zM28 5h1v1h-1zM0 6h1v1h-1zM6 6h1v1h-1zM7 6h1v1h-1zM8 6h1v1h-1zM9 6h1v1h-1zM10 6h1v1h-1zM11 6h1v1h-1zM12 6h1v1h-1zM13 6h1v1h-1zM14 6h1v1h-1zM15 6h1v1h-1zM16 6h1v1h-1zM0 7h1v1h-1zM1 7h1v1h-1zM2 7h1v1h-1zM3 7h1v1h-1zM4 7h1v1h-1zM5 7h1v1h-1zM12 7h1v1h-1zM14 7h1v1h-1zM12 8h1v1h-1zM13 8h1v1h-1z"/>
+<path fill="#c38f4e" d="M13 1h1v1h-1zM13 2h1v1h-1zM11 4h1v1h-1zM13 4h1v1h-1zM11 5h1v1h-1zM13 7h1v1h-1z"/>
+<path fill="#f3c66c" d="M1 3h1v1h-1zM1 4h1v1h-1zM1 5h1v1h-1zM1 6h1v1h-1z"/>
+<path fill="#dd995b" d="M2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM6 4h1v1h-1zM7 4h1v1h-1zM8 4h1v1h-1zM9 4h1v1h-1zM10 4h1v1h-1zM14 4h1v1h-1zM15 4h1v1h-1zM16 4h1v1h-1zM17 4h1v1h-1zM18 4h1v1h-1zM19 4h1v1h-1zM20 4h1v1h-1zM21 4h1v1h-1zM22 4h1v1h-1zM23 4h1v1h-1zM24 4h1v1h-1zM25 4h1v1h-1zM26 4h1v1h-1zM27 4h1v1h-1z"/>
+<path fill="#92abb9" d="M12 3h1v1h-1zM13 3h1v1h-1zM14 3h1v1h-1zM15 3h1v1h-1z"/>
+<path fill="#e1ebea" d="M16 3h1v1h-1zM17 3h1v1h-1zM18 3h1v1h-1zM19 3h1v1h-1zM20 3h1v1h-1zM21 3h1v1h-1zM22 3h1v1h-1zM23 3h1v1h-1zM24 3h1v1h-1zM25 3h1v1h-1zM26 3h1v1h-1zM27 3h1v1h-1zM28 3h1v1h-1zM29 3h1v1h-1zM30 3h1v1h-1zM31 3h1v1h-1zM32 3h1v1h-1zM33 3h1v1h-1zM34 3h1v1h-1zM35 3h1v1h-1z"/>
+<path fill="#a75f3a" d="M2 4h1v1h-1zM3 4h1v1h-1zM14 5h1v1h-1zM15 5h1v1h-1zM16 5h1v1h-1zM17 5h1v1h-1zM18 5h1v1h-1zM19 5h1v1h-1zM20 5h1v1h-1zM21 5h1v1h-1zM22 5h1v1h-1zM23 5h1v1h-1zM24 5h1v1h-1zM25 5h1v1h-1zM26 5h1v1h-1z"/>
+<path fill="#4c657a" d="M12 4h1v1h-1zM12 5h1v1h-1zM13 5h1v1h-1z"/>
+<path fill="#693e31" d="M2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM5 5h1v1h-1zM6 5h1v1h-1zM7 5h1v1h-1zM8 5h1v1h-1zM9 5h1v1h-1zM10 5h1v1h-1zM2 6h1v1h-1zM3 6h1v1h-1zM4 6h1v1h-1zM5 6h1v1h-1z"/>
+</g>
+<rect x="23" y="93" width="51" height="23" fill="#151d2a" stroke="#75e0cd" stroke-width="1"/>
+<g id="Frost" transform="translate(26.6667 100.667) scale(1)" shape-rendering="crispEdges">
+<path fill="#101722" d="M2 0h1v1h-1zM3 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM6 0h1v1h-1zM7 0h1v1h-1zM8 0h1v1h-1zM39 0h1v1h-1zM40 0h1v1h-1zM41 0h1v1h-1zM42 0h1v1h-1zM1 1h1v1h-1zM9 1h1v1h-1zM10 1h1v1h-1zM11 1h1v1h-1zM12 1h1v1h-1zM13 1h1v1h-1zM29 1h1v1h-1zM30 1h1v1h-1zM31 1h1v1h-1zM32 1h1v1h-1zM33 1h1v1h-1zM34 1h1v1h-1zM35 1h1v1h-1zM36 1h1v1h-1zM37 1h1v1h-1zM38 1h1v1h-1zM43 1h1v1h-1zM0 2h1v1h-1zM43 2h1v1h-1zM0 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM6 3h1v1h-1zM7 3h1v1h-1zM28 3h1v1h-1zM29 3h1v1h-1zM30 3h1v1h-1zM31 3h1v1h-1zM32 3h1v1h-1zM33 3h1v1h-1zM34 3h1v1h-1zM35 3h1v1h-1zM36 3h1v1h-1zM37 3h1v1h-1zM38 3h1v1h-1zM39 3h1v1h-1zM40 3h1v1h-1zM41 3h1v1h-1zM42 3h1v1h-1zM0 4h1v1h-1zM3 4h1v1h-1zM7 4h1v1h-1zM11 4h1v1h-1zM12 4h1v1h-1zM15 4h1v1h-1zM16 4h1v1h-1zM21 4h1v1h-1zM24 4h1v1h-1zM25 4h1v1h-1zM26 4h1v1h-1zM0 5h1v1h-1zM2 5h1v1h-1zM8 5h1v1h-1zM9 5h1v1h-1zM10 5h1v1h-1zM12 5h1v1h-1zM15 5h1v1h-1zM16 5h1v1h-1zM21 5h1v1h-1zM0 6h1v1h-1zM1 6h1v1h-1zM11 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM20 6h1v1h-1zM11 7h1v1h-1zM12 7h1v1h-1zM13 7h1v1h-1zM16 7h1v1h-1zM17 7h1v1h-1zM18 7h1v1h-1zM19 7h1v1h-1z"/>
+<path fill="#c9ebea" d="M2 1h1v1h-1zM3 1h1v1h-1zM16 1h1v1h-1zM17 1h1v1h-1zM18 1h1v1h-1zM19 1h1v1h-1zM20 1h1v1h-1zM21 1h1v1h-1zM22 1h1v1h-1zM23 1h1v1h-1zM24 1h1v1h-1zM25 1h1v1h-1zM26 1h1v1h-1zM27 1h1v1h-1zM28 1h1v1h-1zM39 1h1v1h-1zM40 1h1v1h-1zM41 1h1v1h-1zM10 2h1v1h-1zM11 2h1v1h-1zM12 2h1v1h-1zM29 2h1v1h-1zM30 2h1v1h-1zM31 2h1v1h-1zM32 2h1v1h-1zM33 2h1v1h-1zM34 2h1v1h-1zM35 2h1v1h-1zM36 2h1v1h-1zM37 2h1v1h-1zM38 2h1v1h-1z"/>
+<path fill="#6391a6" d="M4 1h1v1h-1zM5 1h1v1h-1zM6 1h1v1h-1zM7 1h1v1h-1zM8 1h1v1h-1zM14 1h1v1h-1zM15 1h1v1h-1zM42 1h1v1h-1zM1 2h1v1h-1zM2 2h1v1h-1zM7 2h1v1h-1zM8 2h1v1h-1zM9 2h1v1h-1zM13 2h1v1h-1zM14 2h1v1h-1zM18 2h1v1h-1zM20 2h1v1h-1zM21 2h1v1h-1zM22 2h1v1h-1zM24 2h1v1h-1zM26 2h1v1h-1zM27 2h1v1h-1zM28 2h1v1h-1zM42 2h1v1h-1zM1 3h1v1h-1zM8 3h1v1h-1zM9 3h1v1h-1zM10 3h1v1h-1zM15 3h1v1h-1zM16 3h1v1h-1zM17 3h1v1h-1zM18 3h1v1h-1zM19 3h1v1h-1zM20 3h1v1h-1zM21 3h1v1h-1zM22 3h1v1h-1zM23 3h1v1h-1zM24 3h1v1h-1zM25 3h1v1h-1zM26 3h1v1h-1zM8 4h1v1h-1zM14 4h1v1h-1zM17 5h1v1h-1zM18 5h1v1h-1zM17 6h1v1h-1z"/>
+<path fill="#304259" d="M3 2h1v1h-1zM4 2h1v1h-1zM5 2h1v1h-1zM6 2h1v1h-1zM15 2h1v1h-1zM16 2h1v1h-1zM17 2h1v1h-1zM19 2h1v1h-1zM23 2h1v1h-1zM25 2h1v1h-1zM39 2h1v1h-1zM40 2h1v1h-1zM41 2h1v1h-1zM2 3h1v1h-1zM11 3h1v1h-1zM12 3h1v1h-1zM27 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM9 4h1v1h-1zM10 4h1v1h-1zM13 4h1v1h-1zM17 4h1v1h-1zM18 4h1v1h-1zM19 4h1v1h-1zM20 4h1v1h-1zM1 5h1v1h-1zM13 5h1v1h-1zM14 5h1v1h-1zM19 5h1v1h-1zM20 5h1v1h-1zM12 6h1v1h-1zM13 6h1v1h-1zM18 6h1v1h-1zM19 6h1v1h-1z"/>
+<path fill="#f7af4d" d="M13 3h1v1h-1zM14 3h1v1h-1z"/>
+</g>
+<rect x="82" y="67" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="76.0" fill="#ede9d7" text-anchor="middle">弹道伤害</text>
+<rect x="82" y="88" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="97.0" fill="#ede9d7" text-anchor="middle">装填机动</text>
+<rect x="82" y="109" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="118.0" fill="#ede9d7" text-anchor="middle">模式射速</text>
+<rect x="82" y="130" width="66" height="18" fill="#75e0cd" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="139.0" fill="#0b0f18" text-anchor="middle">后坐散布</text>
+<rect x="82" y="151" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="160.0" fill="#ede9d7" text-anchor="middle">伤害曲线</text>
+<rect x="82" y="172" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="181.0" fill="#ede9d7" text-anchor="middle">声噪设置</text>
+<rect x="82" y="193" width="66" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="115.0" y="202.0" fill="#ede9d7" text-anchor="middle">配件槽位</text>
+<text x="155" y="76" fill="#ede9d7" text-anchor="start">武器名称</text>
+<rect x="192" y="68" width="263" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="323.5" y="75.5" fill="#ede9d7" text-anchor="middle">霜降</text>
+<text x="156" y="96.5" fill="#ede9d7" text-anchor="start">跳跃倍率</text>
+<rect x="227" y="89" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="96.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="89" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="96.5" fill="#ede9d7" text-anchor="middle">33.6</text>
+<rect x="285" y="89" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="96.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="306" y="96.5" fill="#ede9d7" text-anchor="start">后坐恢复×</text>
+<rect x="377" y="89" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="384.0" y="96.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="392" y="89" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="413.0" y="96.5" fill="#ede9d7" text-anchor="middle">1</text>
+<rect x="435" y="89" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="442.0" y="96.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="156" y="115.5" fill="#ede9d7" text-anchor="start">后坐延迟秒</text>
+<rect x="227" y="108" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="115.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="108" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="115.5" fill="#ede9d7" text-anchor="middle">0</text>
+<rect x="285" y="108" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="115.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="306" y="115.5" fill="#ede9d7" text-anchor="start">扩散量/发</text>
+<rect x="377" y="108" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="384.0" y="115.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="392" y="108" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="413.0" y="115.5" fill="#ede9d7" text-anchor="middle">0.1667</text>
+<rect x="435" y="108" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="442.0" y="115.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="156" y="134.5" fill="#ede9d7" text-anchor="start">散布恢复/秒</text>
+<rect x="227" y="127" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="134.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="127" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="134.5" fill="#ede9d7" text-anchor="middle">1.2</text>
+<rect x="285" y="127" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="134.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="306" y="134.5" fill="#ede9d7" text-anchor="start">恢复延迟秒</text>
+<rect x="377" y="127" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="384.0" y="134.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="392" y="127" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="413.0" y="134.5" fill="#ede9d7" text-anchor="middle">0.22</text>
+<rect x="435" y="127" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="442.0" y="134.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="156" y="153.5" fill="#ede9d7" text-anchor="start">腰射偏移×</text>
+<rect x="227" y="146" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="153.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="146" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="153.5" fill="#ede9d7" text-anchor="middle">1</text>
+<rect x="285" y="146" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="153.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="306" y="153.5" fill="#ede9d7" text-anchor="start">开镜偏移×</text>
+<rect x="377" y="146" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="384.0" y="153.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="392" y="146" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="413.0" y="153.5" fill="#ede9d7" text-anchor="middle">1</text>
+<rect x="435" y="146" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="442.0" y="153.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="156" y="172.5" fill="#ede9d7" text-anchor="start">击退距离px</text>
+<rect x="227" y="165" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="172.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="165" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="172.5" fill="#ede9d7" text-anchor="middle">0</text>
+<rect x="285" y="165" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="172.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="306" y="172.5" fill="#ede9d7" text-anchor="start">受击稳定%</text>
+<rect x="377" y="165" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="384.0" y="172.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="392" y="165" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="413.0" y="172.5" fill="#ede9d7" text-anchor="middle">100</text>
+<rect x="435" y="165" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="442.0" y="172.5" fill="#ede9d7" text-anchor="middle">+</text>
+<text x="156" y="191.5" fill="#ede9d7" text-anchor="start">枪口火光×</text>
+<rect x="227" y="184" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="234.0" y="191.5" fill="#ede9d7" text-anchor="middle">−</text>
+<rect x="242" y="184" width="42" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="263.0" y="191.5" fill="#ede9d7" text-anchor="middle">1</text>
+<rect x="285" y="184" width="14" height="15" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="292.0" y="191.5" fill="#ede9d7" text-anchor="middle">+</text>
+<rect x="452" y="86" width="4" height="116" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<rect x="452" y="151" width="4" height="51" fill="#75e0cd" stroke="#30404e" stroke-width=".6"/>
+<text x="155" y="211" fill="#75e0cd" text-anchor="start">姿势值乘基础偏移 · 稳定100%无扰动 · 击退按整发分摊</text>
+<rect x="22" y="222" width="56" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="50.0" y="231.0" fill="#ede9d7" text-anchor="middle">返回</text>
+<rect x="80" y="222" width="37" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="98.5" y="231.0" fill="#ede9d7" text-anchor="middle">重读</text>
+<rect x="119" y="222" width="45" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="141.5" y="231.0" fill="#ede9d7" text-anchor="middle">对局规则</text>
+<rect x="166" y="222" width="96" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="214.0" y="231.0" fill="#ede9d7" text-anchor="middle">整把恢复默认</text>
+<rect x="268" y="222" width="96" height="18" fill="#0b0f18" stroke="#30404e" stroke-width=".6"/>
+<text x="316.0" y="231.0" fill="#ede9d7" text-anchor="middle">本页恢复默认</text>
+<rect x="370" y="222" width="88" height="18" fill="#75e0cd" stroke="#30404e" stroke-width=".6"/>
+<text x="414.0" y="231.0" fill="#0b0f18" text-anchor="middle">应用并保存</text>
+</svg>

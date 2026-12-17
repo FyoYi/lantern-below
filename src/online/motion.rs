@@ -45,6 +45,7 @@ pub(super) struct Prediction {
     last_tick: Option<u32>,
     last_movement: Vec2,
     recoil: Option<Recoil>,
+    impulse: Vec2,
 }
 
 impl Prediction {
@@ -52,6 +53,15 @@ impl Prediction {
     // Only a speculative local shot starts a new displacement here.
     pub fn on_predicted_shot(&mut self, aim: Vec2) {
         self.recoil = Some(Recoil::new(aim));
+    }
+
+    pub fn on_immediate_recoil(&mut self, delta: Vec2) {
+        self.impulse += delta;
+    }
+
+    pub fn cancel_recoil(&mut self) {
+        self.recoil = None;
+        self.impulse = Vec2::ZERO;
     }
 
     pub fn reconcile(
@@ -195,7 +205,9 @@ impl Prediction {
                 &mut self.recoil,
                 SIM_STEP,
                 p.carbine.settings[Field::Recoil] * p.carbine.recoil_mult,
+                p.carbine.settings,
             );
+            intent.recoil += std::mem::take(&mut self.impulse);
             total += intent.apply(p, map);
             self.steps.push_back(intent);
             if self.steps.len() > 120 {

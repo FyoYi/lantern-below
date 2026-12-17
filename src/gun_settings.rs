@@ -87,10 +87,27 @@ pub enum Field {
     AimWalkMax,
     AirSpread,
     RoundLoadTime,
+    Flash,
+    Stability,
+    Push,
+    AdsSpread,
+    HipSpread,
+    DecayDelay,
+    Decay,
+    Bloom,
+    RecoveryDelay,
+    Recovery,
+    StowTime,
+    DrawTime,
+    Zoom,
+    AdsTurn,
+    ReloadMove,
+    AdsMove,
+    MoveScale,
 }
 
 impl Field {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 50] = [
         Self::Damage,
         Self::Capacity,
         Self::Offset,
@@ -124,10 +141,44 @@ impl Field {
         Self::AimWalkMax,
         Self::AirSpread,
         Self::RoundLoadTime,
+        Self::Flash,
+        Self::Stability,
+        Self::Push,
+        Self::AdsSpread,
+        Self::HipSpread,
+        Self::DecayDelay,
+        Self::Decay,
+        Self::Bloom,
+        Self::RecoveryDelay,
+        Self::Recovery,
+        Self::StowTime,
+        Self::DrawTime,
+        Self::Zoom,
+        Self::AdsTurn,
+        Self::ReloadMove,
+        Self::AdsMove,
+        Self::MoveScale,
     ];
 
     pub fn label(self, language: Language) -> &'static str {
         let (en, zh) = match self {
+            Self::MoveScale => ("MOVE SCALE", "持枪移速×"),
+            Self::AdsMove => ("ADS MOVE", "开镜移速×"),
+            Self::ReloadMove => ("RELOAD MOVE", "换弹移速×"),
+            Self::AdsTurn => ("ADS TURN", "开镜转速×"),
+            Self::Zoom => ("ZOOM", "开镜倍率×"),
+            Self::DrawTime => ("DRAW TIME S", "切入秒"),
+            Self::StowTime => ("STOW TIME S", "收起秒"),
+            Self::Recovery => ("RECOVERY", "后坐恢复×"),
+            Self::RecoveryDelay => ("RECOVERY DELAY S", "后坐延迟秒"),
+            Self::Bloom => ("BLOOM/SHOT", "扩散量/发"),
+            Self::Decay => ("DECAY/S", "散布恢复/秒"),
+            Self::DecayDelay => ("DECAY DELAY S", "恢复延迟秒"),
+            Self::HipSpread => ("HIP SPREAD", "腰射偏移×"),
+            Self::AdsSpread => ("ADS SPREAD", "开镜偏移×"),
+            Self::Push => ("PUSH PX", "击退距离px"),
+            Self::Stability => ("STABILITY %", "受击稳定%"),
+            Self::Flash => ("FLASH X", "枪口火光×"),
             Self::IdleMin => ("STILL MIN", "静止下限"),
             Self::IdleMax => ("STILL MAX", "静止上限"),
             Self::WalkMin => ("WALK MIN", "步行下限"),
@@ -140,13 +191,13 @@ impl Field {
             Self::AimWalkMax => ("ADS WALK MAX", "瞄准步行上限"),
             Self::AirSpread => ("AIRBORNE", "跳跃倍率"),
             Self::RoundLoadTime => ("ROUND LOAD S", "单颗装填（秒）"),
-            Self::AimLook => ("AIM LOOK", "瞄准镜头距离"),
+            Self::AimLook => ("LOOK PX", "镜头前探px"),
             Self::Damage => ("PELLET DAMAGE", "单颗弹丸伤害"),
             Self::Capacity => ("CAPACITY", "弹匣容量"),
             Self::Offset => ("OFFSET °", "偏移量（度）"),
             Self::Weight => ("WEIGHT", "枪械重量"),
             Self::AimTime => ("AIM TIME S", "瞄准耗时（秒）"),
-            Self::Range => ("RANGE", "射程"),
+            Self::Range => ("RANGE PX", "最大射程px"),
             Self::Pellets => ("PELLETS", "每发弹丸数"),
             Self::MuzzleSpread => ("MUZZLE ARC °", "枪口散布（度）"),
             Self::Speed => ("SPEED U/S", "弹速（单位/秒）"),
@@ -165,6 +216,23 @@ impl Field {
 
     pub const fn limits(self) -> (f32, f32, f32) {
         match self {
+            Self::MoveScale => (0.0, 4.0, 0.01),
+            Self::AdsMove => (0.0, 4.0, 0.01),
+            Self::ReloadMove => (0.0, 4.0, 0.01),
+            Self::AdsTurn => (0.0, 4.0, 0.01),
+            Self::Zoom => (1.0, 4.0, 0.01),
+            Self::DrawTime => (0.0, 5.0, 0.01),
+            Self::StowTime => (0.0, 5.0, 0.01),
+            Self::Recovery => (0.05, 10.0, 0.01),
+            Self::RecoveryDelay => (0.0, 5.0, 0.01),
+            Self::Bloom => (0.0, 1.0, 0.01),
+            Self::Decay => (0.0, 10.0, 0.01),
+            Self::DecayDelay => (0.0, 5.0, 0.01),
+            Self::HipSpread => (0.0, 5.0, 0.01),
+            Self::AdsSpread => (0.0, 5.0, 0.01),
+            Self::Push => (0.0, 100.0, 1.0),
+            Self::Stability => (0.0, 100.0, 1.0),
+            Self::Flash => (0.0, 4.0, 0.01),
             Self::IdleMin
             | Self::IdleMax
             | Self::WalkMin
@@ -187,7 +255,7 @@ impl Field {
             Self::Pellets => (1.0, 32.0, 1.0),
             Self::MuzzleSpread => (0.0, 90.0, 0.1),
             Self::Speed => (20.0, 30000.0, 100.0),
-            Self::Rate => (0.1, 25.0, 0.1),
+            Self::Rate => (0.1, 1. / 0.03, 0.1),
             Self::ReloadTime => (0.05, 10.0, 0.05),
             Self::Recoil => (0.0, 20.0, 0.25),
             Self::CameraShake => (0.0, 5.0, 0.05),
@@ -212,6 +280,23 @@ impl Field {
 
     pub const fn json_key(self) -> &'static str {
         match self {
+            Self::MoveScale => "move_scale",
+            Self::AdsMove => "ads_move",
+            Self::ReloadMove => "reload_move",
+            Self::AdsTurn => "ads_turn",
+            Self::Zoom => "zoom",
+            Self::DrawTime => "draw_time",
+            Self::StowTime => "stow_time",
+            Self::Recovery => "recovery",
+            Self::RecoveryDelay => "recovery_delay",
+            Self::Bloom => "bloom",
+            Self::Decay => "decay",
+            Self::DecayDelay => "decay_delay",
+            Self::HipSpread => "hip_spread",
+            Self::AdsSpread => "ads_spread",
+            Self::Push => "push",
+            Self::Stability => "stability",
+            Self::Flash => "flash",
             Self::Damage => "damage",
             Self::Capacity => "capacity",
             Self::Offset => "offset",
@@ -500,7 +585,7 @@ impl GunSettings {
         } else {
             1.
         };
-        values[base.len()..].copy_from_slice(&[
+        values[base.len()..33].copy_from_slice(&[
             hip,
             1.3 * hip,
             1.25 * hip,
@@ -514,6 +599,30 @@ impl GunSettings {
             2.4 * hip,
             0.55,
         ]);
+        values[Field::MoveScale as usize] = 1.0;
+        values[Field::AdsMove as usize] = 1.0;
+        values[Field::ReloadMove as usize] = 1.0;
+        values[Field::AdsTurn as usize] = 1.0;
+        values[Field::Zoom as usize] = 1.0;
+        values[Field::DrawTime as usize] = 0.32;
+        values[Field::StowTime as usize] = 0.0;
+        values[Field::Recovery as usize] = 1.0;
+        values[Field::RecoveryDelay as usize] = 0.0;
+        values[Field::Bloom as usize] = 1. / 6.;
+        values[Field::Decay as usize] = 1.2;
+        values[Field::DecayDelay as usize] = 0.22;
+        values[Field::HipSpread as usize] = 1.0;
+        values[Field::AdsSpread as usize] = 1.0;
+        values[Field::Push as usize] = 0.0;
+        values[Field::Stability as usize] = 100.0;
+        values[Field::Flash as usize] = if gun == Gun::Crossbow { 0. } else { 1. };
+        if let Gun::Catalog(i) = gun {
+            values[Field::DrawTime as usize] = match crate::weapon::FIREARMS[i].group {
+                "pistols" => 0.24,
+                "smgs" => 0.26,
+                _ => 0.32,
+            };
+        }
         Self {
             values,
             curve: DamageCurve::preset(gun),
@@ -580,6 +689,32 @@ impl GunSettings {
         }
     }
 
+    pub fn rate(self, mode: FireMode) -> f32 {
+        if mode == FireMode::Burst {
+            3. / (2. * self[Field::BurstSpacing] + self[Field::BurstInterval])
+        } else {
+            self[mode.interval_field()].recip()
+        }
+    }
+    pub fn set_rate(&mut self, mode: FireMode, rate: f32) {
+        if !rate.is_finite() {
+            return;
+        }
+        if mode == FireMode::Burst {
+            // Avoid rounding the cycle to f32 before subtracting both inner gaps.
+            // At 10 r/s with 50 ms spacing that costs an extra 60 Hz tick.
+            let cycle = 3. / f64::from(rate.clamp(0.1, 1. / 0.03));
+            let total = cycle as f32;
+            let spacing = self[Field::BurstSpacing].clamp(
+                ((total - 10.) / 2.).max(0.03),
+                ((total - 0.03) / 2.).max(0.03),
+            );
+            self.set(Field::BurstSpacing, spacing);
+            self.set(Field::BurstInterval, (cycle - 2. * f64::from(spacing)) as f32);
+        } else {
+            self.set(mode.interval_field(), rate.max(0.1).recip());
+        }
+    }
     pub fn capacity(self) -> u8 {
         self[Field::Capacity] as u8
     }
@@ -593,7 +728,7 @@ impl GunSettings {
     }
 
     pub fn move_scale(self) -> f32 {
-        (1.0 + (self[Field::Weight] - 1.0) * 0.12).recip()
+        self[Field::MoveScale] * (1.0 + (self[Field::Weight] - 1.0) * 0.12).recip()
     }
 
     pub fn apply_json(&mut self, root: &JsonValue) {
@@ -626,6 +761,14 @@ impl GunSettings {
         }
     }
 
+    pub fn legacy_json(self) -> JsonValue {
+        let mut value = self.to_json();
+        if let JsonValue::Object(entries) = &mut value {
+            entries.retain(|(key, _)| !Field::ALL[33..].iter().any(|f| f.json_key() == key));
+            entries[Field::Rate as usize].1 = JsonValue::Number(self[Field::Rate] as f64);
+        }
+        value
+    }
     pub fn to_json(self) -> JsonValue {
         let mut entries = Vec::with_capacity(Field::ALL.len() + 1);
         for field in Field::ALL {
@@ -635,7 +778,14 @@ impl GunSettings {
             ) {
                 JsonValue::Bool(self[field] != 0.0)
             } else {
-                JsonValue::Number(f64::from(self[field]))
+                JsonValue::Number(f64::from(if field == Field::Rate {
+                    [FireMode::Auto, FireMode::Single, FireMode::Burst]
+                        .into_iter()
+                        .find(|&m| self.mode_enabled(m))
+                        .map_or(self[field], |m| self.rate(m))
+                } else {
+                    self[field]
+                }))
             };
             entries.push((field.json_key().to_owned(), val));
         }
@@ -667,7 +817,13 @@ pub struct Tuning {
 impl Default for Tuning {
     fn default() -> Self {
         Self {
-            catalog: std::array::from_fn(|i| GunSettings::defaults(Gun::Catalog(i))),
+            catalog: std::array::from_fn(|i| {
+                if crate::weapon::FIREARMS[i].kind == crate::weapon::WeaponKind::Frost {
+                    GunSettings::factory(Gun::Catalog(i))
+                } else {
+                    GunSettings::defaults(Gun::Catalog(i))
+                }
+            }),
             carbine: GunSettings::defaults(Gun::Carbine),
             shotgun: GunSettings::defaults(Gun::Shotgun),
             crossbow: GunSettings::defaults(Gun::Crossbow),
@@ -742,7 +898,15 @@ impl Tuning {
                 Gun::Shotgun => self.shotgun,
                 Gun::Crossbow => self.crossbow,
             };
-            settings.to_json().save_changes(&file, &previous.gun_mut(gun).to_json())?;
+            let next = settings.to_json();
+            let mut before = previous.gun_mut(gun).to_json();
+            // Editing one mode in a rate-only file must not reset another mode on reload.
+            if next.get("rate") != before.get("rate")
+                && let JsonValue::Object(fields) = &mut before
+            {
+                fields.retain(|(k, _)| !matches!(k.as_str(), "single_interval" | "auto_interval"));
+            }
+            next.save_changes(&file, &before)?;
         }
         Ok(())
     }
@@ -885,13 +1049,14 @@ pub struct Aim {
     running: bool,
     pressure: f32,
     hold: f32,
+    decay: f32,
 }
 
 impl Aim {
     pub fn advance(&mut self, dt: f32, request: bool, airborne: bool, aim_time: f32) {
         let decay = (dt - self.hold).max(0.0);
         self.hold = (self.hold - dt).max(0.0);
-        self.pressure = (self.pressure - decay * 1.2).max(0.0);
+        self.pressure = (self.pressure - decay * self.decay).max(0.0);
         self.airborne = airborne;
         self.requested = request;
         if !airborne || !request {
@@ -936,14 +1101,16 @@ impl Aim {
                 spread(Field::AimIdleMin, Field::AimIdleMax)
             };
             let raised = self.pose_progress();
-            hip * (1. - raised) + shouldered * raised
+            hip * settings[Field::HipSpread] * (1. - raised)
+                + shouldered * settings[Field::AdsSpread] * raised
         };
         (settings[Field::Offset] * factor).min(180.).to_radians()
     }
 
-    pub fn fired(&mut self) {
-        self.pressure = (self.pressure + 1.0 / 6.0).min(1.0);
-        self.hold = 0.22;
+    pub fn fired(&mut self, settings: GunSettings) {
+        self.decay = settings[Field::Decay];
+        self.pressure = (self.pressure + settings[Field::Bloom]).min(1.0);
+        self.hold = settings[Field::DecayDelay];
     }
 }
 
@@ -952,4 +1119,90 @@ pub fn random_direction(center: Vec2, half_angle: f32) -> Vec2 {
         return center;
     }
     center.rotate(Vec2::from_angle(rand::gen_range(-half_angle, half_angle)))
+}
+
+#[test]
+fn gun_lab_pressure() {
+    use Field::*;
+    let mut s = GunSettings::factory(Gun::Carbine);
+    let mut a = Aim::default();
+    a.fired(s);
+    assert_eq!(a.pressure, 1. / 6.);
+    a.advance(0.27, false, false, 1.);
+    assert!((a.pressure - 0.10666667).abs() < 0.0001);
+    for (f, v) in [
+        (Bloom, 0.5),
+        (Decay, 2.),
+        (DecayDelay, 0.1),
+        (HipSpread, 2.),
+        (AdsSpread, 0.5),
+        (Offset, 4.),
+    ] {
+        s.set(f, v);
+    }
+    a = Aim::default();
+    a.fired(s);
+    assert_eq!(a.pressure, 0.5);
+    a.advance(0.05, false, false, 1.);
+    assert_eq!(a.pressure, 0.5);
+    a.advance(0.15, false, false, 1.);
+    assert!((a.pressure - 0.3).abs() < 0.0001);
+    for (i, (lo, hi)) in [
+        (IdleMin, IdleMax),
+        (WalkMin, WalkMax),
+        (RunMin, RunMax),
+        (AimIdleMin, AimIdleMax),
+        (AimWalkMin, AimWalkMax),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.set(lo, 2.);
+        s.set(hi, 4.);
+        a.set_movement(i == 1 || i == 2 || i == 4, i == 2);
+        a.advance(0., false, false, 1.);
+        a.shoulder = if i >= 3 { 1. } else { 0. };
+        let mut reference=s;
+        reference.set(HipSpread,1.);
+        reference.set(AdsSpread,1.);
+        assert!((a.half_angle(reference).to_degrees()-10.4).abs()<0.001);
+        let angle = a.half_angle(s).to_degrees();
+        assert!((angle - if i >= 3 { 5.2 } else { 20.8 }).abs() < 0.001);
+    }
+    s.set(AirSpread, 3.);
+    a.advance(0., false, true, 1.);
+    assert!(
+        (a.half_angle(s).to_degrees() - 12. * crate::balance::combat_balance().air_scale).abs()
+            < 0.001
+    );
+    let decay_sample = |delay, speed| {
+        let mut t=s;
+        t.set(DecayDelay,delay);
+        t.set(Decay,speed);
+        let mut aim=Aim::default();
+        aim.fired(t);
+        aim.advance(0.30,false,false,1.);
+        aim.pressure
+    };
+    let samples=[decay_sample(0.22,1.2),decay_sample(0.1,1.2),decay_sample(0.1,2.)];
+    for (p,v) in samples.into_iter().zip([0.404,0.26,0.1]) { assert!((p-v).abs()<0.001); }
+    println!("pressure 0.166667->0.5; t=.3 {samples:?}; hip=10.4->20.8 ads=10.4->5.2");
+    s.apply_json(&JsonValue::parse(r#"{"rate":4,"single_interval":0.4}"#).unwrap());
+    assert_eq!(s[AutoInterval], 0.25);
+    assert_eq!(s[SingleInterval], 0.4);
+    for m in FireMode::ALL {
+        s.set_mode_enabled(m, true);
+        s.set(BurstSpacing, 0.1);
+        s.set_rate(m, 6.);
+        assert!((s.rate(m) - 6.).abs() < 0.001);
+        let mut c = FireControl::new(m, s);
+        let gaps = [4, 3, 2].map(|n| c.after_shot(m, s, n));
+        if m == FireMode::Burst {
+            assert_eq!(gaps, [0.1, 0.1, 0.3]);
+        } else {
+            assert_eq!(gaps, [1. / 6.; 3]);
+        }
+        s.set(m.interval_field(), 0.5);
+        assert!((s.rate(m) - if m == FireMode::Burst { 3. / 0.7 } else { 2. }).abs() < 0.001);
+    }
 }

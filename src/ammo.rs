@@ -11,15 +11,17 @@ pub enum AmmoCaliber {
     Mm762 = 2,   // 7.62x51mm NATO (Sniper Rifle)
     Gauge12 = 3, // 12 Gauge 00 Buckshot (Pump Shotgun)
     Bolt = 4,    // Carbon Crossbow Bolt (Crossbow)
+    Magnum = 5,
 }
 
 impl AmmoCaliber {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Mm9,
         Self::Mm556,
         Self::Mm762,
         Self::Gauge12,
         Self::Bolt,
+        Self::Magnum,
     ];
 
     pub const fn index(self) -> usize {
@@ -35,6 +37,7 @@ impl AmmoCaliber {
             WeaponKind::Pistol => b.pistol_caliber,
             WeaponKind::Rifle => b.rifle_caliber,
             WeaponKind::Catalog2 => b.catalog2_caliber,
+            WeaponKind::Frost => b.frost_caliber,
             _ => return None,
         };
         Self::ALL.get(index.round() as usize).copied()
@@ -48,6 +51,7 @@ impl AmmoCaliber {
             WeaponKind::Pistol => b.pistol_starting_ammo,
             WeaponKind::Rifle => b.rifle_starting_ammo,
             WeaponKind::Catalog2 => b.catalog2_starting_ammo,
+            WeaponKind::Frost => b.frost_starting_ammo,
             _ => 0.,
         })
         .round() as u16
@@ -63,6 +67,8 @@ impl AmmoCaliber {
             (Self::Gauge12, Language::English) => "12 GAUGE 00 BUCK",
             (Self::Gauge12, Language::SimplifiedChinese) => "12号 00鹿弹",
             (Self::Bolt, Language::English) => "CARBON BOLT",
+            (Self::Magnum, Language::English) => ".300 MAGNUM",
+            (Self::Magnum, Language::SimplifiedChinese) => ".300 马格南",
             (Self::Bolt, Language::SimplifiedChinese) => "碳纤维重弩箭",
         }
     }
@@ -75,6 +81,8 @@ impl AmmoCaliber {
             (Self::Gauge12, Language::English) => "12 GA",
             (Self::Gauge12, Language::SimplifiedChinese) => "12号",
             (Self::Bolt, Language::English) => "BOLT",
+            (Self::Magnum, Language::English) => ".300 MAG",
+            (Self::Magnum, Language::SimplifiedChinese) => ".300 马格南",
             (Self::Bolt, Language::SimplifiedChinese) => "弩箭",
         }
     }
@@ -85,6 +93,7 @@ impl AmmoCaliber {
             Self::Mm556 => 90,
             Self::Mm762 => 45,
             Self::Gauge12 => 24,
+            Self::Magnum => 12,
             Self::Bolt => 18,
         }
     }
@@ -96,6 +105,7 @@ impl AmmoCaliber {
             Self::Mm556 => bal.ammo_box_556,
             Self::Mm762 => bal.ammo_box_762,
             Self::Gauge12 => bal.ammo_box_shell,
+            Self::Magnum => 8,
             Self::Bolt => bal.ammo_box_bolt,
         }
     }
@@ -107,6 +117,7 @@ impl AmmoCaliber {
             Self::Mm556 => bal.ammo_start_556,
             Self::Mm762 => bal.ammo_start_762,
             Self::Gauge12 => bal.ammo_start_shell,
+            Self::Magnum => 0,
             Self::Bolt => bal.ammo_start_bolt,
         }
     }
@@ -121,6 +132,7 @@ impl AmmoCaliber {
             Self::Mm556 => (count * 7).div_ceil(10), // 0.7 / round (30 rds = 21)
             Self::Mm762 => (count * 12).div_ceil(10), // 1.2 / round (15 rds = 18)
             Self::Gauge12 => (count * 15).div_ceil(10), // 1.5 / round (8 rds = 12)
+            Self::Magnum => count.saturating_mul(2),
             Self::Bolt => count * 2,                 // 2.0 / bolt  (6 bolts = 12)
         }
     }
@@ -148,6 +160,7 @@ impl AmmoCaliber {
             Self::Mm556 => Color::new(0.42, 0.82, 0.54, 1.0),   // NATO green-brass
             Self::Mm762 => Color::new(0.86, 0.56, 0.30, 1.0),   // copper-bronze
             Self::Gauge12 => Color::new(0.84, 0.30, 0.28, 1.0), // crimson hull
+            Self::Magnum => Color::new(0.68, 0.87, 1.0, 1.0),
             Self::Bolt => Color::new(0.42, 0.80, 0.90, 1.0),    // cyan-steel fletching
         }
     }

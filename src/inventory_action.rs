@@ -57,7 +57,7 @@ pub(crate) fn combat_slot_hit_rect(slot_idx: usize) -> Rect {
 }
 
 pub(crate) fn mod_cell_rect(slot_idx: usize, mod_slot: AttachmentSlot) -> Option<Rect> {
-    let i = mod_slot.index();
+    let i = mod_slot.display_index();
     match slot_idx {
         SLOT_PRIMARY_1 => {
             let (c, r) = ((i % 2) as f32, (i / 2) as f32);
@@ -106,7 +106,7 @@ pub(crate) fn resolve_drop_target(game: &Game, drag: DragState, pointer: Vec2) -
                 att.slot() == mod_slot
                     && matches!(
                         game.player.loadout.slot(idx).map(|s| s.item),
-                        Some(SlotItem::Weapon(w)) if game.player.profiles.attachment_slot_enabled(w, mod_slot)
+                        Some(SlotItem::Weapon(w)) if game.player.profiles.allows(w, att)
                     )
             } else {
                 false
@@ -120,7 +120,7 @@ pub(crate) fn resolve_drop_target(game: &Game, drag: DragState, pointer: Vec2) -
             if let InvItemKind::Attachment(att) = drag.item {
                 let valid = matches!(
                     game.player.loadout.slot(idx).map(|s| s.item),
-                    Some(SlotItem::Weapon(w)) if game.player.profiles.attachment_slot_enabled(w, att.slot())
+                    Some(SlotItem::Weapon(w)) if game.player.profiles.allows(w, att)
                 );
                 return DropTarget::ModSlot {
                     slot_idx: idx,
@@ -189,7 +189,18 @@ pub(crate) fn execute_drop(game: &mut Game, drag: DragState, pointer: Vec2) {
             match game.inv_equip_to_slot(idx, item) {
                 Ok(None) => {}
                 Ok(Some(displaced)) => return_leftover(game, drag.origin, displaced),
-                Err(returned) => restore_drag_with_item(game, drag.origin, returned),
+                Err(returned) => {
+                    if matches!(
+                        drag.origin,
+                        DragOrigin::Vicinity(crate::game::VicinityRef::SkirmishDrop(_))
+                    ) {
+                        if let Some(b) = &mut game.battle {
+                            b.refund_pickup(game.player.pos, returned.to_drop_item());
+                        }
+                    } else {
+                        restore_drag_with_item(game, drag.origin, returned);
+                    }
+                }
             }
         }
         DropTarget::ModSlot {

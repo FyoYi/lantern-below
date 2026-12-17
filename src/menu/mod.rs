@@ -1,6 +1,8 @@
 pub mod backdrop;
+mod codex_stats;
 pub mod config;
 pub mod pages;
+mod preview;
 pub mod settings_page;
 pub mod widgets;
 
@@ -282,6 +284,7 @@ pub struct FrameMenuContext<'a> {
     pub pointer: Vec2,
     pub esc_allowed: bool,
     pub weapons: &'a WeaponSprites,
+    pub gear: &'a crate::gear_art::GearSprites,
     pub tuning: &'a Tuning,
     pub profiles: &'a WeaponProfiles,
     pub stats: CareerStats,
@@ -474,6 +477,7 @@ impl MenuSystem {
                     settings.language,
                     ui_in,
                     ctx.weapons,
+                    ctx.gear,
                     ctx.tuning,
                     ctx.profiles,
                     &mut self.hover,

@@ -312,7 +312,7 @@ impl OnlineMatchState {
         let origin =
             self.game.player.render_grip_origin() + self.game.player_skin.grip_offset(facing_left);
         let pose = self.game.player.weapon_pose(w);
-        if w.magazine_fed() || w == WeaponKind::Shotgun {
+        if w.magazine_fed() || matches!(w, WeaponKind::Shotgun | WeaponKind::Crossbow) {
             let shot_origin = ShotOrigin::for_weapon(
                 w,
                 origin,
@@ -320,13 +320,20 @@ impl OnlineMatchState {
                 facing_left,
                 self.game.player.height + GRIP_HEIGHT,
             );
-            self.game.carbine_effects.spawn_shot_visuals(shot_origin);
+            let shot_origin =
+                shot_origin.with_flash(self.game.player.gun_for(w).map_or(1., |s| s[Field::Flash]));
+            if w == WeaponKind::Crossbow {
+                self.game.carbine_effects.flash_only(&shot_origin);
+            } else {
+                self.game.carbine_effects.spawn_shot_visuals(shot_origin);
+            }
         }
         if w == WeaponKind::Shotgun {
             self.game.player.shotgun.trigger_shot_visual();
             crate::client_app::shot_shake(&mut self.camera_shake, &self.game, w);
         } else if w == WeaponKind::Crossbow {
             self.game.player.crossbow.trigger_shot_visual();
+            crate::client_app::shot_shake(&mut self.camera_shake, &self.game, w);
         } else if w.magazine_fed() {
             self.game.player.carbine.trigger_shot_visual(aim);
             crate::client_app::shot_shake(&mut self.camera_shake, &self.game, w);
@@ -507,6 +514,7 @@ impl OnlineMatchState {
                 .drops
                 .iter()
                 .map(|d| GroundDrop {
+                    death: None,
                     landing: None,
                     id: d.id,
                     origin: vec2(d.x, d.y),
@@ -633,6 +641,7 @@ impl OnlineMatchState {
             let dir = Vec2::from_array(dir);
             if kind == WeaponKind::Crossbow {
                 self.game.crossbow_bolts.push(crate::game::CrossbowBolt {
+                    settings: self.game.player.crossbow.settings,
                     pos,
                     vel: dir,
                     height,
@@ -650,6 +659,9 @@ impl OnlineMatchState {
         if let Some(lf) = self.fighters[ls_idx].as_ref().map(|f| f.last) {
             if lf.hp < self.local_prev_hp - 0.05 && lf.hp > 0.0 {
                 self.local_hurt_flash = 0.16;
+                if self.game.player.active_stat(Field::Stability, 100.) < 100. {
+                    self.aim_dir = self.fighters[ls_idx].as_ref().unwrap().aim;
+                }
             }
             self.local_prev_hp = lf.hp;
 
@@ -671,11 +683,15 @@ impl OnlineMatchState {
                     self.predicted.local_reload = false;
                     self.predicted.reload = 0;
                     self.predicted.interrupt();
-                    self.game.player.apply_active_slot(false);
+                    self.motion.cancel_recoil();
                     self.game.player.start_switch();
+                    self.game.player.apply_active_slot(false);
                     self.game.player.grenade_hand.reset();
                 }
 
+                // Only reconcile an acknowledged selection. A rejected swap must not
+                // impose a second full draw, and respawn clears any previous lock.
+                self.game.player.switch_timer = snap.local_motion.switch_left;
                 let active_weapon = match loadout.active_item() {
                     Some(SlotItem::Weapon(w)) => Some(w),
                     Some(SlotItem::Throwable(_)) => None,
@@ -734,13 +750,13 @@ impl OnlineMatchState {
                     self.game.player.weapon = None;
                 }
                 // Clear the previous weapon modifiers on empty and throwable slots too.
-                let kit = loadout.active_attachments();
-                self.game.player.carbine.recoil_mult = kit.recoil_multiplier();
-                self.game.player.carbine.spread_mult = kit.spread_multiplier();
-                self.game.player.shotgun.recoil_mult = kit.recoil_multiplier();
-                self.game.player.shotgun.spread_mult = kit.spread_multiplier();
-                self.game.player.crossbow.recoil_mult = kit.recoil_multiplier();
-                self.game.player.crossbow.spread_mult = kit.spread_multiplier();
+
+                self.game.player.carbine.recoil_mult = 1.0;
+                self.game.player.carbine.spread_mult = 1.0;
+                self.game.player.shotgun.recoil_mult = 1.0;
+                self.game.player.shotgun.spread_mult = 1.0;
+                self.game.player.crossbow.recoil_mult = 1.0;
+                self.game.player.crossbow.spread_mult = 1.0;
             }
         }
 
@@ -850,8 +866,13 @@ impl OnlineMatchState {
                             let skin = self.game.battle.as_ref().map_or(HeroSkin::Default, |b| b.skin_of(usize::from(slot)));
                             let origin = (rf.render_pos - Vec2::Y * (GRIP_HEIGHT + rf.last.lift)).round()
                                 + skin.grip_offset(facing_left);
-                            if w.magazine_fed() || w == WeaponKind::Shotgun {
-                                let pose = crate::weapon::HeldPose { offset: vec2(rf.last.pose[0], rf.last.pose[1]), direction: vec2(rf.last.pose[2], rf.last.pose[3]) };
+                            if w.magazine_fed()
+                                || matches!(w, WeaponKind::Shotgun | WeaponKind::Crossbow)
+                            {
+                                let pose = crate::weapon::HeldPose {
+                                    offset: vec2(rf.last.pose[0], rf.last.pose[1]),
+                                    direction: vec2(rf.last.pose[2], rf.last.pose[3]),
+                                };
                                 let shot_origin = ShotOrigin::for_weapon(
                                     w,
                                     origin,
@@ -859,7 +880,14 @@ impl OnlineMatchState {
                                     facing_left,
                                     rf.last.lift + GRIP_HEIGHT,
                                 );
-                                self.game.carbine_effects.spawn_shot_visuals(shot_origin);
+                                let shot_origin = shot_origin.with_flash(
+                                    self.game.player.gun_for(w).map_or(1., |s| s[Field::Flash]),
+                                );
+                                if w == WeaponKind::Crossbow {
+                                    self.game.carbine_effects.flash_only(&shot_origin);
+                                } else {
+                                    self.game.carbine_effects.spawn_shot_visuals(shot_origin);
+                                }
                             }
                         }
                         if pos.distance(listener) < 420.0 {
@@ -2245,7 +2273,7 @@ impl OnlineController {
             audio.play_carbine(cue, ms.game.player.weapon, ms.local_pred_pos, now);
         }
         advance_sound_prints(&mut ms.game.sound_prints, dt);
-        ms.game.player.switch_timer = (ms.game.player.switch_timer - dt).max(0.0);
+        ms.game.player.advance_switch(dt);
 
         if let Some(b) = ms.game.battle.as_mut() {
             b.trails.retain_mut(|t| {
@@ -2504,9 +2532,10 @@ impl OnlineController {
             if switch_slot < 4 {
                 p.save_active_ammo();
                 if p.loadout.select_slot(switch_slot as usize) {
+                    ms.motion.cancel_recoil();
+                    p.start_switch();
                     p.apply_active_slot(false);
                     p.sync_inventory_reserve();
-                    p.start_switch();
                     p.grenade_hand.reset();
                     ms.predicted.interrupt();
                     ms.predicted.selection = action_seq;
@@ -2695,8 +2724,14 @@ impl OnlineController {
                     if ms.predicted.trigger(action_seq, now, w, mode, settings, rounds.into(),
                                             fire_down, fire_pressed) {
                         match w {
-                            WeaponKind::Shotgun => p.shotgun.rounds -= 1,
-                            WeaponKind::Crossbow => p.crossbow.rounds -= 1,
+                            WeaponKind::Shotgun => {
+                                p.shotgun.rounds -= 1;
+                                ms.motion.on_immediate_recoil(-ms.aim_dir * settings[Field::Recoil]);
+                            }
+                            WeaponKind::Crossbow => {
+                                p.crossbow.rounds -= 1;
+                                ms.motion.on_immediate_recoil(-ms.aim_dir * (0.45 * settings[Field::Recoil]));
+                            }
                             _ => {
                                 p.carbine.cancel_reload();
                                 p.carbine.set_rounds(rounds - 1);
@@ -2813,7 +2848,7 @@ impl OnlineController {
                 let aim_time = p.carbine.settings[Field::AimTime];
                 p.carbine.aim.advance(
                     dt,
-                    ads_down && lf.flags & F_RELOADING == 0,
+                    ads_down && !p.is_switching() && lf.flags & F_RELOADING == 0,
                     airborne,
                     aim_time,
                 );
@@ -2822,7 +2857,7 @@ impl OnlineController {
                 p.crossbow.aim.set_movement(moving, run_down && !ads_down);
                 p.crossbow.aim.advance(
                     dt,
-                    ads_down && lf.flags & F_RELOADING == 0,
+                    ads_down && !p.is_switching() && lf.flags & F_RELOADING == 0,
                     airborne,
                     p.crossbow.settings[Field::AimTime],
                 );
@@ -2832,7 +2867,7 @@ impl OnlineController {
                 let aim_time = p.shotgun.settings[Field::AimTime];
                 p.shotgun.aim.advance(
                     dt,
-                    ads_down && lf.flags & F_RELOADING == 0,
+                    ads_down && !p.is_switching() && lf.flags & F_RELOADING == 0,
                     airborne,
                     aim_time,
                 );
@@ -3300,6 +3335,8 @@ mod parity_tests {
     fn server_authoritative_balance_room_prediction() {
         let mut package = crate::profile::Profile::legacy();
         package.combat.max_hp = 173.;
+        let frost = WeaponKind::Frost.asset_index().unwrap();
+        package.tuning.catalog[frost].set(Field::SingleInterval, 2.5);
         package.tuning.carbine.set(Field::AutoInterval, 0.37);
         let p = crate::profile::Profile::unpack(&package.compress(), package.crc()).unwrap();
         let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
@@ -3323,6 +3360,11 @@ mod parity_tests {
         }
         assert!(fire(23));
         assert_eq!(crate::editor::combat::max_hp(), 173.);
+        let settings = crate::bots::sdk::active_tuning_and_profiles().0.catalog[frost];
+        for (tick, rounds, expected) in [(0, 4, true), (149, 3, false), (150, 3, true), (300, 0, false)] {
+            assert_eq!(pred.trigger(tick + 1, tick as f32 / 60., WeaponKind::Frost,
+                FireMode::Single, settings, rounds, true, true), expected);
+        }
         drop(_scope);
         assert!(crate::profile::current(|_| ()).is_none());
     }

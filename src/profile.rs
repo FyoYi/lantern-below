@@ -68,6 +68,16 @@ impl Profile {
         }
     }
     pub fn bytes(&self) -> Vec<u8> {
+        self.canonical(false)
+    }
+    #[cfg(test)]
+    pub(crate) fn canonical_v9(&self) -> Vec<u8> {
+        self.canonical(true)
+    }
+    fn canonical(&self, legacy: bool) -> Vec<u8> {
+        self.project(legacy, legacy)
+    }
+    fn project(&self, legacy: bool, old_guns: bool) -> Vec<u8> {
         let mut t = self.tuning;
         let mut fields = vec![
             ("schema".into(), J::Number(1.)),
@@ -83,7 +93,31 @@ impl Profile {
             ),
         ];
         for g in guns() {
-            fields.push((gun_json_filename(g), t.gun_mut(g).to_json()));
+            fields.push((
+                gun_json_filename(g),
+                if old_guns {
+                    t.gun_mut(g).legacy_json()
+                } else {
+                    t.gun_mut(g).to_json()
+                },
+            ));
+        }
+        if legacy {
+            // Project only the exact v9 shape. Partial new records remain invalid.
+            fields.retain(|(key, _)| key != "snipers-frost.json");
+            for (key, value) in &mut fields {
+                if let J::Object(entries) = value {
+                    if key == "combat" {
+                        entries.retain(|(k, _)| !matches!(k.as_str(), "frost_caliber" | "frost_starting_ammo"));
+                    } else if key == "melee" {
+                        for (_, section) in entries {
+                            if let J::Object(map) = section {
+                                map.retain(|(k, _)| k != "snipers/frost");
+                            }
+                        }
+                    }
+                }
+            }
         }
         J::Object(fields).to_pretty_string().into_bytes()
     }
@@ -124,6 +158,21 @@ impl Profile {
         }
         let raw: serde_json::Value = serde_json::from_slice(data).ok()?;
         let root = J::parse(std::str::from_utf8(data).ok()?)?;
+        // The typed reader takes the first key, serde_json takes the last.
+        // Reject ambiguous objects before migration, including identical duplicates.
+        fn unique(value: &J) -> bool {
+            match value {
+                J::Object(entries) => {
+                    let mut seen = std::collections::HashSet::new();
+                    entries.iter().all(|(key, v)| seen.insert(key) && unique(v))
+                }
+                J::Array(items) => items.iter().all(unique),
+                _ => true,
+            }
+        }
+        if !unique(&root) {
+            return None;
+        }
         let mut p = Self {
             combat: CombatBalance::factory(),
             tuning: Tuning::default(),
@@ -132,7 +181,12 @@ impl Profile {
         };
         p.combat.apply_json(root.get("combat")?);
         WeaponProfiles::apply_melee_json(&mut p.weapons, root.get("melee")?);
+        let legacy = root.get("snipers-frost.json").is_none();
         for g in guns() {
+            if legacy && gun_json_filename(g) == "snipers-frost.json" {
+                *p.tuning.gun_mut(g) = crate::gun_settings::GunSettings::factory(g);
+                continue;
+            }
             p.tuning
                 .gun_mut(g)
                 .apply_json(root.get(&gun_json_filename(g))?);
@@ -143,7 +197,10 @@ impl Profile {
         {
             p.targets.set(f, v.as_f32()?);
         }
-        let canonical: serde_json::Value = serde_json::from_slice(&p.bytes()).ok()?;
+        let canonical: serde_json::Value = serde_json::from_slice(
+            &p.project(legacy, root.get("carbine.json")?.get("zoom").is_none()),
+        )
+        .ok()?;
         (canonical == raw).then_some(p)
     }
     pub fn compress(&self) -> Vec<u8> {
@@ -163,7 +220,8 @@ impl Profile {
         if crc32fast::hash(&out) != crc {
             return None;
         }
-        Self::parse(&out).filter(|p| p.crc() == crc)
+        Self::parse(&out)
+            .filter(|p| p.crc() == crc || p.canonical(true) == out || p.project(false, true) == out)
     }
     pub fn read(path: &Path) -> io::Result<Self> {
         let mut b = Vec::new();
@@ -280,4 +338,61 @@ fn balance_profile_roundtrip() {
     store.select("A").unwrap();
     assert_eq!(store.startup().bytes(), b);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn frost_v9_active_and_share_migration() {
+    let mut original = Profile::legacy();
+    original.combat.max_hp = 137.;
+    let old = original.canonical(true);
+    let dir = std::env::temp_dir().join(format!("lb-frost-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let store = Store(dir.clone());
+    let path = store.path("Old").unwrap();
+    fs::write(&path, &old).unwrap();
+    store.select("Old").unwrap();
+    let mut migrated = store.startup();
+    assert_eq!(fs::read(&path).unwrap(), old);
+    assert_eq!(migrated.canonical(true), old);
+    let i = crate::weapon::WeaponKind::Frost.asset_index().unwrap();
+    let field = crate::gun_settings::Field::Damage;
+    assert_eq!(migrated.tuning.catalog[i][field], 160.);
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&old).unwrap();
+    let packed = encoder.finish().unwrap();
+    assert_eq!(Profile::unpack(&packed, crc32fast::hash(&old)).unwrap().bytes(), migrated.bytes());
+    assert!(Profile::unpack(&packed, 0).is_none());
+    migrated.tuning.catalog[i].set(field, 155.);
+    store.save("Old", &migrated, false).unwrap();
+    assert_eq!(store.startup().bytes(), migrated.bytes());
+    let duplicate = String::from_utf8(migrated.bytes()).unwrap().replacen('{', r#"{"schema":1,"#, 1);
+    assert!(Profile::parse(duplicate.as_bytes()).is_none());
+    let mut broken: serde_json::Value = serde_json::from_slice(&migrated.bytes()).unwrap();
+    broken.as_object_mut().unwrap().remove("snipers-frost.json");
+    assert!(Profile::parse(&serde_json::to_vec(&broken).unwrap()).is_none());
+    assert_eq!(store.startup().bytes(), migrated.bytes());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn gun_lab_profiles() {
+    use crate::gun_settings::Field;
+    let mut p = Profile::legacy();
+    let old = p.project(false, true);
+    let q = Profile::parse(&old).unwrap();
+    assert_eq!(q.project(false, true), old);
+    for g in guns() {
+        let gun = p.tuning.gun_mut(g);
+        for f in &Field::ALL[33..] {
+            gun.set(*f, f.limits().1 * 0.75);
+        }
+    }
+    let q = Profile::unpack(&p.compress(), p.crc()).unwrap();
+    assert_eq!(p.bytes(), q.bytes());
+    println!(
+        "v11 {} v12 {} compressed {}",
+        old.len(),
+        p.bytes().len(),
+        p.compress().len()
+    );
 }

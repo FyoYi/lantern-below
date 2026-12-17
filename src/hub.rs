@@ -2015,7 +2015,8 @@ fn balance_named_profiles_and_import() {
     let dir = std::env::temp_dir().join(format!("lb-ui-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store(dir.clone());
-    let p = store.startup();
+    let mut p = store.startup();
+    p.tuning.crossbow.set(crate::gun_settings::Field::Zoom, 2.5);
     let mut hub = offline(store);
     hub.show();
     hub.tab = HubTab::Local;

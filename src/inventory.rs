@@ -217,6 +217,32 @@ impl PlayerInventory {
         self.items.clear();
     }
 
+    pub(crate) fn reconcile_parts(
+        &mut self,
+        loadout: &mut crate::grenade::Loadout,
+        p: &crate::weapon_settings::WeaponProfiles,
+    ) -> Vec<DropItem> {
+        let mut loose = Vec::new();
+        for e in &mut self.items {
+            if let InvItemKind::Weapon {
+                kind, attachments, ..
+            } = &mut e.kind
+            {
+                attachments.detach_invalid(*kind, p, &mut loose);
+            }
+        }
+        for e in loadout.slots.iter_mut().flatten() {
+            if let SlotItem::Weapon(w) = e.item {
+                e.attachments.detach_invalid(w, p, &mut loose);
+            }
+        }
+        loose
+            .into_iter()
+            .filter_map(|a| self.add_item(InvItemKind::Attachment(a)))
+            .map(InvItemKind::to_drop_item)
+            .collect()
+    }
+
     pub fn max_capacity(&self) -> u16 {
         BASE_CAPACITY + self.backpack.map_or(0, BackpackKind::capacity_bonus)
     }
@@ -339,6 +365,14 @@ impl PlayerInventory {
         self.next_id += 1;
         self.items.push(BagEntry { id, kind: item });
         None
+    }
+
+    pub(crate) fn take_death_loot(&mut self) -> Vec<DropItem> {
+        self.items
+            .drain(..)
+            .map(|e| e.kind.to_drop_item())
+            .chain(self.backpack.take().map(DropItem::Backpack))
+            .collect()
     }
 
     pub fn ammo_count(&self, caliber: AmmoCaliber) -> u16 {
@@ -541,4 +575,22 @@ mod tests {
         assert_eq!(inv.items.len(), 1);
         assert_eq!(inv.ammo_count(AmmoCaliber::Mm556), 85);
     }
+}
+
+#[test]
+fn frost_magnum_bag_split_and_recover() {
+    let mut bag = PlayerInventory::new();
+    let caliber = AmmoCaliber::Magnum;
+    assert_eq!(caliber.index(), 5);
+    assert_eq!(bag.add_item(InvItemKind::Ammo { caliber, count: 25 }), None);
+    assert_eq!((bag.items.len(), bag.used_capacity()), (3, 50));
+    assert_eq!(bag.consume_ammo(caliber, 5), 5);
+    assert_eq!(bag.ammo_count(caliber), 20);
+    let bytes = bincode::serialize(&bag).unwrap();
+    let mut remote: PlayerInventory = bincode::deserialize(&bytes).unwrap();
+    for item in remote.take_death_loot() {
+        assert!(matches!(item, DropItem::Ammo { caliber: AmmoCaliber::Magnum, count: 1..=12 }));
+    }
+    assert_eq!(remote.ammo_count(caliber), 0);
+    assert!(remote.take_death_loot().is_empty());
 }

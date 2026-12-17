@@ -294,11 +294,26 @@ impl Service {
         if let Ok(raw) = std::fs::read(&idx_path)
             && let Ok(mut idx) = serde_json::from_slice::<WorkshopIndex>(&raw)
         {
-            idx.entries
-                .retain(|e| self.workshop_entry_path(e.id).is_file());
+            let mut migrated = false;
+            idx.entries.retain_mut(|e| {
+                let entry_path = self.workshop_entry_path(e.id);
+                let Ok(profile) = Profile::read(&entry_path) else {
+                    return false;
+                };
+                let new_crc = profile.crc();
+                if e.crc != new_crc {
+                    e.crc = new_crc;
+                    e.stats = profile.stats();
+                    migrated = true;
+                }
+                true
+            });
             let max_id = idx.entries.iter().map(|e| e.id).max().unwrap_or(0);
             idx.next_id = idx.next_id.max(max_id + 1).max(1);
             self.workshop = idx;
+            if migrated {
+                let _ = self.save_workshop_index();
+            }
         }
     }
 
@@ -1295,6 +1310,63 @@ mod tests {
 
         stop2.send(()).unwrap();
         worker2.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn workshop_v9_entry_migration_preserves_likes_and_official() {
+        let mut p = Profile::legacy();
+        p.combat.max_hp = 142.0;
+        let v12_crc = p.crc();
+        let v9_bytes = p.canonical_v9();
+        let v9_crc = crc32fast::hash(&v9_bytes);
+        assert_ne!(v9_crc, v12_crc);
+
+        let dir = std::env::temp_dir().join(format!(
+            "lantern-ws-v9mig-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ws = dir.join("workshop");
+        std::fs::create_dir_all(&ws).unwrap();
+        let official_path = dir.join("official_config.json");
+        std::fs::write(&official_path, &v9_bytes).unwrap();
+        std::fs::write(ws.join("entry-1.json"), &v9_bytes).unwrap();
+        let old_index = WorkshopIndex {
+            next_id: 2,
+            entries: vec![StoreEntry {
+                id: 1,
+                crc: v9_crc,
+                title: "官方推荐配置".into(),
+                author: "官方".into(),
+                desc: "旧v9官方".into(),
+                official: true,
+                downloads: 7,
+                likes: 3,
+                updated_at: 1000,
+                stats: p.stats(),
+            }],
+        };
+        std::fs::write(
+            ws.join("index.json"),
+            serde_json::to_vec_pretty(&old_index).unwrap(),
+        )
+        .unwrap();
+
+        let mut svc = Service::new(false);
+        svc.path = official_path.clone();
+        svc.workshop_dir = ws;
+        svc.official = Profile::read(&official_path).ok().map(Package::new);
+        svc.load_workshop();
+        svc.ensure_official_in_workshop();
+
+        assert_eq!(svc.workshop.entries.len(), 1);
+        assert_eq!(svc.workshop.entries[0].id, 1);
+        assert_eq!(svc.workshop.entries[0].crc, v12_crc);
+        assert_eq!(svc.workshop.entries[0].downloads, 7);
+        assert_eq!(svc.workshop.entries[0].likes, 3);
+        assert!(svc.workshop.entries[0].official);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

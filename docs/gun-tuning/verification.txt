@@ -1,0 +1,143 @@
+2026-12-17  Windows  x86_64-pc-windows-gnu
+Base 076e25a7e5594df1c168f2ee1c3ff4be86cde2f7
+LOCALAPPDATA, TEMP, TMP isolated under .tmp/gun-private
+RUST_TEST_THREADS=1  RUST_MIN_STACK=16777216
+
+cargo --offline check --bin lantern-below
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.15s
+
+cargo --offline check --no-default-features --features server --bin lantern-server
+warning: methods `send_human_team_message` and `upgrade_human_recent_ping` are never used
+warning: `lantern-below` (lib) generated 1 warning
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.79s
+
+cargo --offline build --release --bin lantern-below
+Finished `release` profile [optimized] target(s) in 33.04s
+
+cargo --offline build --release --no-default-features --features server --bin lantern-server
+warning: methods `send_human_team_message` and `upgrade_human_recent_ping` are never used
+warning: `lantern-below` (lib) generated 1 warning
+Finished `release` profile [optimized] target(s) in 18.40s
+
+target\release\lantern-below.exe  SHA256  673e08e4813e3c953b2eaf9564e73e8ef67d0a321e94b049aef232b4a26ce183
+target\release\lantern-server.exe  SHA256  a00a09b215da622532ab05b6d5b9e8b9c073acfd4aef6bc05ed7b46f9ffdd81f
+
+cargo test --offline --lib gun_lab -- --nocapture
+running 9 tests
+test carbine::gun_lab_recovery_load ... recovery @40ms 0.04 -> 0.08, 50ms delay -> 0; reload 0.4, sniper top-up 0.15
+ok
+test editor::combat::tests::gun_lab_humans ... four pellets: hp=92 push=12 kick=9
+ok
+test game::tests::gun_lab_client ... walk=.8 ads=0.16 reload=.48 turn=.25 zoom=2.5 shake=2 flash=3 switch=1.1 flight=2.222
+ok
+test game::tests::gun_lab_seven_clocks ... Carbine A [0, 6, 12, 18]
+Carbine B [0, 3, 6, 18]
+Carbine S [0, 6, 12, 18]
+Shotgun A [0, 6, 12, 18]
+Shotgun B [0, 3, 6, 18]
+Shotgun S [0, 6, 12, 18]
+Crossbow A [0, 6, 12, 18]
+Crossbow B [0, 3, 6, 18]
+Crossbow S [0, 6, 12, 18]
+Pistol A [0, 6, 12, 18]
+Pistol B [0, 3, 6, 18]
+Pistol S [0, 6, 12, 18]
+Rifle A [0, 6, 12, 18]
+Rifle B [0, 3, 6, 18]
+Rifle S [0, 6, 12, 18]
+Catalog2 A [0, 6, 12, 18]
+Catalog2 B [0, 3, 6, 18]
+Catalog2 S [0, 6, 12, 18]
+Frost A [0, 6, 12, 18]
+Frost B [0, 3, 6, 18]
+Frost S [0, 6, 12, 18]
+ok
+test game::tests::gun_lab_seven_views ... Carbine zoom 1 -> 1.5, offset Vec2(12.593775, -0.39603066)
+Shotgun zoom 1 -> 1.75, offset Vec2(12.593775, -0.39603066)
+Crossbow zoom 1 -> 2, offset Vec2(12.593775, -0.39603066)
+Pistol zoom 1 -> 2.25, offset Vec2(12.593775, -0.39603066)
+Rifle zoom 1 -> 2.5, offset Vec2(12.593775, 0.0)
+Catalog2 zoom 1 -> 2.75, offset Vec2(12.593775, 4.909092)
+Frost zoom 1 -> 3, offset Vec2(12.593775, 9.0)
+ok
+test gun_menu::gun_lab_menu ... Carbine 52 edits, all visible and reset
+Shotgun 52 edits, all visible and reset
+Crossbow 52 edits, all visible and reset
+Pistol 52 edits, all visible and reset
+Rifle 53 edits, all visible and reset
+Catalog2 52 edits, all visible and reset
+Frost 53 edits, all visible and reset
+ok
+test gun_settings::gun_lab_pressure ... pressure 0.166667->0.5; t=.3 [0.40399998, 0.26, 0.099999964]; hip=10.4->20.8 ads=10.4->5.2
+ok
+test net::lan::browser::tests::gun_lab_loopback ... [room CXXE] created by Host (127.0.0.1:54819)
+[room CXXE] Guest2 (127.0.0.1:54821) joined slot 1
+[room CXXE] match started (2 humans + 0 bots, seed=1234567)
+two seated humans, authoritative shots=1
+127.0.0.1 two clients: zoom=2.75 push=17 restored
+ok
+test profile::gun_lab_profiles ... v11 12187 v12 14708 compressed 3388
+ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 296 filtered out; finished in 0.23s
+
+cargo test --offline --no-default-features --features server --lib gun_lab -- --nocapture
+running 5 tests
+test carbine::gun_lab_recovery_load ... recovery @40ms 0.04 -> 0.08, 50ms delay -> 0; reload 0.4, sniper top-up 0.15
+ok
+test editor::combat::tests::gun_lab_humans ... four pellets: hp=92 push=12 kick=9
+ok
+test game::tests::gun_lab_seven_clocks ... Carbine A [0, 6, 12, 18]
+Carbine B [0, 3, 6, 18]
+Carbine S [0, 6, 12, 18]
+Shotgun A [0, 6, 12, 18]
+Shotgun B [0, 3, 6, 18]
+Shotgun S [0, 6, 12, 18]
+Crossbow A [0, 6, 12, 18]
+Crossbow B [0, 3, 6, 18]
+Crossbow S [0, 6, 12, 18]
+Pistol A [0, 6, 12, 18]
+Pistol B [0, 3, 6, 18]
+Pistol S [0, 6, 12, 18]
+Rifle A [0, 6, 12, 18]
+Rifle B [0, 3, 6, 18]
+Rifle S [0, 6, 12, 18]
+Catalog2 A [0, 6, 12, 18]
+Catalog2 B [0, 3, 6, 18]
+Catalog2 S [0, 6, 12, 18]
+Frost A [0, 6, 12, 18]
+Frost B [0, 3, 6, 18]
+Frost S [0, 6, 12, 18]
+ok
+test gun_settings::gun_lab_pressure ... pressure 0.166667->0.5; t=.3 [0.40399998, 0.26, 0.099999964]; hip=10.4->20.8 ads=10.4->5.2
+ok
+test profile::gun_lab_profiles ... v11 12187 v12 14708 compressed 3388
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 230 filtered out; finished in 0.07s
+
+Client library test executable with exact test names below and --test-threads=1
+running 15 tests
+test carbine::tests::each_stance_uses_its_own_spread_range ... ok
+test carbine::tests::weapon_kicks_before_the_player_and_recovers_between_shots ... ok
+test game::tests::frost_training_magnum_reload ... ok
+test game::tests::slot_switch_takes_draw_time_and_scroll_wheel_debounces ... ok
+test game::tests::vertical_grip_and_muzzle_brake_leave_live_weapon_unchanged ... ok
+test gun_menu::attachment_menu_click_cancel_apply_and_share ... ok
+test gun_menu::tests::developer_balance_ammo_and_saber_controls ... ok
+test gun_menu::tests::developer_balance_roundtrip ...
+running 1 test
+test gun_menu::tests::developer_balance_roundtrip ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 304 filtered out; finished in 0.06s
+
+ok
+test gun_menu::tests::resetting_rate_preserves_damage_spread_and_curve ... ok
+test hub::balance_named_profiles_and_import ... ok
+test net::protocol::unified_play_motion_requires_matching_wire_versions ... ok
+test online::parity_tests::server_authoritative_balance_burst_spacing ... ok
+test online::parity_tests::unified_play_reconciled_pointer_survives_lift_zoom_and_letterboxing ... ok
+test profile::balance_profile_roundtrip ... ok
+test profile::frost_v9_active_and_share_migration ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 290 filtered out; finished in 2.26s

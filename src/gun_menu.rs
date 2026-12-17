@@ -1,5 +1,5 @@
 use crate::arena::{HEIGHT, WIDTH};
-use crate::attachments::AttachmentSlot;
+use crate::attachments::{AttachmentKind, AttachmentSlot};
 use crate::balance::{BalanceField, CombatBalance, combat_balance};
 use crate::gun_settings::{Field, FireMode, Gun, GunSettings, Tuning};
 use crate::localization::Language;
@@ -69,24 +69,38 @@ const BALLISTICS_FIELDS: [Field; 4] = [
     Field::Range,
 ];
 
-const HANDLING_BASE_FIELDS: [Field; 5] = [
+const HANDLING_BASE_FIELDS: [Field; 12] = [
     Field::Capacity,
     Field::ReloadTime,
     Field::Weight,
     Field::AimTime,
     Field::AimLook,
+    Field::MoveScale,
+    Field::AdsMove,
+    Field::ReloadMove,
+    Field::AdsTurn,
+    Field::Zoom,
+    Field::DrawTime,
+    Field::StowTime,
 ];
 
-const HANDLING_SNIPER_FIELDS: [Field; 6] = [
+const HANDLING_SNIPER_FIELDS: [Field; 13] = [
     Field::Capacity,
     Field::ReloadTime,
     Field::RoundLoadTime,
     Field::Weight,
     Field::AimTime,
     Field::AimLook,
+    Field::MoveScale,
+    Field::AdsMove,
+    Field::ReloadMove,
+    Field::AdsTurn,
+    Field::Zoom,
+    Field::DrawTime,
+    Field::StowTime,
 ];
 
-const RECOIL_SPREAD_FIELDS: [Field; 15] = [
+const RECOIL_SPREAD_FIELDS: [Field; 25] = [
     Field::Recoil,
     Field::CameraShake,
     Field::Offset,
@@ -102,6 +116,16 @@ const RECOIL_SPREAD_FIELDS: [Field; 15] = [
     Field::AimWalkMin,
     Field::AimWalkMax,
     Field::AirSpread,
+    Field::Recovery,
+    Field::RecoveryDelay,
+    Field::Bloom,
+    Field::Decay,
+    Field::DecayDelay,
+    Field::HipSpread,
+    Field::AdsSpread,
+    Field::Push,
+    Field::Stability,
+    Field::Flash,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -248,7 +272,7 @@ impl SystemGroup {
             #[cfg(test)]
             Self::AmmoStart => language.text("RESERVE", "初始备弹"),
             Self::AmmoBox => language.text("AMMO BOX", "补给弹量"),
-            Self::Mods => language.text("MODIFIERS", "配件效果"),
+            Self::Mods => language.text("PARTS", "配件属性"),
             Self::Targets => language.text("TARGETS", "训练标靶"),
             Self::Movement => language.text("MOVEMENT", "移动跳跃"),
             Self::Combat => language.text("COMBAT", "战斗回复"),
@@ -280,7 +304,7 @@ impl SystemGroup {
                 AmmoStartBolt,
             ],
             Self::AmmoBox => &[AmmoBox9, AmmoBox556, AmmoBox762, AmmoBoxShell, AmmoBoxBolt],
-            Self::Mods => &[BrakeRecoil, BrakeSpread, GripRecoil, GripSpread],
+            Self::Mods => &[],
             Self::Targets => &[],
             Self::Movement => &[
                 WalkSpeed, RunSpeed, AimWalkScale, JumpSpeed, Gravity,
@@ -380,6 +404,7 @@ pub enum Event {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Setting {
     Gun(Field),
+    Rate(FireMode),
     Melee(MeleeField),
     AttackSound,
     ReloadSound,
@@ -391,10 +416,15 @@ enum Setting {
 impl Setting {
     fn label(self, language: Language) -> &'static str {
         match self {
+            Self::Rate(m) => match m {
+                FireMode::Auto => language.text("AUTO R/S", "自动发/秒"),
+                FireMode::Burst => language.text("BURST AVG R/S", "连发均发/秒"),
+                FireMode::Single => language.text("SINGLE R/S", "单发发/秒"),
+            },
             Self::Gun(field) => field.label(language),
             Self::Melee(field) => field.label(language),
-            Self::AttackSound => language.text("ATK SOUND", "攻击声噪"),
-            Self::ReloadSound => language.text("RLD SOUND", "换弹声噪"),
+            Self::AttackSound => language.text("ATK SOUND", "攻击声距px"),
+            Self::ReloadSound => language.text("RLD SOUND", "换弹声距px"),
             Self::Name => language.text("NAME", "武器名称"),
             Self::Target(field) => field.label(language),
             Self::Balance(field) => field.label(language),
@@ -403,6 +433,7 @@ impl Setting {
 
     fn step(self) -> f32 {
         match self {
+            Self::Rate(_) => 0.1,
             Self::Gun(field) => field.limits().2,
             Self::Melee(field) => field.limits().2,
             Self::AttackSound => 25.0,
@@ -432,6 +463,8 @@ pub struct Menu {
     drag_scroll: Option<DragScroll>,
     dragged: Option<usize>,
     profiles: WeaponProfiles,
+    choosing: Option<(AttachmentSlot, u16)>,
+    property: AttachmentKind,
     draft: Tuning,
     balance_draft: CombatBalance,
     system_group: SystemGroup,
@@ -459,6 +492,8 @@ impl Menu {
             drag_scroll: None,
             dragged: None,
             profiles: WeaponProfiles::default(),
+            choosing: None,
+            property: AttachmentKind::MuzzleBrake,
             draft: tuning,
             balance_draft: combat_balance(),
             system_group: SystemGroup::Movement,
@@ -489,6 +524,7 @@ impl Menu {
         self.page = Page::Developer;
     }
     pub fn close(&mut self) {
+        self.choosing = None;
         self.dragged = None;
         self.drag_scroll = None;
         self.edit = None;
@@ -609,6 +645,10 @@ impl Menu {
                 BalanceField::Catalog2StartingAmmo,
                 BalanceField::Catalog2Caliber,
             ],
+            WeaponKind::Frost => [
+                BalanceField::FrostStartingAmmo,
+                BalanceField::FrostCaliber,
+            ],
             _ => unreachable!(),
         }
     }
@@ -650,6 +690,7 @@ impl Menu {
                     .into_iter()
                     .filter(|mode| mode.supported(gun) && settings.mode_enabled(*mode))
                 {
+                    out.push(Setting::Rate(mode));
                     match mode {
                         FireMode::Burst => {
                             out.push(Setting::Gun(Field::BurstSpacing));
@@ -816,6 +857,7 @@ impl Menu {
 
     fn value(&self, setting: Setting) -> f32 {
         match setting {
+            Setting::Rate(m) => self.gun_settings(self.gun().unwrap()).rate(m),
             Setting::Gun(field) => match self.gun().expect("firearm field") {
                 Gun::Carbine => self.draft.carbine[field],
                 Gun::Shotgun => self.draft.shotgun[field],
@@ -833,6 +875,7 @@ impl Menu {
 
     fn set_value(&mut self, setting: Setting, value: f32) {
         match setting {
+            Setting::Rate(m) => self.draft.gun_mut(self.gun().unwrap()).set_rate(m, value),
             Setting::Gun(field) => {
                 let gun = self.gun().expect("firearm field");
                 self.draft.gun_mut(gun).set(field, value);
@@ -884,6 +927,9 @@ impl Menu {
             return Event::None;
         }
         if is_key_pressed(KeyCode::Escape) {
+            if self.choosing.take().is_some() {
+                return Event::None;
+            }
             if self.edit.take().is_some() {
                 return Event::None;
             }
@@ -1160,7 +1206,45 @@ impl Menu {
         self.notice = "";
     }
 
+    fn part_cell(i: usize) -> Rect {
+        Rect::new(
+            157. + (i % 3) as f32 * 99.,
+            88. + (i / 3) as f32 * 22.,
+            96.,
+            20.,
+        )
+    }
     fn handle_developer_click(&mut self, pointer: Vec2) -> Event {
+        if let Some((slot, bits)) = self.choosing {
+            for (i, a) in AttachmentKind::category(slot).enumerate() {
+                if Self::part_cell(i).contains(pointer) {
+                    self.choosing = Some((slot, bits ^ a.bit()));
+                    return Event::None;
+                }
+            }
+            if Self::part_cell(6).contains(pointer) {
+                self.choosing = Some((slot, 0));
+            }
+            if Self::part_cell(7).contains(pointer) {
+                self.choosing = None;
+            }
+            if Self::part_cell(8).contains(pointer) {
+                self.profiles.select_parts(self.weapon, slot, bits);
+                self.choosing = None;
+            }
+            return Event::None;
+        }
+        if !self.from_console
+            && self.system_tab().is_some()
+            && self.system_group == SystemGroup::Mods
+        {
+            for a in AttachmentKind::ALL {
+                if Self::part_cell(a.index()).contains(pointer) {
+                    self.property = a;
+                    return Event::None;
+                }
+            }
+        }
         if BACK.contains(pointer) {
             self.back_from_settings();
             return Event::Changed;
@@ -1314,7 +1398,10 @@ impl Menu {
                     if self.section == Section::Attachments {
                         for slot in AttachmentSlot::ALL {
                             if self.attachment_toggle_button(slot).contains(pointer) {
-                                self.profiles.toggle_attachment_slot(self.weapon, slot);
+                                let selected = AttachmentKind::category(slot)
+                                    .filter(|a| self.profiles.allows(self.weapon, *a))
+                                    .fold(0, |m, a| m | a.bit());
+                                self.choosing = Some((slot, selected));
                                 self.notice = "";
                                 return Event::None;
                             }
@@ -1360,8 +1447,14 @@ impl Menu {
                     *self.draft.gun_mut(gun) = GunSettings::factory(gun);
                 } else if let Some(tab) = self.section.as_gun_tab() {
                     restore_gun_tab(self.draft.gun_mut(gun), gun, tab);
+                } else if self.section == Section::Attachments {
+                    self.profiles.reset_parts(self.weapon);
                 } else {
-                    self.profiles.reset_audio_mods(self.weapon);
+                    let factory = WeaponProfiles::factory();
+                    self.profiles
+                        .set_attack_sound(self.weapon, factory.attack_sound(self.weapon));
+                    self.profiles
+                        .set_reload_sound(self.weapon, factory.reload_sound(self.weapon));
                 }
             } else {
                 self.profiles.set_name(self.weapon, "");
@@ -1456,7 +1549,7 @@ impl Menu {
     }
 
     fn attachment_toggle_button(&self, slot: AttachmentSlot) -> Rect {
-        let i = slot.index();
+        let i = slot.display_index();
         let col = (i % 3) as f32;
         let row = (i / 3) as f32;
         Rect::new(
@@ -1639,7 +1732,7 @@ impl Menu {
                 draw_line(80.0, 66.0, 80.0, 218.0, 1.0, EDGE);
                 draw_line(150.0, 66.0, 150.0, 218.0, 1.0, EDGE);
 
-                // Region 2: Narrow left vertical weapon icon column (52x23 cards + scrollbar)
+                // Region 2: Bare weapon icons (51x23 cards + scrollbar)
                 for (index, &weapon) in CATEGORIES[self.category].2.iter().enumerate() {
                     let cell = self.weapon_button(index);
                     if cell.y < REGION2_RECT.y - 1.0 || cell.bottom() > REGION2_RECT.bottom() + 1.0 {
@@ -1656,14 +1749,7 @@ impl Menu {
                             if weapon == self.weapon { AQUA } else { GOLD },
                         );
                     }
-                    weapons.draw_sprite_box(
-                        weapon,
-                        vec2(cell.x + cell.w * 0.5, cell.y + cell.h * 0.5),
-                        vec2(44.0, 17.0),
-                        1.35,
-                        false,
-                        WHITE,
-                    );
+                    weapons.draw_selector(weapon, cell);
                 }
                 draw_v_scrollbar(
                     Rect::new(REGION2_RECT.right() - 2.0, REGION2_RECT.y, 2.0, REGION2_RECT.h),
@@ -1734,7 +1820,33 @@ impl Menu {
             }
         }
 
+        if !self.from_console
+            && self.system_tab().is_some()
+            && self.system_group == SystemGroup::Mods
+        {
+            for a in AttachmentKind::ALL {
+                button(
+                    Self::part_cell(a.index()),
+                    a.name(self.language),
+                    pointer,
+                    self.property == a,
+                );
+            }
+            let _properties = self.profiles.properties[self.property.index()];
+            label(
+                &format!(
+                    "{} · {}",
+                    self.property.name(self.language),
+                    tr("NO ATTRIBUTES", "暂无属性")
+                ),
+                158.,
+                182.,
+                0.9,
+                AQUA,
+            );
+        }
         // Shared field parameter rows (Target console OR Region 4 parameters/sound/modes/spread/melee/system)
+        let mut range_hint = None;
         let fields = self.detail_fields();
         for (index, field) in fields.into_iter().enumerate() {
             let (minus, cell, plus, origin) = self.detail_controls(index, field);
@@ -1743,7 +1855,37 @@ impl Menu {
             {
                 continue;
             }
-            let title = field.label(self.language);
+            let title = match (field, self.weapon) {
+                (Setting::Gun(Field::MuzzleSpread), WeaponKind::Crossbow) => {
+                    self.language.text("EXTRA BOLTS °", "副箭散布度")
+                }
+                (Setting::Gun(Field::ReloadTime), WeaponKind::Shotgun) => {
+                    self.language.text("SHELL S", "逐发装填秒")
+                }
+                (Setting::Gun(Field::ReloadTime), WeaponKind::Crossbow) => {
+                    self.language.text("COCK S", "上弦秒")
+                }
+                (Setting::Gun(Field::ReloadTime), WeaponKind::Rifle | WeaponKind::Frost) => {
+                    self.language.text("EMPTY S", "空仓换弹秒")
+                }
+                _ => field.label(self.language),
+            };
+            if self.gun().is_some() && self.system_tab().is_none() && !self.from_console
+                && (Rect::new(origin.x, cell.y, plus.right()-origin.x, cell.h).contains(pointer)
+                    || self.edit.as_ref().is_some_and(|e| e.field==field))
+            {
+                let limits = match field {
+                    Setting::Gun(f) => Some(f.limits()),
+                    Setting::Rate(_) => Some(Field::Rate.limits()),
+                    Setting::Balance(f) => Some(f.limits()),
+                    Setting::AttackSound => Some((0., MAX_ATTACK_SOUND, 25.)),
+                    Setting::ReloadSound => Some((0., MAX_RELOAD_SOUND, 20.)),
+                    _ => None,
+                };
+                if let Some((lo, hi, step)) = limits {
+                    range_hint = Some(format!("{title}  {lo} – {hi}    ±{step}"));
+                }
+            }
             let label_w = if self.from_console {
                 80.0
             } else if self.system_tab().is_some()
@@ -1800,7 +1942,7 @@ impl Menu {
             match sys_tab {
                 SystemTab::Basic => tr(
                     "MOVEMENT · JUMP · SPAWN INVULN · REGEN · HIT WINDOW",
-                    "生命按比例更新，备弹下次发放生效，配件为百分比",
+                    "生命按比例更新，备弹下次发放生效，配件仅外观",
                 ),
                 SystemTab::Sound => tr(
                     "0 = SILENT · RADIUS WHERE SOUND DROPS TO 0 (WRAPS WALLS)",
@@ -1829,13 +1971,17 @@ impl Menu {
                     "DAMAGE · PELLETS · PROJECTILE SPEED · MAX RANGE",
                     "基础弹丸伤害 · 每次发射弹丸数 · 初速与射程",
                 ),
+                Section::Modes => tr(
+                    "R/S FOLLOWS GAPS · BURST = 3 / (2 INNER + OUTER)",
+                    "发/秒与间隔联动 · 三连发均速 = 3 ÷ (2 × 组内 + 组间)",
+                ),
                 Section::Handling => tr(
-                    "MAGAZINE · RELOAD · WEIGHT · ADS ZOOM",
-                    "弹匣容量 · 换弹耗时 · 枪重与开镜瞄准参数",
+                    "SCALE × GLOBAL · ZOOM IS SEPARATE FROM LOOK",
+                    "移速与转速乘全局值 · 前探移动镜头，倍率放大视野",
                 ),
                 Section::RecoilSpread => tr(
                     "RECOIL · MUZZLE SPREAD · POSTURE MIN/MAX (SCROLL)",
-                    "后坐与基础散布 · 各姿势最小/最大散布（可上下滚动）",
+                    "姿势值乘基础偏移 · 稳定100%无扰动 · 击退按整发分摊",
                 ),
                 Section::Curve => tr(
                     "DRAG CONTROL POINTS TO EDIT DAMAGE CURVE",
@@ -1846,8 +1992,8 @@ impl Menu {
                     "0 = 完全静音 · 数值即声波线性衰减至 0 的半径",
                 ),
                 Section::Attachments => tr(
-                    "CLICK ANY OF 6 SLOTS TO LOCK OR UNLOCK",
-                    "点击 6 个固定配件槽位以启用或禁用锁定",
+                    "SELECT PARTS · NONE DISABLES SLOT",
+                    "点击选择允许的配件 · 全不选即关闭该槽",
                 ),
                 _ => tr(
                     "CLICK TO EDIT · WHEEL/DRAG TO SCROLL",
@@ -1855,11 +2001,13 @@ impl Menu {
                 ),
             }
         };
+        let notice_text = range_hint.as_deref().unwrap_or(notice_text);
+        let scale = (294. / width(notice_text, 1.).max(1.)).min(0.9);
         label(
             notice_text,
             if self.from_console { 28.0 } else { 155.0 },
             207.0,
-            0.90,
+            scale,
             AQUA,
         );
 
@@ -2038,12 +2186,43 @@ impl Menu {
                 }
             }
             Section::Attachments => {
+                if let Some((slot, bits)) = self.choosing {
+                    for (i, a) in AttachmentKind::category(slot).enumerate() {
+                        button(
+                            Self::part_cell(i),
+                            a.name(self.language),
+                            pointer,
+                            bits & a.bit() != 0,
+                        );
+                    }
+                    label(
+                        &format!(
+                            "{} · {} {}",
+                            slot.label(self.language),
+                            tr("SELECTED", "已选"),
+                            bits.count_ones()
+                        ),
+                        160.,
+                        120.,
+                        1.,
+                        AQUA,
+                    );
+                    button(
+                        Self::part_cell(6),
+                        tr("NONE", "全部关闭"),
+                        pointer,
+                        bits == 0,
+                    );
+                    button(Self::part_cell(7), tr("CANCEL", "取消"), pointer, false);
+                    button(Self::part_cell(8), tr("APPLY", "应用选择"), pointer, true);
+                    return;
+                }
                 let title_y = REGION4_VIEW.y + 5.0 - self.scroll_detail;
                 if title_y >= REGION4_VIEW.y && title_y + 10.0 <= REGION4_VIEW.bottom() {
                     label(
                         tr(
                             "6 FIXED WEAPON ATTACHMENT SLOTS",
-                            "武器 6 个固定配件槽位（单独开关控制）",
+                            "配件白名单 · 点击槽位多选",
                         ),
                         160.0,
                         title_y,
@@ -2057,6 +2236,13 @@ impl Menu {
                     {
                         continue;
                     }
+                    let selection = format!(
+                        "{} / {}",
+                        AttachmentKind::category(slot)
+                            .filter(|a| self.profiles.allows(self.weapon, *a))
+                            .count(),
+                        AttachmentKind::category(slot).count()
+                    );
                     let open = self.profiles.attachment_slot_enabled(self.weapon, slot);
                     let hovered = cell.contains(pointer);
                     let border = if hovered {
@@ -2077,7 +2263,7 @@ impl Menu {
                     );
                     centered(
                         if open {
-                            tr("OPEN", "已启用")
+                            &selection
                         } else {
                             tr("LOCKED x", "已锁定 ×")
                         },
@@ -2261,14 +2447,29 @@ mod tests {
         }
         let file = "config/weapons/carbine.json";
         fs::create_dir("config/weapons").unwrap();
-        fs::write(file, r#"{"damage":7.2,"rate":5,"muzzle_spread":0.6123456789,"custom":47}"#).unwrap();
-        fs::write("config/combat.json", r#"{"smoke_blind_duration":0.8754321}"#).unwrap();
+        fs::write(
+            file,
+            r#"{"damage":7.2,"rate":5,"muzzle_spread":0.6123456789,"custom":47}"#,
+        )
+        .unwrap();
+        fs::write(
+            "config/combat.json",
+            r#"{"smoke_blind_duration":0.8754321,"brake_spread":43,"grip_recoil":28}"#,
+        )
+        .unwrap();
+        fs::write(
+            "config/weapons/melee.json",
+            r#"{"attachment_slots":{"snipers/sniper":[true,false,true,true,true,true]}}"#,
+        )
+        .unwrap();
         let shotgun = crate::balance::embedded_weapon_json("shotgun.json").unwrap();
         fs::write("config/weapons/shotgun.json", shotgun).unwrap();
         let tuning = Tuning::load();
         assert_eq!(tuning.carbine[Field::AutoInterval], 0.2);
         assert_eq!(tuning.carbine[Field::Damage], 7.2);
         let profiles = WeaponProfiles::load();
+        assert!(profiles.allows(WeaponKind::Rifle, AttachmentKind::Scope8));
+        assert!(!profiles.allows(WeaponKind::Rifle, AttachmentKind::VerticalGrip));
         let targets = TargetSettings::default();
         set_combat_balance(CombatBalance::load());
         let mut menu = Menu::new(tuning, Language::SimplifiedChinese);
@@ -2286,6 +2487,14 @@ mod tests {
                 menu.scroll_sections = menu.max_section_scroll();
                 assert!(menu.system_group_button(index).bottom() <= SYSTEM_GROUPS_RECT.bottom());
                 let fields = menu.detail_fields();
+                if group == SystemGroup::Mods {
+                    assert!(fields.is_empty());
+                    for a in AttachmentKind::ALL {
+                        menu.handle_developer_click(Menu::part_cell(a.index()).center());
+                        assert_eq!(menu.property, a);
+                    }
+                    continue;
+                }
                 assert!(!fields.is_empty());
                 for (index, field) in fields.into_iter().enumerate() {
                     menu.scroll_detail = (index as f32 * 20.).min(menu.max_detail_scroll());
@@ -2308,8 +2517,11 @@ mod tests {
             (SystemGroup::Combat, BalanceField::MaxHp, 150.),
             (SystemGroup::AmmoStart, BalanceField::AmmoStart556, 71.),
             (SystemGroup::AmmoBox, BalanceField::AmmoBoxBolt, 9.),
-            (SystemGroup::Mods, BalanceField::BrakeSpread, 87.),
-            (SystemGroup::ArmorDurability, BalanceField::ArmorDurabilityLv2, 181.),
+            (
+                SystemGroup::ArmorDurability,
+                BalanceField::ArmorDurabilityLv2,
+                181.,
+            ),
         ] {
             menu.system_group = group;
             let setting = Setting::Balance(field);
@@ -2322,11 +2534,21 @@ mod tests {
         menu.system_group = SystemGroup::Targets;
         menu.set_value(Setting::Target(TargetField::Health), 222.);
         menu.category = 0;
+        menu.weapon = WeaponKind::Frost;
+        menu.set_value(Setting::Gun(Field::Damage), 163.);
+        menu.set_value(Setting::Balance(BalanceField::FrostStartingAmmo), 10.);
         menu.weapon = WeaponKind::Carbine;
         menu.set_value(Setting::Gun(Field::AutoInterval), 0.12345678);
         menu.weapon = WeaponKind::Saber;
         menu.set_value(Setting::Melee(MeleeField::Damage), 15.);
-        let Event::Apply(t,p,b,targets) = menu.handle_developer_click(APPLY.center()) else {panic!()};
+        menu.profiles.select_parts(
+            WeaponKind::Frost,
+            AttachmentSlot::Optic,
+            AttachmentKind::Scope8.bit(),
+        );
+        let Event::Apply(t, p, b, targets) = menu.handle_developer_click(APPLY.center()) else {
+            panic!()
+        };
         t.save().unwrap();
         p.save().unwrap();
         b.save().unwrap();
@@ -2337,14 +2559,25 @@ mod tests {
         assert_eq!(ArmorLevel::Lv2.max_durability_units(),18100);
         assert_eq!(AmmoCaliber::Mm556.starting_count(),71);
         assert_eq!(AmmoCaliber::Bolt.pickup_box_count(),9);
-        assert_eq!(AttachmentKind::MuzzleBrake.spread_multiplier(),0.87);
+
         assert_eq!(TargetSettings::load().health(),22200);
         assert_eq!(WeaponProfiles::load().saber.thrust().damage,15);
         assert_eq!(Tuning::load().carbine[Field::AutoInterval],0.12345678);
         assert_eq!(Tuning::load().carbine[Field::SingleInterval],0.2);
         assert_eq!(loaded.smoke_blind_duration,0.8754321);
+        assert_eq!(Tuning::load().catalog[WeaponKind::Frost.asset_index().unwrap()][Field::Damage], 163.);
+        assert_eq!(loaded.frost_starting_ammo, 10.);
         menu.handle_developer_click(RELOAD.center());
         assert_eq!(menu.balance_draft.max_hp, 150.);
+        assert!(
+            menu.profiles
+                .allows(WeaponKind::Frost, AttachmentKind::Scope8)
+        );
+        assert!(
+            !menu
+                .profiles
+                .allows(WeaponKind::Frost, AttachmentKind::RedDot)
+        );
         let raw = fs::read_to_string(file).unwrap();
         assert!(raw.contains("0.6123456789") && raw.contains("custom"));
         assert_eq!(fs::read_to_string("config/weapons/shotgun.json").unwrap(), shotgun);
@@ -2374,6 +2607,8 @@ mod tests {
         menu.edit = Some(Edit {field: Setting::Gun(Field::AutoInterval),
             input: "0.1001".into(), replace: false});
         menu.finish_edit();
+        menu.set_value(Setting::Gun(Field::Zoom), 2.75);
+        menu.set_value(Setting::Gun(Field::Bloom), 0.42);
         menu.section = Section::Curve;
         menu.drag_curve_point(Gun::Carbine, 2, plot_point(vec2(0.4, 0.51)));
         let Event::Apply(changed, ..) = menu.handle_developer_click(APPLY.center()) else {panic!()};
@@ -2381,6 +2616,9 @@ mod tests {
         changed.save().unwrap();
         let after = Tuning::load();
         assert_eq!(after.carbine[Field::AutoInterval], 0.1001);
+        assert_eq!(after.carbine[Field::SingleInterval], 0.2);
+        assert_eq!(after.carbine[Field::Zoom], 2.75);
+        assert_eq!(after.carbine[Field::Bloom], 0.42);
         assert_eq!(after.carbine.curve.points, changed.carbine.curve.points);
         for field in [Field::Capacity, Field::Pellets, Field::MuzzleSpread] {
             assert_eq!(after.carbine[field], changed.carbine[field]);
@@ -2454,5 +2692,173 @@ mod tests {
         restore_gun_tab(&mut gun, Gun::Carbine, GunTab::Handling);
         assert_eq!(gun[Field::MuzzleSpread], 8.);
         assert_eq!(gun.curve.points, curve);
+    }
+}
+
+#[test]
+fn attachment_menu_click_cancel_apply_and_share() {
+    use AttachmentKind::*;
+    let mut p = crate::profile::Profile::legacy();
+    let mut menu = Menu::new(p.tuning, Language::English);
+    menu.open_developer(p.tuning, &p.weapons, p.targets);
+    menu.weapon = WeaponKind::Frost;
+    menu.section = Section::Attachments;
+    menu.category = CATEGORIES
+        .iter()
+        .position(|(_, _, weapons)| weapons.contains(&menu.weapon))
+        .unwrap();
+    for slot in AttachmentSlot::ALL {
+        let cell = menu.attachment_toggle_button(slot).center();
+        menu.handle_developer_click(cell);
+        assert_eq!(menu.choosing.unwrap().0, slot);
+        menu.handle_developer_click(Menu::part_cell(6).center());
+        menu.handle_developer_click(Menu::part_cell(7).center());
+        assert!(menu.profiles.attachment_slot_enabled(menu.weapon, slot));
+        menu.handle_developer_click(cell);
+        menu.handle_developer_click(Menu::part_cell(6).center());
+        menu.handle_developer_click(Menu::part_cell(8).center());
+        for a in AttachmentKind::category(slot) {
+            assert!(!menu.profiles.allows(menu.weapon, a));
+        }
+    }
+    menu.handle_developer_click(
+        menu.attachment_toggle_button(AttachmentSlot::Optic)
+            .center(),
+    );
+    for i in [0, 2, 8] {
+        menu.handle_developer_click(Menu::part_cell(i).center());
+    }
+    let Event::Apply(_, settings, _, _) = menu.handle_developer_click(APPLY.center()) else {
+        panic!()
+    };
+    p.weapons = settings;
+    let restored = crate::profile::Profile::unpack(&p.compress(), p.crc()).unwrap();
+    for a in AttachmentKind::ALL {
+        assert_eq!(
+            restored.weapons.allows(WeaponKind::Frost, a),
+            matches!(a, RedDot | Scope8)
+        );
+        assert!(restored.weapons.allows(WeaponKind::Rifle, a));
+    }
+    assert_eq!(AttachmentSlot::ALL.map(|s| s.index()), [0, 2, 1, 3, 4, 5]);
+}
+
+#[test]
+fn gun_lab_menu() {
+    use WeaponKind::*;
+    let mut menu = Menu::new(Tuning::load(), Language::SimplifiedChinese);
+    for w in [Carbine, Shotgun, Crossbow, Pistol, Rifle, Catalog2, Frost] {
+        menu.weapon = w;
+        let g = menu.gun().unwrap();
+        for mode in FireMode::ALL {
+            menu.draft.gun_mut(g).set_mode_enabled(mode, true);
+        }
+        let mut count = 0;
+        for section in [
+            Section::Ballistics,
+            Section::Handling,
+            Section::Modes,
+            Section::RecoilSpread,
+            Section::Sound,
+        ] {
+            menu.section = section;
+            for (i, f) in menu.detail_fields().into_iter().enumerate() {
+                menu.scroll_detail = 0.;
+                let rect = menu.detail_controls(i, f).1;
+                menu.scroll_detail =
+                    (rect.y - REGION4_VIEW.y - 2.).clamp(0., menu.max_detail_scroll());
+                let (minus, cell, plus, _) = menu.detail_controls(i, f);
+                assert!(
+                    cell.y >= REGION4_VIEW.y - 1.
+                        && cell.bottom() <= REGION4_VIEW.bottom() + 1.
+                        && plus.right() <= REGION4_VIEW.right() + 1.
+                        && minus.x >= REGION4_VIEW.x - 1.
+                );
+                let old = menu.value(f);
+                let v = if old > 0.1 { old * 0.63 } else { old + 0.31 };
+                menu.edit = Some(Edit {
+                    field: f,
+                    input: v.to_string(),
+                    replace: false,
+                });
+                menu.finish_edit();
+                if menu.value(f) == old {
+                    menu.set_value(f, old + 1.);
+                }
+                assert_ne!(menu.value(f), old, "{w:?} {}", f.label(menu.language));
+                count += 1;
+            }
+        }
+        let s = menu.gun_settings(g);
+        for i in 0..6 {
+            let point = s.curve.points[i];
+            menu.drag_curve_point(g, i, plot_point(vec2(point.x, 0.35)));
+            assert!((menu.gun_settings(g).curve.sample(point.x) - 0.35).abs() < 0.001);
+        }
+        restore_gun_tab(menu.draft.gun_mut(g), g, GunTab::Curve);
+        for m in FireMode::ALL {
+            menu.draft.gun_mut(g).set_mode_enabled(m, false);
+            menu.section = Section::Modes;
+            assert!(!menu.detail_fields().contains(&Setting::Rate(m)));
+            menu.draft.gun_mut(g).set_mode_enabled(m, true);
+        }
+        for f in [Setting::AttackSound, Setting::ReloadSound] {
+            let radius = menu.value(f);
+            assert!(
+                crate::sound_print::SoundKind::intensity_for_loudness(radius, radius - 1.)
+                    .is_some()
+            );
+            assert!(
+                crate::sound_print::SoundKind::intensity_for_loudness(radius, radius + 1.)
+                    .is_none()
+            );
+        }
+        assert_eq!(s[Field::Zoom], 2.);
+        for tab in [
+            GunTab::Ballistics,
+            GunTab::Handling,
+            GunTab::Modes,
+            GunTab::RecoilSpread,
+        ] {
+            restore_gun_tab(menu.draft.gun_mut(g), g, tab);
+        }
+        let d = GunSettings::factory(g);
+        for f in Field::ALL {
+            if f != Field::Rate {
+                assert_eq!(menu.gun_settings(g)[f], d[f], "{}", f.json_key());
+            }
+        }
+        println!("{w:?} {count} edits, all visible and reset");
+    }
+}
+
+#[test]
+fn selector_icons_click_and_scroll() {
+    for lang in [Language::English, Language::SimplifiedChinese] {
+        let t = Tuning::default();
+        let mut menu = Menu::new(t, lang);
+        menu.open_developer(t, &WeaponProfiles::default(), TargetSettings::default());
+        let mut count = 0;
+        for (category, &(_, _, weapons)) in CATEGORIES.iter().enumerate() {
+            menu.scroll_cat = (category as f32 * 73.).min(menu.max_cat_scroll());
+            menu.handle_developer_click(menu.category_button(category).center());
+            assert_eq!(menu.category, category);
+            menu.scroll_weapons = 999.;
+            menu.clamp_scrolls();
+            assert_eq!(menu.scroll_weapons, menu.max_weapon_scroll());
+            for (index, &weapon) in weapons.iter().enumerate().rev() {
+                let cell = menu.weapon_button(index);
+                assert_eq!((cell.w, cell.h), (51., 23.));
+                assert!(cell.y >= REGION2_RECT.y && cell.bottom() <= REGION2_RECT.bottom());
+                menu.handle_developer_click(cell.center());
+                assert_eq!(menu.weapon, weapon);
+                assert!(menu.sections().contains(&menu.section));
+                menu.handle_developer_click(vec2(cell.x + 1., cell.y + 1.));
+                assert_eq!(menu.weapon, weapon);
+                count += 1;
+            }
+        }
+        assert_eq!(count, WeaponKind::ALL.len());
+        println!("{count} weapons, category scroll and selection OK");
     }
 }

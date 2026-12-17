@@ -19,11 +19,69 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-pub const PROTOCOL_VERSION: u16 = 9;
+// v11 carries model IDs and supports fragmented world snapshots.
+pub const PROTOCOL_VERSION: u16 = 12;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
 pub const MAX_PACKET_BYTES: usize = 60_000;
+pub(crate) const MAX_WORLD: usize = 2 * 1024 * 1024;
+const CHUNK: usize = 1152;
+const FRAGMENT: &[u8; 4] = b"LBF1";
+
+// Compress before splitting. Each snapshot is complete and independent, so a
+// missing datagram cannot hold up a later tick or expose a partial loot list.
+pub(crate) fn world_datagrams(bytes: &[u8]) -> Vec<Vec<u8>> {
+    use std::io::Write;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(bytes).unwrap();
+    let data = encoder.finish().unwrap();
+    let crc = crc32fast::hash(&data).to_le_bytes();
+    let len = (data.len() as u32).to_le_bytes();
+    data.chunks(CHUNK)
+        .enumerate()
+        .map(|(i, chunk)| [&FRAGMENT[..], &crc, &len, &(i as u16).to_le_bytes(), chunk].concat())
+        .collect()
+}
+
+#[derive(Default)]
+pub(crate) struct WorldAssembly {
+    crc: u32,
+    data: Vec<u8>,
+    received: Vec<bool>,
+}
+impl WorldAssembly {
+    pub fn receive(&mut self, p: &[u8]) -> Option<Vec<u8>> {
+        use std::io::Read;
+        if !p.starts_with(FRAGMENT) || p.len() < 15 {
+            return None;
+        }
+        let crc = u32::from_le_bytes(p[4..8].try_into().ok()?);
+        let len = u32::from_le_bytes(p[8..12].try_into().ok()?) as usize;
+        let i = u16::from_le_bytes(p[12..14].try_into().ok()?) as usize;
+        let offset = i * CHUNK;
+        if len > MAX_WORLD || offset >= len || p.len() != 14 + CHUNK.min(len - offset) {
+            return None;
+        }
+        if self.crc != crc || self.data.len() != len {
+            self.crc = crc;
+            self.data.resize(len, 0);
+            self.received = vec![false; len.div_ceil(CHUNK)];
+        }
+        self.data[offset..offset + p.len() - 14].copy_from_slice(&p[14..]);
+        self.received[i] = true;
+        if self.received.contains(&false) || crc32fast::hash(&self.data) != crc {
+            return None;
+        }
+        self.received.fill(false);
+        let mut result = Vec::new();
+        flate2::read::ZlibDecoder::new(&self.data[..])
+            .take(MAX_WORLD as u64 + 1)
+            .read_to_end(&mut result)
+            .ok()?;
+        (result.len() <= MAX_WORLD).then_some(result)
+    }
+}
 pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 8;
 
 /// All selectable bot presets for online lobby (index 0 = baseline, 1.. = registered author bots).
@@ -219,8 +277,14 @@ pub fn encode_packet<T: Serialize>(payload: &T) -> Option<Vec<u8>> {
 }
 
 pub fn decode_packet<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
+    decode_limited(bytes, MAX_PACKET_BYTES)
+}
+pub(crate) fn decode_limited<T: for<'de> Deserialize<'de>>(
+    bytes: &[u8],
+    limit: usize,
+) -> Option<T> {
     use bincode::Options;
-    if bytes.len() > MAX_PACKET_BYTES
+    if bytes.len() > limit
         || bytes.len() < 6
         || bytes[..4] != PROTOCOL_MAGIC.to_le_bytes()
         || bytes[4..6] != PROTOCOL_VERSION.to_le_bytes()
@@ -229,7 +293,7 @@ pub fn decode_packet<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
     }
     let env: WirePacket<T> = bincode::DefaultOptions::new()
         .with_fixint_encoding()
-        .with_limit(MAX_PACKET_BYTES as u64)
+        .with_limit(limit as u64)
         .reject_trailing_bytes()
         .deserialize(bytes)
         .ok()?;
@@ -888,6 +952,7 @@ pub fn team_signal_from_u8(v: u8) -> TeamSignal {
 /// Private to the receiving seat. No client motion state is accepted upstream.
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct LocalMotion {
+    pub switch_left: f32,
     pub vertical_speed: f32,
     pub last_clear: [f32; 2],
     pub ack_tick: u32,
@@ -1133,28 +1198,29 @@ impl MechanicalCue {
     }
 }
 
-// One bit per socket. The current two attachment types occupy distinct sockets.
+// v11 uses one bit per model, retaining the two original IDs.
 mod attachment_mask {
     use super::*;
     pub fn serialize<S: serde::Serializer>(
         kit: &WeaponAttachments,
         s: S,
     ) -> Result<S::Ok, S::Error> {
-        let mask = kit
-            .slots
-            .iter()
-            .enumerate()
-            .fold(0u8, |mask, (i, item)| mask | ((item.is_some() as u8) << i));
-        s.serialize_u8(mask)
+        s.serialize_u16(kit.slots.iter().flatten().fold(0, |m, a| m | a.bit()))
     }
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(
         d: D,
     ) -> Result<WeaponAttachments, D::Error> {
-        let mask = u8::deserialize(d)?;
+        let mask = u16::deserialize(d)?;
+        if mask >> AttachmentKind::ALL.len() != 0 {
+            return Err(serde::de::Error::custom("unknown attachment"));
+        }
         let mut kit = WeaponAttachments::new();
         for a in AttachmentKind::ALL {
             let i = a.slot().index();
-            if mask & (1 << i) != 0 {
+            if mask & a.bit() != 0 {
+                if kit.slots[i].is_some() {
+                    return Err(serde::de::Error::custom("duplicate socket"));
+                }
                 kit.slots[i] = Some(a);
             }
         }
@@ -1250,4 +1316,41 @@ fn unified_play_motion_requires_matching_wire_versions() {
         decode_packet::<ClientPacket>(&bytes),
         Some(ClientPacket::HostReturnLobby)
     ));
+}
+
+#[test]
+fn server_authoritative_udp_bulk_loot() {
+    use std::net::UdpSocket;
+    let mut kit = WeaponAttachments::new();
+    kit.install(AttachmentKind::Scope8, [true; 6]).unwrap();
+    let item = DropItem::Slot(SlotEntry::weapon_with(WeaponKind::Frost, Some(0), kit));
+    let drops: Vec<_> = (0..4096)
+        .map(|i| NetDrop::from_item(i, 10., 20., 1., f32::MAX, item))
+        .collect();
+    let raw = encode_packet(&drops).unwrap();
+    assert!(raw.len() > MAX_PACKET_BYTES);
+    let chunks = world_datagrams(&raw);
+    assert!(chunks.len() > 2);
+    let mut assembly = WorldAssembly::default();
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    let mut buf = [0; 1400];
+    assert!(assembly.receive(&chunks[1]).is_none());
+    let result = chunks
+        .iter()
+        .rev()
+        .find_map(|p| {
+            socket.send_to(p, socket.local_addr().unwrap()).unwrap();
+            let n = socket.recv(&mut buf).unwrap();
+            assembly.receive(&buf[..n])
+        })
+        .unwrap();
+    let actual: Vec<NetDrop> = decode_limited(&result, MAX_WORLD).unwrap();
+    assert_eq!(actual.len(), drops.len());
+    for (i, d) in actual.iter().enumerate() {
+        assert_eq!(d.id, i as u32);
+        assert!(matches!(d.to_item(),DropItem::Slot(e) if e.ammo==Some(0)&&e.attachments==kit));
+    }
 }

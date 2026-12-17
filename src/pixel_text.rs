@@ -9,6 +9,10 @@ pub fn set_raster_scale(scale: u32) {
     RASTER_SCALE.set(scale as f32);
 }
 
+pub(crate) fn raster_scale() -> f32 {
+    RASTER_SCALE.get()
+}
+
 fn cjk_font() -> &'static Font {
     static FONT: OnceLock<Font> = OnceLock::new();
     FONT.get_or_init(|| {

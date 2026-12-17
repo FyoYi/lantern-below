@@ -1,3 +1,4 @@
+use crate::attachments::{AttachmentProperties,AttachmentKind};
 use crate::attachments::{ATTACHMENT_SLOTS, AttachmentSlot};
 use crate::balance::config_weapons_dir;
 use crate::json_io::JsonValue;
@@ -240,6 +241,8 @@ pub struct WeaponProfiles {
     names: [String; WeaponKind::ALL.len()],
     attack_sound: [f32; WeaponKind::ALL.len()],
     reload_sound: [f32; WeaponKind::ALL.len()],
+    masks: [u16; WeaponKind::ALL.len()],
+    pub properties: [AttachmentProperties; AttachmentKind::ALL.len()],
     attachment_slots: [[bool; ATTACHMENT_SLOTS]; WeaponKind::ALL.len()],
 }
 
@@ -252,6 +255,8 @@ impl Default for WeaponProfiles {
             names: std::array::from_fn(|_| String::new()),
             attack_sound: WeaponKind::ALL.map(default_attack_sound),
             reload_sound: WeaponKind::ALL.map(default_reload_sound),
+            masks: [0; WeaponKind::ALL.len()],
+            properties: [AttachmentProperties {}; 10],
             attachment_slots: WeaponKind::ALL.map(default_attachment_slots),
         }
     }
@@ -289,7 +294,7 @@ fn default_reload_sound(kind: WeaponKind) -> f32 {
     }
 }
 
-fn default_attachment_slots(kind: WeaponKind) -> [bool; ATTACHMENT_SLOTS] {
+pub(crate) fn default_attachment_slots(kind: WeaponKind) -> [bool; ATTACHMENT_SLOTS] {
     match kind {
         WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear => [false; ATTACHMENT_SLOTS],
         _ => [true; ATTACHMENT_SLOTS],
@@ -419,6 +424,7 @@ impl WeaponProfiles {
             WeaponKind::Spear => language.text("SPEAR", "长矛"),
             WeaponKind::Carbine => language.text("CARBINE", "突击步枪"),
             WeaponKind::Shotgun => language.text("SHOTGUN", "霰弹枪"),
+            WeaponKind::Frost => language.text("FROST", "霜降"),
             WeaponKind::Rifle => language.text("SNIPER", "狙击枪"),
             WeaponKind::Saber => language.text(weapon.label(), "军刀"),
             WeaponKind::Crossbow => language.text("CROSSBOW", "十字弩"),
@@ -457,6 +463,22 @@ impl WeaponProfiles {
         }
     }
 
+    pub fn allows(&self, w: WeaponKind, a: AttachmentKind) -> bool {
+        default_attachment_slots(w)[a.slot().index()]
+            && self.attachment_slot_enabled(w, a.slot())
+            && self.masks[w as usize] & a.bit() == 0
+    }
+    pub fn select_parts(&mut self, w: WeaponKind, slot: AttachmentSlot, chosen: u16) {
+        let bits = AttachmentKind::category(slot).fold(0, |m, a| m | a.bit());
+        let i = w as usize;
+        self.attachment_slots[i][slot.index()] = chosen & bits != 0;
+        self.masks[i] = (self.masks[i] & !bits)
+            | if chosen & bits == 0 {
+                0
+            } else {
+                bits & !chosen
+            };
+    }
     pub fn attachment_slots(&self, weapon: WeaponKind) -> [bool; ATTACHMENT_SLOTS] {
         self.attachment_slots[weapon as usize]
     }
@@ -476,6 +498,12 @@ impl WeaponProfiles {
         let defaults = Self::factory();
         self.attack_sound[idx] = defaults.attack_sound[idx];
         self.reload_sound[idx] = defaults.reload_sound[idx];
+        self.reset_parts(weapon);
+    }
+    pub fn reset_parts(&mut self, weapon: WeaponKind) {
+        let defaults = Self::factory();
+        let idx = weapon as usize;
+        self.masks[idx] = defaults.masks[idx];
         self.attachment_slots[idx] = defaults.attachment_slots[idx];
     }
 
@@ -523,7 +551,29 @@ impl WeaponProfiles {
                 {
                     for (slot, item) in arr.iter().take(ATTACHMENT_SLOTS).enumerate() {
                         if let Some(b) = item.as_bool() {
-                            settings.attachment_slots[kind as usize][slot] = b;
+                            settings.select_parts(
+                                kind,
+                                AttachmentSlot::ALL
+                                    .into_iter()
+                                    .find(|p| p.index() == slot)
+                                    .unwrap(),
+                                if b { u16::MAX } else { 0 },
+                            );
+                        } else if let Some(values) = item.as_array() {
+                            let chosen = AttachmentKind::ALL
+                                .into_iter()
+                                .filter(|a| {
+                                    values.iter().any(|v| v.as_f32() == Some(a.index() as f32))
+                                })
+                                .fold(0, |m, a| m | a.bit());
+                            settings.select_parts(
+                                kind,
+                                AttachmentSlot::ALL
+                                    .into_iter()
+                                    .find(|p| p.index() == slot)
+                                    .unwrap(),
+                                chosen,
+                            );
                         }
                     }
                 }
@@ -650,7 +700,26 @@ impl WeaponProfiles {
                     JsonValue::Array(
                         self.attachment_slots[kind as usize]
                             .into_iter()
-                            .map(JsonValue::Bool)
+                            .enumerate()
+                            .map(|(i, on)| {
+                                let parts = AttachmentKind::ALL
+                                    .into_iter()
+                                    .filter(|a| a.slot().index() == i);
+                                if !on
+                                    || parts
+                                        .clone()
+                                        .all(|a| self.masks[kind as usize] & a.bit() == 0)
+                                {
+                                    JsonValue::Bool(on)
+                                } else {
+                                    JsonValue::Array(
+                                        parts
+                                            .filter(|a| self.allows(kind, *a))
+                                            .map(|a| JsonValue::Number(a.index() as f64))
+                                            .collect(),
+                                    )
+                                }
+                            })
                             .collect(),
                     ),
                 )
