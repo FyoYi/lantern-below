@@ -180,9 +180,14 @@ fn compose(kind: WeaponKind, kit: WeaponAttachments, detached: bool) -> (Image, 
         let part = mounted_part(kind, a);
         let (mut x, mut y) = mounts(kind)[a.slot().index()];
         if a.slot() == AttachmentSlot::Optic {
-            fold_iron_sights(kind, &mut body);
             use crate::attachments::AttachmentKind::{RedDot, Scope8};
+            use WeaponKind::{Catalog2, Pistol, Shotgun};
+            // These low red dots share the original rail with the iron sights.
+            if !matches!((kind, a), (Pistol | Catalog2 | Shotgun, RedDot)) {
+                fold_iron_sights(kind, &mut body);
+            }
             x += match (kind, a) {
+                (Catalog2 | Shotgun, RedDot) => -1,
                 (WeaponKind::Crossbow, Scope8) => -1,
                 (WeaponKind::Crossbow, RedDot) => 1,
                 _ => 0,
@@ -703,15 +708,22 @@ fn iron_sight_layers_restore_after_swaps() {
                     let (img, pivot) = compose(kind, kit, detached);
                     let offset = pivot - art(kind).grip;
                     let optic = mounted_part(kind, a);
-                    let (cx, base) = mounts(kind)[AttachmentSlot::Optic.index()];
+                    let (cx, base) = match (kind, a) {
+                        (Catalog2, RedDot) => (11, 0),
+                        (Shotgun, RedDot) => (19, 1),
+                        _ => mounts(kind)[AttachmentSlot::Optic.index()],
+                    };
                     for &(x, y) in tips {
-                        // The lowered carbine mount occupies some former sight pixels.
+                        // The carbine and shotgun bases can cover a sight pixel.
                         let i = x as i32 - cx + optic.width as i32 / 2;
                         let j = y as i32 - base + optic.height as i32;
                         let expected = if (0..optic.width as i32).contains(&i)
                             && (0..optic.height as i32).contains(&j)
+                            && optic.get_pixel(i as u32, j as u32).a > 0.
                         {
                             optic.get_pixel(i as u32, j as u32)
+                        } else if a == RedDot && matches!(kind, Pistol | Catalog2 | Shotgun) {
+                            bare.get_pixel(x, y)
                         } else {
                             BLANK
                         };
@@ -768,6 +780,12 @@ fn attachment_offscreen_layers() {
             let mut kit = WeaponAttachments::new();
             kit.install(part, [true; 6]).unwrap();
             let (fitted, pivot) = compose(kind, kit, false);
+            if let Some(out) = &output {
+                let path = out.join(format!("{kind:?}-{part:?}"));
+                fitted.export_png(path.with_extension("png").to_str().unwrap());
+                std::fs::write(path.with_extension("txt"), format!("{} {}", pivot.x, pivot.y))
+                    .unwrap();
+            }
             assert_ne!(fitted.bytes, bare.bytes, "{kind:?} {part:?}");
             if matches!(part, Extended | Quick | Stock) {
                 assert_eq!(pivot, art(kind).grip);
