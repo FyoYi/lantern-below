@@ -47,6 +47,7 @@ impl Game {
         let d = b.facility.as_mut().unwrap();
         d.room = facility::zone(p);
         d.ear.clear_round();
+        d.flight = Default::default();
         d.flash = 0.;
         self.fog = Some(crate::editor::fog::FogOfWar::new(d.fog_on()));
         self.pellets.clear();
@@ -110,6 +111,18 @@ impl Game {
                 self.player.armor =
                     crate::armor::ArmorState::from_level(crate::armor::ArmorLevel::Lv3);
                 b.sync_human_armor(self.player.armor);
+            }
+            (1, 4 | 5) => {
+                let d = self.drill_mut().unwrap();
+                let n = facility::MARKS.len();
+                let i = (d.station + if index == 4 { n - 1 } else { 1 }) % n;
+                d.station = i;
+                let p = facility::datum() + Vec2::Y * f32::from(facility::MARKS[i]);
+                self.player.pos = p;
+                self.player.last_clear_pos = p;
+                self.player.height = 0.;
+                self.player.vertical_speed = 0.;
+                self.change_room();
             }
             (4, 0) => self.battle.as_mut().unwrap().restore_wood(),
             _ => {

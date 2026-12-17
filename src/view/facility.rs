@@ -1,7 +1,7 @@
 use super::*;
 use crate::editor::combat::{
     DropItem,
-    facility::{Facility, NAMES, dock},
+    facility::{Facility, MARKS, NAMES, datum, dock},
 };
 use crate::grenade::SlotItem;
 const COLORS: [Color; 5] = [
@@ -25,6 +25,9 @@ fn nav(i: usize, map: bool) -> Rect {
         Rect::new(5. + i as f32 * 58., 6., 56., 17.)
     }
 }
+fn lane() -> Rect {
+    Rect::new(130. + 23. * 5., 18. + 27. * 5., 15., 50.)
+}
 fn option(i: usize) -> Rect {
     Rect::new(5. + i as f32 * 60., 30., 58., 16.)
 }
@@ -42,6 +45,11 @@ fn choices(d: &Facility) -> Vec<String> {
             .into(),
             "清零统计".into(),
             "标靶控制".into(),
+            format!(
+                "< {} px",
+                MARKS[(d.station + MARKS.len() - 1) % MARKS.len()]
+            ),
+            format!("{} px >", MARKS[(d.station + 1) % MARKS.len()]),
         ],
         2 => vec![
             ["步行", "奔跑", "落地", "开火换弹", "随机混合"][e.mode].into(),
@@ -60,6 +68,9 @@ fn choices(d: &Facility) -> Vec<String> {
     }
 }
 pub fn hit(d: &Facility, p: Vec2, map: bool) -> Option<(bool, usize)> {
+    if map && lane().contains(p) {
+        return Some((true, 1));
+    }
     (0..5)
         .find(|&i| nav(i, map).contains(p))
         .map(|i| (true, i))
@@ -98,6 +109,8 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, v: MapView) {
         )
     }
     if map {
+        let r = lane();
+        rect(r.x, r.y, r.w, r.h, COLORS[1]);
         let pos = vec2(130., 18.) + game.player.pos * (5. / 32.);
         draw_circle(pos.x, pos.y, 3., GOLD);
         center_label("灯下综合训练基地  ·  点击区域直达", 244., 0.8, IVORY);
@@ -111,6 +124,23 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, v: MapView) {
         0 => lines.push("F 取用 · I 附近列表 · M 导览".into()),
         1 => {
             let m = &d.meter;
+            let dist = game.player.pos.distance(datum());
+            lines.push(format!("人偶 {dist:.1} px · 向北对正金线"));
+            let a = &d.flight;
+            if a.id != 0 {
+                if a.pending {
+                    lines.push("飞行中".into());
+                } else if a.raw == 0 {
+                    lines.push(format!("未中人偶 · 飞行 {:.1} px", a.distance));
+                } else {
+                    lines.push(format!(
+                        "飞行 {:.1} px · 原伤 {:.2}",
+                        a.distance,
+                        a.raw as f32 / 100.
+                    ));
+                    lines.push(format!("该发实扣 {:.2}", a.hp as f32 / 100.));
+                }
+            }
             let f = game.battle.as_ref().unwrap().fighters[1].as_ref().unwrap();
             lines.push(format!(
                 "实伤 {:.2}  吸收 {:.2}  余甲 {:.2}",
@@ -202,8 +232,8 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
         (9, 28, "暗室 ^"),
         (39, 26, "道具 v"),
         (39, 28, "靶场 ^"),
-        (20, 34, "> 道具"),
-        (23, 34, "< 赛场"),
+        (20, 38, "> 道具"),
+        (23, 38, "< 赛场"),
     ] {
         let p = crate::editor::board::center(ivec2(x, y));
         if visible.contains(p) {
@@ -265,14 +295,26 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
         }
     }
     if d.room == 1 {
-        let p = crate::editor::board::center(ivec2(24, 17));
-        for n in [0, 48, 100, 156, 248, 400, 480] {
-            let y = p.y - n as f32;
+        let p = datum();
+        let top = p.y.max(visible.y);
+        let bottom = (p.y + 1080.).min(visible.bottom());
+        if visible.x > p.x + 140. || visible.right() < p.x - 56. || top >= bottom {
+            return;
+        }
+        rect(p.x - 0.5, top, 1., bottom - top, GOLD);
+        for n in std::iter::once(0).chain(MARKS) {
+            let y = p.y + n as f32;
             if y < visible.y - 12. || y > visible.bottom() + 12. {
                 continue;
             }
-            rect(650., y, 250., 1., GOLD);
-            outlined_label(&format!("{n} px"), p.x + 32., y - 10., 0.68, GOLD)
+            rect(p.x - 14., y, 28., 0.7, GOLD);
+            outlined_label(
+                &format!("{n} px"),
+                p.x + if n == 1000 { -54. } else { 18. },
+                y - 10.,
+                0.68,
+                GOLD,
+            )
         }
     }
 }
@@ -282,6 +324,10 @@ fn training_nav_hit_and_export() {
     use crate::{arena::Map, profile::Profile};
     let p = Profile::factory();
     let mut game = Game::with_tuning(Map::Training, p.tuning, p.targets, p.weapons);
+    assert_eq!(
+        hit(game.drill().unwrap(), lane().center(), true),
+        Some((true, 1))
+    );
     let mut rooms = vec![];
     for i in 0..5 {
         game.teleport(i);
@@ -330,7 +376,7 @@ fn training_nav_hit_and_export() {
             .iter()
             .map(|(p, _)| [p.x, p.y])
             .collect::<Vec<_>>();
-        let data = serde_json::json!({"rooms":rooms,"tiles":tiles,"racks":racks});
+        let data = serde_json::json!({"rooms":rooms,"tiles":tiles,"racks":racks,"marks":MARKS,"datum":[datum().x, datum().y]});
         std::fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
     }
 }

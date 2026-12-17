@@ -1296,6 +1296,8 @@ mod tests {
         assert!(apply);
         assert_eq!(downloaded, patch);
         assert_eq!(profile.crc(), expected_crc);
+        #[cfg(feature = "client")]
+        crate::net::lan::tests::workshop_room(if patch { "patch" } else { "full" },profile);
 
         // 4. Like increments once per IP (deduplicated)
         assert!(matches!(
@@ -1444,6 +1446,31 @@ mod tests {
         assert_eq!(svc.workshop.entries[0].downloads, 7);
         assert_eq!(svc.workshop.entries[0].likes, 3);
         assert!(svc.workshop.entries[0].official);
+        #[cfg(feature = "client")]
+        {
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let addr = socket.local_addr().unwrap();
+            socket.set_read_timeout(Some(Duration::from_millis(80))).unwrap();
+            let (stop, rx) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let mut b = [0; 1024];
+                while rx.try_recv().is_err() {
+                    if let Ok((n,a)) = socket.recv_from(&mut b) {
+                        svc.handle(&socket,a,&b[..n],None);
+                    }
+                }
+            });
+            let result = request_to(Action::WorkshopDownload {
+                entry_id: 1, title: "旧v9官方".into(), apply:true,
+            },addr);
+            stop.send(()).unwrap();
+            worker.join().unwrap();
+            let Some(ResultMsg::WorkshopDownloaded {profile, patch:false,..}) = result else {
+                panic!("legacy download failed")
+            };
+            assert_eq!(profile.crc(),v12_crc);
+            crate::net::lan::tests::workshop_room("v9",profile);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -152,6 +152,34 @@ fn apply_settings_change(
     let _ = settings.save();
 }
 
+fn record_visit(map: Map, stats: &mut CareerStats) -> bool {
+    if map != Map::Training { return false; }
+    stats.training_visits += 1;
+    true
+}
+
+fn record_peak(game: &Game, stats: &mut CareerStats) -> bool {
+    let Some(d) = game.drill() else {return false};
+    let dps = d.meter.dps(game.time, 1.);
+    if dps <= stats.best_training_dps {return false;}
+    stats.best_training_dps = dps;
+    true
+}
+
+fn apply_skin(game: &mut Game, skin: hero::HeroSkin) {
+    game.player_skin = skin;
+    if let Some(battle) = game.battle.as_deref_mut() {
+        battle.human_skin = skin;
+    }
+}
+
+fn skin_click(skin: hero::HeroSkin, pointer: Vec2) -> Option<hero::HeroSkin> {
+    let (_,prev,next) = view::training_skin_picker_rects();
+    if prev.contains(pointer) {Some(skin.prev())}
+    else if next.contains(pointer) {Some(skin.next())}
+    else {None}
+}
+
 #[allow(clippy::too_many_arguments)]
 fn enter_playing(
     map: Map,
@@ -164,8 +192,7 @@ fn enter_playing(
     menu_sys: &mut MenuSystem,
     stats: &mut CareerStats,
 ) {
-    if map == Map::Training {
-        stats.training_visits += 1;
+    if record_visit(map, stats) {
         let _ = stats.save();
     }
     *session = PlaySession::launch(map, tuning, targets, profiles, keybinds);
@@ -887,14 +914,6 @@ pub async fn run_client() {
             stats_dirty = false;
             let _ = stats.save();
         }
-        if let Some(d) = session.game.drill() {
-            let dps = d.meter.dps(session.game.time, 1.);
-            if dps > stats.best_training_dps {
-                stats.best_training_dps = dps;
-                stats_dirty = true;
-            }
-        }
-
         let can_inventory = session.game.has_live_player()
             && !finished
             && !menu_sys.is_open()
@@ -992,6 +1011,7 @@ pub async fn run_client() {
             };
             let weapon = session.game.player.weapon.unwrap_or_default();
             loading!("正在切换训练与战斗地图…");
+            stats_dirty |= record_visit(map, &mut stats);
             session = PlaySession::launch(map, tuning, targets, &profiles, &settings.keybinds);
             if map == Map::Combat {
                 session.game.player.equip(weapon);
@@ -1144,7 +1164,7 @@ pub async fn run_client() {
             && !restart_match
             && !inv_open
         {
-            let (skin_panel, skin_prev, skin_next) = view::training_skin_picker_rects();
+            let (skin_panel, _, _) = view::training_skin_picker_rects();
             let hit = view::facility::hit(session.game.drill().unwrap(), pointer, show_map);
             training_skin_ui_hit = show_map || hit.is_some() || skin_panel.contains(pointer);
             if let Some((nav, i)) = hit
@@ -1158,6 +1178,9 @@ pub async fn run_client() {
                     gun_menu.open_targets(targets);
                 } else {
                     session.game.exercise_action(i);
+                    if i >= 4 && session.game.drill().unwrap().room == 1 {
+                        session.camera = MapView::follow(session.game.map, session.game.camera_subject());
+                    }
                 }
             }
             if !show_map
@@ -1173,11 +1196,7 @@ pub async fn run_client() {
             } else if is_key_pressed(KeyCode::LeftBracket) {
                 next_skin = Some(selected_player_skin.prev());
             } else if !show_map && is_mouse_button_pressed(MouseButton::Left) {
-                if skin_prev.contains(pointer) {
-                    next_skin = Some(selected_player_skin.prev());
-                } else if skin_next.contains(pointer) {
-                    next_skin = Some(selected_player_skin.next());
-                }
+                next_skin = skin_click(selected_player_skin, pointer);
             }
             if let Some(skin) = next_skin {
                 selected_player_skin = skin;
@@ -1185,10 +1204,7 @@ pub async fn run_client() {
                 game_audio.play_ui_sfx(UiSfx::Click, now_clock);
             }
         }
-        session.game.player_skin = selected_player_skin;
-        if let Some(battle) = session.game.battle.as_deref_mut() {
-            battle.human_skin = selected_player_skin;
-        }
+        apply_skin(&mut session.game, selected_player_skin);
         if !raw_atk_down {
             session.ui_holds_trigger = false;
         } else if paused || was_menu_open || restart_match || inv_open || training_skin_ui_hit {
@@ -1512,6 +1528,7 @@ pub async fn run_client() {
                 ..combat_input(&settings.keybinds, inv_open)
             };
             session.game.advance_frame(dt, input, |game| {
+                stats_dirty |= record_peak(game, &mut stats);
                 if let Some(b) = &game.battle {
                     let listener = game.camera_subject();
                     if b.facility.is_some() {
@@ -1904,4 +1921,27 @@ fn navigation_rules_restore_editor_or_main() {
             (origin == AppScreen::MainMenu).then_some(MenuPage::MainMenu)
         );
     }
+}
+
+#[test]
+fn training_skin_and_career() {
+    let p = crate::profile::Profile::factory();
+    let mut g = Game::with_tuning(Map::Training, p.tuning, p.targets, p.weapons);
+    let mut stats = CareerStats::default();
+    assert!(record_visit(Map::Training, &mut stats));
+    assert!(!record_visit(g.map, &mut stats));
+    assert_eq!(stats.training_visits, 1);
+    let (_,prev,next) = view::training_skin_picker_rects();
+    assert!(view::facility::hit(g.drill().unwrap(),next.center(),false).is_none());
+    let skin = skin_click(g.player_skin,next.center()).unwrap();
+    assert_eq!(skin_click(skin,prev.center()),Some(g.player_skin));
+    assert_ne!(skin,g.player_skin);
+    apply_skin(&mut g,skin);
+    assert_eq!(g.battle.as_ref().unwrap().skin_of(0),skin);
+    g.teleport(1);
+    g.battle.as_mut().unwrap().player_hit(1, 2500, crate::armor::DamageSource::Bullet);
+    assert!(record_peak(&g,&mut stats));
+    g.exercise_action(2);
+    assert!(!record_peak(&g,&mut stats));
+    assert_eq!(stats.best_training_dps,25.);
 }

@@ -7,6 +7,12 @@ use crate::editor::{
 use crate::training::{TargetField, TargetSettings};
 use std::collections::VecDeque;
 pub const NAMES: [&str; 5] = ["军械库", "测伤靶场", "听声暗室", "模拟赛场", "道具破坏区"];
+pub const MARKS: [u16; 14] = [
+    48, 100, 156, 248, 400, 480, 600, 735, 850, 950, 995, 1000, 1006, 1050,
+];
+pub fn datum() -> Vec2 {
+    home(1)
+}
 pub const DOCK: [(i32, i32); 5] = [(8, 6), (24, 20), (9, 20), (10, 35), (26, 35)];
 pub fn dock(room: usize) -> Vec2 {
     let (x, y) = DOCK[room];
@@ -14,6 +20,9 @@ pub fn dock(room: usize) -> Vec2 {
 }
 pub fn zone(p: Vec2) -> usize {
     let t = cell(p);
+    if t.x == 24 && (27..37).contains(&t.y) {
+        return 1;
+    }
     if t.y >= 27 {
         if t.x >= 22 { 4 } else { 3 }
     } else if t.x >= 19 {
@@ -26,7 +35,7 @@ pub fn zone(p: Vec2) -> usize {
 }
 const HOME: [(i32, i32); 14] = [
     (8, 6),
-    (24, 17),
+    (24, 2),
     (30, 17),
     (36, 13),
     (4, 31),
@@ -67,8 +76,10 @@ pub fn setup() -> Setup {
             let edge = x == 0 || y == 0 || x == 43 || y == 43;
             let wall = (x == 19 && y < 27 && !matches!(y, 6 | 7 | 23 | 24))
                 || (y == 14 && x < 19 && !matches!(x, 3 | 4))
-                || (y == 27 && !matches!(x, 9 | 10 | 39 | 40))
-                || (x == 22 && y > 27 && !matches!(y, 34 | 35))
+                || (y == 27 && !matches!(x, 9 | 10 | 24 | 39 | 40))
+                || (x == 22 && y > 27 && !matches!(y, 38 | 39))
+                || (matches!(x, 23 | 25) && (28..=37).contains(&y))
+                || (x == 24 && y == 37)
                 || (matches!(x, 7 | 11) && (19..=21).contains(&y))
                 || (matches!(y, 17 | 23) && (8..=10).contains(&x))
                 || (matches!(x, 6 | 16) && matches!(y, 32 | 33 | 39 | 40))
@@ -298,7 +309,17 @@ impl Ear {
         self.beat += 1;
     }
 }
+#[derive(Default)]
+pub struct Flight {
+    pub id: u64,
+    pub distance: f32,
+    pub raw: u32,
+    pub hp: u32,
+    pub pending: bool,
+}
 pub struct Facility {
+    pub flight: Flight,
+    pub station: usize,
     pub room: usize,
     pub meter: Meter,
     pub targets: TargetSettings,
@@ -358,6 +379,8 @@ impl Facility {
         }
         Self {
             room: 0,
+            station: 5,
+            flight: Default::default(),
             meter: Default::default(),
             targets,
             tier: 0,
@@ -661,6 +684,11 @@ mod training_facility {
                 .connected_spawns(&[0, 1, 2, 3, 4].map(|i| cell(dock(i))))
         );
         assert_eq!(g.drill().unwrap().racks.len(), 35);
+        for n in 0..=1050 {
+            let p = datum() + Vec2::Y * n as f32;
+            assert_eq!(zone(p), 1);
+            assert!(!g.battle.as_ref().unwrap().board.blocked(p, 5.));
+        }
         for i in 0..5 {
             g.teleport(i);
             step(&mut g, 1);
@@ -779,7 +807,11 @@ mod training_facility {
         let path = &d.ear.paths[0];
         assert!(path.len() > 3);
         let p = *path.last().unwrap();
-        assert!(!setup().board.visible(path[0], p));
+        let board = setup().board;
+        assert!(!board.visible(path[0], p));
+        for pair in path.windows(2) {
+            assert!(board.visible(pair[0], pair[1]));
+        }
         d.ear.judge(p);
         assert_eq!(d.ear.error, 0.);
         assert_eq!(d.ear.grade(), "精准");
@@ -813,6 +845,19 @@ mod training_facility {
             seen |= !g.battle.as_ref().unwrap().bullets.is_empty()
         }
         assert!(seen);
+        let b = g.battle.as_mut().unwrap();
+        // Exercise the live counter projectile against an almost defeated player.
+        b.fighters[0].as_mut().unwrap().hp = 1.;
+        let mut healed = false;
+        for _ in 0..240 {
+            step(&mut g, 1);
+            if g.battle.as_ref().unwrap().human().unwrap().hp == max_hp() {
+                healed = true;
+                break;
+            }
+        }
+        assert!(healed, "live counterfire must restore the defeated player");
+        assert!(g.has_live_player());
     }
     #[test]
     fn utility() {
@@ -827,6 +872,10 @@ mod training_facility {
         assert!(b.damage_obstacle(tile, 10000).1);
         g.exercise_action(0);
         let b = g.battle.as_mut().unwrap();
+        assert!(b.obstacle_hp(tile) > 0);
+        assert!(b.damage_obstacle(tile, 10000).1);
+        b.facility.as_mut().unwrap().restore = 19.99;
+        b.drill_tick(DT);
         assert!(b.obstacle_hp(tile) > 0);
         b.detonate_human_grenade_in_hand(GrenadeKind::Smoke, p);
         b.detonate_human_grenade_in_hand(GrenadeKind::Incendiary, p);
@@ -962,29 +1011,79 @@ mod training_facility {
     }
     #[test]
     fn range_long() {
-        let mut g = game();
-        pickup(&mut g, WeaponKind::Frost);
-        g.teleport(1);
-        let p = home(1);
-        g.player.pos = p - Vec2::Y * 400.;
-        g.player.aim = Vec2::Y;
-        let mut t = Profile::factory().tuning;
-        let gun = &mut t.catalog[WeaponKind::Frost.asset_index().unwrap()];
-        gun.set(Field::Offset, 0.);
-        gun.set(Field::MuzzleSpread, 0.);
-        g.apply_tuning(t);
-        for i in 0..40 {
-            g.advance_frame(
-                DT,
-                Controls {
-                    attack: i == 0,
-                    attack_pressed: i == 0,
-                    aim_at: Some(AimTarget::World(p - Vec2::Y * 12.)),
-                    ..Default::default()
-                },
-                |_| {},
-            );
+        use crate::arena::MapView;
+        use crate::gun_settings::Field;
+        let sniper = crate::weapon_settings::weapon_from_storage_key("snipers/sniper").unwrap();
+        for w in [sniper, WeaponKind::Frost] {
+            for n in [48, 480, 850, 1000, 1006, 1050] {
+                let mut g = game();
+                pickup(&mut g, w);
+                g.teleport(1);
+                loop {
+                    g.exercise_action(5);
+                    if MARKS[g.drill().unwrap().station] == n {
+                        break;
+                    }
+                }
+                let settings = g.player.carbine.settings;
+                assert_eq!(settings[Field::Range], 1000.);
+                #[allow(unused_mut)]
+                let mut view = MapView::follow(g.map, g.player.pos);
+                let pointer = view.screen_at(g.player.render_grip_origin() - Vec2::Y * 60.);
+                assert!((48.0..270.).contains(&pointer.y));
+                for frame in 0..135 {
+                    #[cfg(feature = "client")]
+                    crate::client_app::follow_player(
+                        &mut view,
+                        &g,
+                        g.camera_subject(),
+                        true,
+                        pointer,
+                        DT,
+                    );
+                    let fire = frame == 110;
+                    if fire {
+                        assert!(g.player.carbine.aim.ready());
+                    }
+                    g.advance_frame(
+                        DT,
+                        Controls {
+                            aim_at: Some(AimTarget::Screen(pointer, view.pixel_aligned())),
+                            charge: true,
+                            aim_pressed: frame == 0,
+                            attack: fire,
+                            attack_pressed: fire,
+                            ..Default::default()
+                        },
+                        |_| {},
+                    );
+                }
+                let d = g.drill().unwrap();
+                let shot = &d.flight;
+                println!(
+                    "range {w:?} mark={n} travel={:.3} raw={} hp={} hits={}",
+                    shot.distance, shot.raw, shot.hp, d.meter.hits
+                );
+                assert!(shot.id > 0 && !shot.pending);
+                if n > 1006 {
+                    assert_eq!(
+                        (shot.distance, shot.raw, shot.hp, d.meter.hits),
+                        (1000., 0, 0, 0)
+                    );
+                } else {
+                    assert!((shot.distance - f32::from(n)).abs() < 14.);
+                    if n == 1006 {
+                        assert!(shot.distance > 992.);
+                    }
+                    let raw = (settings[Field::Damage]
+                        * 100.
+                        * settings.curve.sample(shot.distance / 1000.))
+                    .round() as u32;
+                    assert_eq!(shot.raw, raw);
+                    assert_eq!(shot.hp, raw.min(10000));
+                    assert_eq!((d.meter.hits, d.meter.total), (1, u64::from(shot.hp)));
+                }
+            }
         }
-        assert_eq!(g.drill().unwrap().meter.kills, 1);
     }
 }

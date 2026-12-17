@@ -418,7 +418,7 @@ mod browser {
     }
 
     #[cfg(test)]
-    mod tests {
+    pub(crate) mod tests {
         use super::*;
         use crate::net::protocol::NetPrepAction;
 
@@ -444,6 +444,50 @@ mod browser {
                 c.poll()
             }
             lan.update(c).unwrap()
+        }
+        pub(crate) fn workshop_room(source: &str, profile: crate::profile::Profile) {
+            use crate::profile::{Profile, current, enter};
+            use std::sync::Arc;
+            let port = unused();
+            let mut server = local(port);
+            server.empty_lobby = true;
+            let mut member = local(port);
+            let crc = profile.crc();
+            let local = Profile::factory();
+            let original = local.crc();
+            assert_ne!(original, crc);
+            let _local = enter(Some(Arc::new(local)));
+            let mut host = {
+                let _upload = enter(Some(Arc::new(profile.clone())));
+                Some(server.host(1).unwrap())
+            };
+            wait(|| {
+                pump(&mut server, &mut host);
+                !server.busy() && host.as_ref().is_some_and(|c| c.lobby.is_some())
+            });
+            let mut guest = None;
+            member.input = format!("127.0.0.1:{port}");
+            member.direct(2).unwrap();
+            wait(|| {
+                pump(&mut server, &mut host);
+                pump(&mut member, &mut guest);
+                guest.as_ref().is_some_and(|c| c.download.profile.is_some())
+            });
+            for c in [host.as_ref().unwrap(), guest.as_ref().unwrap()] {
+                assert_eq!(c.lobby.as_ref().unwrap().profile_crc,crc);
+                assert!(c.lobby.as_ref().unwrap().slots.iter().all(|s| s.is_human));
+            }
+            {
+                let _in_room = enter(guest.as_ref().unwrap().download.profile.clone());
+                assert_eq!(current(Profile::bytes).unwrap(), profile.bytes());
+                assert_eq!(current(Profile::crc),Some(crc));
+                assert_eq!(crate::editor::combat::max_hp(),profile.combat.max_hp);
+                member.cancel(&mut guest, "");
+            }
+            assert!(guest.is_none());
+            assert_eq!(current(Profile::crc),Some(original));
+            server.cancel(&mut host, "");
+            println!("room {source} host/server/member={crc:08X} restored={original:08X}");
         }
         #[test]
         fn gun_lab_loopback() {

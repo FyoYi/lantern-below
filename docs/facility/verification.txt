@@ -1,28 +1,29 @@
-2026-12-17 · Windows GNU · 隔离回归摘要（按最终复验记录）
-所有执行用例的测试进程均追加 --skip bots::。以下包括重复执行的测试。
-预检排除项如下。
+2026-12-17 · Windows GNU · 第二轮串行复验
+APPDATA、LOCALAPPDATA、TEMP 和 TMP 均隔离。测试可执行文件追加 --skip bots::。
+客户端 --list 确认 training 会匹配以下两个第三方用例，均未执行。
 bots::harness::tests::training_env_brawl_tracks_standing_and_rank_reward: test
 bots::harness::tests::training_env_steps_and_computes_rewards: test
+服务端 gun_lab --list 匹配 5 项。下列数字含不同特性和筛选条件下的重复用例。
 
 01   cargo check --bin lantern-below
 exit 0
-Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.00s
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.14s
 
 02   cargo check --no-default-features --features server --bin lantern-server
 exit 0
-Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.08s
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.49s
 
 03   cargo build --release --bin lantern-below
 exit 0
-Finished `release` profile [optimized] target(s) in 47.48s
+Finished `release` profile [optimized] target(s) in 31.01s
 
 04   cargo build --release --no-default-features --features server --bin lantern-server
 exit 0
-Finished `release` profile [optimized] target(s) in 20.18s
+Finished `release` profile [optimized] target(s) in 18.33s
 
 05   cargo test --lib profile::
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 27.98s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 16.17s
 test profile::backup_guard ... ok
 test profile::balance_profile_roundtrip ... ok
 test profile::compressed_frame_integrity ... ok
@@ -31,39 +32,39 @@ test profile::gun_lab_profiles ... ok
 test profile::legacy_rate_and_embedded_data ... ok
 test profile::patch_tracks_new_defaults_and_scope ... ok
 test profile::schema_safety ... ok
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 323 filtered out; finished in 5.64s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 324 filtered out; finished in 0.61s
 
 06   cargo test --lib transfer::
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 13.35s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 12.44s
 test transfer::tests::balance_cloud_udp_publish_pull_and_replay ... ok
 test transfer::tests::balance_fragment_limits_and_order ... ok
 test transfer::tests::repair_cloud_timeout ... ok
 test transfer::tests::workshop_patch_roundtrip ... ok
 test transfer::tests::workshop_store_upload_list_download_like_and_admin ... ok
 test transfer::tests::workshop_v9_entry_migration_preserves_likes_and_official ... ok
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 325 filtered out; finished in 26.44s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 326 filtered out; finished in 25.63s
 
 07   cargo test --lib hub::
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 12.95s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 11.51s
 test hub::balance_named_profiles_and_import ... ok
 test hub::balance_share_cancel_collision_and_failure ... ok
 test hub::navigation_alert_queue_and_focus ... ok
 test hub::repair_publish_retry_state ... ok
 test hub::schema_export_modes ... ok
 test hub::workshop_sorting_and_glyph_coverage ... ok
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 325 filtered out; finished in 4.43s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 326 filtered out; finished in 3.41s
 
 08   cargo test --lib pixel_text::
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 10.23s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 14.11s
 test pixel_text::tests::cjk_font_params_single_atlas_bucket_and_exact_logical_size ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 329 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 331 filtered out; finished in 0.00s
 
 09   cargo test --lib gun_lab
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 13.22s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 12.10s
 test carbine::gun_lab_recovery_load ... ok
 test editor::combat::tests::gun_lab_humans ... ok
 test game::tests::gun_lab_client ... ok
@@ -73,30 +74,31 @@ test gun_menu::gun_lab_menu ... ok
 test gun_settings::gun_lab_pressure ... ok
 test net::lan::browser::tests::gun_lab_loopback ... ok
 test profile::gun_lab_profiles ... ok
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 321 filtered out; finished in 0.25s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 323 filtered out; finished in 0.23s
 
 10   cargo test --no-default-features --features server --lib gun_lab
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 12.18s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 6.67s
 test carbine::gun_lab_recovery_load ... ok
 test editor::combat::tests::gun_lab_humans ... ok
 test game::tests::gun_lab_seven_clocks ... ok
 test gun_settings::gun_lab_pressure ... ok
 test profile::gun_lab_profiles ... ok
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 248 filtered out; finished in 0.07s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 249 filtered out; finished in 0.09s
 
 11   cargo test --lib selector_icons
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 23.18s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 14.37s
 test gun_menu::selector_icons_click_and_scroll ... ok
 test weapon_art::selector_icons_native_pixels ... ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 328 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 330 filtered out; finished in 0.00s
 
 12   cargo test --lib training
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 16.82s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 18.01s
 test arena::tests::training_camera_follows_and_maps_mouse_positions_in_world_space ... ok
 test audio::training_stereo_pcm ... ok
+test client_app::training_skin_and_career ... ok
 test editor::combat::facility::training_facility::acoustic ... ok
 test editor::combat::facility::training_facility::arena ... ok
 test editor::combat::facility::training_facility::armor_and_windows ... ok
@@ -119,48 +121,60 @@ test training::tests::moving_targets_patrol_back_and_forth_while_fixed_targets_s
 test training::tests::seconds_damage_expires_without_changing_the_total ... ok
 test training::tests::target_armor_absorbs_by_source_and_resets_on_recovery ... ok
 test view::facility::training_nav_hit_and_export ... ok
-test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 9.33s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 307 filtered out; finished in 16.90s
 
 13   cargo test --lib hero::tests
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 12.62s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 10.22s
 test hero::tests::custom_skins_hit_core_body_and_ignore_decorative_tails_or_antlers ... ok
 test hero::tests::ground_contour_grazes_head_and_edges_while_ignoring_empty_corners ... ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 328 filtered out; finished in 0.37s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 330 filtered out; finished in 0.04s
 
 14   cargo test --lib -- update:: sound_print::
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 23.96s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 10.82s
 test sound_print::tests::sound_print_cutoff_and_linear_distance_scaling ... ok
 test sound_print::tests::sound_wave_rays_bend_around_wall_and_stay_within_loudness ... ok
 test update::balance_signed_http_fixture ... ok
 test update::tests::version_and_rollback ... ok
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 327 filtered out; finished in 0.11s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 328 filtered out; finished in 0.07s
 
 15   cargo test --release --lib training_facility -- --nocapture
 exit 0
-Finished `release` profile [optimized] target(s) in 45.74s
+Finished `release` profile [optimized] target(s) in 39.70s
 test editor::combat::facility::training_facility::acoustic ... ok
 test editor::combat::facility::training_facility::arena ... ok
 test editor::combat::facility::training_facility::armor_and_windows ... ok
 test editor::combat::facility::training_facility::interleaved_rounds ... ok
 test editor::combat::facility::training_facility::isolation_and_angle ... ok
 test editor::combat::facility::training_facility::navigation_supply ... ok
-test editor::combat::facility::training_facility::performance ... 600 frames, us p50 656 p95 695 max 910
+test editor::combat::facility::training_facility::performance ... 600 frames, us p50 642 p95 697 max 946
 ok
-test editor::combat::facility::training_facility::range_long ... ok
+test editor::combat::facility::training_facility::range_long ... range Rifle mark=48 travel=37.749 raw=9500 hp=9500 hits=1
+range Rifle mark=480 travel=470.734 raw=8274 hp=8274 hits=1
+range Rifle mark=850 travel=839.750 raw=7801 hp=7801 hits=1
+range Rifle mark=1000 travel=989.717 raw=7692 hp=7692 hits=1
+range Rifle mark=1006 travel=995.675 raw=7687 hp=7687 hits=1
+range Rifle mark=1050 travel=1000.000 raw=0 hp=0 hits=0
+range Frost mark=48 travel=37.733 raw=16000 hp=10000 hits=1
+range Frost mark=480 travel=469.749 raw=15437 hp=10000 hits=1
+range Frost mark=850 travel=840.740 raw=14907 hp=10000 hits=1
+range Frost mark=1000 travel=988.729 raw=14734 hp=10000 hits=1
+range Frost mark=1006 travel=995.692 raw=14725 hp=10000 hits=1
+range Frost mark=1050 travel=1000.000 raw=0 hp=0 hits=0
+ok
 test editor::combat::facility::training_facility::range_shots ... Frost 1 10000
 Carbine 1 9200
-Shotgun 1 5400
+Shotgun 1 4500
 Saber 1 1000
 ok
 test editor::combat::facility::training_facility::routes_cadence_and_visibility ... ok
 test editor::combat::facility::training_facility::utility ... ok
-test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 320 filtered out; finished in 1.80s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 321 filtered out; finished in 4.11s
 
 16   cargo test --no-default-features --features server --lib -- training_facility profile::
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 26.73s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 10.93s
 test editor::combat::facility::training_facility::acoustic ... ok
 test editor::combat::facility::training_facility::arena ... ok
 test editor::combat::facility::training_facility::armor_and_windows ... ok
@@ -180,11 +194,11 @@ test profile::gun_lab_profiles ... ok
 test profile::legacy_rate_and_embedded_data ... ok
 test profile::patch_tracks_new_defaults_and_scope ... ok
 test profile::schema_safety ... ok
-test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 235 filtered out; finished in 8.83s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 235 filtered out; finished in 16.02s
 
 19   cargo test --lib -- grenade::tests attachments::tests weapon::balance_slash_edges weapon_art::attachment_offscreen_layers client_app::navigation_rules_restore_editor_or_main game::tests::attachment_hot_change_and_full_bag net::protocol::parity_tests::server_authoritative_wire_preserves_every_attachment_combination gun_menu::attachment_menu_click_cancel_apply_and_share game::tests::developer_balance_pellet_count_uses_one_round
 exit 0
-Finished `test` profile [unoptimized + debuginfo] target(s) in 24.93s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 14.47s
 test attachments::tests::category_replacement_and_locks ... ok
 test client_app::navigation_rules_restore_editor_or_main ... ok
 test game::tests::attachment_hot_change_and_full_bag ... ok
@@ -199,8 +213,19 @@ test gun_menu::attachment_menu_click_cancel_apply_and_share ... ok
 test net::protocol::parity_tests::server_authoritative_wire_preserves_every_attachment_combination ... ok
 test weapon::balance_slash_edges ... ok
 test weapon_art::attachment_offscreen_layers ... ok
-test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 316 filtered out; finished in 1.09s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 318 filtered out; finished in 0.07s
 
-基线 ecac514fe691322127a1bc1d4e2b5dfa5690cec6，临时测试入口，调用原版解析器
+21   cargo test --lib transfer::tests::workshop -- --nocapture
+exit 0
+Finished `test` profile [unoptimized + debuginfo] target(s) in 17.34s
+room patch host/server/member=E4DE6B25 restored=FBE6769A
+ok
+room full host/server/member=E4DE6B25 restored=FBE6769A
+ok
+room v9 host/server/member=A7EA28C7 restored=FBE6769A
+ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 329 filtered out; finished in 2.43s
+
+首轮基线 ecac514fe691322127a1bc1d4e2b5dfa5690cec6 的原版解析器测试，第二轮重新核对同步样本 CRC 相同。
 test profile::v12_actual_reader ... baseline v12 accepts 14652 bytes CRC FBE6769A and rejects schema 2
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 311 filtered out; finished in 0.02s

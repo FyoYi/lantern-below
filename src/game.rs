@@ -951,7 +951,7 @@ pub(crate) struct Pellet {
 
 #[derive(Default)]
 pub(crate) struct RoundVolley {
-    hits: Vec<(TargetId, u16, Vec2, Gun, f32, u64)>,
+    hits: Vec<(TargetId, u16, Vec2, Gun, f32, u64, f32)>,
     pub(crate) wood_hits: Vec<(IVec2, u32)>,
     pub(crate) wall_hit: Option<Vec2>,
 }
@@ -1014,6 +1014,7 @@ impl RoundVolley {
                     pellet.gun,
                     pellet.settings[Field::Push] / pellet.settings[Field::Pellets],
                     pellet.launch,
+                    pellet.distance,
                 ));
             }
             false
@@ -1044,7 +1045,7 @@ impl RoundVolley {
 
     pub(crate) fn groups(
         &mut self,
-    ) -> impl Iterator<Item = &[(TargetId, u16, Vec2, Gun, f32, u64)]> {
+    ) -> impl Iterator<Item = &[(TargetId, u16, Vec2, Gun, f32, u64, f32)]> {
         self.hits
             .sort_by_key(|hit| (std::cmp::Reverse(hit.0), hit.5));
         self.hits.chunk_by(|a, b| a.0 == b.0 && a.5 == b.5)
@@ -2983,6 +2984,7 @@ impl Game {
 
     fn fire_carbine(&mut self, baseline: Vec2) {
         self.launch_id += 1;
+        self.start_flight();
         let player = &self.player;
         for pellet in 0..player.carbine.settings[Field::Pellets] as usize {
             let (shot, origin, direction, barrel_distance) = player.launch_round(baseline);
@@ -3006,6 +3008,12 @@ impl Game {
         }
     }
 
+    fn start_flight(&mut self) {
+        let id = self.launch_id;
+        if let Some(d) = self.drill_mut().filter(|d| d.room == 1) {
+            d.flight = facility::Flight { id, pending: true, ..Default::default() };
+        }
+    }
     fn fire_shotgun(&mut self, baseline: Vec2) {
         self.launch_id += 1;
         let live_map = self.live_map();
@@ -3038,6 +3046,7 @@ impl Game {
             return;
         }
 
+        self.start_flight();
         let point_blank_t = if barrel_len > 0.01 {
             self.targets_filtered(true)
                 .filter_map(|target| {
@@ -3099,12 +3108,17 @@ impl Game {
         let mut volley = RoundVolley::default();
         let mut tracers = std::mem::take(&mut self.tracers);
         pellets.retain_mut(|pellet| {
-            volley.advance(pellet, live_map, dt, self.targets_filtered(true), |line| tracers.push(line))
+            let flying = volley.advance(pellet, live_map, dt, self.targets_filtered(true), |line| tracers.push(line));
+            if !flying && let Some(d) = self.drill_mut()
+                && d.flight.id == pellet.launch && d.flight.raw == 0 {
+                d.flight.distance = pellet.distance;
+            }
+            flying
         });
         self.tracers = tracers;
         self.pellets = pellets;
         for group in volley.groups() {
-            let (id, _, direction, _, _, launch) = group[0];
+            let (id, _, direction, _, _, launch, _) = group[0];
             if let Some(d) = self.drill_mut() {
                 d.shot = launch;
             }
@@ -3123,7 +3137,13 @@ impl Game {
             if let Some(d) = self.drill_mut() {
                 d.shot = 0;
             }
-            for &(_, damage, _, _, _, _) in group {
+            if let Some(d) = self.drill_mut()
+                && id == TargetId::Fighter(1) && d.flight.id == launch {
+                d.flight.raw += group.iter().map(|h| u32::from(h.1)).sum::<u32>();
+                d.flight.hp += remaining.1;
+                d.flight.distance = group[0].6;
+            }
+            for &(_, damage, _, _, _, _, _) in group {
                 let amount = remaining.1.min(u32::from(damage));
                 if amount == 0 {
                     break;
@@ -3134,6 +3154,9 @@ impl Game {
         }
         for (tile, damage) in volley.wood_hits {
             self.damage_skirmish_obstacle(tile, damage);
+        }
+        if let Some(b) = self.battle.as_mut() && let Some(d) = b.facility.as_mut() {
+            d.flight.pending = self.pellets.iter().any(|p| p.launch == d.flight.id);
         }
         if let Some(pos) = volley.wall_hit {
             self.sounds.push(SoundCue::BulletWallHit { pos });
