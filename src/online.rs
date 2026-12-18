@@ -710,10 +710,10 @@ impl OnlineMatchState {
                     let reserve = (snap.local_reserve_ammo != u16::MAX).then_some(snap.local_reserve_ammo);
                     let keep_phase = self.predicted.reload > snap.ack_input_seq
                         || (self.predicted.local_reload && lf.reload.is_some());
-                    if !keep_phase { self.predicted.local_reload = false; }
-                    let debit = self.predicted.pending.iter().filter(|&&(id, seq, kind)|
-                        kind == wk && id > snap.local_shots && seq > snap.ack_input_seq).count();
-                    let ammo = snap.local_ammo.saturating_sub(debit as u16).min(255) as u8;
+                    if !keep_phase {
+                        self.predicted.local_reload = false;
+                    }
+                    let ammo = self.predicted.display_ammo(&snap, wk);
                     if !keep_phase {
                         if wk.magazine_fed() {
                             self.game.player.carbine.set_rounds(ammo);
@@ -998,9 +998,8 @@ impl OnlineMatchState {
             }
         }
 
-        self.predicted.reconcile(snap.local_shots, snap.ack_input_seq);
-        self.flights.reconcile(&self.predicted);
-        self.flights.receive(&snap, self.init.spectator);
+        self.predicted
+            .sync_flights(&mut self.flights, &snap, self.init.spectator);
         self.snapshot_clock = now_clock;
         self.last_snapshot = Some(snap);
     }
@@ -1024,6 +1023,9 @@ struct FirePrediction {
     cues: std::collections::VecDeque<(crate::net::protocol::MechanicalCue, f32)>,
     pending: std::collections::VecDeque<(u32, u32, WeaponKind)>,
 }
+
+pub(crate) mod gun_input;
+use gun_input::{GunFeedback, Trigger, submit_input};
 
 impl FirePrediction {
     fn cue(&mut self, cue: crate::net::protocol::MechanicalCue, now: f32) {
@@ -2427,12 +2429,17 @@ impl OnlineController {
             ms.prev_ads_down = ads;
             ads_down = ads;
             run_down = run;
-            let fire_down = raw_fire && !ms.ui_holds_trigger && !ms.ping_wheel.open;
-            let fire_pressed = !ms.ui_holds_trigger
-                && !ms.ping_wheel.open
-                && (kb.is_pressed(BindAction::Attack) || (fire_down && !ms.prev_fire_down));
-            let fire_released = !fire_down && ms.prev_fire_down;
-            ms.prev_fire_down = fire_down;
+            let trigger = Trigger::sample(
+                raw_fire,
+                kb.is_pressed(BindAction::Attack),
+                ms.ui_holds_trigger || ms.ping_wheel.open,
+                &mut ms.prev_fire_down,
+            );
+            let Trigger {
+                held: fire_down,
+                pressed: fire_pressed,
+                released: fire_released,
+            } = trigger;
             let reload = input.reload;
             let jump = input.jump;
             let interact = input.pick_up
@@ -2590,9 +2597,10 @@ impl OnlineController {
                     flags |= INPUT_ADS;
                 }
             } else {
-                if fire_down { flags |= INPUT_HELD; }
-                if fire_pressed { flags |= INPUT_PRESSED; }
-                if ads { flags |= INPUT_ADS; }
+                flags |= trigger.flags();
+                if ads {
+                    flags |= INPUT_ADS;
+                }
             }
             if reload { flags |= INPUT_RELOAD; }
             if run { flags |= INPUT_RUN; }
@@ -2617,8 +2625,8 @@ impl OnlineController {
                 (0, 0.0, 0.0)
             };
 
-            ms.input_accum += dt;
-            let has_edge = movement_changed || ads_pressed
+            let has_edge = movement_changed
+                || ads_pressed
                 || fire_pressed
                 || fire_released
                 || reload
@@ -2629,10 +2637,13 @@ impl OnlineController {
                 || switch_slot < 4
                 || throw_now
                 || ping_out.is_some();
-            if ms.input_accum >= 1.0 / 60.0 || has_edge {
-                ms.input_accum %= crate::net::protocol::SIM_STEP;
-                if let Some(c) = self.client.as_mut() {
-                    c.send_input(NetInput {
+            if let Some(c) = self.client.as_mut() {
+                submit_input(
+                    c,
+                    &mut ms.input_accum,
+                    dt,
+                    has_edge,
+                    NetInput {
                         seq: 0,
                         ack_event_id: 0,
                         move_x: (mv_n.x * 100.0).round().clamp(-100.0, 100.0) as i8,
@@ -2650,15 +2661,20 @@ impl OnlineController {
                         ping_y,
                         jump_seq: 0,
                         ..Default::default()
-                    });
-                }
+                    },
+                );
             }
 
             use crate::net::protocol::MechanicalCue;
             // Local frame clock, independent of UDP cadence and snapshot age.
             let p = &mut ms.game.player;
-            if p.is_switching() || ms.ping_wheel.open || ms.ui_holds_trigger
-                || cycle_mode || drop_spare || interact {
+            if p.is_switching()
+                || ms.ping_wheel.open
+                || ms.ui_holds_trigger
+                || cycle_mode
+                || drop_spare
+                || interact
+            {
                 ms.predicted.interrupt();
             } else if let Some(w) = p.weapon {
                 // Only advance the held pose. Discard any returned attack:
@@ -2715,44 +2731,25 @@ impl OnlineController {
                         }
                     }
                 }
-                let (settings, mode, rounds, blocked) = match w {
-                    WeaponKind::Shotgun => (p.shotgun.settings, p.shotgun.fire_control.mode(),
-                        // The fixed-duration pump animation is cosmetic. FirePrediction
-                        // already enforces the configured shot interval.
-                        p.shotgun.rounds, false),
-                    WeaponKind::Crossbow => (p.crossbow.settings, p.crossbow.fire_control.mode(),
-                        p.crossbow.rounds, p.crossbow.reload_progress().is_some()),
-                    _ => (p.carbine.settings, p.carbine.fire_control.mode(), p.carbine.rounds(),
-                        p.carbine.reload_progress().is_some() && !p.carbine.loading_singly),
-                };
-                if !blocked && (w.magazine_fed() || matches!(w, WeaponKind::Shotgun | WeaponKind::Crossbow))
-                    && let Some(mode) = mode {
-                    if rounds == 0 && fire_pressed && w.magazine_fed() {
-                        ms.predicted.cue(MechanicalCue::CarbineDryFire, now);
-                        audio.play_cue(SoundCue::CarbineDryFire, p.pos, now);
-                    }
-                    if ms.predicted.trigger(action_seq, now, w, mode, settings, rounds.into(),
-                                            fire_down, fire_pressed) {
-                        match w {
-                            WeaponKind::Shotgun => {
-                                p.shotgun.rounds -= 1;
-                                ms.motion.on_immediate_recoil(-ms.aim_dir * settings[Field::Recoil]);
-                            }
-                            WeaponKind::Crossbow => {
-                                p.crossbow.rounds -= 1;
-                                ms.motion.on_immediate_recoil(-ms.aim_dir * (0.45 * settings[Field::Recoil]));
-                            }
-                            _ => {
-                                p.carbine.cancel_reload();
-                                p.carbine.set_rounds(rounds - 1);
-                                ms.motion.on_predicted_shot(ms.aim_dir);
-                            }
-                        }
-                        let id = ms.predicted.pending.back().unwrap().0;
-                        ms.flights.predict(&mut ms.game, ms.init.seed, ms.init.local_slot, id, action_seq, w, ms.aim_dir);
+                match ms.predicted.sample_gun(
+                    &mut ms.game,
+                    &mut ms.motion,
+                    &mut ms.flights,
+                    ms.init.seed,
+                    ms.init.local_slot,
+                    action_seq,
+                    now,
+                    ms.aim_dir,
+                    trigger,
+                ) {
+                    GunFeedback::Shot => {
                         ms.shot_feedback(w);
                         play_local_shot(audio, w, ms.local_pred_pos, now);
                     }
+                    GunFeedback::Dry => {
+                        audio.play_cue(SoundCue::CarbineDryFire, ms.game.player.pos, now)
+                    }
+                    GunFeedback::None => {}
                 }
             }
         } else {

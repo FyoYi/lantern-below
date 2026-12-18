@@ -1,0 +1,6 @@
+damage,2,129,626
+result,2,Carbine,[46, 45, 39],[30, 52, 41],[39, 46, 43],shots=3,terminal=3,hits=1,dropped=28
+damage,2,130,626
+result,2,Carbine,[42, 46, 38],[30, 51, 38],[39, 44, 43],shots=3,terminal=3,hits=1,dropped=29
+damage,2,131,626
+result,2,Carbine,[46, 45, 39],[30, 51, 40],[39, 46, 43],shots=3,terminal=3,hits=1,dropped=29

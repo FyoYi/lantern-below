@@ -99,24 +99,22 @@ impl Flights {
             self.queue.clear();
             self.cursor = snap.tick.saturating_sub(2) as f64;
             self.last_gap = None;
-            self.jitter_until = 0;
+            // An isolated eight-tick hole invalidates the old history, but
+            // it is also strong evidence that the next packet may be late.
+            self.jitter_until = if self.latest != 0 && snap.tick - self.latest <= 16 {
+                snap.tick.saturating_add(60)
+            } else {
+                0
+            };
         } else if snap.tick - self.latest > 2 {
             if self.last_gap.is_some_and(|tick| snap.tick - tick <= 60) {
                 self.jitter_until = snap.tick.saturating_add(60);
             }
             self.last_gap = Some(snap.tick);
         }
-        // Grow a playout cushion only between flights after repeated missing
-        // snapshots. The high-water mark still excludes every consumed segment.
-        if self.queue.is_empty()
-            && snap.tick < self.jitter_until
-            && !snap
-                .trails
-                .iter()
-                .any(|path| path.tick == self.latest && !path.terminal)
-        {
-            self.cursor = self.cursor.min(snap.tick.saturating_sub(7) as f64);
-        }
+        // Never wind an idle clock back. Start the first received segment
+        // immediately and build jitter tolerance by pacing the flight itself.
+        let idle = self.queue.is_empty();
         let first = if reset {
             snap.tick.saturating_sub(1)
         } else {
@@ -169,6 +167,9 @@ impl Flights {
             !s.special
                 .is_some_and(|w| snap.landed.iter().any(|v| v.0 == s.owner && v.1 == w))
         });
+        if idle && let Some(path) = self.queue.iter().min_by_key(|p| p.tick) {
+            self.cursor = self.cursor.max(f64::from(path.tick.saturating_sub(1)));
+        }
         self.arcs.clear();
         self.arc_time = 0.;
         if !reset && snap.tick - self.latest == 2 {
@@ -257,7 +258,13 @@ impl Flights {
         let rate = if self.latest < self.jitter_until {
             if backlog > 9. {
                 1.2
-            } else if backlog < 4. {
+            } else if backlog < 2.
+                && self.queue.iter().any(|s| s.tick == self.latest && !s.terminal)
+            {
+                // Spread the end of the last confirmed sweep over a few
+                // draws. The lower bound drains it even if the link dies.
+                (backlog * 0.5).clamp(0.125, 0.8)
+            } else if backlog < 5. {
                 0.8
             } else {
                 1.

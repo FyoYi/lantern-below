@@ -1533,7 +1533,7 @@ pub async fn run_client() {
                     ..combat_input(&settings.keybinds, inv_open)
                 }
             };
-            session.game.advance_frame(dt, input, |game| {
+            session.game.advance_frame(get_frame_time(), input, |game| {
                 stats_dirty |= record_peak(game, &mut stats);
                 if let Some(b) = &game.battle {
                     let listener = game.camera_subject();
@@ -1578,6 +1578,7 @@ pub async fn run_client() {
                 }
             });
         } else {
+            session.game.suspend_input();
             session.ping_wheel.holding = false;
             session.ping_wheel.open = false;
             session.ping_wheel.hovered_sector = None;
@@ -1594,25 +1595,27 @@ pub async fn run_client() {
         show_mouse(cursor.is_none() && !session.ping_wheel.open);
 
         session.game.dev_overlay = gun_menu.overlay_options();
-        view::draw_match(
-            &mut canvas_camera,
-            base_zoom,
-            canvas_center,
-            &hero,
-            &gear,
-            &mut fog_renderer,
-            &session.game,
-            &weapons,
-            paused,
-            (cursor, pointer),
-            world_view,
-            settings.language,
-            (show_map, &settings.keybinds),
-            &session.ping_wheel,
-            (free_cam_active, session.spectator_zoom),
-            &mut session.minimap_cache,
-            session.result_ui,
-        );
+        session.game.with_render_pose(|render| {
+            view::draw_match(
+                &mut canvas_camera,
+                base_zoom,
+                canvas_center,
+                &hero,
+                &gear,
+                &mut fog_renderer,
+                render,
+                &weapons,
+                paused,
+                (cursor, pointer),
+                world_view,
+                settings.language,
+                (show_map, &settings.keybinds),
+                &session.ping_wheel,
+                (free_cam_active, session.spectator_zoom),
+                &mut session.minimap_cache,
+                session.result_ui,
+            )
+        });
 
         if inv_open && !paused && !dev_blocking && session.game.has_live_player() && !finished {
             session.inventory_ui.update_and_draw(

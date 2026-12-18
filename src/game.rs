@@ -79,36 +79,56 @@ pub struct Controls {
     pub scroll_slot: i8,
 }
 
-impl Controls {
-    // Keep movement, projectile collisions and timers advancing during a slow render frame.
-    // A menu pause or a long OS stall must not replay a backlog of missed input.
-    pub fn frame_steps(self, elapsed: f32) -> impl Iterator<Item = (f32, Self)> {
-        let time = elapsed.clamp(0., 0.125);
-        let count = (time * 30.).ceil() as u32;
-        let dt = time / count.max(1) as f32;
-        (0..count).map(move |i| {
-            let step = if i == 0 {
-                Self {
-                    attack: self.attack || self.attack_pressed,
-                    ..self
-                }
-            } else {
-                Self {
-                    jump: false,
-                    attack_pressed: false,
-                    attack_released: false,
-                    aim_pressed: false,
-                    reload: false,
-                    cycle_fire_mode: false,
-                    pick_up: false,
-                    equip: None,
-                    switch_slot: None,
-                    scroll_slot: 0,
-                    ..self
-                }
-            };
-            (dt, step)
-        })
+#[derive(Default)]
+pub(crate) struct AuthorityClock {
+    fraction: f64,
+    input: Controls,
+}
+
+impl AuthorityClock {
+    // Continuous axes use the latest sample. A tap that fits entirely between
+    // two ticks survives until the first tick and is never replayed on catch-up.
+    pub(crate) fn steps(
+        &mut self,
+        elapsed: f32,
+        mut sample: Controls,
+    ) -> impl Iterator<Item = (f32, Controls)> + use<> {
+        use crate::net::protocol::{SIM_HZ, SIM_STEP};
+        let previous = self.input;
+        sample.attack_pressed |= previous.attack_pressed;
+        sample.attack_released |= previous.attack_released;
+        sample.aim_pressed |= previous.aim_pressed;
+        sample.jump |= previous.jump;
+        sample.reload |= previous.reload;
+        sample.cycle_fire_mode |= previous.cycle_fire_mode;
+        sample.pick_up |= previous.pick_up;
+        sample.equip = sample.equip.or(previous.equip);
+        sample.switch_slot = sample.switch_slot.or(previous.switch_slot);
+        if sample.scroll_slot == 0 {
+            sample.scroll_slot = previous.scroll_slot;
+        }
+        self.input = sample;
+        let elapsed = if elapsed > 0.25 {
+            SIM_STEP
+        } else {
+            elapsed.clamp(0., 0.125)
+        };
+        self.fraction += f64::from(elapsed) * f64::from(SIM_HZ);
+        let count = (self.fraction + 1e-6).floor() as usize;
+        self.fraction = (self.fraction - count as f64).max(0.);
+        let held = Controls {
+            movement: sample.movement,
+            aim_at: sample.aim_at,
+            run: sample.run,
+            attack: sample.attack,
+            charge: sample.charge,
+            ..Default::default()
+        };
+        if count > 0 {
+            self.input = held;
+        }
+        sample.attack |= sample.attack_pressed;
+        (0..count).map(move |i| (SIM_STEP, if i == 0 { sample } else { held }))
     }
 }
 
@@ -678,6 +698,20 @@ impl Player {
         );
     }
 
+    fn aim_input(&mut self, controls: Controls, dt: f32, turn_scale: f32) {
+        match controls.aim_at {
+            Some(AimTarget::Screen(pointer, view)) => {
+                self.track_pointer(view.world_at(pointer), dt, turn_scale)
+            }
+            Some(AimTarget::Pointer(target)) => self.track_pointer(target, dt, turn_scale),
+            Some(AimTarget::World(target)) => {
+                self.turn_to(target - self.grip_origin(), 0.1, dt, turn_scale)
+            }
+            Some(AimTarget::Direction(dir)) => self.turn_to(dir, 0.1, dt, turn_scale),
+            None => self.turn_to(controls.movement, 0.1, dt, turn_scale),
+        }
+    }
+
     fn turn_to(&mut self, aim: Vec2, dead_zone: f32, dt: f32, turn_scale: f32) {
         if aim.length_squared() > dead_zone * dead_zone {
             let agility = f32::from(self.agility.min(MAX_AGILITY)) / f32::from(MAX_AGILITY);
@@ -1125,9 +1159,6 @@ impl crate::editor::combat::Battle {
                 let f = f.as_ref()?;
                 if Some(index) == owner
                     || f.hp <= 0.
-                    || (self.facility.is_none()
-                        && !self.server_authoritative
-                        && !f.slot.role.is_bot())
                     || (!include_allies && owner.is_some_and(|h| self.same_team(h, index)))
                 {
                     return None;
@@ -1241,6 +1272,7 @@ pub struct Tracer {
 pub use crate::sound_cue::SoundCue;
 
 pub struct Game {
+    clock: AuthorityClock,
     launch_id: u64,
     pub map: Map,
     pub player: Player,
@@ -1433,6 +1465,7 @@ impl Game {
             _ => None,
         };
         let mut game = Self {
+            clock: Default::default(),
             launch_id: 0,
             map,
             player,
@@ -1733,16 +1766,52 @@ impl Game {
         }
     }
 
-    /// In-process authority. Consume feedback before the next substep clears the
-    /// event buffers. No clock, socket or extra frame is involved.
+    #[cfg(any(feature = "client", test))]
+    pub(crate) fn suspend_input(&mut self) {
+        self.clock = AuthorityClock::default();
+    }
+
+    // A fractional pose is visible only during drawing. Neither contacts nor
+    // the next authoritative tick may consume a speculative position or aim.
+    #[cfg(feature = "client")]
+    pub(crate) fn with_render_pose<R>(&mut self, draw: impl FnOnce(&Game) -> R) -> R {
+        let dt = self.clock.fraction as f32 * crate::net::protocol::SIM_STEP;
+        if dt <= 1e-6
+            || !self.has_live_player()
+            || matches!(self.phase, Phase::Won | Phase::Lost)
+            || self.battle.as_ref().is_some_and(|b| b.prep_timer > 0.)
+        {
+            return draw(self);
+        }
+        let map = self.live_map();
+        let c = self.clock.input;
+        let p = &mut self.player;
+        let old = (p.pos, p.height, p.vertical_speed, p.aim, p.facing_left);
+        p.step_vertical(map, c.jump, dt);
+        let (speed, running) = p.movement_speed(c.run, c.movement);
+        p.move_intent(map, c.movement * speed, dt);
+        let scale = if running && p.spear.is_braced() {
+            p.profiles.spear.value(MeleeField::Turn) / 100.
+        } else {
+            1.
+        };
+        p.aim_input(c, dt, scale);
+        let result = draw(self);
+        let p = &mut self.player;
+        (p.pos, p.height, p.vertical_speed, p.aim, p.facing_left) = old;
+        result
+    }
+
+    /// Solo, training and hosted rooms use the same fixed-tick authority.
+    /// Consume events before the next tick clears them.
     pub fn advance_frame(
         &mut self,
         elapsed: f32,
         controls: Controls,
         mut consume: impl FnMut(&Game),
     ) {
-        for (i, (dt, input)) in controls.frame_steps(elapsed).enumerate() {
-            self.update_step(dt, input, i == 0, false);
+        for (dt, input) in self.clock.steps(elapsed, controls) {
+            self.update_step(dt, input, true, false);
             consume(self);
         }
         if !self.battle.as_ref().is_some_and(|b| b.server_authoritative) {
@@ -2831,13 +2900,7 @@ impl Game {
         } else {
             1.0
         };
-        match controls.aim_at {
-            Some(AimTarget::Screen(pointer, view)) => player.track_pointer(view.world_at(pointer), dt, turn_scale),
-            Some(AimTarget::Pointer(target)) => player.track_pointer(target, dt, turn_scale),
-            Some(AimTarget::World(target)) => player.turn_to(target - player.grip_origin(), 0.1, dt, turn_scale),
-            Some(AimTarget::Direction(dir)) => player.turn_to(dir, 0.1, dt, turn_scale),
-            None => player.turn_to(controls.movement, 0.1, dt, turn_scale),
-        }
+        player.aim_input(controls, dt, turn_scale);
         if player.weapon == Some(WeaponKind::Crossbow) {
             if controls.cycle_fire_mode
                 && player.crossbow.fire_control.cycle(player.crossbow.settings)

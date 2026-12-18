@@ -56,11 +56,29 @@ fn socket() -> UdpSocket {
 }
 #[test]
 fn ballistic_udp() {
-    for mode in 0..4 {
+    for mode in [0, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8] {
         run(mode);
     }
 }
 fn run(mode: u32) {
+    let hz = match mode {
+        7 => 30,
+        8 => 120,
+        _ => 60,
+    };
+    let dt = 1. / hz as f32;
+    let net = match mode {
+        7 | 8 => 0,
+        4 => 3,
+        5 => 1,
+        6 => 2,
+        _ => mode,
+    };
+    let weapon = match mode {
+        4 => WeaponKind::Crossbow,
+        5 => WeaponKind::Shotgun,
+        _ => WeaponKind::Carbine,
+    };
     let server = socket();
     let addr = server.local_addr().unwrap();
     let relay = socket();
@@ -166,10 +184,15 @@ fn run(mode: u32) {
         c.iter().all(|p| p.pending_match_start.is_some())
     });
     assert!(clients[2].pending_match_start.as_ref().unwrap().spectator);
-    for p in &clients[..2] {
-        p.send_prep_action(NetPrepAction::SelectWeapon(weapon_to_u8(
-            WeaponKind::Carbine,
-        )));
+    for (i, p) in clients[..2].iter().enumerate() {
+        let w = if i == 0 {
+            weapon
+        } else if mode == 6 {
+            WeaponKind::Crossbow
+        } else {
+            WeaponKind::Carbine
+        };
+        p.send_prep_action(NetPrepAction::SelectWeapon(weapon_to_u8(w)));
         p.send_prep_action(NetPrepAction::RequestDeploy);
     }
     wait(&mut clients, |c| {
@@ -184,12 +207,13 @@ fn run(mode: u32) {
     let target = snap.fighters.iter().find(|f| f.slot == 1).unwrap();
     let aim = (vec2(target.x, target.y) - vec2(f.x, f.y)).normalize();
     let w = weapon_from_u8(f.weapon);
+    assert_eq!(w, weapon);
     let profile = crate::profile::Profile::legacy();
     if mode == 0 {
         playback_probe(snap);
     }
     let mut games: Vec<_> = (0..3)
-        .map(|_| {
+        .map(|i| {
             let mut game = Box::new(Game::with_tuning(
                 Map::Skirmish(fixture()),
                 profile.tuning,
@@ -197,48 +221,54 @@ fn run(mode: u32) {
                 profile.weapons.clone(),
             ));
             game.battle.as_mut().unwrap().enable_server_authoritative();
-            game.player.equip_fresh(w);
+            game.player.equip_fresh(if i == 1 {
+                weapon_from_u8(target.weapon)
+            } else {
+                w
+            });
             game.player.pos = vec2(f.x, f.y);
-            game.player.aim = aim;
+            game.player.aim = if i == 1 { -aim } else { aim };
             game
         })
         .collect();
-    let mut flights: [crate::online::flights::Flights; 3] = Default::default();
+    let mut probes: [crate::online::gun_input::Probe; 3] = Default::default();
     let start = Instant::now();
+    let mut arrival = [usize::MAX; 3];
     let mut first = [usize::MAX; 3];
     let mut hits = 0;
     let mut frames = [0; 3];
     let mut last = [0; 3];
     let mut auth = 0;
-    for frame in 0..180 {
-        let pressed = matches!(frame, 30 | 70 | 110);
-        let seq = clients[0].send_input(NetInput {
-            aim_x: aim.x,
-            aim_y: aim.y,
-            flags: if pressed {
-                INPUT_HELD | INPUT_PRESSED
-            } else {
-                0
-            },
-            ..Default::default()
-        });
-        if pressed {
-            flights[0].predict(
-                &mut games[0],
-                1234567,
-                0,
-                clients[0].latest_snapshot.as_ref().unwrap().local_shots + 1,
-                seq,
-                w,
-                aim,
-            );
-        }
-        link.pump(frame, mode);
-        remote.pump(frame, mode);
+    let mut observed = std::collections::BTreeSet::new();
+    for frame in 0..3 * hz {
+        link.pump(frame, net);
+        remote.pump(frame, net);
         let mut heads = [0.; 3];
         for (i, p) in clients.iter_mut().enumerate() {
             p.poll();
             for event in p.new_events.drain(..) {
+                if i < 2
+                    && let NetEventKind::Shot {
+                        slot,
+                        shot_id,
+                        weapon,
+                        ..
+                    } = event.kind
+                    && slot == i as u8
+                {
+                    probes[i].confirm(shot_id, weapon_from_u8(weapon));
+                }
+                if i == 2
+                    && let NetEventKind::Shot {
+                        slot,
+                        shot_id,
+                        tick,
+                        ..
+                    } = event.kind
+                {
+                    println!("shot,{mode},{slot},{shot_id},{tick},{frame}");
+                    assert!(observed.insert((slot, shot_id)));
+                }
                 if i == 2
                     && let NetEventKind::Damage {
                         attacker: 0, units, ..
@@ -249,24 +279,39 @@ fn run(mode: u32) {
                 }
             }
             let s = p.latest_snapshot.as_ref().unwrap();
+            if !s.trails.is_empty() {
+                arrival[i] = arrival[i].min(frame);
+            }
             if s.tick > last[i] {
                 if i == 2 {
                     auth += s
                         .trails
                         .iter()
-                        .filter(|x| x.tick > last[i] && x.terminal)
+                        .filter(|x| x.owner == 0 && x.tick > last[i] && x.terminal)
                         .count();
                 }
                 last[i] = s.tick;
-                flights[i].receive(s, i == 2);
-                flights[i].receive(s, i == 2);
+                probes[i].poll(&mut games[i], s, i == 2);
             }
             let game = &mut games[i];
             game.battle.as_mut().unwrap().trails.clear();
-            flights[i].draw_frame(game, DT, i as u8);
+            game.crossbow_bolts.clear();
+            if i == 0 || (i == 1 && mode == 6) {
+                let down = if i == 1 || mode == 4 {
+                    frame == 30
+                } else {
+                    [30, 70, 110].iter().any(|t| frame * 60 == t * hz)
+                };
+                probes[i].sample(game, p, down, frame as f32 * dt, dt);
+            }
+            probes[i].flights.draw_frame(game, dt, i as u8);
             let trails = &game.battle.as_ref().unwrap().trails;
-            if let Some(t) = trails.last() {
-                heads[i] = t.to.x;
+            if let Some(x) = trails
+                .last()
+                .map(|t| t.to.x)
+                .or_else(|| game.crossbow_bolts.last().map(|b| b.pos.x))
+            {
+                heads[i] = x;
                 first[i] = first[i].min(frame);
                 frames[i] += 1;
             }
@@ -281,22 +326,49 @@ fn run(mode: u32) {
             heads[2],
             clients[0].latest_snapshot.as_ref().unwrap().local_shots
         );
-        while start.elapsed().as_secs_f64() < (frame + 1) as f64 / 60. {
-            link.pump(frame, mode);
-            remote.pump(frame, mode);
+        while start.elapsed().as_secs_f64() < (frame + 1) as f64 / hz as f64 {
+            link.pump(frame, net);
+            remote.pump(frame, net);
             thread::sleep(Duration::from_millis(1));
         }
     }
     let s = clients[0].latest_snapshot.as_ref().unwrap();
     println!(
-        "result,{mode},{w:?},{first:?},{frames:?},shots={},terminal={auth},hits={hits},dropped={}",
+        "result,{mode},{w:?},{arrival:?},{first:?},{frames:?},shots={},terminal={auth},hits={hits},dropped={}",
         s.local_shots,
         link.dropped + remote.dropped
     );
-    assert_eq!(first[0], 30);
-    assert!(first.iter().all(|t| *t < 180));
+    assert_eq!(first[0], hz / 2);
+    assert!(first.iter().all(|t| *t < hz * 3));
     assert!(s.local_shots > 0 && s.local_shots <= 3);
-    assert_eq!(auth, s.local_shots as usize);
+    let lanes = if w == WeaponKind::Shotgun {
+        profile.tuning.shotgun[Field::Pellets] as usize
+    } else {
+        1
+    };
+    assert_eq!(auth, s.local_shots as usize * lanes);
+    for i in 0..if mode == 6 { 2 } else { 1 } {
+        let s = clients[i].latest_snapshot.as_ref().unwrap();
+        let g = &games[i].player;
+        let display = match g.weapon.unwrap() {
+            WeaponKind::Crossbow => g.crossbow.rounds,
+            WeaponKind::Shotgun => g.shotgun.rounds,
+            _ => g.carbine.rounds(),
+        };
+        println!(
+            "ids,{mode},{i},{:?},confirmed={},ammo={}/{}",
+            probes[i].predicted, s.local_shots, display, s.local_ammo
+        );
+        assert!(probes[i].settled());
+        for id in 1..=s.local_shots {
+            assert!(observed.contains(&(s.local_slot, id)));
+            assert!(probes[i].predicted.iter().any(|p| p.0 == id));
+        }
+        assert_eq!(u16::from(display), s.local_ammo);
+        if mode == 6 {
+            assert!(s.local_shots > 0);
+        }
+    }
     tx.send(()).unwrap();
     worker.join().unwrap();
 }
@@ -353,4 +425,28 @@ fn playback_probe(template: &WorldSnapshot) {
     );
     assert_eq!(heads, [30., 40., 50., 60.]);
     println!("playback,120Hz,short=2,bolt={heads:?}");
+
+    // After a gap the first segment must be visible immediately, even if
+    // the next snapshot is late. Consume it once and never cross its end.
+    packet.tick = 22;
+    let mut first = packet.trails[0];
+    first.tick = 22;
+    first.shot = 3;
+    first.terminal = false;
+    packet.trails = vec![first];
+    q.receive(&packet, true);
+    let mut head = first.x0;
+    for _ in 0..4 {
+        game.battle.as_mut().unwrap().trails.clear();
+        q.draw_frame(&mut game, DT, 0);
+        let trail = game.battle.as_ref().unwrap().trails.last().unwrap();
+        assert_eq!(trail.from.x, head);
+        head = trail.to.x;
+        assert!(head > trail.from.x && head <= first.x1);
+    }
+    assert_eq!(head, first.x1);
+    q.receive(&packet, true);
+    game.battle.as_mut().unwrap().trails.clear();
+    q.draw_frame(&mut game, DT, 0);
+    assert!(game.battle.as_ref().unwrap().trails.is_empty());
 }

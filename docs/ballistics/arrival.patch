@@ -1,0 +1,12 @@
+--- a/src/ballistic_udp.rs
++++ b/src/ballistic_udp.rs
+@@ -59 +59 @@
+-    for mode in 0..4 {
++    for mode in [2, 2, 2] {
+@@ -207,0 +208 @@
++    let mut arrival = [usize::MAX; 3];
+@@ -251,0 +253 @@
++            if !s.trails.is_empty() { arrival[i] = arrival[i].min(frame); }
+@@ -292 +294 @@
+-        "result,{mode},{w:?},{first:?},{frames:?},shots={},terminal={auth},hits={hits},dropped={}",
++        "result,{mode},{w:?},{arrival:?},{first:?},{frames:?},shots={},terminal={auth},hits={hits},dropped={}",

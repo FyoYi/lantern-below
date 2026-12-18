@@ -1,0 +1,81 @@
+fixed,30,150,[(33, 98.52, 9936), (63, 97.04, 9873), (93, 95.58, 9811)]
+fixed,60,150,[(33, 98.52, 9936), (63, 97.04, 9873), (93, 95.58, 9811)]
+fixed,144,150,[(33, 98.52, 9936), (63, 97.04, 9873), (93, 95.58, 9811)]
+fixed,0,150,[(33, 98.52, 9936), (63, 97.04, 9873), (93, 95.58, 9811)]
+parity,Carbine,false,6,102,0
+parity,Carbine,true,3,51,0
+parity,Shotgun,false,1,176,0
+parity,Rifle,false,1,7,0
+parity,Frost,false,1,7,0
+parity,Crossbow,false,1,60,0
+wall,Spear,15,1
+wall,Carbine,1,1
+wall,Shotgun,7,7
+wall,Crossbow,12,1
+playback,120Hz,short=2,bolt=[30.0, 40.0, 50.0, 60.0]
+shot,0,0,1,34,31
+shot,0,0,2,74,71
+shot,0,0,3,114,111
+damage,0,125,626
+result,0,Carbine,[33, 33, 33],[30, 33, 33],[40, 43, 43],shots=3,terminal=3,hits=1,dropped=0
+ids,0,0,[(1, 31), (2, 71), (3, 111)],confirmed=3,ammo=27/27
+shot,1,0,1,40,37
+shot,1,0,2,80,77
+shot,1,0,3,120,117
+damage,1,131,626
+result,1,Carbine,[45, 45, 39],[30, 45, 39],[40, 43, 43],shots=3,terminal=3,hits=1,dropped=0
+ids,1,0,[(1, 31), (2, 71), (3, 111)],confirmed=3,ammo=27/27
+shot,2,0,1,40,37
+shot,2,0,2,79,77
+shot,2,0,3,119,117
+damage,2,129,626
+result,2,Carbine,[46, 45, 39],[30, 45, 39],[40, 54, 43],shots=3,terminal=3,hits=1,dropped=29
+ids,2,0,[(1, 31), (2, 71), (3, 111)],confirmed=3,ammo=27/27
+shot,2,0,1,40,37
+shot,2,0,2,79,77
+shot,2,0,3,119,117
+damage,2,129,626
+result,2,Carbine,[46, 45, 39],[30, 45, 39],[40, 54, 43],shots=3,terminal=3,hits=1,dropped=29
+ids,2,0,[(1, 31), (2, 71), (3, 111)],confirmed=3,ammo=27/27
+shot,2,0,1,41,38
+shot,2,0,2,79,76
+shot,2,0,3,120,116
+damage,2,130,626
+result,2,Carbine,[42, 45, 38],[30, 45, 38],[40, 53, 43],shots=3,terminal=3,hits=1,dropped=29
+ids,2,0,[(1, 31), (2, 71), (3, 111)],confirmed=3,ammo=27/27
+shot,3,0,1,35,33
+shot,3,0,2,89,87
+shot,3,0,3,114,111
+damage,3,125,626
+result,3,Carbine,[33, 33, 33],[30, 33, 33],[40, 43, 43],shots=3,terminal=3,hits=1,dropped=60
+ids,3,0,[(1, 31), (2, 71), (3, 111)],confirmed=3,ammo=27/27
+shot,4,0,1,37,32
+result,4,Crossbow,[32, 32, 32],[30, 32, 32],[53, 24, 54],shots=1,terminal=1,hits=0,dropped=62
+ids,4,0,[(1, 31)],confirmed=1,ammo=0/0
+shot,5,0,1,45,42
+shot,5,0,2,81,78
+shot,5,0,3,121,118
+damage,5,138,400
+result,5,Shotgun,[48, 48, 42],[30, 48, 42],[66, 66, 66],shots=3,terminal=24,hits=1,dropped=0
+ids,5,0,[(1, 31), (2, 71), (3, 111)],confirmed=3,ammo=3/3
+shot,6,0,1,40,37
+shot,6,1,1,40,37
+shot,6,0,2,79,77
+damage,6,89,635
+shot,6,0,3,119,117
+damage,6,129,624
+result,6,Carbine,[43, 43, 37],[30, 30, 37],[94, 97, 74],shots=3,terminal=3,hits=2,dropped=43
+ids,6,0,[(1, 31), (2, 71), (3, 111)],confirmed=3,ammo=27/27
+ids,6,1,[(1, 31)],confirmed=1,ammo=0/0
+shot,7,0,1,34,16
+shot,7,0,2,74,36
+shot,7,0,3,114,56
+damage,7,63,628
+result,7,Carbine,[17, 17, 17],[15, 17, 17],[21, 23, 23],shots=3,terminal=3,hits=1,dropped=0
+ids,7,0,[(1, 16), (2, 36), (3, 56)],confirmed=3,ammo=27/27
+shot,8,0,1,34,62
+shot,8,0,2,74,142
+shot,8,0,3,114,222
+damage,8,250,626
+result,8,Carbine,[66, 66, 66],[60, 66, 66],[76, 86, 86],shots=3,terminal=3,hits=1,dropped=0
+ids,8,0,[(1, 31), (2, 72), (3, 113)],confirmed=3,ammo=27/27

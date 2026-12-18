@@ -4516,6 +4516,23 @@ impl Battle {
         if self.prep_timer > 0.0 && !self.step_prep_phase(dt) {
             return;
         }
+        // The local player is stepped by Game. Idle human seats still need
+        // the same animated hit contour and previous pose as a neutral input
+        // on the server. The training facility owns its own target motions.
+        if !self.server_authoritative && self.facility.is_none() {
+            for f in self
+                .fighters
+                .iter_mut()
+                .flatten()
+                .filter(|f| f.slot.role == Role::Human)
+                .skip(1)
+            {
+                if f.hp > 0. {
+                    f.previous = f.pos;
+                    f.animation.advance(dt, false, false, f.lift > 0.);
+                }
+            }
+        }
         let world_size = self.board.size();
         if let Some((pos, lift, facing)) = player
             && let Some(f) = self

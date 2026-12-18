@@ -904,3 +904,125 @@ fn ballistic_throw_and_wall() {
         );
     }
 }
+
+#[test]
+fn ballistic_fixed_render_schedules() {
+    use crate::editor::ai::BotInput;
+    for fps in [30, 60, 144, 0] {
+        let mut solo = Box::new(Game::for_map(Map::Skirmish(fixture())));
+        let mut remote = Box::new(Game::for_map(Map::Skirmish(fixture())));
+        remote
+            .battle
+            .as_mut()
+            .unwrap()
+            .enable_server_authoritative();
+        let pointer = vec2(592., 336. - GRIP_HEIGHT);
+        let schedule = if fps == 0 {
+            vec![0.004, 0.012, 0.100, 0.044, 0.090, 0.125, 0.125]
+        } else {
+            vec![1. / fps as f32; fps / 2]
+        };
+        let mut tick = 0;
+        let mut ends = vec![];
+        for segment in 0..5 {
+            for (index, &elapsed) in schedule.iter().enumerate() {
+                let input = Controls {
+                    aim_at: Some(AimTarget::Pointer(pointer)),
+                    attack_pressed: index == 0 && (1..4).contains(&segment),
+                    ..Default::default()
+                };
+                solo.advance_frame(elapsed, input, |g| {
+                    let b = remote.battle.as_mut().unwrap();
+                    let pressed = matches!(tick, 30 | 60 | 90);
+                    b.set_slot_input(
+                        0,
+                        BotInput {
+                            pressed,
+                            held: pressed,
+                            ..Default::default()
+                        },
+                    );
+                    b.set_slot_pointer(0, Some(pointer));
+                    remote.advance_frame(DT, Controls::default(), |_| {});
+                    let a = g.battle.as_ref().unwrap();
+                    let b = remote.battle.as_ref().unwrap();
+                    let f = b.fighters[0].as_ref().unwrap();
+                    assert_eq!(
+                        g.player.carbine.rounds() as u16,
+                        f.ammo_and_cap().0,
+                        "ammo {fps} {tick}"
+                    );
+                    let left = a.fighters[1].as_ref().unwrap();
+                    let right = b.fighters[1].as_ref().unwrap();
+                    assert_eq!(
+                        (left.hp, left.armor),
+                        (right.hp, right.armor),
+                        "damage {fps} {tick}"
+                    );
+                    let bullets = b.bullets_snapshot();
+                    assert_eq!(g.pellets.len(), bullets.len(), "live {tick}");
+                    for (p, r) in g.pellets.iter().zip(bullets) {
+                        assert_eq!(
+                            (p.direction, p.distance, p.height),
+                            (r.dir, r.traveled, r.height)
+                        );
+                    }
+                    let end = g.pellets.is_empty() && g.tracers.iter().any(|t| t.age == 0.);
+                    assert_eq!(end, b.paths.iter().any(|p| p.terminal), "end {tick}");
+                    if end {
+                        let path = b.paths.last().unwrap();
+                        let line = g.tracers.last().unwrap();
+                        assert_eq!(line.to, vec2(path.x1, path.y1 - path.height), "endpoint {tick}");
+                        ends.push((tick, left.hp, left.armor.durability_units));
+                    }
+                    tick += 1;
+                });
+            }
+            assert_eq!(tick, (segment + 1) * 30);
+        }
+        println!("fixed,{fps},{tick},{ends:?}");
+        assert_eq!(ends.len(), 3);
+        assert!(ends[2].1 < 100. && ends[2].2 < 10000);
+    }
+}
+
+#[test]
+fn ballistic_training_pause_and_edge() {
+    let profile = crate::profile::Profile::factory();
+    let mut g = Game::with_tuning(Map::Training, profile.tuning, profile.targets, profile.weapons);
+    assert!(g.drill().is_some());
+    g.player.equip_fresh(WeaponKind::Carbine);
+    let input = Controls {
+        attack_pressed: true,
+        jump: true,
+        movement: Vec2::X,
+        aim_at: Some(AimTarget::Direction(Vec2::Y)),
+        ..Default::default()
+    };
+    let old = (g.player.pos, g.player.height, g.player.aim);
+    g.advance_frame(DT * 0.4, input, |_| panic!());
+    #[cfg(feature = "client")]
+    g.with_render_pose(|r| {
+        assert!(r.player.pos.x > old.0.x && r.player.height > 0.);
+        assert_ne!(r.player.aim, old.2);
+    });
+    assert_eq!((g.player.pos, g.player.height, g.player.aim), old);
+    g.suspend_input();
+    let mut ticks = 0;
+    g.advance_frame(60., Controls::default(), |_| ticks += 1);
+    assert_eq!(ticks, 1);
+    assert_eq!(g.player.height, 0.);
+    let ammo = g.player.carbine.rounds();
+    g.advance_frame(DT * 0.4, input, |_| panic!());
+    g.advance_frame(
+        0.1,
+        Controls {
+            attack_released: true,
+            ..Default::default()
+        },
+        |_| ticks += 1,
+    );
+    assert_eq!(ticks, 7);
+    assert_eq!(g.player.carbine.rounds(), ammo - 1);
+    assert!(g.player.height > 0.);
+}

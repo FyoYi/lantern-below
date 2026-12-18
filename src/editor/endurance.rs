@@ -178,8 +178,9 @@ fn slow_frames_keep_elapsed_game_time_and_consume_a_tap_only_once() {
         pick_up: true,
         ..Default::default()
     };
-    let steps: Vec<_> = input.frame_steps(0.1).collect();
-    assert_eq!(steps.len(), 3);
+    let mut clock = crate::game::AuthorityClock::default();
+    let steps: Vec<_> = clock.steps(0.1, input).collect();
+    assert_eq!(steps.len(), 6);
     assert!((steps.iter().map(|s| s.0).sum::<f32>() - 0.1f32).abs() < 0.00001);
     assert!(steps[0].1.attack && steps[0].1.jump);
     assert!(steps[1..].iter().all(|(_, s)| s.run
@@ -190,7 +191,7 @@ fn slow_frames_keep_elapsed_game_time_and_consume_a_tap_only_once() {
         && !s.reload
         && !s.cycle_fire_mode
         && !s.pick_up));
-    assert_eq!(input.frame_steps(60.).count(), 4);
+    assert_eq!(clock.steps(60., input).count(), 1);
 }
 #[test]
 fn pursuers_in_parallel_corridors_finish_seed_44387() {
@@ -309,10 +310,7 @@ fn seeded_live_match_endurance() {
                 controls.jump = false;
                 controls.charge = false;
             }
-            for (step, input) in controls.frame_steps(dt) {
-                game.update(step, input);
-                frames += 1;
-            }
+            game.advance_frame(dt, controls, |_| frames += 1);
             if trace
                 && (tick % (hz * 5) == 0 || (hz * 15..hz * 16).contains(&tick) && tick % 5 == 0)
             {
