@@ -90,10 +90,11 @@ struct RunningMatch {
     match_id: u64,
     battle: MatchWorld,
     starts: Vec<(SocketAddr, MatchInit)>,
+    paths: VecDeque<(NetTrail, u32)>,
     shot_count: [u32; MAX_SLOTS],
     tick: u32,
     next_event_id: u32,
-    event_ring: VecDeque<NetEvent>,
+    event_ring: VecDeque<(NetEvent, u32)>,
     recent_sounds: Vec<SoundEvent>,
     prev_kill_count: usize,
     ended: bool,
@@ -102,10 +103,22 @@ struct RunningMatch {
 impl RunningMatch {
     fn push_event(&mut self, kind: NetEventKind) {
         self.next_event_id = self.next_event_id.wrapping_add(1);
-        self.event_ring.push_back(NetEvent {
-            id: self.next_event_id,
-            kind,
+        // Decide at event time. Retransmitting after someone rounds a corner must
+        // not reveal the previously hidden muzzle position.
+        let source = match kind {
+            NetEventKind::Shot { slot, .. } | NetEventKind::Mechanical { slot, .. }
+            | NetEventKind::GrenadeThrow { slot, .. } => Some(usize::from(slot)),
+            _ => None,
+        };
+        let mask = source.map_or(u32::MAX, |slot| {
+            self.starts.iter().fold(0, |mask, (_, init)| {
+                let viewer = usize::from(init.local_slot);
+                if init.spectator || viewer == slot || fighter_visible_to_team(
+                    &self.battle, viewer, slot, init.config.fog_of_war
+                ) { mask | (1 << viewer) } else { mask }
+            })
         });
+        self.event_ring.push_back((NetEvent { id: self.next_event_id, kind }, mask));
         while self.event_ring.len() > MAX_RETAINED_EVENTS {
             self.event_ring.pop_front();
         }
@@ -425,6 +438,7 @@ impl Room {
         self.running = Some(RunningMatch {
             match_id,
             starts: inits.clone(),
+            paths: VecDeque::new(),
             shot_count: [0; MAX_SLOTS],
             battle: MatchWorld(world),
             tick: 0,
@@ -501,6 +515,10 @@ fn fighter_visible_to_team(battle: &Battle, viewer_slot: usize, target_slot: usi
     if target.hp <= 0.0 {
         return false;
     }
+    visible_point(battle, viewer_slot, target.pos)
+}
+
+fn visible_point(battle: &Battle, viewer_slot: usize, point: Vec2) -> bool {
     let smokes = battle.grenades.smoke_occluders();
     for (i, slot) in battle.fighters.iter().enumerate() {
         let Some(ally) = slot.as_ref() else {
@@ -509,15 +527,15 @@ fn fighter_visible_to_team(battle: &Battle, viewer_slot: usize, target_slot: usi
         if ally.hp <= 0.0 || !battle.same_team(viewer_slot, i) {
             continue;
         }
-        if ally.pos.distance_squared(target.pos) > 360.0 * 360.0 {
+        if ally.pos.distance_squared(point) > 360.0 * 360.0 {
             continue;
         }
-        let los = fog::has_line_of_sight(&battle.board, ally.pos, target.pos, ally.lift() > 0.0);
+        let los = fog::has_line_of_sight(&battle.board, ally.pos, point, ally.lift() > 0.0);
         if !los {
             continue;
         }
         let blocked_by_smoke = smokes.iter().any(|s| {
-            let d = target.pos - ally.pos;
+            let d = point - ally.pos;
             let len2 = d.length_squared();
             if len2 < 1e-4 {
                 return false;
@@ -689,26 +707,35 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         .as_ref()
         .map_or(Vec2::splat(b.board.size() * 0.5), |f| f.pos);
 
-    let trails: Vec<NetTrail> = b
+    let mut trails: Vec<NetTrail> = rm.paths.iter().rev()
+        .filter(|(_, mask)| mask & (1 << ls) != 0)
+        .take(256).map(|(path, _)| *path).collect();
+    trails.reverse();
+    trails.extend(b
         .trails
         .iter()
-        .filter(|t| t.age < 0.045 && (t.from.distance_squared(local_pos) <= 440.0 * 440.0 || !fog_of_war))
+        .filter(|t| !t.is_player && t.age < 0.032 && (!fog_of_war ||
+            (visible_point(b, ls, t.from) && visible_point(b, ls, t.to))))
         .take(24)
         .map(|t| NetTrail {
+            tick: rm.tick.saturating_sub((t.age / TICK_DT).round() as u32),
+            weapon: WeaponKind::Carbine, owner: u8::MAX, shot: 0, lane: 0, terminal: false, special: None,
             x0: t.from.x,
             y0: t.from.y,
             x1: t.to.x,
             y1: t.to.y,
             height: t.height,
             is_human: t.is_player,
-        })
-        .collect();
+        }));
 
     let grenades: Vec<NetGrenade> = b
         .grenades
         .active
         .iter()
+        .filter(|g| !fog_of_war || visible_point(b, ls, g.pos))
         .map(|g| NetGrenade {
+            flight_id: g.flight_id,
+            bounces: g.bounces,
             kind: grenade_to_u8(g.kind),
             x: g.pos.x,
             y: g.pos.y,
@@ -808,12 +835,18 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
             s.pos.distance_squared(local_pos) <= r * r
         })
         .take(20)
-        .map(|s| NetSoundEvent {
-            source: s.source.map_or(255, |id| id as u8),
-            kind: sound_kind_to_u8(s.kind),
-            x: s.pos.x,
-            y: s.pos.y,
-            loudness: s.loudness,
+        .map(|s| {
+            let heard = if fog_of_war && !visible_point(b, ls, s.pos) {
+                (s.pos / 32.).floor() * 32. + Vec2::splat(16.)
+            } else { s.pos };
+            NetSoundEvent {
+                source: s.source.filter(|&id| fighter_visible_to_team(b, ls, id, fog_of_war))
+                    .map_or(255, |id| id as u8),
+                kind: sound_kind_to_u8(s.kind),
+                x: heard.x,
+                y: heard.y,
+                loudness: s.loudness,
+            }
         })
         .collect();
 
@@ -833,15 +866,17 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
     let events: Vec<NetEvent> = rm
         .event_ring
         .iter()
-        .filter(|e| e.id > human.last_ack_event_id)
-        .copied()
+        .filter(|(e, _)| e.id > human.last_ack_event_id)
+        .map(|&(e, mask)| if mask & (1 << ls) != 0 { e } else {
+            NetEvent { id: e.id, kind: NetEventKind::Hidden }
+        })
         .collect();
 
     WorldSnapshot {
         match_id: rm.match_id,
         landed: b.drops.iter().filter_map(|d| {
             let (owner, dir, height) = d.landing?;
-            if fog_of_war && d.pos.distance(local_pos) > 420. { return None; }
+            if fog_of_war && !visible_point(b, ls, d.pos) { return None; }
             let crate::editor::combat::DropItem::Slot(entry) = d.item else { return None };
             let SlotItem::Weapon(w) = entry.item else { return None };
             Some((owner as u8, w, d.pos.to_array(), dir.to_array(), height))
@@ -850,7 +885,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
             .bullets_snapshot()
             .iter()
             .filter(|p| {
-                p.traveled >= p.visible_after && (!fog_of_war || p.pos.distance(local_pos) < 420.)
+                !p.owner_is_human && p.traveled >= p.visible_after && (!fog_of_war || visible_point(b, ls, p.pos))
             })
             .filter_map(|p| Some((p.special?, p.pos.to_array(), p.dir.to_array(), p.height)))
             .take(128)
@@ -988,6 +1023,11 @@ pub(crate) struct Local {
 }
 
 pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
+    serve_loop(socket, local, #[cfg(test)] None)
+}
+
+pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
+    #[cfg(test)] probe_stop: Option<std::sync::mpsc::Receiver<()>>) {
     let mut service = crate::transfer::Service::new(local.is_none());
     use crate::net::directory::Index;
     let mut directory = Index::default();
@@ -1007,6 +1047,10 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
     let mut last_cleanup = Instant::now();
 
     loop {
+        #[cfg(test)]
+        if probe_stop.as_ref().is_some_and(|stop| stop.try_recv() != Err(std::sync::mpsc::TryRecvError::Empty)) {
+            return;
+        }
         if let Some(lan) = &local {
             if lan.stop.try_recv() != Err(std::sync::mpsc::TryRecvError::Empty)
                 || rooms.values().any(|r| r.host_addr != lan.owner)
@@ -1173,7 +1217,7 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                             // Default-add 2 friendly bots so even 1-2 friends can test immediately!
                             let initial_slots = 2usize;
                             #[cfg(test)]
-                            let initial_slots = if local.as_ref().is_some_and(|l| l.empty_lobby) {
+                            let initial_slots = if probe_stop.is_some() || local.as_ref().is_some_and(|l| l.empty_lobby) {
                                 0
                             } else {
                                 initial_slots
@@ -1583,6 +1627,22 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                     rm.battle
                         .0
                         .advance_frame(TICK_DT, Default::default(), |_| {});
+                    // Retain three snapshots, including flights that ended between broadcasts.
+                    rm.paths.retain(|(p, _)| rm.tick.saturating_sub(p.tick) < 6);
+                    for mut path in rm.battle.paths.iter().copied() {
+                        path.tick = rm.tick;
+                        let mut mask = 0u32;
+                        for viewer in &room.humans {
+                            if !room.config.fog_of_war || viewer.spectator ||
+                                (fighter_visible_to_team(&rm.battle, viewer.slot, path.owner as usize, true)
+                                 && visible_point(&rm.battle, viewer.slot, vec2(path.x0, path.y0))
+                                 && visible_point(&rm.battle, viewer.slot, vec2(path.x1, path.y1))) {
+                                mask |= 1 << viewer.slot;
+                            }
+                        }
+                        rm.paths.push_back((path, mask));
+                    }
+                    rm.battle.paths.clear();
                     for h in &mut room.humans {
                         let edge = std::mem::take(&mut h.pending_jump);
                         if rm.battle.fighters[h.slot].as_ref().is_none_or(|f| f.hp <= 0. || f.lift() <= 0.) {
@@ -1614,6 +1674,7 @@ pub(crate) fn serve(socket: UdpSocket, local: Option<Local>) {
                                     h.motion.last_shot_tick = rm.tick;
                                 }
                                 rm.push_event(NetEventKind::Shot {
+                                    tick: rm.tick,
                                     shot_id: rm.shot_count[slot],
                                     slot: slot as u8,
                                     weapon,

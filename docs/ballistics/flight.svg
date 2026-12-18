@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="470" viewBox="0 0 920 470">
+<rect width="920" height="470" fill="#101d2b"/>
+<g font-family="Microsoft JhengHei, sans-serif" fill="#f1f5f9">
+<text x="48" y="46" font-size="23">UDP loopback   /   carbine   /   first flight</text>
+<text x="48" y="78" fill="#91abc5">Head X in world pixels     ·     60 frames/s     ·     trigger at frame 30</text>
+<path d="M80 390.0 H874" stroke="#31465c"/>
+<text x="34" y="396.0">300</text>
+<path d="M80 308.0 H874" stroke="#31465c"/>
+<text x="34" y="314.0">400</text>
+<path d="M80 226.0 H874" stroke="#31465c"/>
+<text x="34" y="232.0">500</text>
+<path d="M80 144.00000000000003 H874" stroke="#31465c"/>
+<text x="34" y="150.00000000000003">600</text>
+<text x="86" y="115" fill="#fda467">30 Hz hold model</text>
+<text x="81" y="441">30</text>
+<text x="153" y="441">32</text>
+<text x="225" y="441">34</text>
+<circle cx="234" cy="355.87" r="3.8" fill="#fda467"/>
+<circle cx="270" cy="355.87" r="3.8" fill="#fda467"/>
+<text x="297" y="441">36</text>
+<circle cx="306" cy="317.68" r="3.8" fill="#fda467"/>
+<circle cx="342" cy="317.68" r="3.8" fill="#fda467"/>
+<text x="369" y="441">38</text>
+<circle cx="378" cy="279.49" r="3.8" fill="#fda467"/>
+<circle cx="414" cy="279.49" r="3.8" fill="#fda467"/>
+<text x="441" y="441">40</text>
+<circle cx="450" cy="241.30" r="3.8" fill="#fda467"/>
+<circle cx="486" cy="241.30" r="3.8" fill="#fda467"/>
+<text x="513" y="441">42</text>
+<circle cx="522" cy="203.12" r="3.8" fill="#fda467"/>
+<circle cx="558" cy="203.12" r="3.8" fill="#fda467"/>
+<text x="585" y="441">44</text>
+<circle cx="594" cy="164.93" r="3.8" fill="#fda467"/>
+<circle cx="630" cy="164.93" r="3.8" fill="#fda467"/>
+<text x="657" y="441">46</text>
+<circle cx="666" cy="126.74" r="3.8" fill="#fda467"/>
+<circle cx="702" cy="126.74" r="3.8" fill="#fda467"/>
+<text x="729" y="441">48</text>
+<circle cx="738" cy="88.55" r="3.8" fill="#fda467"/>
+<circle cx="774" cy="88.55" r="3.8" fill="#fda467"/>
+<text x="801" y="441">50</text>
+<polyline points="234,355.87 270,355.87 306,317.68 342,317.68 378,279.49 414,279.49 450,241.30 486,241.30 522,203.12 558,203.12 594,164.93 630,164.93 666,126.74 702,126.74 738,88.55 774,88.55" stroke="#fda467" stroke-width="2.5" fill="none"/>
+<text x="331" y="115" fill="#65ddd3">v13 observer</text>
+<circle cx="198" cy="374.96" r="3.8" fill="#65ddd3"/>
+<circle cx="234" cy="355.87" r="3.8" fill="#65ddd3"/>
+<circle cx="270" cy="336.77" r="3.8" fill="#65ddd3"/>
+<circle cx="306" cy="317.68" r="3.8" fill="#65ddd3"/>
+<circle cx="342" cy="298.59" r="3.8" fill="#65ddd3"/>
+<circle cx="378" cy="279.49" r="3.8" fill="#65ddd3"/>
+<circle cx="414" cy="260.40" r="3.8" fill="#65ddd3"/>
+<circle cx="450" cy="241.30" r="3.8" fill="#65ddd3"/>
+<circle cx="486" cy="222.21" r="3.8" fill="#65ddd3"/>
+<circle cx="522" cy="203.12" r="3.8" fill="#65ddd3"/>
+<circle cx="558" cy="184.02" r="3.8" fill="#65ddd3"/>
+<circle cx="594" cy="164.93" r="3.8" fill="#65ddd3"/>
+<circle cx="630" cy="145.83" r="3.8" fill="#65ddd3"/>
+<circle cx="666" cy="126.74" r="3.8" fill="#65ddd3"/>
+<circle cx="702" cy="107.65" r="3.8" fill="#65ddd3"/>
+<circle cx="738" cy="88.55" r="3.8" fill="#65ddd3"/>
+<circle cx="774" cy="69.46" r="3.8" fill="#65ddd3"/>
+<polyline points="198,374.96 234,355.87 270,336.77 306,317.68 342,298.59 378,279.49 414,260.40 450,241.30 486,222.21 522,203.12 558,184.02 594,164.93 630,145.83 666,126.74 702,107.65 738,88.55 774,69.46" stroke="#65ddd3" stroke-width="2.5" fill="none"/>
+<text x="576" y="115" fill="#b3a5ff">v13 shooter</text>
+<circle cx="90" cy="383.55" r="3.8" fill="#b3a5ff"/>
+<circle cx="126" cy="364.45" r="3.8" fill="#b3a5ff"/>
+<circle cx="162" cy="345.36" r="3.8" fill="#b3a5ff"/>
+<circle cx="198" cy="326.27" r="3.8" fill="#b3a5ff"/>
+<circle cx="234" cy="307.17" r="3.8" fill="#b3a5ff"/>
+<circle cx="270" cy="288.08" r="3.8" fill="#b3a5ff"/>
+<circle cx="306" cy="268.98" r="3.8" fill="#b3a5ff"/>
+<circle cx="342" cy="249.89" r="3.8" fill="#b3a5ff"/>
+<circle cx="378" cy="230.80" r="3.8" fill="#b3a5ff"/>
+<circle cx="414" cy="211.70" r="3.8" fill="#b3a5ff"/>
+<circle cx="450" cy="192.61" r="3.8" fill="#b3a5ff"/>
+<circle cx="486" cy="173.52" r="3.8" fill="#b3a5ff"/>
+<circle cx="522" cy="155.21" r="3.8" fill="#b3a5ff"/>
+<polyline points="90,383.55 126,364.45 162,345.36 198,326.27 234,307.17 270,288.08 306,268.98 342,249.89 378,230.80 414,211.70 450,192.61 486,173.52 522,155.21" stroke="#b3a5ff" stroke-width="2.5" fill="none"/>
+</g></svg>

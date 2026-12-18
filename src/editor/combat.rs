@@ -368,6 +368,7 @@ enum FiredShot {
     Gun(Vec2),
     BladeThrust(Vec2),
     BladeThrow {
+        tip: Option<Vec2>,
         release_distance: f32,
         dir: Vec2,
         speed: f32,
@@ -527,6 +528,7 @@ impl Arm {
                         };
                         emit(WeaponCue::Action(SoundCue::SpearThrow { power: frac }));
                         return Some(FiredShot::BladeThrow {
+                            tip: None,
                             release_distance: 0.,
                             dir,
                             speed: lerp(MeleeField::MinSpeed, MeleeField::MaxSpeed),
@@ -1010,7 +1012,7 @@ impl Fighter {
 
 pub struct Projectile {
     // Immutable launch point for human rounds. Snapshot position is updated separately.
-    human_launch: Option<(Vec2, crate::gun_settings::Gun)>,
+    human_launch: Option<(Vec2, crate::gun_settings::Gun, u32, u16, WeaponKind)>,
     pub release_distance: f32,
     pub special: Option<WeaponKind>,
     pub owner: usize,
@@ -1153,6 +1155,9 @@ pub struct Battle {
     rng_state: u64,
     next_entity_id: u32,
     bullets: Vec<Projectile>,
+    spread_seed: u64,
+    pub(crate) launches: [u32; MAX_SLOTS],
+    pub(crate) paths: Vec<crate::net::protocol::NetTrail>,
     pub spawn_points: Vec<IVec2>,
     pub selected_spawn: [Option<SpawnChoice>; MAX_SLOTS],
     pub prep_timer: f32,
@@ -1467,6 +1472,9 @@ impl Battle {
             rng_state: if rng_state == 0 { 1 } else { rng_state },
             next_entity_id: 1,
             bullets: Vec::new(),
+            spread_seed: seed,
+            launches: [0; MAX_SLOTS],
+            paths: Vec::new(),
             spawn_points,
             selected_spawn,
             prep_timer: if prep_phase { 15.0 } else { 0.0 },
@@ -2098,6 +2106,18 @@ impl Battle {
             .find(|f| f.slot.role == Role::Human)
         {
             f.invuln_timer = 0.0;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_gun(&mut self, w: WeaponKind, burst: bool) {
+        let f = self.fighters[0].as_mut().unwrap();
+        f.slot.weapon = w;
+        f.loadout = Loadout::single_weapon(w);
+        f.arm = Arm::new(w, &self.tuning, &self.profiles);
+        if burst && let Arm::Magazine(g) = &mut f.arm {
+            g.settings.set_mode_enabled(crate::gun_settings::FireMode::Burst, true);
+            g.set_fire_mode(crate::gun_settings::FireMode::Burst);
         }
     }
 
@@ -4487,6 +4507,7 @@ impl Battle {
         dt: f32,
         allow_ai_think: bool,
     ) {
+        self.paths.clear();
         self.impacts.clear();
         self.destroyed_tiles.clear();
         self.human_respawned = None;
@@ -5765,7 +5786,7 @@ impl Battle {
                         })
                         .min_by(f32::total_cmp)
                 };
-                seat.step(f, human_map, input, dt, point_blank, |cue| {
+                seat.step(f, human_map, input, dt, (self.spread_seed, i, self.launches[i] + 1), point_blank, |cue| {
                     let kind = match cue {
                         WeaponCue::Action(SoundCue::Jump | SoundCue::Land) => Some(SoundKind::JumpLand),
                         WeaponCue::Action(SoundCue::Footstep { running: true }) => Some(SoundKind::RunStep),
@@ -5958,13 +5979,14 @@ impl Battle {
                             barrel_wood_hits[barrel_wood_count] = (tile, units);
                             barrel_wood_count += 1;
                         }
-                        for (pos, dir, visible_after) in seat.rounds.drain(..) {
+                        self.launches[i] += 1;
+                        for (lane, pellet) in seat.rounds.drain(..).enumerate() {
+                            let pos = pellet.origin;
+                            let dir = pellet.direction;
+                            let visible_after = pellet.visible_after;
+                            let s = pellet.settings;
                             self.bullets.push(Projectile {
-                                human_launch: Some((pos, match f.slot.weapon {
-                                    WeaponKind::Crossbow => crate::gun_settings::Gun::Crossbow,
-                                    WeaponKind::Shotgun => crate::gun_settings::Gun::Shotgun,
-                                    kind => kind.asset_index().map_or(crate::gun_settings::Gun::Carbine, crate::gun_settings::Gun::Catalog),
-                                })),
+                                human_launch: Some((pos, pellet.gun, self.launches[i], lane as u16, f.slot.weapon)),
                                 release_distance: 0.,
                                 special: (f.slot.weapon == WeaponKind::Crossbow)
                                     .then_some(f.slot.weapon),
@@ -6265,6 +6287,7 @@ impl Battle {
                     }
                 }
                 FiredShot::BladeThrow {
+                    tip,
                     release_distance,
                     dir,
                     speed,
@@ -6279,7 +6302,7 @@ impl Battle {
                         release_distance,
                         special: Some(f.slot.weapon),
                         owner: i,
-                        pos: if is_server_human { f.pos + dir * (crate::arena::PLAYER_RADIUS + 1.) } else { f.pos },
+                        pos: tip.unwrap_or(f.pos),
                         dir,
                         traveled: 0.,
                         visible_after: 0.,
@@ -8770,7 +8793,7 @@ mod tests {
         for _ in 0..4 {
             let pos = start - Vec2::X * 32.;
             b.bullets.push(Projectile {
-                human_launch: Some((pos, crate::gun_settings::Gun::Carbine)),
+                human_launch: Some((pos, crate::gun_settings::Gun::Carbine, 1, 0, WeaponKind::Carbine)),
                 release_distance: 0.,
                 special: None,
                 owner: 0,

@@ -665,6 +665,7 @@ impl BurnState {
 
 #[derive(Clone, Debug)]
 pub struct ActiveGrenade {
+    pub(crate) flight_id: u32,
     pub owner: Option<usize>,
     pub kind: GrenadeKind,
     pub pos: Vec2,
@@ -765,6 +766,7 @@ pub struct ArcPreview {
 
 #[derive(Default, Clone, Debug)]
 pub struct GrenadeWorld {
+    next_flight: u32,
     pub active: Vec<ActiveGrenade>,
     pub smokes: Vec<SmokeCloud>,
     pub fires: Vec<FireZone>,
@@ -796,7 +798,9 @@ impl GrenadeWorld {
         let (vel, vz, gravity, clamped_target) =
             launch_kinematics(from, target, thrower_vel * 0.25);
         let fuse = fuse_override.unwrap_or_else(|| kind.cook_duration()).max(0.05);
+        self.next_flight = self.next_flight.wrapping_add(1);
         self.active.push(ActiveGrenade {
+            flight_id: self.next_flight,
             owner,
             kind,
             pos: from,
@@ -1071,6 +1075,7 @@ fn step_grenade_physics(
 pub fn predict_arc(kind: GrenadeKind, from: Vec2, target: Vec2, map: Map) -> ArcPreview {
     let (vel, vz, gravity, _) = launch_kinematics(from, target, Vec2::ZERO);
     let mut sim = ActiveGrenade {
+        flight_id: 0,
         owner: None,
         kind,
         pos: from,

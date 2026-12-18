@@ -158,7 +158,12 @@ fn balance_distance_and_cadence() {
                     } else {
                         for _ in 0..s[Field::Pellets] as usize {
                             b.bullets.push(Projectile {
-                                human_launch: Some((origin, gun)),
+                                human_launch: Some((origin, gun, i as u32 + 1, 0, match gun {
+                                    Gun::Catalog(index) => crate::weapon::FIREARMS[index].kind,
+                                    Gun::Crossbow => WeaponKind::Crossbow,
+                                    Gun::Shotgun => WeaponKind::Shotgun,
+                                    Gun::Carbine => WeaponKind::Carbine,
+                                })),
                                 release_distance: 0.,
                                 special: (gun == Gun::Crossbow).then_some(WeaponKind::Crossbow),
                                 owner: 0,
@@ -682,7 +687,7 @@ fn server_authoritative_frost_balance_range() {
                 for shot in 1..=2 {
                     b.fighters[1].as_mut().unwrap().damage_window_timer = 0.;
                     b.bullets.push(Projectile {
-                        human_launch: Some((origin, gun)),
+                        human_launch: Some((origin, gun, shot as u32, 0, WeaponKind::Frost)),
                         release_distance: 0.,
                         special: None,
                         owner: 0,

@@ -1,0 +1,112 @@
+check --bin lantern-below 0
+check --no-default-features --features server --bin lantern-server 0
+build --release --no-default-features --features server --bin lantern-server 0
+build --release --bin lantern-below 0
+test --test online_loopback udp_slot_selection_survives_overtaken_input_and_is_consumed_once 0
+
+lastcheck
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.80s
+
+build1
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.08s
+
+build2
+warning: linker stderr: corrupt .drectve at end of def file
+    Finished `release` profile [optimized] target(s) in 19.76s
+
+lastrelease
+warning: linker stderr: corrupt .drectve at end of def file
+    Finished `release` profile [optimized] target(s) in 36.09s
+
+build4
+warning: linker stderr: corrupt .drectve at end of def file
+warning: linker stderr: corrupt .drectve at end of def file
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 31.45s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+test udp_slot_selection_survives_overtaken_input_and_is_consumed_once
+
+v13server
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 38.95s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 256 filtered out; finished in 7.50s
+test editor::combat::tests::gun_lab_humans
+test editor::combat::tests::server_authoritative_grenade_pin_and_switch_drop
+test editor::combat::tests::server_authoritative_throw_cleanup_on_death_and_respawn
+test editor::combat::tests::server_authoritative_throw_lands_and_cannot_be_repeated_empty_handed
+test editor::combat::tests::server_authoritative_throw_reserves_slot_and_recovers_in_place
+test game::play_trace::ballistic_frames
+test game::play_trace::ballistic_parity
+test game::play_trace::ballistic_throw_and_wall
+test game::play_trace::unified_play_tracks_original_jump_and_remote_authority
+test game::play_trace::ballistic_parity ... parity,Carbine,false,6,102,0
+parity,Carbine,true,3,51,0
+parity,Shotgun,false,1,176,0
+parity,Rifle,false,1,7,0
+parity,Frost,false,1,7,0
+parity,Crossbow,false,1,60,0
+test game::play_trace::ballistic_throw_and_wall ... wall,Spear,15,1
+wall,Carbine,1,1
+wall,Shotgun,7,7
+wall,Crossbow,12,1
+
+settled
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.18s
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 65.07s
+test editor::combat::facility::training_facility::acoustic
+test editor::combat::facility::training_facility::arena
+test editor::combat::facility::training_facility::armor_and_windows
+test editor::combat::facility::training_facility::interleaved_rounds
+test editor::combat::facility::training_facility::isolation_and_angle
+test editor::combat::facility::training_facility::navigation_supply
+test editor::combat::facility::training_facility::performance
+test editor::combat::facility::training_facility::range_long
+test editor::combat::facility::training_facility::range_shots
+test editor::combat::facility::training_facility::routes_cadence_and_visibility
+test editor::combat::facility::training_facility::training_classic_bullseyes
+test editor::combat::facility::training_facility::training_hunt
+test editor::combat::facility::training_facility::training_real_consumption_outside_facility
+test editor::combat::facility::training_facility::training_retreat
+test editor::combat::facility::training_facility::training_stable_racks
+test editor::combat::facility::training_facility::training_supplies
+test editor::combat::facility::training_facility::training_throwables
+test editor::combat::facility::training_facility::training_vests_and_vision
+test editor::combat::facility::training_facility::utility
+test editor::combat::tests::gun_lab_humans
+test editor::combat::tests::server_authoritative_grenade_pin_and_switch_drop
+test editor::combat::tests::server_authoritative_magazines_shells_and_bolts_spend_only_their_caliber
+test editor::combat::tests::server_authoritative_repeated_input_one_shot_one_impact_and_kit_effects
+test editor::combat::tests::server_authoritative_throw_cleanup_on_death_and_respawn
+test editor::combat::tests::server_authoritative_throw_lands_and_cannot_be_repeated_empty_handed
+test editor::combat::tests::server_authoritative_throw_reserves_slot_and_recovers_in_place
+test game::play_trace::ballistic_frames
+test game::play_trace::ballistic_parity
+test game::play_trace::ballistic_throw_and_wall
+test game::play_trace::udp::ballistic_udp
+test game::play_trace::unified_play_original_solo_trace
+test game::play_trace::unified_play_tracks_original_jump_and_remote_authority
+test hero::tests::custom_skins_hit_core_body_and_ignore_decorative_tails_or_antlers
+test hero::tests::ground_contour_grazes_head_and_edges_while_ignoring_empty_corners
+test net::lan::browser::tests::gun_lab_loopback
+test net::protocol::parity_tests::server_authoritative_map_requires_consistent_runs_and_spawns
+test net::protocol::parity_tests::server_authoritative_wire_preserves_every_attachment_combination
+test net::protocol::parity_tests::unified_play_v6_pointer_and_throw_flags_are_independent
+test online::motion::tests::server_authoritative_fractional_motion_stops_and_reverses_at_render_rate
+test online::motion::tests::server_authoritative_gap_discards_jump_and_separates_camera
+test online::motion::tests::unified_play_blocked_input_finishes_jump_on_last_open_floor
+test online::motion::tests::unified_play_body_displacement_replays_without_retriggering_feedback
+test online::motion::tests::unified_play_coalesced_movement_does_not_replay_acked_translation
+test online::motion::tests::unified_play_immediate_press_rejection_and_respawn
+test online::motion::tests::unified_play_replay_airborne_across_delayed_and_repeated_snapshots
+test online::navigation_lan_loopback_overlay
+test online::parity_tests::server_authoritative_balance_burst_spacing
+test online::parity_tests::server_authoritative_balance_prediction_boundaries
+test online::parity_tests::server_authoritative_balance_room_prediction
+test online::parity_tests::server_authoritative_fire_prediction_100ms_loss_and_reordering
+test online::parity_tests::server_authoritative_offline_cadence_and_empty_magazine
+test online::parity_tests::server_authoritative_prediction_bounds_stalls_and_retires_only_rejected_prefix
+test online::parity_tests::server_authoritative_prediction_tracks_real_fixed_step_under_stalls
+test online::parity_tests::unified_play_lethal_feedback_only_replaces_the_final_hit
+test online::parity_tests::unified_play_prediction_tracks_server_time_across_render_stalls
+test online::parity_tests::unified_play_reconciled_pointer_survives_lift_zoom_and_letterboxing
+test online::room_page::tests::server_rooms_menu_layout_and_pinned_selection
+test online::room_page::tests::server_rooms_menu_switch_and_exit
+test online::training_match_armor_snapshot

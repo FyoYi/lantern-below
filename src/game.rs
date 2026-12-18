@@ -435,6 +435,31 @@ impl Player {
         self.pos - Vec2::Y * (GRIP_HEIGHT + self.height)
     }
 
+    pub(crate) fn prepare_throw(&self, kind: WeaponKind, power: ThrowPower) -> (FlyingWeapon, SoundCue) {
+        let profile = self.profiles.melee(kind);
+        let min_speed = profile.value(MeleeField::MinSpeed);
+        let speed_span = profile.value(MeleeField::MaxSpeed) - min_speed;
+        let cue = SoundCue::SpearThrow {
+            power: if speed_span > 0.0 {
+                ((power.speed - min_speed) / speed_span).clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+        };
+        let flight = FlyingWeapon {
+            kind,
+            tip: self.pos + self.aim * (PLAYER_RADIUS + 1.0),
+            direction: self.aim,
+            height: GRIP_HEIGHT + self.height,
+            release_distance: (power.tip_distance - (PLAYER_RADIUS + 1.0)).max(0.0),
+            remaining: power.range,
+            speed: power.speed,
+            damage: power.damage,
+            push: profile.value(MeleeField::ThrowPush),
+        };
+        (flight, cue)
+    }
+
     pub(crate) fn launch_bolts(
         &mut self,
         map: Map,
@@ -460,6 +485,11 @@ impl Player {
             let muzzle_world = self.render_grip_origin()
                 + Vec2::Y * height
                 + shot_dir * crate::crossbow::MUZZLE_OFFSET;
+            let barrel = muzzle_world - self.pos;
+            if bolt_clearance(map, self.pos, barrel.normalize_or_zero(), barrel.length(), height).0
+                < barrel.length() - 0.001 {
+                continue;
+            }
             emit(CrossbowBolt {
                 launch: 0,
                 settings,
@@ -541,6 +571,36 @@ impl Player {
             };
             emit(spread_origin, direction, visible_after);
         }
+    }
+
+    pub(crate) fn launch_magazine(&self, id: u64, mut emit: impl FnMut(Pellet, Option<ShotOrigin>), baseline: Vec2) {
+        for n in 0..self.carbine.settings[Field::Pellets] as usize {
+            let (shot, origin, direction, visible_after) = self.launch_round(baseline);
+            emit(Pellet {
+                launch: id, origin, direction, distance: 0., visible_after,
+                height: GRIP_HEIGHT + self.height,
+                gun: self.weapon.and_then(WeaponKind::asset_index).map_or(Gun::Carbine, Gun::Catalog),
+                settings: self.carbine.settings,
+            }, (n == 0).then_some(shot));
+        }
+    }
+
+    pub(crate) fn launch_shell(&mut self, map: Map, id: u64, base: Vec2,
+        contact: Option<f32>, mut emit: impl FnMut(Pellet)) -> (ShotOrigin, Option<Vec2>, Option<IVec2>) {
+        let (shot, muzzle, _, blocked, tile) = self.shell_origin(map);
+        let settings = self.shotgun.settings;
+        if blocked.is_none() {
+            self.shell_pattern(base, muzzle, contact, |origin, direction, visible_after| {
+                emit(Pellet {
+                    launch: id, origin, direction, distance: 0., visible_after,
+                    height: GRIP_HEIGHT + self.height, gun: Gun::Shotgun, settings,
+                });
+            });
+        }
+        let scale = if blocked.is_some() { 1. } else { self.shotgun.recoil_mult };
+        self.pos = map.move_body(self.pos, -self.aim * (settings[Field::Recoil] * scale),
+            PLAYER_RADIUS, self.height);
+        (shot, blocked, tile)
     }
 
     pub(crate) fn launch_round(&self, baseline: Vec2) -> (ShotOrigin, Vec2, Vec2, f32) {
@@ -1132,6 +1192,7 @@ impl BoltVolley {
 
         if let Some((id, frac)) = target_hit {
             let hit_pos = from + dir * (open * frac);
+            bolt.pos = hit_pos;
             if hit_dmg > 0 {
                 self.hits.push((
                     id,
@@ -1152,6 +1213,7 @@ impl BoltVolley {
             {
                 self.wood_hits.push((tile, hit_dmg));
             }
+            bolt.pos = to;
             self.wall_hits.push(to);
             return false;
         }
@@ -2547,6 +2609,7 @@ impl Game {
 
     fn update_player(&mut self, dt: f32, controls: Controls) -> Option<Attack> {
         let map = self.live_map();
+        let _spread = self.spread_scope(false);
         Self::step_human(
             self.drill().is_some_and(|d| d.ammo),
             map,
@@ -2934,22 +2997,24 @@ impl Game {
             })
     }
 
+    fn spread_scope(&self, muzzle: bool) -> Option<crate::gun_settings::SpreadScope> {
+        let Map::Skirmish(setup) = self.map else { return None };
+        Some(crate::gun_settings::spread_scope(setup.seed, setup.human()?, self.launch_id + 1, muzzle))
+    }
+
     fn fire_crossbow(&mut self, direction: Vec2) {
+        let _spread = self.spread_scope(true);
         self.launch_id += 1;
         let p = &self.player;
         if p.crossbow.settings[Field::Flash] > 0. {
             self.carbine_effects.flash_only(
                 &ShotOrigin::for_weapon(
-                    WeaponKind::Crossbow,
-                    p.render_grip_origin(),
-                    p.weapon_pose(WeaponKind::Crossbow),
-                    p.facing_left,
-                    p.height + GRIP_HEIGHT,
-                )
-                .with_flash(p.crossbow.settings[Field::Flash]),
+                    WeaponKind::Crossbow, p.render_grip_origin(),
+                    p.weapon_pose(WeaponKind::Crossbow), p.facing_left, p.height + GRIP_HEIGHT,
+                ).with_flash(p.crossbow.settings[Field::Flash]),
             );
         }
-        self.player.launch_bolts(self.map, direction, |mut bolt| {
+        self.player.launch_bolts(self.live_map(), direction, |mut bolt| {
             bolt.launch = self.launch_id;
             self.crossbow_bolts.push(bolt)
         });
@@ -3000,29 +3065,13 @@ impl Game {
     }
 
     fn fire_carbine(&mut self, baseline: Vec2) {
+        let _spread = self.spread_scope(true);
         self.launch_id += 1;
         self.start_flight();
-        let player = &self.player;
-        for pellet in 0..player.carbine.settings[Field::Pellets] as usize {
-            let (shot, origin, direction, barrel_distance) = player.launch_round(baseline);
-            let height = GRIP_HEIGHT + player.height;
-            self.pellets.push(Pellet {
-                launch: self.launch_id,
-                origin,
-                direction,
-                distance: 0.0,
-                visible_after: barrel_distance,
-                height,
-                gun: player
-                    .weapon
-                    .and_then(WeaponKind::asset_index)
-                    .map_or(Gun::Carbine, Gun::Catalog),
-                settings: player.carbine.settings,
-            });
-            if pellet == 0 {
-                self.carbine_effects.spawn(shot);
-            }
-        }
+        self.player.launch_magazine(self.launch_id, |pellet, shot| {
+            self.pellets.push(pellet);
+            if let Some(shot) = shot { self.carbine_effects.spawn(shot); }
+        }, baseline);
     }
 
     fn start_flight(&mut self) {
@@ -3032,12 +3081,18 @@ impl Game {
         }
     }
     fn fire_shotgun(&mut self, baseline: Vec2) {
+        let _spread = self.spread_scope(true);
         self.launch_id += 1;
         let live_map = self.live_map();
         let height = GRIP_HEIGHT + self.player.height;
         let settings = self.player.shotgun.settings;
-        let (shot, muzzle_on_floor, barrel_len, blocked_point, blocked_tile) =
-            self.player.shell_origin(live_map);
+        let (_, muzzle, len, _, _) = self.player.shell_origin(live_map);
+        let contact = if len > 0.01 {
+            self.targets_filtered(true).filter_map(|t| round_contact(self.player.pos, muzzle,
+                height, t.previous_pos, t.pos, t.radius, t.contour)).min_by(f32::total_cmp)
+        } else { None };
+        let (shot, blocked_point, blocked_tile) = self.player.launch_shell(
+            live_map, self.launch_id, baseline, contact, |p| self.pellets.push(p));
         if let Some(hit_pt) = blocked_point {
             if let Some(tile) = blocked_tile
                 && let Map::Skirmish(setup) = live_map
@@ -3053,60 +3108,11 @@ impl Game {
             }
             self.sounds.push(SoundCue::ShotgunBlast);
             self.sounds.push(SoundCue::BulletWallHit { pos: hit_pt });
-            self.carbine_effects.spawn_muzzle(&shot);
-            self.player.pos = self.map.move_body(
-                self.player.pos,
-                -self.player.aim * settings[Field::Recoil],
-                PLAYER_RADIUS,
-                self.player.height,
-            );
-            return;
-        }
-
-        self.start_flight();
-        let point_blank_t = if barrel_len > 0.01 {
-            self.targets_filtered(true)
-                .filter_map(|target| {
-                    round_contact(
-                        self.player.pos,
-                        muzzle_on_floor,
-                        height,
-                        target.previous_pos,
-                        target.pos,
-                        target.radius,
-                        target.contour,
-                    )
-                })
-                .min_by(f32::total_cmp)
         } else {
-            None
-        };
-
-        self.player.shell_pattern(
-            baseline,
-            muzzle_on_floor,
-            point_blank_t,
-            |origin, direction, visible_after| {
-                self.pellets.push(Pellet {
-                    launch: self.launch_id,
-                    origin,
-                    direction,
-                    distance: 0.,
-                    visible_after,
-                    height,
-                    gun: Gun::Shotgun,
-                    settings,
-                });
-            },
-        );
-        self.sounds.push(SoundCue::ShotgunBlast);
+            self.start_flight();
+            self.sounds.push(SoundCue::ShotgunBlast);
+        }
         self.carbine_effects.spawn_muzzle(&shot);
-        self.player.pos = self.map.move_body(
-            self.player.pos,
-            -self.player.aim * (settings[Field::Recoil] * self.player.shotgun.recoil_mult),
-            PLAYER_RADIUS,
-            self.player.height,
-        );
     }
 
     fn projectile_impact(&mut self, id: TargetId, push: Vec2) {
@@ -3483,27 +3489,9 @@ impl Game {
     }
 
     fn launch_throw(&mut self, kind: WeaponKind, power: ThrowPower) {
-        let profile = self.player.profiles.melee(kind);
-        let min_speed = profile.value(MeleeField::MinSpeed);
-        let speed_span = profile.value(MeleeField::MaxSpeed) - min_speed;
-        self.sounds.push(SoundCue::SpearThrow {
-            power: if speed_span > 0.0 {
-                ((power.speed - min_speed) / speed_span).clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
-        });
-        let spear = ThrowLocation::Flying(FlyingWeapon {
-            kind,
-            tip: self.player.pos + self.player.aim * (PLAYER_RADIUS + 1.0),
-            direction: self.player.aim,
-            height: GRIP_HEIGHT + self.player.height,
-            release_distance: (power.tip_distance - (PLAYER_RADIUS + 1.0)).max(0.0),
-            remaining: power.range,
-            speed: power.speed,
-            damage: power.damage,
-            push: profile.value(MeleeField::ThrowPush),
-        });
+        let (flight, cue) = self.player.prepare_throw(kind, power);
+        self.sounds.push(cue);
+        let spear = ThrowLocation::Flying(flight);
         if self.map == Map::Training {
             self.player.loadout.drop_active();
             self.player.apply_active_slot(false);
@@ -7316,25 +7304,7 @@ pub(crate) fn bolt_clearance(
     step_len: f32,
     height: f32,
 ) -> (f32, Option<Option<IVec2>>) {
-    let samples = ((step_len / 4.0).ceil() as usize).max(1);
-    let sub = step_len / samples as f32;
-    let mut open = step_len;
-    let mut blocked_tile = None;
-
-    for i in 1..=samples {
-        let sample = from + dir * (sub * i as f32);
-        if !live_map.contains_world(sample) {
-            open = sub * i as f32;
-            blocked_tile = Some(None);
-            break;
-        }
-        if let Some(tile) = live_map.blocked_projectile(sample, 1.0, height) {
-            open = sub * i as f32;
-            blocked_tile = Some(Some(tile));
-            break;
-        }
-    }
-    (open, blocked_tile)
+    projectile_clearance(live_map, from, dir, step_len, height, 1.)
 }
 
 /// The airborne body uses the floor radius. A grounded target uses the animated
@@ -7376,16 +7346,25 @@ pub(crate) fn round_clearance(
     travel: f32,
     height: f32,
 ) -> (f32, Option<IVec2>) {
+    let (open, obstacle) = projectile_clearance(map, from, dir, travel, height, 0.75);
+    (open, obstacle.flatten())
+}
+
+// Stop at the last clear sample. A blocked sample itself may already be inside
+// cover and must never extend the target sweep or become a visible endpoint.
+fn projectile_clearance(
+    map: Map, from: Vec2, dir: Vec2, travel: f32, height: f32, radius: f32,
+) -> (f32, Option<Option<IVec2>>) {
     let steps = (travel / 2.0).ceil().max(1.0) as usize;
     let step = travel / steps as f32;
     for index in 0..=steps {
         let point = from + dir * (index as f32 * step);
+        let clear = index.saturating_sub(1) as f32 * step;
         if !map.contains_world(point) {
-            return (index.saturating_sub(1) as f32 * step, None);
+            return (clear, Some(None));
         }
-        let tile = map.blocked_projectile(point, 0.75, height);
-        if tile.is_some() {
-            return (index.saturating_sub(1) as f32 * step, tile);
+        if let Some(tile) = map.blocked_projectile(point, radius, height) {
+            return (clear, Some(Some(tile)));
         }
     }
     (travel, None)

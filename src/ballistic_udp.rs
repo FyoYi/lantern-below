@@ -1,0 +1,356 @@
+//! Headless UDP probe. Only two human seats and a spectator, no display or audio.
+use super::*;
+use crate::net::{client::NetClient, protocol::*};
+use std::{
+    net::{SocketAddr, UdpSocket},
+    thread,
+    time::{Duration, Instant},
+};
+
+struct Link {
+    socket: UdpSocket,
+    server: SocketAddr,
+    client: SocketAddr,
+    pending: Vec<(Instant, SocketAddr, Vec<u8>)>,
+    serial: u32,
+    dropped: u32,
+}
+impl Link {
+    fn pump(&mut self, frame: usize, mode: u32) {
+        let mut buf = [0; 60000];
+        while let Ok((n, src)) = self.socket.recv_from(&mut buf) {
+            let to = if src == self.server {
+                self.client
+            } else {
+                self.server
+            };
+            self.serial += 1;
+            if (mode == 2 && self.serial % 13 == 0) || (mode == 3 && (55..85).contains(&frame)) {
+                self.dropped += 1;
+                continue;
+            }
+            let delay = match mode {
+                1 => 100,
+                2 => 40 + (self.serial * 47 % 121) as u64,
+                _ => 0,
+            };
+            self.pending.push((
+                Instant::now() + Duration::from_millis(delay),
+                to,
+                buf[..n].to_vec(),
+            ));
+        }
+        self.pending.retain(|(due, to, bytes)| {
+            if *due > Instant::now() {
+                return true;
+            }
+            self.socket.send_to(bytes, to).unwrap();
+            false
+        });
+    }
+}
+fn socket() -> UdpSocket {
+    let s = UdpSocket::bind("127.0.0.1:0").unwrap();
+    s.set_nonblocking(true).unwrap();
+    s
+}
+#[test]
+fn ballistic_udp() {
+    for mode in 0..4 {
+        run(mode);
+    }
+}
+fn run(mode: u32) {
+    let server = socket();
+    let addr = server.local_addr().unwrap();
+    let relay = socket();
+    let owner = relay.local_addr().unwrap();
+    let host = NetClient::connect(&owner.to_string()).unwrap();
+    let mut link = Link {
+        socket: relay,
+        server: addr,
+        client: SocketAddr::from(([127, 0, 0, 1], host.socket.local_addr().unwrap().port())),
+        pending: vec![],
+        serial: 0,
+        dropped: 0,
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || {
+            if mode == 0 {
+                crate::authority::serve(
+                    server,
+                    Some(crate::authority::Local {
+                        owner,
+                        stop: rx,
+                        addresses: vec![],
+                        empty_lobby: true,
+                    }),
+                );
+            } else {
+                crate::authority::serve_loop(server, None, Some(rx));
+            }
+        })
+        .unwrap();
+    let peer_socket = socket();
+    let peer = NetClient::connect(&peer_socket.local_addr().unwrap().to_string()).unwrap();
+    let mut remote = Link {
+        socket: peer_socket,
+        server: addr,
+        client: SocketAddr::from(([127, 0, 0, 1], peer.socket.local_addr().unwrap().port())),
+        pending: vec![],
+        serial: 0,
+        dropped: 0,
+    };
+    let mut clients = [host, peer, NetClient::connect(&addr.to_string()).unwrap()];
+    let mut wait = |c: &mut [NetClient; 3], ready: fn(&[NetClient; 3]) -> bool| {
+        let start = Instant::now();
+        while !ready(c) {
+            link.pump(0, 0);
+            remote.pump(0, 0);
+            for p in c.iter_mut() {
+                p.poll();
+            }
+            assert!(
+                start.elapsed().as_secs() < 8,
+                "stage timeout {:?}",
+                c.each_ref().map(|p| &p.last_error)
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    };
+    clients[0].create_room(
+        "A".into(),
+        0,
+        RoomConfig {
+            fog_of_war: false,
+            ..Default::default()
+        },
+    );
+    wait(&mut clients, |c| c[0].lobby.is_some());
+    let code = clients[0].lobby.as_ref().unwrap().code.clone();
+    clients[1].join_room(code.clone(), "B".into(), 1);
+    wait(&mut clients, |c| c[1].lobby.is_some());
+    clients[2].join_as(code, "C".into(), 2, true);
+    wait(&mut clients, |c| {
+        c.iter()
+            .all(|p| p.lobby.as_ref().is_some_and(|l| l.slots.len() == 3))
+    });
+    let (side, cells) = encode_board_rle(&Board::blank_with_side(24));
+    clients[0].send(&ClientPacket::HostSetCustomMap(CustomMap {
+        side,
+        cells,
+        spawns: vec![(8, 10), (18, 10), (4, 4), (19, 19)],
+        deployment: None,
+    }));
+    wait(&mut clients, |c| {
+        c[0].lobby.as_ref().unwrap().custom_map.is_some()
+    });
+    for (i, p) in clients.iter().enumerate() {
+        p.update_player(i as u8, Some(i as u8), true);
+    }
+    wait(&mut clients, |c| {
+        c[0].lobby
+            .as_ref()
+            .unwrap()
+            .slots
+            .iter()
+            .all(|s| s.spectator || s.ready)
+    });
+    let slots = &clients[0].lobby.as_ref().unwrap().slots;
+    assert!(slots.iter().all(|s| s.is_human));
+    assert_eq!(slots.iter().filter(|s| !s.spectator).count(), 2);
+    clients[0].host_start_match();
+    wait(&mut clients, |c| {
+        c.iter().all(|p| p.pending_match_start.is_some())
+    });
+    assert!(clients[2].pending_match_start.as_ref().unwrap().spectator);
+    for p in &clients[..2] {
+        p.send_prep_action(NetPrepAction::SelectWeapon(weapon_to_u8(
+            WeaponKind::Carbine,
+        )));
+        p.send_prep_action(NetPrepAction::RequestDeploy);
+    }
+    wait(&mut clients, |c| {
+        c.iter().all(|p| {
+            p.latest_snapshot.as_ref().is_some_and(|s| {
+                s.prep_timer <= 0. && s.fighters.len() == 2 && s.fighters.iter().all(|f| f.hp > 0.)
+            })
+        })
+    });
+    let snap = clients[0].latest_snapshot.as_ref().unwrap();
+    let f = snap.fighters.iter().find(|f| f.slot == 0).unwrap();
+    let target = snap.fighters.iter().find(|f| f.slot == 1).unwrap();
+    let aim = (vec2(target.x, target.y) - vec2(f.x, f.y)).normalize();
+    let w = weapon_from_u8(f.weapon);
+    let profile = crate::profile::Profile::legacy();
+    if mode == 0 {
+        playback_probe(snap);
+    }
+    let mut games: Vec<_> = (0..3)
+        .map(|_| {
+            let mut game = Box::new(Game::with_tuning(
+                Map::Skirmish(fixture()),
+                profile.tuning,
+                profile.targets,
+                profile.weapons.clone(),
+            ));
+            game.battle.as_mut().unwrap().enable_server_authoritative();
+            game.player.equip_fresh(w);
+            game.player.pos = vec2(f.x, f.y);
+            game.player.aim = aim;
+            game
+        })
+        .collect();
+    let mut flights: [crate::online::flights::Flights; 3] = Default::default();
+    let start = Instant::now();
+    let mut first = [usize::MAX; 3];
+    let mut hits = 0;
+    let mut frames = [0; 3];
+    let mut last = [0; 3];
+    let mut auth = 0;
+    for frame in 0..180 {
+        let pressed = matches!(frame, 30 | 70 | 110);
+        let seq = clients[0].send_input(NetInput {
+            aim_x: aim.x,
+            aim_y: aim.y,
+            flags: if pressed {
+                INPUT_HELD | INPUT_PRESSED
+            } else {
+                0
+            },
+            ..Default::default()
+        });
+        if pressed {
+            flights[0].predict(
+                &mut games[0],
+                1234567,
+                0,
+                clients[0].latest_snapshot.as_ref().unwrap().local_shots + 1,
+                seq,
+                w,
+                aim,
+            );
+        }
+        link.pump(frame, mode);
+        remote.pump(frame, mode);
+        let mut heads = [0.; 3];
+        for (i, p) in clients.iter_mut().enumerate() {
+            p.poll();
+            for event in p.new_events.drain(..) {
+                if i == 2
+                    && let NetEventKind::Damage {
+                        attacker: 0, units, ..
+                    } = event.kind
+                {
+                    hits += 1;
+                    println!("damage,{mode},{frame},{units}");
+                }
+            }
+            let s = p.latest_snapshot.as_ref().unwrap();
+            if s.tick > last[i] {
+                if i == 2 {
+                    auth += s
+                        .trails
+                        .iter()
+                        .filter(|x| x.tick > last[i] && x.terminal)
+                        .count();
+                }
+                last[i] = s.tick;
+                flights[i].receive(s, i == 2);
+                flights[i].receive(s, i == 2);
+            }
+            let game = &mut games[i];
+            game.battle.as_mut().unwrap().trails.clear();
+            flights[i].draw_frame(game, DT, i as u8);
+            let trails = &game.battle.as_ref().unwrap().trails;
+            if let Some(t) = trails.last() {
+                heads[i] = t.to.x;
+                first[i] = first[i].min(frame);
+                frames[i] += 1;
+            }
+        }
+        println!(
+            "udp,{mode},{frame},{},{},{},{},{},{},{}",
+            last[0],
+            last[1],
+            last[2],
+            heads[0],
+            heads[1],
+            heads[2],
+            clients[0].latest_snapshot.as_ref().unwrap().local_shots
+        );
+        while start.elapsed().as_secs_f64() < (frame + 1) as f64 / 60. {
+            link.pump(frame, mode);
+            remote.pump(frame, mode);
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let s = clients[0].latest_snapshot.as_ref().unwrap();
+    println!(
+        "result,{mode},{w:?},{first:?},{frames:?},shots={},terminal={auth},hits={hits},dropped={}",
+        s.local_shots,
+        link.dropped + remote.dropped
+    );
+    assert_eq!(first[0], 30);
+    assert!(first.iter().all(|t| *t < 180));
+    assert!(s.local_shots > 0 && s.local_shots <= 3);
+    assert_eq!(auth, s.local_shots as usize);
+    tx.send(()).unwrap();
+    worker.join().unwrap();
+}
+
+// Supply one lost snapshot, a one-tick flight, duplicate/out-of-order packets,
+// and a two-tick bolt. Exercise the exact presentation queue at 120 Hz.
+fn playback_probe(template: &WorldSnapshot) {
+    let mut packet = template.clone();
+    let mut game = Game::for_map(Map::Skirmish(fixture()));
+    let mut q = crate::online::flights::Flights::default();
+    packet.tick = 10;
+    packet.trails.clear();
+    q.receive(&packet, true);
+    q.draw_frame(&mut game, 2. * DT, 0);
+    let old = packet.clone();
+    packet.tick = 14;
+    for tick in 11..=13 {
+        let special = if tick == 11 {
+            None
+        } else {
+            Some(WeaponKind::Crossbow)
+        };
+        let x = 20. * (tick - 11) as f32;
+        packet.trails.push(NetTrail {
+            weapon: special.unwrap_or(WeaponKind::Carbine),
+            tick,
+            owner: 1,
+            shot: if tick == 11 { 1 } else { 2 },
+            lane: 0,
+            special,
+            terminal: tick != 12,
+            x0: x,
+            y0: 100.,
+            x1: x + 20.,
+            y1: 100.,
+            height: 10.,
+            is_human: true,
+        });
+    }
+    q.receive(&packet, true);
+    q.receive(&packet, true);
+    q.receive(&old, true);
+    let mut heads = vec![];
+    for _ in 0..12 {
+        game.crossbow_bolts.clear();
+        q.draw_frame(&mut game, 0.5 * DT, 0);
+        heads.extend(game.crossbow_bolts.iter().map(|b| b.pos.x));
+    }
+    let lines = &game.battle.as_ref().unwrap().trails;
+    assert_eq!(lines.len(), 2);
+    assert_eq!(
+        (lines[0].from.x, lines[0].to.x, lines[1].to.x),
+        (0., 10., 20.)
+    );
+    assert_eq!(heads, [30., 40., 50., 60.]);
+    println!("playback,120Hz,short=2,bolt={heads:?}");
+}

@@ -1,4 +1,5 @@
 mod lan_page;
+pub(crate) mod flights;
 use crate::{
     arena::{CameraShake, HEIGHT, Map, MapView, WIDTH},
     armor::{ArmorLevel, ArmorState},
@@ -145,6 +146,7 @@ struct OnlineMatchState {
     pending_inventory: std::collections::VecDeque<(u32, crate::inventory_action::InventoryAction)>,
     resend_at: f32,
     predicted: FirePrediction,
+    flights: flights::Flights,
     pause_open: bool,
     local_kills: u32,
 }
@@ -301,6 +303,7 @@ impl OnlineMatchState {
             pending_inventory: Default::default(),
             resend_at: 0.,
             predicted: Default::default(),
+            flights: Default::default(),
             pause_open: false,
             local_kills: 0,
         }
@@ -381,6 +384,7 @@ impl OnlineMatchState {
                         .as_ref()
                         .is_none_or(|prev| prev.last.hp <= 0.);
                 if deployed || f.hp <= 0. || snap.prep_timer > 0. {
+                    self.flights.reset_local();
                     self.predicted = FirePrediction { confirmed: snap.local_shots, ..Default::default() };
                     self.prev_fire_down = false;
                 }
@@ -552,19 +556,11 @@ impl OnlineMatchState {
                     ),
                 })
                 .collect();
-            for t in &snap.trails {
-                b.trails.push(Trail {
-                    from: vec2(t.x0, t.y0),
-                    to: vec2(t.x1, t.y1),
-                    age: 0.0,
-                    height: t.height,
-                    is_player: t.is_human,
-                });
-            }
             b.grenades.active = snap
                 .grenades
                 .iter()
                 .map(|g| ActiveGrenade {
+                    flight_id: g.flight_id,
                     owner: None,
                     kind: grenade_from_u8(g.kind),
                     pos: vec2(g.x, g.y),
@@ -573,7 +569,7 @@ impl OnlineMatchState {
                     vz: 0.0,
                     gravity: 0.0,
                     fuse: g.fuse_left,
-                    bounces: 0,
+                    bounces: g.bounces,
                     spin: snap.time * 8.0,
                     stopped: g.z <= 0.5,
                 })
@@ -625,6 +621,7 @@ impl OnlineMatchState {
                 }
             }
         }
+
 
         self.game.crossbow_bolts.clear();
         self.game.training_throws.clear();
@@ -842,7 +839,9 @@ impl OnlineMatchState {
                         audio.play_cue(SoundCue::PlayerHurt, listener, now_clock);
                     }
                 }
+                NetEventKind::Hidden => continue,
                 NetEventKind::Shot {
+                    tick,
                     shot_id,
                     slot,
                     weapon,
@@ -867,6 +866,7 @@ impl OnlineMatchState {
                             play_local_shot(audio, w, listener, now_clock);
                         }
                     } else {
+                        if snap.tick.saturating_sub(tick) > 6 { continue; }
                         // Spawn muzzle flash + shell casing on visible rivals too!
                         if let Some(rf) = self.fighters.get(usize::from(slot)).and_then(|s| s.as_ref()) {
                             let aim = rf.aim;
@@ -999,6 +999,8 @@ impl OnlineMatchState {
         }
 
         self.predicted.reconcile(snap.local_shots, snap.ack_input_seq);
+        self.flights.reconcile(&self.predicted);
+        self.flights.receive(&snap, self.init.spectator);
         self.snapshot_clock = now_clock;
         self.last_snapshot = Some(snap);
     }
@@ -2746,6 +2748,8 @@ impl OnlineController {
                                 ms.motion.on_predicted_shot(ms.aim_dir);
                             }
                         }
+                        let id = ms.predicted.pending.back().unwrap().0;
+                        ms.flights.predict(&mut ms.game, ms.init.seed, ms.init.local_slot, id, action_seq, w, ms.aim_dir);
                         ms.shot_feedback(w);
                         play_local_shot(audio, w, ms.local_pred_pos, now);
                     }
@@ -2904,6 +2908,9 @@ impl OnlineController {
         let cursor = aiming_live.then_some(pointer);
         show_mouse(!aiming_live);
 
+        let bolts = ms.game.crossbow_bolts.len();
+        let throws = ms.game.training_throws.len();
+        ms.flights.draw_frame(&mut ms.game, dt, ms.init.local_slot);
         view::draw_match(
             canvas_camera,
             base_zoom,
@@ -2924,6 +2931,8 @@ impl OnlineController {
             ms.result_ui,
         );
 
+        ms.game.crossbow_bolts.truncate(bolts);
+        ms.game.training_throws.truncate(throws);
         // Subtle top-center online room & ping pill (non-intrusive)
         let ping_ms = self.client.as_ref().map_or(0, |c| c.ping_ms);
         let pill_txt = format!("房间 {} · {}ms", ms.init.room_code, ping_ms);

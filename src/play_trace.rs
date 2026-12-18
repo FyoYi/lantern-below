@@ -670,3 +670,237 @@ fn unified_play_initial_turn() {
         println!("turn {tick} {:?} {:?}", p.aim, error);
     }
 }
+
+#[test]
+fn ballistic_frames() {
+    use crate::editor::ai::BotInput;
+    for weapon in [
+        WeaponKind::Carbine,
+        WeaponKind::Shotgun,
+        WeaponKind::Crossbow,
+    ] {
+        let mut setup = fixture();
+        setup.slots[0].weapon = weapon;
+        crate::rand::srand(1234567);
+        let mut g = Game::for_map(Map::Skirmish(setup));
+        g.battle.as_mut().unwrap().enable_server_authoritative();
+        for t in 0..70 {
+            let b = g.battle.as_mut().unwrap();
+            b.set_slot_pointer(0, Some(vec2(600., 324.)));
+            b.set_slot_input(
+                0,
+                BotInput {
+                    held: t == 35,
+                    pressed: t == 35,
+                    ..Default::default()
+                },
+            );
+            g.advance_frame(DT, Controls::default(), |_| {});
+            let b = g.battle.as_ref().unwrap();
+            if t >= 34 {
+                println!(
+                    "frame,{weapon:?},{t},{:?},{:?},{},{}",
+                    b.bullets_snapshot().first().map(|p| p.pos.x),
+                    b.trails
+                        .iter()
+                        .filter(|l| l.age < 0.045)
+                        .map(|l| l.to.x)
+                        .collect::<Vec<_>>(),
+                    b.fighters[1].as_ref().unwrap().hp,
+                    b.fighters[0].as_ref().unwrap().ammo_and_cap().0
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ballistic_parity() {
+    use crate::editor::ai::BotInput;
+    let profile = crate::profile::Profile::legacy();
+    let _scope = crate::profile::enter(Some(std::sync::Arc::new(profile.clone())));
+    for (w, burst) in [
+        (WeaponKind::Carbine, false),
+        (WeaponKind::Carbine, true),
+        (WeaponKind::Shotgun, false),
+        (WeaponKind::Rifle, false),
+        (WeaponKind::Frost, false),
+        (WeaponKind::Crossbow, false),
+    ] {
+        let mut setup = fixture();
+        setup.slots[0].weapon = w;
+        setup.slots[1].tile = ivec2(18, 18);
+        let mut game = Box::new(Game::with_tuning(
+            Map::Skirmish(setup),
+            profile.tuning,
+            profile.targets,
+            profile.weapons.clone(),
+        ));
+        game.player.equip_fresh(w);
+        if burst {
+            game.player
+                .carbine
+                .settings
+                .set_mode_enabled(crate::gun_settings::FireMode::Burst, true);
+            game.player
+                .carbine
+                .set_fire_mode(crate::gun_settings::FireMode::Burst);
+        }
+        let mut remote = Box::new(Game::with_tuning(
+            Map::Skirmish(setup),
+            profile.tuning,
+            profile.targets,
+            profile.weapons.clone(),
+        ));
+        let b = remote.battle.as_mut().unwrap();
+        b.enable_server_authoritative();
+        b.fixture_gun(w, burst);
+        let mut lines = 0;
+        let mut worst = 0f32;
+        for tick in 0..150 {
+            let pressed = tick == 35;
+            let held = pressed || (!burst && (35..75).contains(&tick));
+            let pointer = vec2(690., 324.);
+            game.advance_frame(
+                DT,
+                Controls {
+                    attack: held,
+                    attack_pressed: pressed,
+                    aim_at: Some(AimTarget::Pointer(pointer)),
+                    ..Default::default()
+                },
+                |_| {},
+            );
+            let b = remote.battle.as_mut().unwrap();
+            b.set_slot_pointer(0, Some(pointer));
+            b.set_slot_input(
+                0,
+                BotInput {
+                    held,
+                    pressed,
+                    ..Default::default()
+                },
+            );
+            remote.advance_frame(DT, Default::default(), |_| {});
+            let b = remote.battle.as_ref().unwrap();
+            let local: Vec<_> = game.tracers.iter().filter(|p| p.age == 0.).collect();
+            let network: Vec<_> = b.trails.iter().filter(|p| p.age == 0.).collect();
+            assert_eq!(
+                local.len(),
+                network.len(),
+                "{w:?} burst={burst} tick={tick}"
+            );
+            for (l, r) in local.iter().zip(network) {
+                worst = worst.max(l.to.distance(r.to - Vec2::Y * r.height));
+                lines += 1;
+            }
+            if w == WeaponKind::Crossbow {
+                assert_eq!(game.crossbow_bolts.len(), b.bullets_snapshot().len());
+                for (l, r) in game.crossbow_bolts.iter().zip(b.bullets_snapshot()) {
+                    worst = worst.max(l.pos.distance(r.pos));
+                    lines += 1;
+                }
+            }
+        }
+        println!("parity,{w:?},{burst},{},{lines},{worst}", game.launch_id);
+        assert_eq!(
+            game.launch_id,
+            remote.battle.as_ref().unwrap().launches[0] as u64
+        );
+        assert!(lines > 0 && worst < 0.01);
+        if burst {
+            assert_eq!(game.launch_id, 3);
+        }
+    }
+}
+
+#[cfg(feature = "client")]
+#[path = "ballistic_udp.rs"]
+mod udp;
+
+#[test]
+fn ballistic_throw_and_wall() {
+    use crate::editor::ai::BotInput;
+    for w in [
+        WeaponKind::Spear,
+        WeaponKind::Carbine,
+        WeaponKind::Shotgun,
+        WeaponKind::Crossbow,
+    ] {
+        let mut setup = fixture();
+        setup.slots[0].weapon = w;
+        for y in 1..23 {
+            setup
+                .board
+                .set_cell(ivec2(11, y), crate::editor::board::CellKind::StoneHigh);
+        }
+        let mut game = Box::new(Game::for_map(Map::Skirmish(setup)));
+        let mut remote = Box::new(Game::for_map(Map::Skirmish(setup)));
+        remote
+            .battle
+            .as_mut()
+            .unwrap()
+            .enable_server_authoritative();
+        let mut terminal = 0;
+        let mut samples = 0;
+        for tick in 0..100 {
+            let fire = tick == 35;
+            let pointer = vec2(690., 324.);
+            let charge = fire && w == WeaponKind::Spear;
+            let held = fire && !charge;
+            game.advance_frame(
+                DT,
+                Controls {
+                    attack: held,
+                    attack_pressed: fire,
+                    charge,
+                    aim_at: Some(AimTarget::Pointer(pointer)),
+                    ..Default::default()
+                },
+                |_| {},
+            );
+            let b = remote.battle.as_mut().unwrap();
+            b.set_slot_pointer(0, Some(pointer));
+            b.set_slot_input(
+                0,
+                BotInput {
+                    held,
+                    pressed: fire,
+                    ads: charge,
+                    ..Default::default()
+                },
+            );
+            remote.advance_frame(DT, Controls::default(), |_| {});
+            let b = remote.battle.as_ref().unwrap();
+            for path in &b.paths {
+                assert!(path.x1 <= 352.001);
+                terminal += usize::from(path.terminal);
+                samples += 1;
+            }
+            if w == WeaponKind::Spear {
+                if let ThrowLocation::Flying(f) = &game.spear_location {
+                    assert!(f.tip.distance(b.bullets_snapshot()[0].pos) < 0.01);
+                } else {
+                    assert!(b.bullets_snapshot().is_empty());
+                }
+            }
+        }
+        println!("wall,{w:?},{samples},{terminal}");
+        assert!(terminal > 0);
+        assert!(
+            remote
+                .battle
+                .as_ref()
+                .unwrap()
+                .bullets_snapshot()
+                .is_empty()
+        );
+        assert_eq!(
+            remote.battle.as_ref().unwrap().fighters[1]
+                .as_ref()
+                .unwrap()
+                .hp,
+            100.
+        );
+    }
+}

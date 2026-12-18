@@ -7,7 +7,7 @@ use crate::weapon::Attack;
 pub(super) struct HumanSeat {
     player: Player,
     pointer: Option<Vec2>,
-    pub(super) rounds: Vec<(Vec2, Vec2, f32)>,
+    pub(super) rounds: Vec<crate::game::Pellet>,
     pub(super) blocked: Option<IVec2>,
 }
 
@@ -27,6 +27,7 @@ impl HumanSeat {
         map: Map,
         input: BotInput,
         dt: f32,
+        (seed, slot, id): (u64, usize, u32),
         point_blank: impl FnOnce(Vec2, Vec2, f32) -> Option<f32>,
         mut emit: impl FnMut(WeaponCue),
     ) -> Option<FiredShot> {
@@ -94,11 +95,8 @@ impl HumanSeat {
         };
         let mut effects = crate::carbine::CarbineEffects::default();
         let mut sounds = Vec::new();
-        let charge = if matches!(weapon, Some(WeaponKind::Dagger | WeaponKind::Saber)) {
-            p.dagger_throw.charge_fraction()
-        } else {
-            p.spear.charge_fraction()
-        };
+        let launch = u64::from(id);
+        let _base = crate::gun_settings::spread_scope(seed, slot, launch, false);
         let attack = Game::step_human(
             false,
             map,
@@ -111,43 +109,32 @@ impl HumanSeat {
             dt,
             controls,
         );
+        let _muzzle = crate::gun_settings::spread_scope(seed, slot, launch, true);
         self.rounds.clear();
         self.blocked = None;
         match attack.as_ref().filter(|_| ready) {
             Some(Attack::FireCarbine(base)) => {
-                for _ in 0..p.carbine.settings[Field::Pellets] as usize {
-                    let (_, origin, direction, distance) = p.launch_round(*base);
-                    self.rounds.push((origin, direction, distance));
-                }
+                p.launch_magazine(launch, |round, _| self.rounds.push(round), *base);
             }
             Some(Attack::FireCrossbow(base)) => {
                 p.launch_bolts(map, *base, |b| {
-                    self.rounds.push((b.pos, b.vel.normalize_or_zero(), 0.))
+                    self.rounds.push(crate::game::Pellet {
+                        launch, origin: b.pos, direction: b.vel.normalize_or_zero(),
+                        distance: 0., visible_after: 0., height: b.height,
+                        gun: crate::gun_settings::Gun::Crossbow, settings: b.settings,
+                    });
                 });
             }
             Some(Attack::FireShotgun(base)) => {
-                let (_, muzzle, len, wall, tile) = p.shell_origin(map);
-                let scale = if let Some(pos) = wall {
+                let (_, muzzle, len, _, _) = p.shell_origin(map);
+                let contact = if len > 0.01 {
+                    point_blank(p.pos, muzzle, p.height + GRIP_HEIGHT)
+                } else { None };
+                let (_, wall, tile) = p.launch_shell(map, launch, *base, contact, |round| self.rounds.push(round));
+                if let Some(pos) = wall {
                     emit(WeaponCue::Action(SoundCue::BulletWallHit { pos }));
                     self.blocked = tile;
-                    1.
-                } else {
-                    let contact = if len > 0.01 {
-                        point_blank(p.pos, muzzle, p.height + GRIP_HEIGHT)
-                    } else {
-                        None
-                    };
-                    p.shell_pattern(*base, muzzle, contact, |o, d, v| {
-                        self.rounds.push((o, d, v))
-                    });
-                    p.shotgun.recoil_mult
-                };
-                p.pos = map.move_body(
-                    p.pos,
-                    -p.aim * (p.shotgun.settings[Field::Recoil] * scale),
-                    crate::arena::PLAYER_RADIUS,
-                    p.height,
-                );
+                }
             }
             _ => {}
         }
@@ -203,16 +190,15 @@ impl HumanSeat {
             }
             Attack::Thrust(_) => Some(FiredShot::BladeThrust(f.facing)),
             Attack::Throw(power) => {
-                emit(WeaponCue::Action(SoundCue::SpearThrow {
-                    power: charge.unwrap_or(0.),
-                }));
+                let (flight, cue) = p.prepare_throw(weapon?, power);
+                emit(WeaponCue::Action(cue));
                 Some(FiredShot::BladeThrow {
-                    release_distance: (power.tip_distance - (crate::arena::PLAYER_RADIUS + 1.))
-                        .max(0.),
-                    dir: f.facing,
-                    speed: power.speed,
-                    range: power.range,
-                    damage: f32::from(power.damage),
+                    tip: Some(flight.tip),
+                    release_distance: flight.release_distance,
+                    dir: flight.direction,
+                    speed: flight.speed,
+                    range: flight.remaining,
+                    damage: f32::from(flight.damage),
                 })
             }
         }
@@ -242,16 +228,17 @@ impl Battle {
         let map = self.map_view();
         let mut bullets = std::mem::take(&mut self.bullets);
         let mut trails = std::mem::take(&mut self.trails);
+        let mut paths = std::mem::take(&mut self.paths);
         let mut volleys: [RoundVolley; MAX_SLOTS] = std::array::from_fn(|_| Default::default());
         let mut bolts: [BoltVolley; MAX_SLOTS] = std::array::from_fn(|_| Default::default());
         bullets.retain_mut(|b| {
-            let Some((origin, gun)) = b.human_launch else {
+            let Some((origin, gun, shot, lane, _)) = b.human_launch else {
                 return true;
             };
             let settings = b.settings.expect("human round settings");
             if gun == crate::gun_settings::Gun::Crossbow {
                 let mut bolt = CrossbowBolt {
-                    launch: 0,
+                    launch: shot.into(),
                     settings,
                     pos: b.pos,
                     vel: b.dir * b.speed,
@@ -265,12 +252,13 @@ impl Battle {
                     dt,
                     self.human_targets(Some(b.owner), true),
                 );
+                paths.push(segment(b, shot, lane, b.pos, bolt.pos, !flying));
                 b.traveled = bolt.distance;
                 b.pos = bolt.pos;
                 return flying;
             }
             let mut pellet = Pellet {
-                launch: 0,
+                launch: shot.into(),
                 origin,
                 direction: b.dir,
                 distance: b.traveled,
@@ -280,12 +268,14 @@ impl Battle {
                 settings,
             };
             let lift = Vec2::Y * b.height;
+            let mut segment_start = None;
             let flying = volleys[b.owner].advance(
                 &mut pellet,
                 map,
                 dt,
                 self.human_targets(Some(b.owner), true),
                 |line| {
+                    segment_start = Some(line.from + lift);
                     trails.push(Trail {
                         from: line.from + lift,
                         to: line.to + lift,
@@ -297,8 +287,12 @@ impl Battle {
             );
             b.traveled = pellet.distance;
             b.pos = origin + b.dir * b.traveled;
+            if let Some(start) = segment_start {
+                paths.push(segment(b, shot, lane, start, b.pos, !flying));
+            }
             flying
         });
+        self.paths = paths;
         self.trails = trails;
         self.bullets = bullets;
         // Resolve all contacts against the same pre-damage poses, then commit per owner.
@@ -354,6 +348,7 @@ impl Battle {
         }
         let map = self.map_view();
         let mut bullets = std::mem::take(&mut self.bullets);
+        let mut paths = std::mem::take(&mut self.paths);
         let mut landed = Vec::new();
         bullets.retain_mut(|b| {
             if !b.is_human_throw() {
@@ -372,6 +367,7 @@ impl Battle {
                 push: 0.,
             };
             let contact = flight.advance(map, dt, || self.human_targets(Some(b.owner), true));
+            paths.push(segment(b, 0, 0, b.pos, flight.tip, !matches!(contact, ThrowContact::Flying)));
             b.pos = flight.tip;
             b.traveled = b.range - flight.remaining;
             if matches!(contact, ThrowContact::Flying) {
@@ -385,6 +381,7 @@ impl Battle {
             false
         });
         self.bullets = bullets;
+        self.paths = paths;
         for (owner, flight, contact, grip) in landed {
             let damage = u32::from(crate::weapon::health_units(flight.damage));
             match contact {
@@ -407,5 +404,14 @@ impl Battle {
             drop.pos = grip;
             drop.landing = Some((owner, flight.direction, flight.height));
         }
+    }
+}
+
+fn segment(p: &Projectile, shot: u32, lane: u16, from: Vec2, to: Vec2, terminal: bool) -> crate::net::protocol::NetTrail {
+    crate::net::protocol::NetTrail {
+        weapon: p.human_launch.map(|v| v.4).or(p.special).unwrap_or(WeaponKind::Carbine),
+        tick: 0, owner: p.owner as u8, shot, lane, terminal,
+        special: p.special, x0: from.x, y0: from.y, x1: to.x, y1: to.y,
+        height: p.height, is_human: true,
     }
 }

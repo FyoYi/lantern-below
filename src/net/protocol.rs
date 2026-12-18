@@ -19,8 +19,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-// v11 carries model IDs and supports fragmented world snapshots.
-pub const PROTOCOL_VERSION: u16 = 12;
+// v13 carries tick-stamped ballistic segments and grenade flight identities.
+pub const PROTOCOL_VERSION: u16 = 13;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -626,6 +626,13 @@ pub struct NetFighter {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetTrail {
+    pub weapon: WeaponKind,
+    pub tick: u32,
+    pub owner: u8,
+    pub shot: u32,
+    pub lane: u16,
+    pub special: Option<WeaponKind>,
+    pub terminal: bool,
     pub x0: f32,
     pub y0: f32,
     pub x1: f32,
@@ -636,6 +643,8 @@ pub struct NetTrail {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetGrenade {
+    pub flight_id: u32,
+    pub bounces: u8,
     pub kind: u8,
     pub x: f32,
     pub y: f32,
@@ -669,6 +678,8 @@ pub struct NetSlotStats {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum NetEventKind {
+    // Preserve the reliable event sequence without exposing an unseen action.
+    Hidden,
     Mechanical {
         tick: u32,
         slot: u8,
@@ -693,6 +704,7 @@ pub enum NetEventKind {
         units: u32,
     },
     Shot {
+        tick: u32,
         shot_id: u32,
         slot: u8,
         weapon: u8,

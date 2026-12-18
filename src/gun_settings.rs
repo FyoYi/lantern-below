@@ -1114,11 +1114,31 @@ impl Aim {
     }
 }
 
+// Spread must not consume the process RNG used by particles, other rooms or seats.
+thread_local! {
+    static SPREAD: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+pub(crate) struct SpreadScope(Option<u64>);
+impl Drop for SpreadScope {
+    fn drop(&mut self) { SPREAD.set(self.0); }
+}
+pub(crate) fn spread_scope(seed: u64, slot: usize, shot: u64, muzzle: bool) -> SpreadScope {
+    let key = seed ^ (slot as u64).rotate_left(48) ^ (shot << 1) ^ muzzle as u64;
+    SpreadScope(SPREAD.replace(Some(key)))
+}
 pub fn random_direction(center: Vec2, half_angle: f32) -> Vec2 {
     if half_angle <= f32::EPSILON {
         return center;
     }
-    center.rotate(Vec2::from_angle(rand::gen_range(-half_angle, half_angle)))
+    let angle = if let Some(key) = SPREAD.get() {
+        let rng = quad_rand::RandGenerator::new();
+        rng.srand(key);
+        SPREAD.set(Some(key.wrapping_add(0x9e3779b97f4a7c15)));
+        rng.gen_range(-half_angle, half_angle)
+    } else {
+        rand::gen_range(-half_angle, half_angle)
+    };
+    center.rotate(Vec2::from_angle(angle))
 }
 
 #[test]
