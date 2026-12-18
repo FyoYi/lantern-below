@@ -303,7 +303,7 @@ impl OnlineMatchState {
         if let Some(b) = game.battle.as_mut() {
             b.enable_server_authoritative();
             if let (Some(round), Some([a, c, focus])) = (&mut b.survival, init.survival_geometry) {
-                round.line = [a, c].map(Vec2::from_array);
+                round.rich = [a, c].map(Vec2::from_array);
                 round.focus = Vec2::from_array(focus);
                 // The client only displays the authority's nearby drops.
                 b.drops.clear();
@@ -420,6 +420,24 @@ impl OnlineMatchState {
     ) {
         let ls = self.init.local_slot;
         let ls_idx = usize::from(ls);
+        if let Some(b) = self.game.battle.as_mut() {
+            if b.board.side() == 255 {
+                for &t in crate::editor::delta::doors() {
+                    let close = snap.shut.contains(&[t.x as u8, t.y as u8]);
+                    if close != b.board.wall(t) {
+                        b.board.set_cell(
+                            t,
+                            if close {
+                                CellKind::StoneHigh
+                            } else {
+                                CellKind::Floor
+                            },
+                        );
+                        b.board_version = b.board_version.wrapping_add(1);
+                    }
+                }
+            }
+        }
         let my_team = self.slot_team(ls);
 
         if self
@@ -601,6 +619,16 @@ impl OnlineMatchState {
                     age: d.age,
                 })
                 .collect();
+            for (i, m) in b.marks.iter_mut().enumerate() {
+                if i != ls_idx {
+                    *m = None;
+                }
+            }
+            for &(i, p) in &snap.waypoints {
+                if let Some(m) = b.marks.get_mut(i as usize) {
+                    *m = Some(Vec2::from_array(p));
+                }
+            }
             for dtile in &snap.damaged_tiles {
                 let tx = i32::from(dtile.x);
                 let ty = i32::from(dtile.y);
@@ -662,6 +690,17 @@ impl OnlineMatchState {
                     propagate_sound_on_board(&b.board, listener_pos, raw)
                     && let Some(intensity) = SoundKind::intensity_for_loudness(se.loudness, eff_dist)
                 {
+                    audio.spatial_cue(
+                        &b.board,
+                        listener_pos,
+                        raw,
+                        self.camera,
+                        apparent_pos,
+                        eff_dist,
+                    );
+                    if src == Some(ls_idx) {
+                        continue;
+                    }
                     self.game.sound_prints.push(SoundPrint {
                         source: src,
                         pos: apparent_pos,
@@ -915,7 +954,7 @@ impl OnlineMatchState {
                     y,
                 } => {
                     let w = weapon_from_u8(weapon);
-                    let pos = vec2(x, y);
+                    let _ = (x, y);
                     if slot == ls && !self.init.spectator {
                         // The counter also covers missing events. Never play a backlog
                         // or a delayed echo after release. Only fill a fresh gap while held.
@@ -964,16 +1003,7 @@ impl OnlineMatchState {
                                 }
                             }
                         }
-                        if pos.distance(listener) < 420.0 {
-                            let cue = if w == WeaponKind::Crossbow {
-                                crate::editor::combat::WeaponCue::Action(SoundCue::CrossbowFire)
-                            } else if w == WeaponKind::Shotgun {
-                                crate::editor::combat::WeaponCue::Action(SoundCue::ShotgunBlast)
-                            } else {
-                                crate::editor::combat::WeaponCue::Gun(CarbineSound::Shot)
-                            };
-                            audio.play_rival(cue, w, pos, listener, now_clock);
-                        }
+                        // Remote shots are spatialized once from the same event as the HUD.
                     }
                 }
                 NetEventKind::Mechanical {
@@ -1019,7 +1049,14 @@ impl OnlineMatchState {
                             WeaponCue::Action(sound) => audio.play_cue(sound, listener, now_clock),
                         }
                     } else {
-                        audio.play_rival(event, weapon, pos, listener, now_clock);
+                        if let Some(b) = &self.game.battle {
+                            let e = SoundEvent::new(None, pos, SoundKind::Reload);
+                            if let Some((apparent, _)) =
+                                propagate_sound_on_board(&b.board, listener, e)
+                            {
+                                audio.play_rival(event, weapon, apparent, listener, now_clock);
+                            }
+                        }
                     }
                 }
                 NetEventKind::FragExplode { x, y } => {
@@ -1036,7 +1073,7 @@ impl OnlineMatchState {
                     if prox > 0.05 {
                         self.camera_shake.start(5.5 * prox, 0.24);
                     }
-                    audio.play_cue(SoundCue::FragExplode { pos }, listener, now_clock);
+                    // Explosion audio is routed through the acoustic event.
                 }
                 NetEventKind::SmokeDeploy { x, y } => {
                     audio.play_cue(SoundCue::SmokeDeploy { pos: vec2(x, y) }, listener, now_clock);
@@ -1336,6 +1373,42 @@ impl OnlineController {
         self.editing != TextField::None
     }
 
+    pub fn lobby_status(&mut self) -> String {
+        if self.client.is_none() {
+            self.reconnect();
+        }
+        if let Some(c) = self.client.as_mut() {
+            c.poll();
+            if c.connected {
+                return format!(
+                    "已连接  {} ms  ·  {} 间  {}",
+                    c.ping_ms,
+                    c.rooms.len(),
+                    c.rooms.first().map_or("", |r| r.code.as_str())
+                );
+            }
+        }
+        "未连接  ·  可在列表设置地址".into()
+    }
+    pub fn quick(&mut self, local: bool, skin: HeroSkin) {
+        if local {
+            self.enter_lan(skin);
+            let lan = self.lan.as_mut().unwrap();
+            match lan.host(skin_to_u8(skin)) {
+                Ok(c) => self.client = Some(c),
+                Err(e) => lan.message = e,
+            }
+        } else {
+            self.enter(skin);
+            if let Some(c) = self.client.as_mut() {
+                c.create_room(
+                    sanitize_nickname(&self.nickname_text),
+                    skin_to_u8(skin),
+                    self.room_config,
+                );
+            }
+        }
+    }
     pub fn enter(&mut self, skin: HeroSkin) {
         self.selected_skin = skin;
         self.editing = TextField::None;
@@ -2431,6 +2504,7 @@ impl OnlineController {
             && !needs_respawn_ui
             && !match_ended;
 
+        let waypoint = view::atlas::input(&mut ms.game, show_map, pointer, ls_idx);
         // Advance visual FX inside shadow Game & Battle (100% single-player parity)
         ms.game.time += dt;
         ms.local_hurt_flash = (ms.local_hurt_flash - dt).max(0.0);
@@ -2455,8 +2529,12 @@ impl OnlineController {
 
         // Sample once before the camera. An open menu stops local intent,
         // not gravity or the authoritative match.
-        let controlling = is_alive && !ms.init.spectator && !ms.pause_open
-            && !ms.inventory.open && !match_ended;
+        let controlling = is_alive
+            && !ms.init.spectator
+            && !ms.pause_open
+            && !ms.inventory.open
+            && !match_ended
+            && !show_map;
         let input = if controlling {
             crate::client_app::combat_input(&settings.keybinds, false)
         } else {
@@ -2601,7 +2679,19 @@ impl OnlineController {
         let mut ads_down = false;
         let mut run_down = false;
         ms.game.grenade_preview = None;
-        let raw_fire = settings.keybinds.get(BindAction::Attack).is_down();
+        let restricted = ms
+            .game
+            .battle
+            .as_ref()
+            .is_some_and(|b| b.board.water(ms.local_pred_pos))
+            && !matches!(
+                ms.game.player.weapon,
+                Some(
+                    WeaponKind::Pistol | WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear
+                )
+            );
+        let raw_fire =
+            !restricted && !show_map && settings.keybinds.get(BindAction::Attack).is_down();
         if !raw_fire {
             ms.ui_holds_trigger = false;
         } else if ms.pause_open || ms.inventory.open || !is_alive || ms.ping_wheel.open {
@@ -2618,7 +2708,7 @@ impl OnlineController {
             run_down = run;
             let trigger = Trigger::sample(
                 raw_fire,
-                kb.is_pressed(BindAction::Attack),
+                !restricted && !show_map && kb.is_pressed(BindAction::Attack),
                 ms.ui_holds_trigger || ms.ping_wheel.open,
                 &mut ms.prev_fire_down,
             );
@@ -2751,7 +2841,8 @@ impl OnlineController {
             let active_throw = ms.game.player.active_throwable().map(|(gk, _)| gk);
             let mut throw_now = false;
             let mut throw_kind = 0u8;
-            if let Some(gk) = active_throw.filter(|_| !ms.game.player.is_switching()) {
+            if let Some(gk) = active_throw.filter(|_| !restricted && !ms.game.player.is_switching())
+            {
                 let gev = ms.game.player.grenade_hand.update(
                     Some(gk),
                     fire_down,
@@ -2831,6 +2922,7 @@ impl OnlineController {
                     dt,
                     has_edge,
                     NetInput {
+                        waypoint,
                         seq: 0,
                         ack_event_id: 0,
                         move_x: (mv_n.x * 100.0).round().clamp(-100.0, 100.0) as i8,
@@ -2943,6 +3035,7 @@ impl OnlineController {
             ms.predicted.interrupt();
             if let Some(c) = self.client.as_mut() {
                 c.send_input(NetInput {
+                    waypoint,
                     flags: crate::net::protocol::INPUT_BLOCKED,
                     switch_slot: 255,
                     ..Default::default()

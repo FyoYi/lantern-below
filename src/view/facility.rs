@@ -79,6 +79,12 @@ pub fn hit(d: &Facility, p: Vec2, map: bool) -> Option<(bool, usize)> {
     if !map {
         return None;
     }
+    let a = atlas::bounds(atlas::TRAIN);
+    let p = if atlas::TRAIN.contains(p) {
+        atlas::TRAIN.point() + (p - a.point()) * 220. / a.w
+    } else {
+        p
+    };
     if lane().contains(p) || west_entry().contains(p) {
         return Some((true, 1));
     }
@@ -139,6 +145,12 @@ fn plan(game: &Game, map: bool) {
     } else {
         mini()
     };
+    let r = if map {
+        atlas::clip(Some(r));
+        atlas::bounds(r)
+    } else {
+        r
+    };
     let scale = r.w / 44.;
     let b = game.battle.as_ref().unwrap();
     rect(
@@ -174,7 +186,14 @@ fn plan(game: &Game, map: bool) {
     );
     if map {
         let z = lane();
-        rect(z.x, z.y, z.w, z.h, with_alpha(GOLD, 0.65));
+        let q = r.point() + (z.point() - atlas::TRAIN.point()) * scale / 5.;
+        rect(
+            q.x,
+            q.y,
+            z.w * scale / 5.,
+            z.h * scale / 5.,
+            with_alpha(GOLD, 0.65),
+        );
     }
     for y in 0..44 {
         for x in 0..44 {
@@ -221,7 +240,8 @@ fn plan(game: &Game, map: bool) {
     }
     if map {
         for i in 0..5 {
-            let p = nav(i, true).center() - Vec2::Y * 16.;
+            let p = r.point() + (nav(i, true).center() - atlas::TRAIN.point()) * scale / 5.
+                - Vec2::Y * 16.;
             let w = width(NAMES[i], 0.72);
             rect(p.x - w / 2. - 4., p.y - 7., w + 8., 14., PANEL);
             label(NAMES[i], p.x - w / 2., p.y - 4., 0.72, COLORS[i]);
@@ -234,6 +254,11 @@ fn plan(game: &Game, map: bool) {
     draw_circle(p.x, p.y, 2., AQUA);
     draw_hairline_rect(r, BORDER_GOLD);
     draw_corner_ticks(r, 3., GOLD);
+    atlas::marks(b, r.point(), r.w, None);
+    if map {
+        atlas::clip(None);
+        atlas::legend(112., 5.);
+    }
 }
 pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView) {
     if map {
@@ -258,12 +283,12 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView) {
             );
         }
         if d.room != 0 {
-            center_label("按住 M 设置  ·  点击区域直达", 248., 0.72, IVORY);
+            center_label("按住地图键设置  ·  点击区域直达", 248., 0.72, IVORY);
         }
         return;
     }
     plan(game, false);
-    outlined_label("M  地图", 14., 70., 0.63, IVORY);
+    outlined_label("战术地图", 14., 70., 0.63, IVORY);
     let msg = match d.room {
         2 if d.feedback > 0. => format!("击杀清点  {:.1}s  连清 {}", d.split, d.clears),
         3 if d.retreat > 0. => "失血撤退 · 已重置状态".into(),

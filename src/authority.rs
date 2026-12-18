@@ -448,7 +448,7 @@ impl Room {
                 h.addr,
                 MatchInit {
                     survival_geometry: battle.survival.as_ref().map(|round| {
-                        [round.line[0], round.line[1], round.focus].map(|p| p.to_array())
+                        [round.rich[0], round.rich[1], round.focus].map(|p| p.to_array())
                     }),
                     match_id,
                     spectator: h.spectator,
@@ -675,9 +675,12 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
     if b.prep_timer > 0.0 {
         for i in 0..MAX_SLOTS {
             if b.fighters[i].is_some()
-                && (b.survival.is_some() || b.same_team(ls, i))
-                && let Some(crate::editor::combat::SpawnChoice::Point(pt)) =
-                    b.selected_spawn[i]
+                && (if b.survival.is_some() {
+                    i == ls
+                } else {
+                    b.same_team(ls, i)
+                })
+                && let Some(crate::editor::combat::SpawnChoice::Point(pt)) = b.selected_spawn[i]
             {
                 ally_spawns.push((i as u8, pt as u8));
             }
@@ -841,12 +844,17 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         .map(|d| NetDrop::from_item(d.id, d.pos.x, d.pos.y, d.age, d.ttl, d.item))
         .collect();
 
+    let mut shut = Vec::new();
     let mut damaged_tiles = Vec::new();
     let side = b.board.side() as i32;
     for y in 0..side {
         for x in 0..side {
             let tile = ivec2(x, y);
             let kind = b.board.cell_kind(tile);
+            if kind == crate::editor::board::CellKind::StoneHigh && b.board.material_is(tile, b'd')
+            {
+                shut.push([x as u8, y as u8]);
+            }
             if kind.destructible() {
                 let hp = b.obstacle_hp(tile);
                 if hp > 0 && hp < kind.max_hp() {
@@ -880,7 +888,18 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         .recent_sounds
         .iter()
         .filter(|s| {
-            if s.source == Some(ls) {
+            if s.source == Some(ls)
+                && !matches!(
+                    s.kind,
+                    crate::sound_print::SoundKind::Crate | crate::sound_print::SoundKind::Explosion
+                )
+                && !(b.board.water(s.pos)
+                    && matches!(
+                        s.kind,
+                        crate::sound_print::SoundKind::WalkStep
+                            | crate::sound_print::SoundKind::RunStep
+                    ))
+            {
                 return false;
             }
             let r = s.loudness.max(40.0);
@@ -1011,6 +1030,16 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         smoke_zones,
         crates,
         drops,
+        waypoints: b
+            .marks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                !human.spectator && *i != ls && b.survival.is_none() && b.same_team(*i, ls)
+            })
+            .filter_map(|(i, m)| m.map(|p| (i as u8, p.to_array())))
+            .collect(),
+        shut,
         damaged_tiles,
         team_pings,
         sound_events,
@@ -1611,7 +1640,8 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 if let Some(h) = room.humans.iter_mut().find(|h| h.addr == src) {
                                     if !h.spectator && ni.seq > h.last_input_seq {
                                         ni.filter_edges(h.last_input_seq);
-                                        h.motion.ack_tick = room.running.as_ref().map_or(0, |rm| rm.tick + 1);
+                                        h.motion.ack_tick =
+                                            room.running.as_ref().map_or(0, |rm| rm.tick + 1);
                                         if ni.flags & crate::net::protocol::INPUT_BLOCKED != 0 {
                                             h.pending_jump = 0;
                                         } else if ni.flags & INPUT_JUMP != 0 {
@@ -1629,6 +1659,12 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     && !rm.ended
                                     && rm.battle.fighters[slot].as_ref().is_some_and(|f| f.hp > 0.)
                                 {
+                                    rm.battle.marks[slot] =
+                                        ni.waypoint.map(Vec2::from_array).filter(|p| {
+                                            p.is_finite()
+                                                && p.min_element() >= 0.
+                                                && p.max_element() < rm.battle.board.size()
+                                        });
                                     if ni.flags & crate::net::protocol::INPUT_BLOCKED != 0 {
                                         rm.battle.human_inputs[slot] = None;
                                         rm.battle.set_slot_pointer(slot, None);

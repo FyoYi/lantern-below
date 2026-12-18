@@ -1,0 +1,15 @@
+cargo test --lib sound_print::
+   Compiling lantern-below v0.2.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.34s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 4 tests
+test sound_print::tests::sound_print_cutoff_and_linear_distance_scaling ... ok
+test sound_print::tests::sound_wave_rays_bend_around_wall_and_stay_within_loudness ... ok
+test sound_print::survival_materials_and_energy ... ok
+test sound_print::dda_cost ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.44s
+
+
+exit=0 seconds=15.701

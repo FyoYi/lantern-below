@@ -744,8 +744,22 @@ impl Board {
         (board, spawns)
     }
 
+    pub fn material_is(&self, t: IVec2, m: u8) -> bool {
+        self.side() == 255 && self.in_bounds(t) && super::delta::art(t.x, t.y) == m
+    }
+    pub fn water(&self, pos: Vec2) -> bool {
+        self.material_is(cell(pos), b'W')
+    }
+    pub fn door_near(&self, pos: Vec2) -> Option<IVec2> {
+        let t = cell(pos);
+        (-1..=1)
+            .flat_map(|x| (-1..=1).map(move |y| t + ivec2(x, y)))
+            .filter(|&p| self.material_is(p, b'd') && center(p).distance(pos) <= 44.)
+            .min_by_key(|&p| center(p).distance(pos) as i32)
+    }
     pub fn glass(&self, t: IVec2) -> bool {
-        self.observation_windows && matches!((t.x, t.y), (22, 3..=4) | (19, 18..=19))
+        self.material_is(t, b'G')
+            || self.observation_windows && matches!((t.x, t.y), (22, 3..=4) | (19, 18..=19))
     }
     pub fn opaque(&self, t: IVec2, jumping: bool) -> bool {
         !self.glass(t) && self.cell_kind(t).blocks_vision(jumping)

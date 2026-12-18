@@ -39,97 +39,67 @@ impl Roll {
         x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
         ((x ^ (x >> 31)) >> 32) as usize
     }
-    fn unit(&mut self) -> f32 {
-        self.next() as f32 / u32::MAX as f32
-    }
     fn pick<T: Copy>(&mut self, list: &[T]) -> T {
         list[self.next() % list.len()]
     }
 }
 
-// Clip the full rectangle against the positive half-plane, including water.
-fn clip(size: f32, n: Vec2, d: f32) -> Option<([Vec2; 2], f32)> {
-    let mut a = Vec2::ZERO;
-    let mut poly = Vec::new();
-    let mut cuts = Vec::new();
-    for b in [
-        Vec2::X * size,
-        Vec2::splat(size),
-        Vec2::Y * size,
-        Vec2::ZERO,
-    ] {
-        let (u, v) = (a.dot(n) - d, b.dot(n) - d);
-        if (u < 0.) != (v < 0.) {
-            let p = a.lerp(b, u / (u - v));
-            cuts.push(p);
-            poly.push(p);
+fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>) {
+    let mut points = Vec::new();
+    // Sample each of twenty strata before drawing additional sites.
+    for k in 0..count {
+        let x = (k % 5) as i32 * 50 + 3;
+        let y = (k % 20 / 5) as i32 * 62 + 3;
+        let sites = delta::map()
+            .homes
+            .iter()
+            .map(|&(a, b, w, h)| ivec2(a + w / 2, b + h / 2))
+            .filter(|p| {
+                (x + 4..x + 46).contains(&p.x)
+                    && (y + 4..y + 58).contains(&p.y)
+                    && !points.contains(p)
+            })
+            .collect::<Vec<_>>();
+        let mut p = if sites.is_empty() {
+            ivec2(
+                x + 5 + (r.next() % 40) as i32,
+                y + 5 + (r.next() % 52) as i32,
+            )
+        } else {
+            r.pick(&sites)
+        };
+        while board.blocked(center(p), RADIUS)
+            || delta::art(p.x, p.y) == b'W'
+            || points.iter().any(|q| (p - *q).length_squared() < 100)
+        {
+            p = ivec2(
+                x + 5 + (r.next() % 40) as i32,
+                y + 5 + (r.next() % 52) as i32,
+            );
         }
-        if v >= 0. {
-            poly.push(b);
-        }
-        a = b;
+        points.push(p);
     }
-    let area = poly
+    let mut edge = points
         .iter()
-        .zip(poly.iter().cycle().skip(1))
-        .map(|(a, b)| a.perp_dot(*b))
-        .sum::<f32>()
-        .abs()
-        * 0.5;
-    let rest = size * size - area;
-    (cuts.len() == 2 && area.max(rest) <= 1.999 * area.min(rest))
-        .then(|| ([cuts[0], cuts[1]], area / rest))
-}
-fn route(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>) {
-    let s = board.size();
-    for pass in 0..513 {
-        let n = if pass == 512 {
-            Vec2::Y
-        } else {
-            Vec2::from_angle(r.unit() * std::f32::consts::TAU)
-        };
-        let offset = if pass == 512 {
-            128.5 * TILE
-        } else {
-            s * (Vec2::splat(0.5).dot(n) + 0.38 * (r.unit() - 0.5))
-        };
-        let Some(([a, b], _)) = clip(s, n, offset) else {
-            continue;
-        };
-        let step = (b - a) / count as f32;
-        let mut points = Vec::new();
-        for i in 0..count {
-            let target = a + step * (i as f32 + 0.5);
-            let mut best = None;
-            let mut score = f32::MAX;
-            for j in -5i32..=5 {
-                for k in -5i32..=5 {
-                    let p = (target / TILE).floor().as_ivec2() + ivec2(j, k);
-                    let diff = center(p) - target;
-                    let cost = diff.length_squared() + 3. * diff.dot(n).powi(2);
-                    if cost < score
-                        && diff.length() < step.length() * 0.38
-                        && diff.dot(n).abs() < TILE * 2.
-                        && !board.blocked(center(p), RADIUS)
-                    {
-                        best = Some(p);
-                        score = cost;
-                    }
-                }
-            }
-            let Some(p) = best else { break };
-            points.push(p);
-        }
-        if points.len() == count {
-            return ([a, b], points);
-        }
+        .copied()
+        .filter(|p| {
+            (p.x - 127).abs().max((p.y - 127).abs()) > 75
+                && delta::map()
+                    .homes
+                    .iter()
+                    .any(|&(x, y, w, h)| *p == ivec2(x + w / 2, y + h / 2))
+        })
+        .collect::<Vec<_>>();
+    assert!(edge.len() >= 2);
+    let rich = std::array::from_fn(|_| center(edge.swap_remove(r.next() % edge.len())));
+    for i in 1..points.len() {
+        points.swap(i, r.next() % (i + 1));
     }
-    unreachable!("fixed valley bridge route")
+    (rich, points)
 }
-
 pub struct Round {
     pub online_alive: Option<u8>,
-    pub line: [Vec2; 2],
+    pub rich: [Vec2; 2],
     pub players: usize,
     pub focus: Vec2,
     pulse: f32,
@@ -142,6 +112,7 @@ pub struct Zone {
     pub seconds: f32,
     pub moving: bool,
     pub damage: u32,
+    pub progress: f32,
     pub stage: usize,
 }
 // wait, move, destination radius in tiles, damage per second
@@ -173,6 +144,7 @@ impl Round {
             if time < wait + duration || i + 1 == STAGES.len() {
                 let t = ((time - wait) / duration).clamp(0., 1.);
                 return Zone {
+                    progress: if time < wait { time / wait } else { t },
                     stage: i + 1,
                     center: center.lerp(target, t),
                     radius: radius + (next - radius) * t,
@@ -194,30 +166,32 @@ impl Battle {
     pub(super) fn init_survival(&mut self, seed: u64) {
         let mut r = Roll(seed);
         let players = self.fighters.iter().flatten().count();
-        let (line, points) = route(&self.board, &mut r, players.max(20));
+        let (rich, points) = sectors(&self.board, &mut r, players.max(20));
         self.spawn_points = points;
         self.selected_spawn.fill(None);
-        self.prep_timer = 25.;
+        self.prep_timer = 20.;
         for f in self.fighters.iter_mut().flatten() {
             f.loadout = Loadout::empty();
             f.armor = ArmorState::NONE;
             f.inventory.clear();
+            f.inventory.survival = true;
         }
         let mut focus = center(ivec2(127, 127));
         for _ in 0..256 {
             let p = ivec2(32 + (r.next() % 191) as i32, 32 + (r.next() % 191) as i32);
-            if !self.board.blocked(center(p), TILE * 1.5) {
+            if !self.board.water(center(p)) && !self.board.blocked(center(p), TILE * 1.5) {
                 focus = center(p);
                 break;
             }
         }
         self.survival = Some(Round {
             online_alive: None,
-            line,
+            rich,
             players,
             focus,
             pulse: 0.,
         });
+        let mut bonus = Vec::new();
         for &(x, y, w, h) in &delta::map().homes {
             let mut floor = (x + 1..x + w - 1)
                 .flat_map(|u| (y + 1..y + h - 1).map(move |v| ivec2(u, v)))
@@ -244,11 +218,13 @@ impl Battle {
                 ]))),
             ];
             let extra = r.pick(&pool);
+            let mut empty = SlotEntry::weapon(gun);
+            empty.ammo = Some(0);
             let items = [
-                DropItem::Slot(SlotEntry::weapon(gun)),
+                DropItem::Slot(empty),
                 DropItem::Ammo {
                     caliber,
-                    count: caliber.pickup_box_count(),
+                    count: 31 + (r.next() % 30) as u16,
                 },
                 extra,
                 DropItem::Attachment(r.pick(&AttachmentKind::ALL)),
@@ -257,10 +233,28 @@ impl Battle {
                     1,
                 )),
             ];
-            for item in items {
-                let p = floor.swap_remove(r.next() % floor.len());
+            let a = floor.swap_remove(r.next() % floor.len());
+            let j = floor
+                .iter()
+                .position(|&p| (p - a).length_squared() == 1)
+                .unwrap();
+            let c = floor.swap_remove(j);
+            if rich.contains(&center(ivec2(x + w / 2, y + h / 2))) {
+                for item in pool {
+                    bonus.push((center(floor.swap_remove(r.next() % floor.len())), item));
+                }
+            }
+            for (n, item) in items.into_iter().enumerate() {
+                let p = match n {
+                    0 => a,
+                    1 => c,
+                    _ => floor.swap_remove(r.next() % floor.len()),
+                };
                 self.push_ground_drop(center(p), item);
             }
+        }
+        for (p, d) in bonus {
+            self.push_ground_drop(p, d);
         }
     }
     pub(super) fn deploy_survival(&mut self, dt: f32) {
@@ -269,6 +263,7 @@ impl Battle {
             return;
         }
         self.prep_timer = 0.;
+        let mut landed: Vec<IVec2> = Vec::new();
         for i in 0..MAX_SLOTS {
             let Some(f) = self.fighters[i].as_mut() else {
                 continue;
@@ -281,7 +276,22 @@ impl Battle {
                     .unwrap(),
             };
             self.selected_spawn[i] = Some(SpawnChoice::Point(k));
-            f.pos = center(self.spawn_points[k]);
+            let anchor = self.spawn_points[k];
+            let p = (0i32..=254)
+                .flat_map(|d| {
+                    (-d..=d).flat_map(move |x| {
+                        [-(d - x.abs()), d - x.abs()].map(|y| anchor + ivec2(x, y))
+                    })
+                })
+                .find(|&p| {
+                    self.board.in_bounds(p)
+                        && !self.board.blocked(center(p), RADIUS)
+                        && delta::art(p.x, p.y) != b'W'
+                        && landed.iter().all(|q| (p - *q).length_squared() >= 16)
+                })
+                .unwrap();
+            landed.push(p);
+            f.pos = center(p);
             f.previous = f.pos;
             f.hp = max_hp();
             f.camera_offset = initial_camera_offset(f.pos, self.board.size());
@@ -358,35 +368,155 @@ mod tests {
         g
     }
     #[test]
+    fn survival_window_authority_hit() {
+        for jump in [false, true] {
+            let mut g = game(53, true);
+            let b = g.battle.as_mut().unwrap();
+            b.deploy_survival(21.);
+            b.fixture_gun(WeaponKind::Carbine, false);
+            for (i, t) in [ivec2(16, 30), ivec2(19, 30)].into_iter().enumerate() {
+                let f = b.fighters[i].as_mut().unwrap();
+                f.pos = center(t)+if i==0 {Vec2::Y*4.}else{Vec2::ZERO};
+                f.previous = f.pos;
+                f.invuln_timer = 0.;
+            }
+            assert!(b.board.glass(ivec2(18, 30)));
+            for frame in 0..18 {
+                g.battle.as_mut().unwrap().set_slot_input(
+                    0,
+                    BotInput {
+                        jump: jump && frame == 0,
+                        aim: Vec2::X,
+                        held: frame == 1,
+                        pressed: frame == 1,
+                        ..Default::default()
+                    },
+                );
+                step(&mut g, Default::default());
+                let b=g.battle.as_ref().unwrap();
+                for t in &b.trails{if t.age==0.{println!("frame {frame} from {:?} to {:?} height {}",t.from,t.to,t.height);}}
+            }
+            let b = g.battle.as_ref().unwrap();
+            assert!(b.launches[0] > 0);
+            let hp = b.fighters[1].as_ref().unwrap().hp;
+            println!("jump={jump} target={hp}");
+            assert_eq!(hp < max_hp(), jump);
+        }
+    }
+    #[test]
+    fn survival_same_sector_and_door() {
+        let mut g = game(53, true);
+        let b = g.battle.as_mut().unwrap();
+        assert_eq!(b.prep_timer, 20.);
+        for i in 0..2 {
+            assert!(b.set_slot_spawn_choice(i, SpawnChoice::Point(3)));
+            b.request_slot_respawn(i);
+        }
+        b.deploy_survival(SIM_STEP);
+        let pos = |i: usize| b.fighters[i].as_ref().unwrap().pos;
+        assert!(pos(0).distance(pos(1)) >= 4. * TILE);
+        let t = ivec2(20, 28);
+        let a = center(t - IVec2::Y);
+        let z = center(t + IVec2::Y);
+        b.fighters[0].as_mut().unwrap().pos = a;
+        b.fighters[1].as_mut().unwrap().pos = z;
+        for close in [true, false] {
+            g.slot_inventory(0, None);
+            let b = g.battle.as_ref().unwrap();
+            assert_eq!(b.board.blocked(center(t), RADIUS), close);
+            assert_eq!(
+                b.board.blocked_projectile(center(t), 1., 19.).is_some(),
+                close
+            );
+            assert_eq!(
+                crate::editor::fog::has_line_of_sight(&b.board, a, z, true),
+                !close
+            );
+            assert!(
+                b.sound_events
+                    .last()
+                    .is_some_and(|e| e.kind == SoundKind::Crate)
+            );
+        }
+        let b = &g.battle.as_ref().unwrap().board;
+        let t = ivec2(22, 28);
+        let p = center(t);
+        assert!(b.glass(t) && b.blocked(p, RADIUS));
+        assert!(crate::editor::fog::has_line_of_sight(
+            b,
+            p - Vec2::Y * TILE,
+            p + Vec2::Y * TILE,
+            false
+        ));
+        assert!(
+            b.blocked_projectile(p, 1., 10.).is_some()
+                && b.blocked_projectile(p, 1., 18.).is_none()
+        );
+    }
+    #[test]
+    fn survival_water() {
+        let mut g = game(137, false);
+        let map = g.live_map();
+        let p = &mut g.player;
+        let wet = center(ivec2(164, 30));
+        let dry = center(ivec2(20, 29));
+        p.pos = dry;
+        let speed = p.move_intent(map, Vec2::X * 90., 0.1);
+        p.pos = wet;
+        assert_eq!(p.move_intent(map, Vec2::X * 90., 0.1), speed / 3.);
+        for (kind, pos, fire) in [
+            (WeaponKind::Carbine, wet, false),
+            (WeaponKind::Pistol, wet, true),
+            (WeaponKind::Carbine, dry, true),
+        ] {
+            p.equip_fresh(kind);
+            p.pos = pos;
+            p.last_clear_pos = pos;
+            let shot = Game::step_human(
+                false,
+                map,
+                p,
+                &crate::game::ThrowLocation::Carried,
+                &crate::game::ThrowLocation::Carried,
+                &mut Default::default(),
+                &mut vec![],
+                &mut vec![],
+                SIM_STEP,
+                Controls {
+                    attack: true,
+                    attack_pressed: true,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(shot.is_some(), fire, "{kind:?}");
+        }
+    }
+    #[test]
     fn survival_geometry() {
         let board = Ruin::Delta.board();
         let dist = board.distances(ivec2(127, 127));
-        let mut worst = 1f32;
-        let mut gap = f32::MAX;
-        let mut max_gap = 0f32;
         for seed in 0..4096 {
             let count = if seed % 2 == 0 { 20 } else { 32 };
-            let ([a, b], points) = route(&board, &mut Roll(seed), count);
-            let n = (b - a).normalize().perp();
-            let ratio = clip(board.size(), n, a.dot(n)).unwrap().1;
-            worst = worst.max(ratio.max(1. / ratio));
+            let (rich, points) = sectors(&board, &mut Roll(seed), count);
+            assert!(rich.iter().all(|p| points.contains(&cell(*p))));
+            assert_ne!(rich[0], rich[1]);
             assert_eq!(points.len(), count);
-            for &p in &points {
+            for (i, &p) in points.iter().enumerate() {
                 assert!(!board.blocked(center(p), RADIUS) && dist[index(p)] < u16::MAX);
-                assert!((center(p) - a).dot(n).abs() < 2.01 * TILE);
+                assert!(points[..i].iter().all(|q| (p - *q).length_squared() >= 100));
             }
-            for pair in points.windows(2) {
-                let d = center(pair[0]).distance(center(pair[1])) / TILE;
-                gap = gap.min(d);
-                max_gap = max_gap.max(d);
-                assert!(d > 1.);
-            }
+            assert!(
+                points
+                    .iter()
+                    .filter(|p| (p.x - 127).abs().max((p.y - 127).abs()) > 75)
+                    .count()
+                    >= 10
+            );
         }
-        println!("4096 routes worst area ratio {worst} gap in tiles {gap}..{max_gap}");
         for seed in 0..128 {
             let g = game(seed, false);
             let b = g.battle.as_ref().unwrap();
-            assert_eq!(b.drops.len(), 56 * 5);
+            assert_eq!(b.drops.len(), 56 * 5 + 4);
             for (&(x, y, w, h), group) in delta::map().homes.iter().zip(b.drops.chunks_exact(5)) {
                 for d in group {
                     let p = cell(d.pos);
@@ -403,7 +533,9 @@ mod tests {
                     panic!()
                 };
                 assert!(
-                    matches!(group[1].item,DropItem::Ammo{caliber,..} if Some(caliber)==AmmoCaliber::for_weapon(gun))
+                    slot.ammo == Some(0)
+                        && group[0].pos.distance(group[1].pos) <= TILE
+                        && matches!(group[1].item,DropItem::Ammo{caliber,count:30..=60} if Some(caliber)==AmmoCaliber::for_weapon(gun))
                 );
             }
             let round = b.survival.as_ref().unwrap();
@@ -416,7 +548,7 @@ mod tests {
                 old = z;
             }
         }
-        println!("128 rounds, 7168 homes, 35840 items, nested circles and reachable focus");
+        println!("128 rounds, 7168 homes, 36352 items, nested circles and reachable focus");
     }
     fn step(g: &mut Game, input: Controls) {
         g.update_step(SIM_STEP, input, false, false);
@@ -472,7 +604,7 @@ mod tests {
             let (gun,ammo,k)=b.drops.chunks_exact(5).filter(|ds|matches!(ds[0].item,DropItem::Slot(e) if e.item==SlotItem::Weapon(WeaponKind::Carbine))).flat_map(|ds|b.spawn_points.iter().enumerate().map(move |(k,&p)|(ds[0].pos,ds[1].pos,k,center(p).distance(ds[0].pos)))).min_by(|a,b|a.3.total_cmp(&b.3)).map(|(a,b,k,_)|(a,b,k)).unwrap();
             assert!(b.set_slot_spawn_choice(0, SpawnChoice::Point(k)));
             if server {
-                assert!(!b.set_slot_spawn_choice(1, SpawnChoice::Point(k)));
+                assert!(b.set_slot_spawn_choice(1, SpawnChoice::Point(k)));
                 assert!(b.set_slot_spawn_choice(1, SpawnChoice::Point((k + 1) % 20)));
                 b.request_slot_respawn(1);
             }
@@ -496,14 +628,15 @@ mod tests {
                     g.pick_up_skirmish_item();
                 }
             }
-            for t in 0..120 {
+            for t in 0..220 {
                 if server {
                     g.battle.as_mut().unwrap().set_slot_input(
                         0,
                         BotInput {
                             aim: Vec2::X,
-                            held: t >= 80,
-                            pressed: t == 80,
+                            reload: t == 50,
+                            held: t >= 200,
+                            pressed: t == 200,
                             ..Default::default()
                         },
                     );
@@ -511,8 +644,9 @@ mod tests {
                 step(
                     &mut g,
                     Controls {
-                        attack: t >= 80,
-                        attack_pressed: t == 80,
+                        reload: t == 50,
+                        attack: t >= 200,
+                        attack_pressed: t == 200,
                         ..Default::default()
                     },
                 );
@@ -531,7 +665,7 @@ mod tests {
                 f.ammo(),
                 b.drops.len()
             );
-            assert_eq!(b.drops.len(), 278);
+            assert_eq!(b.drops.len(), 282);
             assert!(
                 b.launches[0] > 0
                     || !server && g.player.carbine.rounds() < g.player.carbine.settings.capacity()
@@ -565,6 +699,8 @@ mod tests {
                     .ammo_count(AmmoCaliber::for_weapon(WeaponKind::Carbine).unwrap())
                     < before
             );
+            let loaded = f.ammo().unwrap().0;
+            assert!(loaded > 0);
             println!("reloaded without pack {:?}", f.ammo());
             b.time = 455.;
             let focus = b.survival.as_ref().unwrap().focus;
@@ -585,11 +721,8 @@ mod tests {
             } else {
                 assert!(g.phase == Phase::Lost);
             }
-            assert!(
-                b.drops
-                    .iter()
-                    .any(|d| d.death.is_some() && matches!(d.item, DropItem::Slot(_)))
-            );
+            assert!(b.drops.iter().any(|d| d.death.is_some()
+                && matches!(d.item, DropItem::Slot(e) if e.ammo==Some(loaded))));
         }
     }
 
@@ -626,7 +759,7 @@ mod tests {
         }
         let b = g.battle.as_ref().unwrap();
         assert!(g.phase == Phase::Won && b.time >= END && b.time < END + 0.1);
-        assert!(b.crates.is_empty() && b.zones.is_empty() && b.drops.len() == 280);
+        assert!(b.crates.is_empty() && b.zones.is_empty() && b.drops.len() == 284);
         println!(
             "solo survived {} s, all {} floor items persisted",
             b.time,
@@ -659,7 +792,7 @@ mod tests {
             g.slot_inventory(i, Some(action));
         }
         let b = g.battle.as_mut().unwrap();
-        assert_eq!(b.drops.len(), 279);
+        assert_eq!(b.drops.len(), 283);
         assert_eq!(
             b.fighters
                 .iter()

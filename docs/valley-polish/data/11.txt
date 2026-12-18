@@ -1,0 +1,17 @@
+cargo test --lib hub::
+   Compiling lantern-below v0.2.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.96s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 6 tests
+test hub::repair_publish_retry_state ... ok
+test hub::navigation_alert_queue_and_focus ... ok
+test hub::schema_export_modes ... ok
+test hub::balance_share_cancel_collision_and_failure ... ok
+test hub::balance_named_profiles_and_import ... ok
+test hub::workshop_sorting_and_glyph_coverage ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 363 filtered out; finished in 1.99s
+
+
+exit=0 seconds=18.884

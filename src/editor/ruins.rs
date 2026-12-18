@@ -437,7 +437,7 @@ mod tests {
             time::{Duration, Instant},
         };
         #[track_caller]
-        fn until(cs: &mut [NetClient], mut ok: impl FnMut(&[NetClient]) -> bool) {
+        fn until(cs: &mut [NetClient], mut ok: impl FnMut(&mut [NetClient]) -> bool) {
             let start = Instant::now();
             loop {
                 for c in cs.iter_mut() {
@@ -771,8 +771,11 @@ mod tests {
                                 .local_selected_spawn
                                 .is_some())
                             .count(),
-                        1
+                        2
                     );
+                    for snap in cs.iter().map(|c| c.latest_snapshot.as_ref().unwrap()) {
+                        assert!(snap.ally_spawns.iter().all(|&(i, _)| i == snap.local_slot));
+                    }
                     use crate::editor::{board::cell, combat::survival::solo};
                     let crate::arena::Map::Skirmish(mut setup) = solo() else {
                         unreachable!()
@@ -789,7 +792,7 @@ mod tests {
                     let r = b.survival.as_ref().unwrap();
                     assert_eq!(
                         init.survival_geometry,
-                        Some([r.line[0], r.line[1], r.focus].map(|p| p.to_array()))
+                        Some([r.rich[0], r.rich[1], r.focus].map(|p| p.to_array()))
                     );
                     let middle = Vec2::splat(b.board.size() * 0.5);
                     let (k, gun, _) = b
@@ -866,6 +869,80 @@ mod tests {
                         );
                     }
                     if round == 1 {
+                        // Walk a real seat through the nearest door and close it from the path.
+                        let start = b.spawn_points[k];
+                        let from = b.board.distances(start);
+                        let (door, goal) = crate::editor::delta::doors()
+                            .iter()
+                            .flat_map(|&d| {
+                                [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].map(|v| (d, d + v))
+                            })
+                            .filter(|&(_, p)| b.board.material_is(p, b'p'))
+                            .min_by_key(|&(_, p)| from[index(p)])
+                            .unwrap();
+                        let dist = b.board.distances(goal);
+                        let mut t = start;
+                        while t != goal {
+                            t = [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y]
+                                .map(|v| t + v)
+                                .into_iter()
+                                .find(|&p| dist[index(p)] < dist[index(t)])
+                                .unwrap();
+                            let start = Instant::now();
+                            loop {
+                                for peer in cs.iter_mut() {
+                                    peer.poll();
+                                }
+                                let f = cs[0]
+                                    .latest_snapshot
+                                    .as_ref()
+                                    .unwrap()
+                                    .fighters
+                                    .iter()
+                                    .find(|f| f.slot == 0)
+                                    .unwrap();
+                                let v = center(t) - vec2(f.x, f.y);
+                                let done = v.length() < 4.;
+                                let axis = if done {
+                                    Vec2::ZERO
+                                } else {
+                                    v.normalize() * 100.
+                                };
+                                cs[0].send_input(NetInput {
+                                    move_x: axis.x as i8,
+                                    move_y: axis.y as i8,
+                                    aim_x: 1.,
+                                    ..Default::default()
+                                });
+                                if done {
+                                    break;
+                                }
+                                assert!(start.elapsed().as_secs() < 5, "{t:?} {v:?}");
+                                thread::sleep(Duration::from_millis(10));
+                            }
+                        }
+                        for seq in [1, 2] {
+                            cs[0].send(&ClientPacket::InventoryAction {
+                                match_id,
+                                seq,
+                                action: crate::inventory_action::InventoryAction::Interact,
+                            });
+                            until(cs, |c| {
+                                c[0].latest_snapshot.as_ref().unwrap().inventory_ack == seq
+                                    && c.iter().all(|p| {
+                                        p.latest_snapshot
+                                            .as_ref()
+                                            .unwrap()
+                                            .shut
+                                            .contains(&[door.x as u8, door.y as u8])
+                                            == (seq == 1)
+                                    })
+                            });
+                            println!(
+                                "LAN={lan} door {door:?} closed={} verified on all seats",
+                                seq == 1
+                            );
+                        }
                         cs[1].leave_room();
                         until(cs, |c| {
                             [0, 2].iter().all(|&i| {
@@ -1026,6 +1103,48 @@ mod tests {
                                 .local_motion
                                 .switch_left
                                 <= 0.
+                        });
+                        assert_eq!(cs[0].latest_snapshot.as_ref().unwrap().local_ammo, 0);
+                        let ammo = b.drops.chunks_exact(5).find(|g| g[0].id == gun.id).unwrap()[1];
+                        // Pick up at the ammo cell even if the stop packet left us outside its radius.
+                        until(cs, |c| {
+                            let f = c[0].latest_snapshot.as_ref().unwrap().fighters.iter()
+                                .find(|f| f.slot == 0).unwrap();
+                            let v = ammo.pos - vec2(f.x, f.y);
+                            let done = v.length() < 5.;
+                            let axis = if done { Vec2::ZERO } else { v.normalize() * 100. };
+                            c[0].send_input(NetInput {
+                                move_x: axis.x as i8,
+                                move_y: axis.y as i8,
+                                aim_x: 1.,
+                                switch_slot: 255,
+                                ..Default::default()
+                            });
+                            done
+                        });
+                        cs[0].send(&ClientPacket::InventoryAction {
+                            match_id,
+                            seq: 2,
+                            action: crate::inventory_action::InventoryAction::Quick(
+                                crate::inventory_action::PendingOrigin::Vicinity(
+                                    crate::game::VicinityRef::SkirmishDrop(ammo.id),
+                                ),
+                            ),
+                        });
+                        until(cs, |c| {
+                            c[0].latest_snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.inventory_ack == 2 && s.local_reserve_ammo >= 30)
+                        });
+                        cs[0].send_input(NetInput {
+                            flags: INPUT_RELOAD,
+                            aim_x: 1.,
+                            ..Default::default()
+                        });
+                        until(cs, |c| {
+                            c[0].latest_snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.local_ammo > 0)
                         });
                         for _ in 0..20 {
                             cs[0].send_input(NetInput {
@@ -1251,6 +1370,34 @@ mod tests {
                     }
                 }
                 println!("lan={lan} round={round} {ruin:?} {active} humans deployed");
+                if round == 7 {
+                    for waypoint in [Some([125., 135.]), Some([250., 205.]), None] {
+                        cs[0].send_input(NetInput {
+                            waypoint,
+                            ..Default::default()
+                        });
+                        until(&mut cs, |c| {
+                            c[1..4].iter().all(|p| {
+                                p.latest_snapshot
+                                    .as_ref()
+                                    .unwrap()
+                                    .waypoints
+                                    .first()
+                                    .map(|w| w.1)
+                                    == waypoint
+                            })
+                        });
+                        assert!(
+                            cs[4..].iter().all(|p| p
+                                .latest_snapshot
+                                .as_ref()
+                                .unwrap()
+                                .waypoints
+                                .is_empty())
+                        );
+                        println!("LAN={lan} mark={waypoint:?} teammates=3 opponents=4 hidden");
+                    }
+                }
                 if ruin == Some(Ruin::Delta) {
                     let start = center(Ruin::Delta.points(active)[0]);
                     let init = cs[0].pending_match_start.as_ref().unwrap();

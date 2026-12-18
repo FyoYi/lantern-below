@@ -1,0 +1,95 @@
+cargo test --lib survival -- --skip bots:: --nocapture
+   Compiling lantern-below v0.2.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.53s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 13 tests
+test online::survival_selection_retries ... ok
+test view::atlas::survival_zoom_anchor ... ok
+test view::valley::survival_lamp_and_canopy ... ok
+material loss [0.0, 20.0, 30.0, 50.0, 80.0, 95.0, 130.0, 220.0]
+test sound_print::survival_materials_and_energy ... ok
+test view::survival::survival_click_targets ... ok
+[room UKHS] created by A (127.0.0.1:56851)
+[room UKHS] Guest2 (127.0.0.1:56852) joined slot 1
+test editor::combat::survival::tests::survival_same_sector_and_door ... ok
+test editor::combat::survival::tests::survival_water ... ok
+frame 2 from Vec2(551.875, 974.875) to Vec2(574.328, 973.3744) height 10
+walk 43 ticks to IVec2(211, 157)
+[room UKHS] Guest3 (127.0.0.1:56853) joined slot 2
+jump=false target=100
+walk 15 ticks to IVec2(210, 157)
+frame 2 from Vec2(551.875, 974.8444) to Vec2(573.8605, 971.2717) height 13.969444
+frame 3 from Vec2(573.8605, 971.2717) to Vec2(596.89166, 967.52905) height 13.969444
+frame 4 from Vec2(596.89166, 967.52905) to Vec2(613.6162, 964.8113) height 13.969444
+jump=true target=85
+test editor::combat::survival::tests::survival_window_authority_hit ... ok
+[room UKHS] match started (3 humans + 0 bots, seed=15849850400526676926)
+server=false ammo after firing=Some((27, 30)) drops=282
+timeout, contention, armor bypass, reentry, no regen, simultaneous draw, single whole gun drop passed
+test editor::combat::survival::tests::survival_conflicts_and_finish ... ok
+reloaded without pack Some((30, 30))
+walk 43 ticks to IVec2(211, 157)
+lost first guest choice, acknowledged after 2 attempts
+walk 15 ticks to IVec2(210, 157)
+survival LAN=true round=0 seed=15849850400526676926 viewer=0 bytes=722 drops=5
+survival LAN=true round=0 seed=15849850400526676926 viewer=1 bytes=722 drops=5
+survival LAN=true round=0 seed=15849850400526676926 viewer=2 bytes=587 drops=0
+server=true ammo after firing=Some((27, 30)) drops=282
+watch viewer=2 target=0 at=Vec2(1392.0, 6384.0) legacy_center_distance=3540.3052 ids=[221, 222, 223, 224, 225] gun=221 bytes=718
+switch viewer=2 target=1 at=Vec2(5648.0, 1456.0) legacy_center_distance=3056.7957 ids=[76, 77, 78, 79, 80] gun=221 bytes=718
+reloaded without pack Some((30, 30))
+return viewer=2 target=0 at=Vec2(1392.0, 6384.0) legacy_center_distance=3540.3052 ids=[221, 222, 223, 224, 225] gun=221 bytes=718
+test editor::combat::survival::tests::survival_humans ... ok
+pickup observer rejected, owner accepted, observer remaining ids=[222, 223, 224, 225]
+walk 2759 ticks to IVec2(32, 125)
+continuous 60 Hz stage 1 time 45.99947 hp 100
+128 rounds, 7168 homes, 36352 items, nested circles and reachable focus
+test editor::combat::survival::tests::survival_geometry ... ok
+continuous 60 Hz stage 2 time 175.00139 hp 100
+UDP walked to IVec2(43, 199), took 221 once, fired 1 shots, ammo 0, payload 823
+[room UKHS] returned to lobby
+[room UKHS] match started (3 humans + 0 bots, seed=21123835735281933)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=1 seed=21123835735281933 viewer=0 bytes=904 drops=12
+survival LAN=true round=1 seed=21123835735281933 viewer=1 bytes=800 drops=8
+survival LAN=true round=1 seed=21123835735281933 viewer=2 bytes=587 drops=0
+continuous 60 Hz stage 3 time 290.00665 hp 100
+continuous 60 Hz stage 4 time 370.00378 hp 100
+LAN=true door IVec2(38, 37) closed=true verified on all seats
+LAN=true door IVec2(38, 37) closed=false verified on all seats
+[room UKHS] Guest2 (127.0.0.1:56852) left
+[room UKHS] match finished, winner team=Some(0)
+[room 8ZYL] created by A (127.0.0.1:59406)
+[room 8ZYL] B (127.0.0.1:59407) joined slot 1
+[room 8ZYL] watch (127.0.0.1:59408) joined slot 2
+[room 8ZYL] match started (3 humans + 0 bots, seed=1256102352412749927)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=0 seed=1256102352412749927 viewer=0 bytes=748 drops=6
+survival LAN=false round=0 seed=1256102352412749927 viewer=1 bytes=722 drops=5
+survival LAN=false round=0 seed=1256102352412749927 viewer=2 bytes=587 drops=0
+continuous 60 Hz stage 5 time 420.00824 hp 100
+watch viewer=2 target=0 at=Vec2(6832.0, 5043.42) legacy_center_distance=2915.7644 ids=[177, 180, 181, 182, 183, 184, 185] gun=181 bytes=770
+switch viewer=2 target=1 at=Vec2(6288.0, 2672.0) legacy_center_distance=2618.7263 ids=[111, 112, 113, 114, 115] gun=181 bytes=718
+return viewer=2 target=0 at=Vec2(6832.0, 5043.42) legacy_center_distance=2915.7644 ids=[177, 180, 181, 182, 183, 184, 185] gun=181 bytes=770
+pickup observer rejected, owner accepted, observer remaining ids=[177, 180, 182, 183, 184, 185]
+continuous 60 Hz stage 6 time 452.00043 hp 100
+solo survived 482.00977 s, all 284 floor items persisted
+test editor::combat::survival::tests::survival_full_clock ... ok
+UDP walked to IVec2(213, 157), took 181 once, fired 1 shots, ammo 0, payload 1413
+[room 8ZYL] returned to lobby
+[room 8ZYL] match started (3 humans + 0 bots, seed=14238983608265258991)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=1 seed=14238983608265258991 viewer=0 bytes=722 drops=5
+survival LAN=false round=1 seed=14238983608265258991 viewer=1 bytes=748 drops=6
+survival LAN=false round=1 seed=14238983608265258991 viewer=2 bytes=587 drops=0
+LAN=false door IVec2(180, 46) closed=true verified on all seats
+LAN=false door IVec2(180, 46) closed=false verified on all seats
+[room 8ZYL] B (127.0.0.1:59407) left
+[room 8ZYL] match finished, winner team=Some(0)
+test editor::ruins::tests::survival_udp ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 358 filtered out; finished in 10.51s
+
+
+exit=0 seconds=24.965

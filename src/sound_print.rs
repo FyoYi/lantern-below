@@ -1,7 +1,7 @@
-use crate::weapon::{FIREARMS, WeaponKind};
 use crate::sim_math::*;
-use std::collections::BinaryHeap;
+use crate::weapon::{FIREARMS, WeaponKind};
 use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 /// Category of an audible gameplay action used for both bot hearing and HUD sound-prints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,13 +177,95 @@ pub fn propagate_sound_on_board(
 ) -> Option<(Vec2, f32)> {
     route(board, listener_pos, event, &mut Vec::new())
 }
+
+pub fn transmission(board: &crate::editor::board::Board, a: Vec2, b: Vec2) -> f32 {
+    use crate::editor::board::{CellKind::*, TILE, cell};
+    let bal = crate::balance::combat_balance();
+    let mut t = cell(a);
+    let end = cell(b);
+    let d = b - a;
+    let step = (end - t).signum();
+    let inv = Vec2::splat(TILE) / d.abs();
+    let mut next = Vec2::splat(f32::INFINITY);
+    for k in 0..2 {
+        if step[k] != 0 {
+            next[k] = (((t[k] + i32::from(step[k] > 0)) as f32 * TILE - a[k]) / d[k]).abs();
+        }
+    }
+    let mut loss = 0.;
+    while t != end {
+        let old = next;
+        for k in 0..2 {
+            if old[k] <= old[1 - k] && t[k] != end[k] {
+                t[k] += step[k];
+                next[k] = if t[k] == end[k] {
+                    f32::INFINITY
+                } else {
+                    next[k] + inv[k]
+                };
+            }
+        }
+        loss += match board.cell_kind(t) {
+            Floor => 0.,
+            _ if board.glass(t) => bal.loss_glass,
+            StoneLow | WoodLow => bal.loss_low,
+            StoneHigh if board.material_is(t, b't') => bal.loss_tree,
+            StoneHigh if board.material_is(t, b'd') => bal.loss_door,
+            StoneHigh if board.observation_windows && t.x <= 19 && (14..=27).contains(&t.y) => {
+                bal.loss_shell
+            }
+            StoneHigh => bal.loss_stone,
+            WoodHigh => bal.loss_wood,
+            Boundary | Void => bal.loss_shell,
+        };
+    }
+    loss
+}
 pub fn route(
     board: &crate::editor::board::Board,
     listener_pos: Vec2,
     event: SoundEvent,
     path: &mut Vec<Vec2>,
 ) -> Option<(Vec2, f32)> {
-    use crate::editor::board::{CELLS, SIDE, TILE, cell, center, index};
+    let v = event.pos - listener_pos;
+    let d = v.length();
+    let l = event.loudness;
+    if !d.is_finite() || d >= l || !l.is_finite() {
+        return None;
+    }
+    let loss = transmission(board, listener_pos, event.pos);
+    let direct = (1. - (d + loss) / l).max(0.);
+    let straight = crate::editor::fog::has_line_of_sight(board, listener_pos, event.pos, true);
+    let (dir, around) = if straight {
+        if !path.is_empty() {
+            path.push(event.pos);
+        }
+        (Vec2::ZERO, 0.)
+    } else if let Some((p, cost)) = detour(board, listener_pos, event, path) {
+        (
+            (p - listener_pos).normalize_or_zero(),
+            0.45 * (1. - cost / l).max(0.),
+        )
+    } else {
+        (Vec2::ZERO, 0.)
+    };
+    let energy = direct.hypot(around).min(1.);
+    if energy <= 0. {
+        return None;
+    }
+    let effective = (l * (1. - energy)).max(d);
+    let direction = (v.normalize_or_zero() * direct + dir * around)
+        .try_normalize()
+        .unwrap_or(v.normalize_or_zero());
+    Some((listener_pos + direction * effective, effective))
+}
+fn detour(
+    board: &crate::editor::board::Board,
+    listener_pos: Vec2,
+    event: SoundEvent,
+    path: &mut Vec<Vec2>,
+) -> Option<(Vec2, f32)> {
+    use crate::editor::board::{CELLS, TILE, cell, center};
     if event.loudness <= 0.0 {
         return None;
     }
@@ -192,17 +274,18 @@ pub fn route(
     if straight_dist < 2.0 {
         return Some((event.pos, straight_dist));
     }
-    if crate::editor::fog::has_line_of_sight(board, listener_pos, event.pos, true) {
-        if !path.is_empty() {
-            path.push(event.pos);
-        }
-        return (straight_dist < event.loudness).then_some((event.pos, straight_dist));
-    }
-
     let src_tile = cell(event.pos);
     let dst_tile = cell(listener_pos);
     let max_cost = ((event.loudness / TILE) * 10.0).ceil() as u16 + 30;
-    let mut dist = [u16::MAX; CELLS];
+    let radius = i32::from(max_cost / 10) + 1;
+    let min = (src_tile - IVec2::splat(radius)).max(IVec2::ZERO);
+    let max = (src_tile + IVec2::splat(radius)).min(IVec2::splat(board.side() as i32 - 1));
+    if !board.in_bounds(src_tile) || !board.in_bounds(dst_tile) {
+        return None;
+    }
+    let span = max - min + IVec2::ONE;
+    let index = |p: IVec2| ((p.y - min.y) * span.x + p.x - min.x) as usize;
+    let mut dist = vec![u16::MAX; (span.x * span.y) as usize];
     let mut heap: BinaryHeap<(Reverse<u16>, i32, i32)> = BinaryHeap::new();
 
     if board.in_bounds(src_tile) {
@@ -253,7 +336,7 @@ pub fn route(
             if next_cost > max_cost {
                 continue;
             }
-            let nidx = next.y as usize * SIDE + next.x as usize;
+            let nidx = index(next);
             if next_cost < dist[nidx] {
                 dist[nidx] = next_cost;
                 heap.push((Reverse(next_cost), nx, ny));
@@ -306,7 +389,8 @@ pub fn route(
             .try_normalize()
             .unwrap_or_else(|| straight_delta / straight_dist);
         let detour_ratio = (detour / straight_dist.max(TILE)).clamp(0.0, 1.0);
-        let hash = ((src_tile.x.wrapping_mul(73856093) ^ src_tile.y.wrapping_mul(19349663)
+        let hash = ((src_tile.x.wrapping_mul(73856093)
+            ^ src_tile.y.wrapping_mul(19349663)
             ^ dst_tile.x.wrapping_mul(83492791)) as u32)
             % 201;
         let jitter = ((hash as f32 / 100.0) - 1.0) * detour_ratio * 0.18;
@@ -319,9 +403,7 @@ pub fn route(
         return Some((listener_pos + dir * effective_dist, effective_dist));
     }
 
-    // Sealed/heavily occluded fallback: muffled straight transmission at -55% loudness cap.
-    let effective_dist = straight_dist + event.loudness * 0.55;
-    (effective_dist < event.loudness).then_some((event.pos, effective_dist))
+    None
 }
 
 /// Adds a HUD sound-print propagated along shortest open paths on `board`.
@@ -335,15 +417,12 @@ pub fn push_sound_print_on_board(
     if observer_slot.is_some() && event.source == observer_slot {
         return;
     }
-    let Some((apparent_pos, effective_dist)) = propagate_sound_on_board(board, observer_pos, event) else {
+    let Some((apparent_pos, effective_dist)) = propagate_sound_on_board(board, observer_pos, event)
+    else {
         return;
     };
-    let propagated = SoundEvent::with_loudness(
-        event.source,
-        apparent_pos,
-        event.kind,
-        event.loudness,
-    );
+    let propagated =
+        SoundEvent::with_loudness(event.source, apparent_pos, event.kind, event.loudness);
     let _ = effective_dist;
     push_sound_print(prints, observer_slot, observer_pos, propagated);
 }
@@ -500,8 +579,7 @@ pub fn trace_sound_wave_rays(
             }
             let delta = pos - origin;
             let angle = delta.y.atan2(delta.x);
-            let sec = (((angle + std::f32::consts::PI) / std::f32::consts::TAU)
-                * RAY_COUNT as f32)
+            let sec = (((angle + std::f32::consts::PI) / std::f32::consts::TAU) * RAY_COUNT as f32)
                 .floor() as isize;
             let sec = sec.rem_euclid(RAY_COUNT as isize) as usize;
             if sectors[sec].is_none_or(|(_, best)| eff_dist > best) {
@@ -679,5 +757,86 @@ mod tests {
                 prev_d = d;
             }
         }
+    }
+}
+
+#[test]
+fn survival_materials_and_energy() {
+    use crate::editor::{
+        board::{CellKind::*, *},
+        delta,
+    };
+    let mut b = delta::map().board;
+    let t = ivec2(20, 28);
+    let a = center(t - IVec2::Y);
+    let z = center(t + IVec2::Y);
+    let event = SoundEvent::new(None, z, SoundKind::Gunshot);
+    let open = propagate_sound_on_board(&b, a, event).unwrap().1;
+    b.set_cell(t, StoneHigh);
+    assert_eq!(transmission(&b, a, z), 80.);
+    assert!(propagate_sound_on_board(&b, a, event).unwrap().1 > open);
+    let mut losses = vec![0.];
+    for k in [
+        StoneLow, StoneHigh, StoneLow, StoneHigh, WoodHigh, StoneHigh, Boundary,
+    ] {
+        let t = match losses.len() {
+            2 => ivec2(14, 28),
+            3 => ivec2(22, 28),
+            4 => ivec2(20, 28),
+            _ => ivec2(8, 8),
+        };
+        b.set_cell(t, k);
+        losses.push(transmission(&b, center(t - IVec2::X), center(t)));
+    }
+    println!("material loss {losses:?}");
+    assert!(losses.windows(2).all(|w| w[0] < w[1]));
+    let mut b = Board::blank();
+    for y in 0..b.side() as i32 {
+        b.set_cell(ivec2(8, y), StoneHigh);
+    }
+    let eye = center(ivec2(7, 8));
+    let e = SoundEvent::new(None, center(ivec2(9, 8)), SoundKind::Gunshot);
+    let sealed = propagate_sound_on_board(&b, eye, e).unwrap().1;
+    assert!((sealed - 194.).abs() < 0.01);
+    b.set_cell(ivec2(8, 11), Floor);
+    let (_, via) = detour(&b, eye, e, &mut vec![]).unwrap();
+    let (pos, d) = propagate_sound_on_board(&b, eye, e).unwrap();
+    assert!(
+        (1. - d / e.loudness - (1. - sealed / e.loudness).hypot(0.45 * (1. - via / e.loudness)))
+            .abs()
+            < 1e-5
+    );
+    assert!((pos - eye).normalize().x > 0.85);
+    for x in 8..=9 {
+        for y in 0..b.side() as i32 {
+            b.set_cell(ivec2(x, y), Boundary);
+        }
+    }
+    assert!(
+        propagate_sound_on_board(
+            &b,
+            eye,
+            SoundEvent::new(None, center(ivec2(10, 8)), SoundKind::Gunshot)
+        )
+        .is_none()
+    );
+}
+#[test]
+fn dda_cost() {
+    use std::{hint::black_box, time::Instant};
+    let b = &crate::editor::delta::map().board;
+    let begin = Instant::now();
+    let mut sum = 0.;
+    for i in 0..200000 {
+        let a = vec2(500. + (i % 300) as f32, 900.);
+        sum += black_box(transmission(b, a, a + vec2(355., 151.)));
+    }
+    let ns = begin.elapsed().as_nanos() / 200000;
+    println!(
+        "DDA n=200000 length=386px mean={ns}ns checksum={sum} board={} bytes",
+        std::mem::size_of_val(b)
+    );
+    if !cfg!(debug_assertions) {
+        assert!(ns < 1000);
     }
 }

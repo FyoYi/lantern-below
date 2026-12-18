@@ -134,6 +134,13 @@ pub struct CombatBalance {
     pub sound_explosion: f32,
     pub sound_crate: f32,
     pub sound_detour_penalty: f32,
+    pub loss_low: f32,
+    pub loss_tree: f32,
+    pub loss_glass: f32,
+    pub loss_door: f32,
+    pub loss_wood: f32,
+    pub loss_stone: f32,
+    pub loss_shell: f32,
     pub sound_speed: f32,
     pub cp_target_score: f32,
     pub cp_score_rate: f32,
@@ -251,6 +258,13 @@ impl Default for CombatBalance {
             sound_explosion: 480.0,
             sound_crate: 240.0,
             sound_detour_penalty: 0.25,
+            loss_low: 20.,
+            loss_tree: 30.,
+            loss_glass: 50.,
+            loss_door: 80.,
+            loss_wood: 95.,
+            loss_stone: 130.,
+            loss_shell: 220.,
             sound_speed: 520.0,
             cp_target_score: 150.0,
             cp_score_rate: 2.0,
@@ -318,7 +332,11 @@ impl CombatBalance {
             if let Some(arr) = root.get(key).and_then(JsonValue::as_array) {
                 for (i, item) in arr.iter().take(3).enumerate() {
                     if let Some(v) = item.as_u32() {
-                        dst[i + 1] = v.min(if key == "armor_durability_points" { 655 } else { 100 });
+                        dst[i + 1] = v.min(if key == "armor_durability_points" {
+                            655
+                        } else {
+                            100
+                        });
                     }
                 }
             }
@@ -342,20 +360,48 @@ impl CombatBalance {
                 *dst = v.clamp(min, max);
             }
         };
-        if let Some(v) = root.f32_field("ammo_start_9") { BalanceField::AmmoStart9.set(self, v); }
-        if let Some(v) = root.f32_field("ammo_start_556") { BalanceField::AmmoStart556.set(self, v); }
-        if let Some(v) = root.f32_field("ammo_start_762") { BalanceField::AmmoStart762.set(self, v); }
-        if let Some(v) = root.f32_field("ammo_start_shell") { BalanceField::AmmoStartShell.set(self, v); }
-        if let Some(v) = root.f32_field("ammo_start_bolt") { BalanceField::AmmoStartBolt.set(self, v); }
-        if let Some(v) = root.f32_field("ammo_box_9") { BalanceField::AmmoBox9.set(self, v); }
-        if let Some(v) = root.f32_field("ammo_box_556") { BalanceField::AmmoBox556.set(self, v); }
-        if let Some(v) = root.f32_field("ammo_box_762") { BalanceField::AmmoBox762.set(self, v); }
-        if let Some(v) = root.f32_field("ammo_box_shell") { BalanceField::AmmoBoxShell.set(self, v); }
-        if let Some(v) = root.f32_field("ammo_box_bolt") { BalanceField::AmmoBoxBolt.set(self, v); }
-        if let Some(v) = root.f32_field("brake_recoil") { BalanceField::BrakeRecoil.set(self, v); }
-        if let Some(v) = root.f32_field("brake_spread") { BalanceField::BrakeSpread.set(self, v); }
-        if let Some(v) = root.f32_field("grip_recoil") { BalanceField::GripRecoil.set(self, v); }
-        if let Some(v) = root.f32_field("grip_spread") { BalanceField::GripSpread.set(self, v); }
+        if let Some(v) = root.f32_field("ammo_start_9") {
+            BalanceField::AmmoStart9.set(self, v);
+        }
+        if let Some(v) = root.f32_field("ammo_start_556") {
+            BalanceField::AmmoStart556.set(self, v);
+        }
+        if let Some(v) = root.f32_field("ammo_start_762") {
+            BalanceField::AmmoStart762.set(self, v);
+        }
+        if let Some(v) = root.f32_field("ammo_start_shell") {
+            BalanceField::AmmoStartShell.set(self, v);
+        }
+        if let Some(v) = root.f32_field("ammo_start_bolt") {
+            BalanceField::AmmoStartBolt.set(self, v);
+        }
+        if let Some(v) = root.f32_field("ammo_box_9") {
+            BalanceField::AmmoBox9.set(self, v);
+        }
+        if let Some(v) = root.f32_field("ammo_box_556") {
+            BalanceField::AmmoBox556.set(self, v);
+        }
+        if let Some(v) = root.f32_field("ammo_box_762") {
+            BalanceField::AmmoBox762.set(self, v);
+        }
+        if let Some(v) = root.f32_field("ammo_box_shell") {
+            BalanceField::AmmoBoxShell.set(self, v);
+        }
+        if let Some(v) = root.f32_field("ammo_box_bolt") {
+            BalanceField::AmmoBoxBolt.set(self, v);
+        }
+        if let Some(v) = root.f32_field("brake_recoil") {
+            BalanceField::BrakeRecoil.set(self, v);
+        }
+        if let Some(v) = root.f32_field("brake_spread") {
+            BalanceField::BrakeSpread.set(self, v);
+        }
+        if let Some(v) = root.f32_field("grip_recoil") {
+            BalanceField::GripRecoil.set(self, v);
+        }
+        if let Some(v) = root.f32_field("grip_spread") {
+            BalanceField::GripSpread.set(self, v);
+        }
         read_f32("max_hp", &mut self.max_hp, 1., 655.);
         read_f32("frag_max_damage", &mut self.frag_max_damage, 0.5, 100.0);
         read_f32("frag_min_damage", &mut self.frag_min_damage, 0.0, 100.0);
@@ -499,6 +545,13 @@ impl CombatBalance {
             0.0,
             2.0,
         );
+        read_f32("loss_low", &mut self.loss_low, 0., 600.);
+        read_f32("loss_tree", &mut self.loss_tree, 0., 600.);
+        read_f32("loss_glass", &mut self.loss_glass, 0., 600.);
+        read_f32("loss_door", &mut self.loss_door, 0., 600.);
+        read_f32("loss_wood", &mut self.loss_wood, 0., 600.);
+        read_f32("loss_stone", &mut self.loss_stone, 0., 600.);
+        read_f32("loss_shell", &mut self.loss_shell, 0., 600.);
         read_f32("sound_speed", &mut self.sound_speed, 60.0, 2400.0);
         read_f32("cp_target_score", &mut self.cp_target_score, 20.0, 1000.0);
         read_f32("cp_score_rate", &mut self.cp_score_rate, 0.2, 20.0);
@@ -517,12 +570,32 @@ impl CombatBalance {
         read_u32("shop_price_spear", &mut self.shop_price_spear, 0, 2000);
         read_u32("shop_price_smg", &mut self.shop_price_smg, 0, 2000);
         read_u32("shop_price_shotgun", &mut self.shop_price_shotgun, 0, 2000);
-        read_u32("shop_price_crossbow", &mut self.shop_price_crossbow, 0, 2000);
+        read_u32(
+            "shop_price_crossbow",
+            &mut self.shop_price_crossbow,
+            0,
+            2000,
+        );
         read_u32("shop_price_carbine", &mut self.shop_price_carbine, 0, 2000);
         read_u32("shop_price_sniper", &mut self.shop_price_sniper, 0, 2000);
-        read_u32("shop_price_armor_lv1", &mut self.shop_price_armor_lv1, 0, 2000);
-        read_u32("shop_price_armor_lv2", &mut self.shop_price_armor_lv2, 0, 2000);
-        read_u32("shop_price_armor_lv3", &mut self.shop_price_armor_lv3, 0, 2000);
+        read_u32(
+            "shop_price_armor_lv1",
+            &mut self.shop_price_armor_lv1,
+            0,
+            2000,
+        );
+        read_u32(
+            "shop_price_armor_lv2",
+            &mut self.shop_price_armor_lv2,
+            0,
+            2000,
+        );
+        read_u32(
+            "shop_price_armor_lv3",
+            &mut self.shop_price_armor_lv3,
+            0,
+            2000,
+        );
         read_u32("shop_price_frag", &mut self.shop_price_frag, 0, 2000);
         read_u32("shop_price_smoke", &mut self.shop_price_smoke, 0, 2000);
         read_u32(
@@ -547,7 +620,11 @@ impl CombatBalance {
             WeaponKind::Crossbow => self.shop_price_crossbow,
             WeaponKind::Carbine => self.shop_price_carbine,
             WeaponKind::Rifle => self.shop_price_carbine,
-            _ => match kind.asset_index().and_then(|i| FIREARMS.get(i)).map(|a| a.group) {
+            _ => match kind
+                .asset_index()
+                .and_then(|i| FIREARMS.get(i))
+                .map(|a| a.group)
+            {
                 Some("pistols") => self.shop_price_pistol,
                 Some("smgs") => self.shop_price_smg,
                 Some("snipers") => self.shop_price_sniper,
@@ -625,7 +702,10 @@ impl CombatBalance {
             ("smoke_radius".into(), num(self.smoke_radius)),
             ("smoke_duration".into(), num(self.smoke_duration)),
             ("smoke_fuse".into(), num(self.smoke_fuse)),
-            ("smoke_blind_duration".into(), num(self.smoke_blind_duration)),
+            (
+                "smoke_blind_duration".into(),
+                num(self.smoke_blind_duration),
+            ),
             ("fire_dps".into(), num(self.fire_dps)),
             ("burn_dps".into(), num(self.burn_dps)),
             ("fire_duration".into(), num(self.fire_duration)),
@@ -688,10 +768,7 @@ impl CombatBalance {
                 "catalog2_starting_ammo".into(),
                 num(self.catalog2_starting_ammo),
             ),
-            (
-                "frost_starting_ammo".into(),
-                num(self.frost_starting_ammo),
-            ),
+            ("frost_starting_ammo".into(), num(self.frost_starting_ammo)),
             ("catalog2_caliber".into(), num(self.catalog2_caliber)),
             ("frost_caliber".into(), num(self.frost_caliber)),
             ("regen_rate".into(), num(self.regen_rate)),
@@ -715,29 +792,87 @@ impl CombatBalance {
                 "sound_detour_penalty".into(),
                 num(self.sound_detour_penalty),
             ),
+            ("loss_low".into(), num(self.loss_low)),
+            ("loss_tree".into(), num(self.loss_tree)),
+            ("loss_glass".into(), num(self.loss_glass)),
+            ("loss_door".into(), num(self.loss_door)),
+            ("loss_wood".into(), num(self.loss_wood)),
+            ("loss_stone".into(), num(self.loss_stone)),
+            ("loss_shell".into(), num(self.loss_shell)),
             ("sound_speed".into(), num(self.sound_speed)),
             ("cp_target_score".into(), num(self.cp_target_score)),
             ("cp_score_rate".into(), num(self.cp_score_rate)),
             ("cp_zone_duration".into(), num(self.cp_zone_duration)),
             ("cp_zone_radius".into(), num(self.cp_zone_radius)),
-            ("cp_start_gold".into(), JsonValue::Number(f64::from(self.cp_start_gold))),
-            ("cp_kill_gold".into(), JsonValue::Number(f64::from(self.cp_kill_gold))),
+            (
+                "cp_start_gold".into(),
+                JsonValue::Number(f64::from(self.cp_start_gold)),
+            ),
+            (
+                "cp_kill_gold".into(),
+                JsonValue::Number(f64::from(self.cp_kill_gold)),
+            ),
             ("cp_zone_gold_rate".into(), num(self.cp_zone_gold_rate)),
-            ("shop_price_pistol".into(), JsonValue::Number(f64::from(self.shop_price_pistol))),
-            ("shop_price_dagger".into(), JsonValue::Number(f64::from(self.shop_price_dagger))),
-            ("shop_price_spear".into(), JsonValue::Number(f64::from(self.shop_price_spear))),
-            ("shop_price_smg".into(), JsonValue::Number(f64::from(self.shop_price_smg))),
-            ("shop_price_shotgun".into(), JsonValue::Number(f64::from(self.shop_price_shotgun))),
-            ("shop_price_crossbow".into(), JsonValue::Number(f64::from(self.shop_price_crossbow))),
-            ("shop_price_carbine".into(), JsonValue::Number(f64::from(self.shop_price_carbine))),
-            ("shop_price_sniper".into(), JsonValue::Number(f64::from(self.shop_price_sniper))),
-            ("shop_price_armor_lv1".into(), JsonValue::Number(f64::from(self.shop_price_armor_lv1))),
-            ("shop_price_armor_lv2".into(), JsonValue::Number(f64::from(self.shop_price_armor_lv2))),
-            ("shop_price_armor_lv3".into(), JsonValue::Number(f64::from(self.shop_price_armor_lv3))),
-            ("shop_price_frag".into(), JsonValue::Number(f64::from(self.shop_price_frag))),
-            ("shop_price_smoke".into(), JsonValue::Number(f64::from(self.shop_price_smoke))),
-            ("shop_price_incendiary".into(), JsonValue::Number(f64::from(self.shop_price_incendiary))),
-            ("shop_price_ammo".into(), JsonValue::Number(f64::from(self.shop_price_ammo))),
+            (
+                "shop_price_pistol".into(),
+                JsonValue::Number(f64::from(self.shop_price_pistol)),
+            ),
+            (
+                "shop_price_dagger".into(),
+                JsonValue::Number(f64::from(self.shop_price_dagger)),
+            ),
+            (
+                "shop_price_spear".into(),
+                JsonValue::Number(f64::from(self.shop_price_spear)),
+            ),
+            (
+                "shop_price_smg".into(),
+                JsonValue::Number(f64::from(self.shop_price_smg)),
+            ),
+            (
+                "shop_price_shotgun".into(),
+                JsonValue::Number(f64::from(self.shop_price_shotgun)),
+            ),
+            (
+                "shop_price_crossbow".into(),
+                JsonValue::Number(f64::from(self.shop_price_crossbow)),
+            ),
+            (
+                "shop_price_carbine".into(),
+                JsonValue::Number(f64::from(self.shop_price_carbine)),
+            ),
+            (
+                "shop_price_sniper".into(),
+                JsonValue::Number(f64::from(self.shop_price_sniper)),
+            ),
+            (
+                "shop_price_armor_lv1".into(),
+                JsonValue::Number(f64::from(self.shop_price_armor_lv1)),
+            ),
+            (
+                "shop_price_armor_lv2".into(),
+                JsonValue::Number(f64::from(self.shop_price_armor_lv2)),
+            ),
+            (
+                "shop_price_armor_lv3".into(),
+                JsonValue::Number(f64::from(self.shop_price_armor_lv3)),
+            ),
+            (
+                "shop_price_frag".into(),
+                JsonValue::Number(f64::from(self.shop_price_frag)),
+            ),
+            (
+                "shop_price_smoke".into(),
+                JsonValue::Number(f64::from(self.shop_price_smoke)),
+            ),
+            (
+                "shop_price_incendiary".into(),
+                JsonValue::Number(f64::from(self.shop_price_incendiary)),
+            ),
+            (
+                "shop_price_ammo".into(),
+                JsonValue::Number(f64::from(self.shop_price_ammo)),
+            ),
         ])
     }
 }
@@ -812,6 +947,13 @@ pub enum BalanceField {
     SoundRunStep,
     SoundJumpLand,
     SoundDetourPenalty,
+    LossLow,
+    LossTree,
+    LossGlass,
+    LossDoor,
+    LossWood,
+    LossStone,
+    LossShell,
     SoundSpeed,
     SoundGrenadeBounce,
     SoundGrenade,
@@ -938,6 +1080,13 @@ impl BalanceField {
             SoundRunStep => ("RUN SOUND", "奔跑脚步半径"),
             SoundJumpLand => ("JUMP SOUND", "跳跃落地半径"),
             SoundDetourPenalty => ("WALL PENALTY", "绕墙衰减系数"),
+            LossLow => ("LOW LOSS", "矮掩体损耗"),
+            LossTree => ("TREE LOSS", "树干损耗"),
+            LossGlass => ("GLASS LOSS", "玻璃损耗"),
+            LossDoor => ("DOOR LOSS", "关门损耗"),
+            LossWood => ("WOOD LOSS", "高木墙损耗"),
+            LossStone => ("STONE LOSS", "石墙损耗"),
+            LossShell => ("SHELL LOSS", "隔音墙损耗"),
             SoundSpeed => ("SOUND SPEED", "声波传播速度"),
             SoundGrenadeBounce => ("BOUNCE SND", "碰撞弹跳半径"),
             SoundGrenade => ("THROW SOUND", "投掷发声半径"),
@@ -1051,6 +1200,13 @@ impl BalanceField {
             SoundGrenade => (0.0, 1600.0, 20.0),
             SoundExplosion => (0.0, 2400.0, 25.0),
             SoundDetourPenalty => (0.0, 2.0, 0.05),
+            LossLow => (0., 600., 5.),
+            LossTree => (0., 600., 5.),
+            LossGlass => (0., 600., 5.),
+            LossDoor => (0., 600., 5.),
+            LossWood => (0., 600., 5.),
+            LossStone => (0., 600., 5.),
+            LossShell => (0., 600., 5.),
             SoundSpeed => (60.0, 2400.0, 20.0),
             ArmorBulletLv1 | ArmorBulletLv2 | ArmorBulletLv3 | ArmorMeleeLv1 | ArmorMeleeLv2
             | ArmorMeleeLv3 | ArmorThrowLv1 | ArmorThrowLv2 | ArmorThrowLv3 => (0.0, 100.0, 1.0),
@@ -1092,13 +1248,8 @@ impl BalanceField {
             CpZoneGoldRate => (0.0, 100.0, 1.0),
             ShopPricePistol | ShopPriceDagger | ShopPriceSpear | ShopPriceSmg
             | ShopPriceShotgun | ShopPriceCrossbow | ShopPriceCarbine | ShopPriceSniper
-            | ShopPriceArmorLv1
-            | ShopPriceArmorLv2
-            | ShopPriceArmorLv3
-            | ShopPriceFrag
-            | ShopPriceSmoke
-            | ShopPriceIncendiary
-            | ShopPriceAmmo => (0.0, 2000.0, 10.0),
+            | ShopPriceArmorLv1 | ShopPriceArmorLv2 | ShopPriceArmorLv3 | ShopPriceFrag
+            | ShopPriceSmoke | ShopPriceIncendiary | ShopPriceAmmo => (0.0, 2000.0, 10.0),
         }
     }
 
@@ -1173,6 +1324,13 @@ impl BalanceField {
             SoundRunStep => b.sound_run_step,
             SoundJumpLand => b.sound_jump_land,
             SoundDetourPenalty => b.sound_detour_penalty,
+            LossLow => b.loss_low,
+            LossTree => b.loss_tree,
+            LossGlass => b.loss_glass,
+            LossDoor => b.loss_door,
+            LossWood => b.loss_wood,
+            LossStone => b.loss_stone,
+            LossShell => b.loss_shell,
             SoundSpeed => b.sound_speed,
             SoundGrenadeBounce => b.sound_grenade_bounce,
             SoundGrenade => b.sound_grenade,
@@ -1301,6 +1459,13 @@ impl BalanceField {
             SoundRunStep => b.sound_run_step = v,
             SoundJumpLand => b.sound_jump_land = v,
             SoundDetourPenalty => b.sound_detour_penalty = v,
+            LossLow => b.loss_low = v,
+            LossTree => b.loss_tree = v,
+            LossGlass => b.loss_glass = v,
+            LossDoor => b.loss_door = v,
+            LossWood => b.loss_wood = v,
+            LossStone => b.loss_stone = v,
+            LossShell => b.loss_shell = v,
             SoundSpeed => b.sound_speed = v,
             SoundGrenadeBounce => b.sound_grenade_bounce = v,
             SoundGrenade => b.sound_grenade = v,

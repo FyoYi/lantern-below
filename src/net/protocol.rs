@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 15;
+pub const PROTOCOL_VERSION: u16 = 16;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -407,6 +407,7 @@ pub struct NetInput {
     pub throw_kind: u8,
     pub throw_tx: f32,
     pub throw_ty: f32,
+    pub waypoint: Option<[f32; 2]>,
     pub ping_signal: u8,
     pub ping_x: f32,
     pub ping_y: f32,
@@ -431,6 +432,7 @@ impl Default for NetInput {
             throw_kind: 0,
             throw_tx: 0.,
             throw_ty: 0.,
+            waypoint: None,
             ping_signal: 0,
             ping_x: 0.,
             ping_y: 0.,
@@ -1041,6 +1043,8 @@ pub struct WorldSnapshot {
     pub smoke_zones: Vec<NetZone>,
     pub crates: Vec<NetCrate>,
     pub drops: Vec<NetDrop>,
+    pub waypoints: Vec<(u8, [f32; 2])>,
+    pub shut: Vec<[u8; 2]>,
     pub damaged_tiles: Vec<NetDamagedTile>,
     pub team_pings: Vec<NetTeamPing>,
     pub sound_events: Vec<NetSoundEvent>,

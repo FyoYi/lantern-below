@@ -1,0 +1,13 @@
+cargo test --lib unified_play_motion_requires_matching_wire_versions
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 37.82s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 1 test
+test net::protocol::unified_play_motion_requires_matching_wire_versions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 369 filtered out; finished in 0.00s
+
+
+exit=0 seconds=38.814

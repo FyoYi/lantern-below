@@ -27,16 +27,8 @@ use crate::weapon_art::WeaponSprites;
 use crate::weapon_settings::WeaponProfiles;
 use macroquad::prelude::*;
 
-const NAV_ITEMS: [(&str, &str, ButtonStyle, usize, f32, f32); 11] = [
-    ("SOLO", "单人游戏", ButtonStyle::Hero, 1, 46.0, 14.0),
-    (
-        "SURVIVAL",
-        "生存模式 · 雾汀河谷",
-        ButtonStyle::Primary,
-        10,
-        61.,
-        15.,
-    ),
+const NAV_ITEMS: [(&str, &str, ButtonStyle, usize, f32, f32); 10] = [
+    ("SOLO", "单人游戏", ButtonStyle::Hero, 1, 46.0, 27.0),
     (
         "MULTIPLAYER",
         "多人模式",
@@ -121,6 +113,7 @@ pub struct PauseContext {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuPage {
+    Solo,
     Multiplayer,
     MainMenu,
     Pause(PauseContext),
@@ -144,6 +137,7 @@ pub enum ConfirmAction {
 pub enum MenuCommand {
     Hub,
     None,
+    QuickHost(bool),
     OpenOnline,
     OpenLan,
     OpenEditor(Option<Setup>),
@@ -300,6 +294,9 @@ pub struct FrameMenuContext<'a> {
 }
 
 pub struct MenuSystem {
+    pub status: [String; 2],
+    pub selection: usize,
+    preview: Option<(usize, Texture2D)>,
     pub stack: MenuStack,
     pub settings_state: SettingsState,
     pub deployments: DeploymentsState,
@@ -317,6 +314,9 @@ impl Default for MenuSystem {
 impl MenuSystem {
     pub fn new() -> Self {
         Self {
+            status: ["尚未发现房间".into(), "等待连接".into()],
+            selection: 0,
+            preview: None,
             stack: MenuStack::default(),
             settings_state: SettingsState::default(),
             deployments: DeploymentsState::default(),
@@ -365,65 +365,197 @@ impl MenuSystem {
         };
 
         match self.stack.top() {
-            Some(MenuPage::Multiplayer) => {
-                draw_scrim(0.74);
+            Some(MenuPage::Solo | MenuPage::Multiplayer) => {
+                let solo = self.stack.top() == Some(MenuPage::Solo);
+                draw_scrim(0.82);
                 draw_rpg_panel(
-                    Rect::new(36., 34., 408., 202.),
+                    Rect::new(13., 11., 454., 248.),
                     open_t,
-                    Some("多人模式  /  MULTIPLAYER"),
+                    Some(if solo {
+                        "单人游戏    /    SOLO"
+                    } else {
+                        "多人模式    /    NETWORK"
+                    }),
                 );
-                for (i, title, desc) in [
-                    (0, "局域网联机   LAN", "发现附近主机 · 本地建房"),
-                    (1, "服务器联机   Online", "公共大厅 · 房间码加入"),
-                ] {
-                    let x = 52. + i as f32 * 193.;
-                    if rpg_button(
-                        Rect::new(x, 80., 182., 73.),
+                let mut button = |r, title: &str, style, id| {
+                    rpg_button(
+                        r,
                         title,
-                        ButtonStyle::Hero,
+                        style,
                         false,
                         ctx.pointer,
                         page_click,
                         &mut self.hover,
-                        800 + i,
+                        id,
                     )
                     .0
-                    {
-                        command = if i == 0 {
-                            MenuCommand::OpenLan
-                        } else {
-                            MenuCommand::OpenOnline
-                        };
-                    }
-                    label_shadow(desc, x + 8., 162., 0.61, AQUA);
-                }
+                };
                 if page_esc
-                    || rpg_button(
-                        Rect::new(54., 197., 94., 19.),
+                    || button(
+                        Rect::new(26., 224., 81., 21.),
                         "返回",
                         ButtonStyle::Ghost,
-                        false,
-                        ctx.pointer,
-                        page_click,
-                        &mut self.hover,
                         807,
                     )
-                    .0
                 {
                     self.stack.pop();
-                } else if rpg_button(
-                    Rect::new(332., 197., 94., 19.),
-                    "设置",
-                    ButtonStyle::Ghost,
-                    false,
-                    ctx.pointer,
-                    page_click,
-                    &mut self.hover,
-                    808,
-                )
-                .0
-                {
-                    self.stack.push(MenuPage::Settings);
+                } else if solo {
+                    for (i, (title, tag)) in [
+                        ("雾汀河谷", "01    生存演练"),
+                        ("自定义对战", "02    战术编辑器"),
+                        ("综合训练基地", "03    五区训练"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let r = card(i);
+                        let on = self.selection == i;
+                        draw_vgrad_rect(
+                            r,
+                            if on {
+                                color_u8!(82, 61, 37, 245)
+                            } else {
+                                color_u8!(31, 45, 57, 245)
+                            },
+                            color_u8!(12, 21, 31, 245),
+                        );
+                        draw_hairline_rect(r, if on { GOLD } else { BORDER_DIM });
+                        label_shadow(tag, r.x + 10., r.y + 7., 0.58, if on { GOLD } else { AQUA });
+                        label_shadow(title, r.x + 10., r.y + 23., 0.94, IVORY);
+                        if r.contains(ctx.pointer) {
+                            draw_corner_ticks(r, 5., IVORY);
+                            if page_click {
+                                self.selection = i;
+                            }
+                        }
+                    }
+                    let i = self.selection;
+                    if self.preview.as_ref().is_none_or(|(n, _)| *n != i) {
+                        self.preview = Some((i, survey(i)));
+                    }
+                    let zone = Rect::new(176., 47., 278., 159.);
+                    draw_vgrad_rect(zone, color_u8!(24, 42, 47, 250), color_u8!(11, 20, 30, 252));
+                    let tex = &self.preview.as_ref().unwrap().1;
+                    draw_texture_ex(
+                        tex,
+                        181.,
+                        51.,
+                        WHITE,
+                        DrawTextureParams {
+                            dest_size: Some(vec2(151., 151.)),
+                            ..Default::default()
+                        },
+                    );
+                    draw_hairline_rect(zone, BORDER_GOLD);
+                    draw_corner_ticks(zone, 4., GOLD);
+                    let lines = [
+                        [
+                            "雾汀河谷",
+                            "255 × 255",
+                            "20 秒盲选",
+                            "空手搜集",
+                            "外围富区",
+                            "六阶段缩圈",
+                        ],
+                        [
+                            "灰烬窑",
+                            "团竞 · 占点",
+                            "手工遗迹",
+                            "蚀月坞",
+                            "自定义地图",
+                            "预设管理",
+                        ],
+                        [
+                            "训练基地",
+                            "军械库",
+                            "测伤靶场",
+                            "听声暗室",
+                            "模拟赛场",
+                            "道具破坏区",
+                        ],
+                    ][i];
+                    for (j, t) in lines.iter().enumerate() {
+                        label_shadow(
+                            t,
+                            345.,
+                            60. + j as f32 * 23.,
+                            if j == 0 { 0.9 } else { 0.72 },
+                            if j == 0 { GOLD } else { IVORY },
+                        );
+                    }
+                    if button(
+                        Rect::new(305., 218., 149., 28.),
+                        ["开始游戏", "进入编辑器", "开始训练"][i],
+                        ButtonStyle::Hero,
+                        821,
+                    ) {
+                        command = match i {
+                            0 => MenuCommand::Survival,
+                            1 => MenuCommand::OpenEditor(None),
+                            _ => MenuCommand::StartTraining,
+                        };
+                    }
+                } else {
+                    for i in 0..2 {
+                        let x = 26. + i as f32 * 219.;
+                        let r = Rect::new(x, 47., 209., 163.);
+                        draw_vgrad_rect(
+                            r,
+                            if i == 0 {
+                                color_u8!(26, 55, 64, 248)
+                            } else {
+                                color_u8!(60, 46, 37, 248)
+                            },
+                            color_u8!(12, 20, 32, 252),
+                        );
+                        draw_hairline_rect(r, BORDER_GOLD);
+                        draw_corner_ticks(r, 4., GOLD);
+                        label_shadow(
+                            ["01   /   LAN", "02   /   ONLINE"][i],
+                            x + 12.,
+                            58.,
+                            0.64,
+                            AQUA,
+                        );
+                        label_shadow(["局域网开黑", "公网服务器"][i], x + 12., 76., 1.07, IVORY);
+                        draw_accent_divider(x + 12., 101., 185., BORDER_GOLD);
+                        label_shadow(
+                            "团竞   ·   占点   ·   雾汀生存单排",
+                            x + 12.,
+                            110.,
+                            0.64,
+                            GOLD,
+                        );
+                        label_shadow(&self.status[i], x + 12., 137., 0.62, AQUA);
+                        if button(
+                            Rect::new(x + 10., 171., 90., 25.),
+                            "快速建房",
+                            ButtonStyle::Hero,
+                            832 + i as u64,
+                        ) {
+                            command = MenuCommand::QuickHost(i == 0);
+                        }
+                        if button(
+                            Rect::new(x + 108., 171., 90., 25.),
+                            "房间列表",
+                            ButtonStyle::Primary,
+                            835 + i as u64,
+                        ) {
+                            command = if i == 0 {
+                                MenuCommand::OpenLan
+                            } else {
+                                MenuCommand::OpenOnline
+                            };
+                        }
+                    }
+                    if button(
+                        Rect::new(377., 224., 77., 21.),
+                        "设置",
+                        ButtonStyle::Ghost,
+                        808,
+                    ) {
+                        self.stack.push(MenuPage::Settings);
+                    }
                 }
             }
             Some(MenuPage::MainMenu) => {
@@ -713,7 +845,7 @@ impl MenuSystem {
                     10 => return MenuCommand::Survival,
                     9 => return MenuCommand::Hub,
                     0 => self.stack.push(MenuPage::Multiplayer),
-                    1 => return MenuCommand::OpenEditor(None),
+                    1 => self.stack.push(MenuPage::Solo),
                     2 => return MenuCommand::StartTraining,
                     3 => self.stack.push(MenuPage::Deployments),
                     4 => self.stack.push(MenuPage::Codex),
@@ -877,6 +1009,15 @@ fn navigation_layout_and_modal_input() {
         assert!(zh.chars().all(|c| font.lookup_glyph_index(c) != 0));
     }
     for label in [
+        "雾汀河谷",
+        "自定义对战",
+        "综合训练基地",
+        "局域网开黑",
+        "公网服务器",
+        "外围富区",
+        "六阶段缩圈",
+        "进入编辑器",
+        "开始训练",
         "局域网联机   LAN",
         "服务器联机   Online",
         "确认导入",
@@ -940,5 +1081,54 @@ fn navigation_editor_settings_restore() {
     );
     stack = saved;
     assert_eq!(stack.pop(), Some(MenuPage::Deployments));
+    assert_eq!(stack.top(), Some(MenuPage::MainMenu));
+}
+
+fn card(i: usize) -> Rect {
+    Rect::new(26., 47. + i as f32 * 55., 138., 49.)
+}
+fn survey(i: usize) -> Texture2D {
+    use crate::editor::{board::CellKind::*, ruins::Ruin};
+    let b = match i {
+        0 => Ruin::Delta.board(),
+        1 => Ruin::Kiln.board(),
+        _ => crate::editor::combat::facility::setup().board,
+    };
+    let n = b.side() as u16;
+    let mut img = Image::gen_image_color(n, n, BLACK);
+    for y in 0..n {
+        for x in 0..n {
+            let t = ivec2(x.into(), y.into());
+            img.set_pixel(
+                x.into(),
+                y.into(),
+                if i == 0 {
+                    crate::view::valley::swatch(255, t.x, t.y)
+                } else {
+                    match b.cell_kind(t) {
+                        Floor => color_u8!(59, 82, 80, 255),
+                        Void => BLACK,
+                        WoodHigh | WoodLow => GOLD,
+                        StoneLow => AQUA,
+                        _ => color_u8!(167, 167, 148, 255),
+                    }
+                },
+            );
+        }
+    }
+    let tex = Texture2D::from_image(&img);
+    tex.set_filter(FilterMode::Nearest);
+    tex
+}
+#[test]
+fn navigation_solo_cards() {
+    let mut stack = MenuStack::default();
+    stack.push(MenuPage::Solo);
+    for i in 0..3 {
+        let r = card(i);
+        assert!(r.bottom() < 218.);
+        assert_eq!((0..3).filter(|&j| card(j).contains(r.center())).count(), 1);
+    }
+    stack.pop();
     assert_eq!(stack.top(), Some(MenuPage::MainMenu));
 }

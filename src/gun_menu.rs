@@ -329,6 +329,13 @@ impl SystemGroup {
                 SoundRunStep,
                 SoundJumpLand,
                 SoundDetourPenalty,
+                LossLow,
+                LossTree,
+                LossGlass,
+                LossDoor,
+                LossWood,
+                LossStone,
+                LossShell,
                 SoundSpeed,
             ],
             Self::WorldSfx => &[

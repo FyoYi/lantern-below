@@ -1,0 +1,7 @@
+cargo check --no-default-features --features server --bin lantern-server
+    Blocking waiting for file lock on build directory
+    Checking glam v0.27.0
+   Compiling lantern-below v0.2.0 (.)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 37.60s
+
+exit=0 seconds=37.681

@@ -599,6 +599,7 @@ impl HeroArt {
         feet: Vec2,
         facing_left: bool,
         tint: Color,
+        wet: bool,
     ) {
         let frame = animation.frame();
         let top_left = frame_top_left(skin, frame, facing_left, feet);
@@ -612,9 +613,20 @@ impl HeroArt {
                     f32::from(frame.column) * FRAME_SIZE,
                     f32::from(frame.row as u8) * FRAME_SIZE,
                     FRAME_SIZE,
-                    FRAME_SIZE,
+                    if wet {
+                        (feet.y - 10. - top_left.y) * FRAME_SIZE / (FRAME_SIZE - frame.squash)
+                    } else {
+                        FRAME_SIZE
+                    },
                 )),
-                dest_size: Some(vec2(FRAME_SIZE, FRAME_SIZE - frame.squash)),
+                dest_size: Some(vec2(
+                    FRAME_SIZE,
+                    if wet {
+                        feet.y - 10. - top_left.y
+                    } else {
+                        FRAME_SIZE - frame.squash
+                    },
+                )),
                 flip_x: facing_left,
                 ..Default::default()
             },
@@ -634,9 +646,20 @@ impl HeroArt {
         facing_left: bool,
         tint: Color,
     ) {
-        self.draw_layer(skin, &self.set_for(skin).sheet, animation, feet, facing_left, tint);
+        self.draw_layer(
+            skin,
+            &self.set_for(skin).sheet,
+            animation,
+            feet,
+            facing_left,
+            tint,
+            false,
+        );
     }
 
+    pub fn wade(&self, skin: HeroSkin, anim: &HeroAnimation, pos: Vec2, left: bool, tint: Color) {
+        self.draw_layer(skin, &self.set_for(skin).sheet, anim, pos, left, tint, true);
+    }
     pub fn draw_frame_skin(
         &self,
         skin: HeroSkin,
@@ -698,7 +721,15 @@ impl HeroArt {
         facing_left: bool,
         color: Color,
     ) {
-        self.draw_layer(skin, &self.set_for(skin).outline, animation, feet, facing_left, color);
+        self.draw_layer(
+            skin,
+            &self.set_for(skin).outline,
+            animation,
+            feet,
+            facing_left,
+            color,
+            false,
+        );
     }
 }
 

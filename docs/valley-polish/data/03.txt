@@ -1,0 +1,5 @@
+cargo build --release --bin lantern-below
+   Compiling lantern-below v0.2.0 (.)
+    Finished `release` profile [optimized] target(s) in 35.41s
+
+exit=0 seconds=35.458

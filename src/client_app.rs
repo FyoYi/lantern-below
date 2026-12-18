@@ -265,6 +265,8 @@ pub async fn run_client() {
     let mut tuning = startup.tuning;
     let mut targets = startup.targets;
     let mut profiles = startup.weapons;
+    let mut discovery = None;
+    let mut solo_return = false;
     let mut editor_return = None;
     let mut rules_return = None;
     let mut training_from_editor = false;
@@ -747,6 +749,20 @@ pub async fn run_client() {
             );
             set_camera(&canvas_camera);
             if !dev_blocking {
+                if menu_sys.stack.top() == Some(MenuPage::Multiplayer) {
+                    let lan = discovery.get_or_insert_with(crate::net::lan::Lan::new);
+                    let _ = lan.update(&mut None);
+                    menu_sys.status = [
+                        format!(
+                            "附近 {} 间   {}",
+                            lan.rooms.len(),
+                            lan.rooms.first().map_or("", |r| r.code.as_str())
+                        ),
+                        online.lobby_status(),
+                    ];
+                } else {
+                    discovery = None;
+                }
                 let (cmd, sfx_list) = menu_sys.draw_and_update(
                     FrameMenuContext {
                         dt,
@@ -765,19 +781,28 @@ pub async fn run_client() {
                 }
                 match cmd {
                     MenuCommand::Hub => hub.show(),
+                    MenuCommand::QuickHost(local) => {
+                        discovery = None;
+                        online.quick(local, selected_player_skin);
+                        screen = AppScreen::Online;
+                        menu_sys.stack.clear();
+                    }
                     MenuCommand::OpenLan => {
+                        discovery = None;
                         loading!("正在准备局域网大厅…");
                         online.enter_lan(selected_player_skin);
                         screen = AppScreen::Online;
                         menu_sys.stack.clear();
                     }
                     MenuCommand::OpenOnline => {
+                        discovery = None;
                         loading!("正在准备服务器大厅…");
                         online.enter(selected_player_skin);
                         screen = AppScreen::Online;
                         menu_sys.stack.clear();
                     }
                     MenuCommand::OpenEditor(opt) => {
+                        solo_return = false;
                         loading!("正在准备单人游戏…");
                         editor_return = Some(std::mem::take(&mut menu_sys.stack));
                         if let Some(s) = opt {
@@ -787,6 +812,7 @@ pub async fn run_client() {
                         menu_sys.stack.clear();
                     }
                     MenuCommand::Survival => {
+                        solo_return = true;
                         training_from_editor = false;
                         enter_playing(
                             editor::combat::survival::solo(),
@@ -801,6 +827,7 @@ pub async fn run_client() {
                         );
                     }
                     MenuCommand::StartTraining => {
+                        solo_return = menu_sys.stack.top() == Some(MenuPage::Solo);
                         training_from_editor = false;
                         loading!("正在准备训练场…");
                         enter_playing(
@@ -998,6 +1025,7 @@ pub async fn run_client() {
             {
                 screen = AppScreen::MainMenu;
                 menu_sys.stack.replace(MenuPage::MainMenu);
+                menu_sys.stack.push(MenuPage::Solo);
             } else {
                 screen = AppScreen::Editor;
                 menu_sys.stack.clear();
@@ -1054,6 +1082,11 @@ pub async fn run_client() {
             && !was_menu_open
             && !inv_open
             && settings.keybinds.is_down(BindAction::Map);
+        let seat = match session.game.map {
+            Map::Skirmish(s) => s.human().unwrap_or(0),
+            _ => 0,
+        };
+        view::atlas::input(&mut session.game, show_map, pointer, seat);
         let picking_respawn_early = session.game.battle.as_ref().is_some_and(|b| {
             b.is_prep_phase() || (b.is_deathmatch() && b.human_respawn_remaining().is_some())
         });
@@ -1553,7 +1586,7 @@ pub async fn run_client() {
             } else {
                 0
             };
-            let input = if session.game.drill().is_some() && (show_map || session.map_used) {
+            let input = if show_map || session.map_used {
                 Controls::default()
             } else {
                 Controls {
@@ -1574,16 +1607,48 @@ pub async fn run_client() {
                 stats_dirty |= record_peak(game, &mut stats);
                 if let Some(b) = &game.battle {
                     let listener = game.camera_subject();
-                    if b.facility.is_some() {
+                    {
                         for &event in &b.sound_events {
-                            if event.source.is_some_and(|i| i != 0) {
+                            if event.source.is_some_and(|i| i != 0)
+                                || matches!(
+                                    event.kind,
+                                    crate::sound_print::SoundKind::Crate
+                                        | crate::sound_print::SoundKind::Explosion
+                                )
+                                || b.board.water(event.pos)
+                                    && matches!(
+                                        event.kind,
+                                        crate::sound_print::SoundKind::WalkStep
+                                            | crate::sound_print::SoundKind::RunStep
+                                    )
+                            {
                                 game_audio.exercise(&b.board, listener, event, world_view);
                             }
                         }
                     }
                     for &(id, cue) in &b.cues {
                         let f = b.fighters[id].as_ref().unwrap();
-                        game_audio.play_rival(cue, f.slot.weapon, f.pos, listener, game.time);
+                        if !matches!(
+                            cue,
+                            crate::editor::combat::WeaponCue::Gun(carbine::CarbineSound::Shot)
+                                | crate::editor::combat::WeaponCue::Action(
+                                    SoundCue::ShotgunBlast
+                                        | SoundCue::Footstep { .. }
+                                        | SoundCue::Jump
+                                        | SoundCue::Land
+                                )
+                        ) {
+                            let event = crate::sound_print::SoundEvent::new(
+                                Some(id),
+                                f.pos,
+                                crate::sound_print::SoundKind::Reload,
+                            );
+                            if let Some((a, _)) = crate::sound_print::propagate_sound_on_board(
+                                &b.board, listener, event,
+                            ) {
+                                game_audio.play_rival(cue, f.slot.weapon, a, listener, game.time);
+                            }
+                        }
                     }
                 }
                 for &cue in &game.carbine_effects.sounds {
@@ -1611,7 +1676,15 @@ pub async fn run_client() {
                         }
                         _ => {}
                     }
-                    game_audio.play_cue(cue, listener, game.time);
+                    if !(game.battle.is_some() && matches!(cue, SoundCue::FragExplode { .. })
+                        || matches!(cue, SoundCue::Footstep { .. })
+                            && game
+                                .battle
+                                .as_ref()
+                                .is_some_and(|b| b.board.water(listener)))
+                    {
+                        game_audio.play_cue(cue, listener, game.time);
+                    }
                 }
             });
             if picking_respawn_early
@@ -1717,6 +1790,10 @@ pub async fn run_client() {
                     rules_return = None;
                     editor_return = None;
                     menu_sys.stack.replace(MenuPage::MainMenu);
+                    if solo_return {
+                        menu_sys.stack.push(MenuPage::Solo);
+                        solo_return = false;
+                    }
                 }
                 MenuCommand::OpenDevWeapons => {
                     loading!("正在准备开发者模式…");

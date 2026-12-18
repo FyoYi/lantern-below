@@ -1216,7 +1216,7 @@ mod tests {
         let expected_crc = custom.crc();
 
         let dir = std::env::temp_dir().join(format!(
-            "lantern-workshop-{}-{}",
+            "lantern-workshop-{patch}-{}-{}",
             std::process::id(),
             unix_now()
         ));

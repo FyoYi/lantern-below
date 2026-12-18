@@ -1,0 +1,48 @@
+cargo test --lib training -- --skip bots::
+   Compiling lantern-below v0.2.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.93s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 37 tests
+test arena::tests::training_camera_follows_and_maps_mouse_positions_in_world_space ... ok
+test editor::combat::facility::training_facility::interleaved_rounds ... ok
+test editor::combat::facility::training_facility::isolation_and_angle ... ok
+test client_app::training_skin_and_career ... ok
+test audio::training_stereo_pcm ... ok
+test editor::combat::facility::training_facility::navigation_supply ... ok
+test editor::combat::facility::training_facility::routes_cadence_and_visibility ... ok
+test editor::combat::facility::training_facility::armor_and_windows ... ok
+test editor::combat::facility::training_facility::training_hunt ... ok
+test editor::combat::facility::training_facility::training_retreat ... ok
+test editor::combat::facility::training_facility::training_vests_and_vision ... ok
+test editor::combat::facility::training_facility::utility ... ok
+test game::play_trace::ballistic_training_pause_and_edge ... ok
+test game::tests::a_moving_training_target_reports_damage_at_its_current_position ... ok
+test editor::combat::facility::training_facility::acoustic ... ok
+test game::tests::training_ammo_racks_attachment_stands_crossbow_and_dev_slot_locks ... ok
+test editor::combat::facility::training_facility::training_throwables ... ok
+test game::tests::training_range_tracks_near_and_far_hits_without_enemy_waves ... ok
+test game::tests::training_spear_throw_empties_hands_and_lands_as_a_timed_pickup ... ok
+test game::tests::training_weapon_swaps_and_bench_refills_have_separate_timers ... ok
+test online::training_match_armor_snapshot ... ok
+test game::tests::carbine_dry_fire_aim_wall_hit_and_training_targets_emit_sound_cues ... ok
+test training::tests::moving_targets_patrol_back_and_forth_while_fixed_targets_stay_put ... ok
+test training::tests::seconds_damage_expires_without_changing_the_total ... ok
+test training::tests::target_armor_absorbs_by_source_and_resets_on_recovery ... ok
+test view::training_and_match_durability ... ok
+test game::tests::frost_training_magnum_reload ... ok
+test view::facility::training_map_scaled_input ... ok
+test view::facility::training_nav_hit_and_export ... ok
+test editor::combat::facility::training_facility::training_classic_bullseyes ... ok
+test editor::combat::facility::training_facility::range_shots ... ok
+test editor::combat::facility::training_facility::training_real_consumption_outside_facility ... ok
+test editor::combat::facility::training_facility::arena ... ok
+test editor::combat::facility::training_facility::performance ... ok
+test editor::combat::facility::training_facility::training_stable_racks ... ok
+test editor::combat::facility::training_facility::range_long ... ok
+test editor::combat::facility::training_facility::training_supplies ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 332 filtered out; finished in 22.09s
+
+
+exit=0 seconds=41.807

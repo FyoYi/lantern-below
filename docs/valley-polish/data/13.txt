@@ -1,0 +1,20 @@
+cargo test --lib gun_lab
+   Compiling lantern-below v0.2.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.88s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 9 tests
+test carbine::gun_lab_recovery_load ... ok
+test gun_settings::gun_lab_pressure ... ok
+test game::tests::gun_lab_seven_views ... ok
+test gun_menu::gun_lab_menu ... ok
+test game::tests::gun_lab_client ... ok
+test editor::combat::tests::gun_lab_humans ... ok
+test profile::gun_lab_profiles ... ok
+test game::tests::gun_lab_seven_clocks ... ok
+test net::lan::browser::tests::gun_lab_loopback ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 360 filtered out; finished in 0.24s
+
+
+exit=0 seconds=14.109

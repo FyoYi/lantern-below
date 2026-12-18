@@ -192,6 +192,8 @@ pub struct BagEntry {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PlayerInventory {
+    #[serde(default)]
+    pub survival: bool,
     pub backpack: Option<BackpackKind>,
     pub items: Vec<BagEntry>,
     next_id: u32,
@@ -208,6 +210,7 @@ impl PlayerInventory {
         Self {
             backpack: None,
             items: Vec::new(),
+            survival: false,
             next_id: 1,
         }
     }
@@ -244,7 +247,11 @@ impl PlayerInventory {
     }
 
     pub fn max_capacity(&self) -> u16 {
-        BASE_CAPACITY + self.backpack.map_or(0, BackpackKind::capacity_bonus)
+        (if self.survival && self.backpack.is_none() {
+            120
+        } else {
+            BASE_CAPACITY
+        }) + self.backpack.map_or(0, BackpackKind::capacity_bonus)
     }
 
     pub fn used_capacity(&self) -> u16 {

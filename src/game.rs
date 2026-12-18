@@ -239,6 +239,11 @@ impl Player {
 
     pub(crate) fn move_intent(&mut self, map: Map, velocity: Vec2, dt: f32) -> Vec2 {
         let before = self.pos;
+        let velocity = if matches!(&map,Map::Skirmish(s) if s.board.water(before)) {
+            velocity / 3.
+        } else {
+            velocity
+        };
         self.pos = map.move_body(before, velocity * dt, PLAYER_RADIUS, self.height);
         self.pos - before
     }
@@ -1427,6 +1432,7 @@ impl Game {
                         player.loadout = Loadout::empty();
                         player.weapon = None;
                         player.inventory = PlayerInventory::new();
+                        player.inventory.survival = true;
                     } else {
                         let start_weapon = hf.slot.weapon;
                         player.loadout = hf.loadout;
@@ -1906,7 +1912,14 @@ impl Game {
             None => self.player.pos + self.player.aim * 115.0,
         };
         let mut hand_frag_detonations: Vec<grenade::GrenadeDetonation> = Vec::new();
-        if active && !self.player.is_switching() && let Some((gkind, _)) = self.player.active_throwable() {
+        if active
+            && !self
+                .battle
+                .as_ref()
+                .is_some_and(|b| b.board.water(self.player.pos))
+            && !self.player.is_switching()
+            && let Some((gkind, _)) = self.player.active_throwable()
+        {
             let hand_ev = self.player.grenade_hand.update(
                 Some(gkind),
                 controls.attack,
@@ -2775,6 +2788,22 @@ impl Game {
             .advance(dt, crossbow_request, airborne, crossbow_time);
         let (speed, running) = player.movement_speed(controls.run, controls.movement);
         let step = player.move_intent(map, controls.movement * speed, dt);
+        let mut controls = controls;
+        if matches!(&map,Map::Skirmish(s) if s.board.water(player.pos))
+            && !matches!(
+                player.weapon,
+                Some(
+                    WeaponKind::Pistol | WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear
+                )
+            )
+        {
+            controls.attack = false;
+            controls.attack_pressed = false;
+            controls.charge = false;
+            player.carbine.fire_control.cancel_burst();
+            player.shotgun.fire_control.cancel_burst();
+            player.crossbow.fire_control.cancel_burst();
+        }
         let moving = step.length_squared() > 0.0001;
 
         let recoil_mult = 1.0;

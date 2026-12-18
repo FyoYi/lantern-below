@@ -19,7 +19,9 @@ pub fn swatch(side: usize, x: i32, y: i32) -> Color {
         b't' => 0x203f37,
         b'o' | b'k' | b'#' => 0x617376,
         b'H' | b'J' => 0xe29861,
-        b'i' | b'd' | b'c' | b'b' => 0x593c34,
+        b'G' => 0x86e2e3,
+        b'd' => 0xffbf43,
+        b'i' | b'c' | b'b' => 0x593c34,
         b'f' => 0x888042,
         _ => 0x45654b,
     })
@@ -88,9 +90,13 @@ pub fn ground(side: usize, p: IVec2) {
                 r(rand(18), v + 3., 10., 1., 0x5c3d31);
             }
             if a == b'd' {
-                r(0., 0., 32., 32., 0xb8864e);
-                for j in [3., 26.] {
-                    r(0., j, 32., 2., 0xffcd78);
+                r(0., 0., 32., 32., 0x663e26);
+                r(0., 0., 5., 32., 0xffc45e);
+                r(27., 0., 5., 32., 0xffc45e);
+                r(5., 1., 4., 29., 0xbf5422);
+                r(8., 3., 1., 26., 0xffda73);
+                for u in [11., 17., 23.] {
+                    r(u, 24., 3., 3., 0xe5aa5a);
                 }
             } else if p.y % 4 == 0 {
                 r(0., 0., 32., 24., 0x5c3930);
@@ -217,26 +223,60 @@ pub fn wall(side: usize, p: IVec2) -> bool {
     let y = p.y as f32 * 32.;
     let r = |u: f32, v: f32, w: f32, h: f32, c| draw_rectangle(x + u, y + v, w, h, rgb(c));
     match material(side, p.x, p.y) {
-        b't' if side == 255 && (p.x * 13 + p.y * 17 + p.y * p.x) % 7 < 3 => {
-            r(0., 9., 32., 23., 0x1a342b);
-            r(10., 9., 12., 21., 0x3b302a);
-            r(13., 18., 4., 11., 0x9b6540);
-            let sun = if (p.x + p.y) % 3 == 0 {
-                0xada34b
-            } else {
-                0x78a54d
-            };
-            for (u, v, w) in [
-                (0., -2., 18.),
-                (12., -6., 20.),
-                (6., -16., 18.),
-                (5., 2., 21.),
+        b't' if side == 255 && size(p) > 0 => {
+            draw_ellipse(
+                x + 14.,
+                y + 23.,
+                24.,
+                10.,
+                0.,
+                Color::new(0.03, 0.12, 0.09, 0.42),
+            );
+            for (u, v, w, h, c) in [
+                (5., 25., 23., 6., 0x30252a),
+                (10., -15., 13., 45., 0x402825),
+                (12., -13., 8., 41., 0x815237),
+                (13., 3., 2., 20., 0xbc8051),
+                (17., 14., 2., 14., 0x53352a),
+                (7., 9., 4., 9., 0x5e392e),
+                (5., 6., 4., 6., 0x997352),
+                (21., 0., 5., 10., 0x694438),
             ] {
-                r(u, v + 3., w, 14., 0x163b31);
-                r(u + 2., v, w - 4., 14., 0x336746);
-                r(u + 2., v, w - 6., 6., 0x54863d);
-                r(u + 5., v - 2., 7., 4., sun);
-                r(u + 2., v + 7., 4., 3., sun);
+                r(u, v, w, h, c);
+            }
+        }
+        b'd' => {
+            r(0., -6., 32., 38., 0x392324);
+            for i in 0..5 {
+                let u = 3. + i as f32 * 5.;
+                r(u, -3., 4., 32., 0xad5426);
+                r(u, -3., 1., 32., 0xe98b38);
+            }
+            for u in [0., 28.] {
+                r(u, -7., 4., 39., 0xffc35e);
+                r(u + 1., -4., 1., 34., 0x884223);
+            }
+            for v in [-5., 22.] {
+                r(3., v, 25., 5., 0x643121);
+                r(4., v, 23., 1., 0xf7b04e);
+            }
+            r(20., 8., 6., 9., 0x372222);
+            r(21., 9., 5., 4., 0xffdf65);
+        }
+        b'G' => {
+            draw_rectangle(x, y - 5., 32., 33., Color::new(0.31, 0.79, 0.88, 0.45));
+            for u in [0., 15., 29.] {
+                r(u, -5., 3., 34., 0x233d43);
+                r(u, -4., 1., 31., 0x9fd4cf);
+            }
+            for u in [4., 19.] {
+                for i in 0..5 {
+                    r(u + i as f32 * 2., 10. - i as f32 * 2., 2., 4., 0xb8eeec);
+                }
+            }
+            for v in [-7., 21., 26.] {
+                r(0., v, 32., 6., 0x513d39);
+                r(0., v, 32., 2., 0xddad7d);
             }
         }
         b't' => {
@@ -266,33 +306,55 @@ pub fn wall(side: usize, p: IVec2) -> bool {
             }
         }
         b'H' | b'J' => {
-            r(0., -8., 32., 40., 0x2f2629);
-            r(1., 7., 30., 22., 0xb9926b);
-            r(3., 12., 26., 14., 0x846349);
-            for u in [0., 27.] {
-                r(u, 0., 5., 32., 0x523330);
-                r(u, 0., 1., 30., 0xd1995c);
-            }
-            for v in [-10., -4., 2.] {
-                r(0., v, 32., 6., 0x3b3331);
-                for j in 0..4 {
-                    let u = j as f32 * 8.;
-                    r(
-                        u,
-                        v,
-                        7.,
-                        5.,
-                        if material(side, p.x, p.y) == b'H' {
-                            0x405767
-                        } else {
-                            0x994231
-                        },
-                    );
-                    r(u, v, 7., 1., 0xd49460);
+            let at = |dx, dy| material(side, p.x + dx, p.y + dy);
+            let [n, e, s, w] = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+                .map(|(a, b)| matches!(at(a, b), b'H' | b'J' | b'G' | b'd'));
+            let roof = if at(0, 0) == b'H' { 0x476173 } else { 0x984737 };
+            let south = at(0, -1) == b'i';
+            let west = at(1, 0) == b'i';
+            let face = if south { 0xb7774b } else { 0x8c6145 };
+            r(0., 0., 32., 32., 0x302935);
+            if !s {
+                r(0., 4., 32., 25., face);
+                for v in [10., 19., 27.] {
+                    r(0., v, 32., 2., 0x634331);
+                    r(0., v + 2., 32., 1., 0xd59765);
+                    r(if v == 19. { 18. } else { 5. }, v - 6., 1., 6., 0x714534);
                 }
             }
-            if (p.x + p.y) % 5 == 0 {
-                r(10., 10., 12., 16., 0x633422);
+            let top = if n { 0. } else { -8. };
+            let h = if s { 32. - top } else { 16. };
+            r(0., top, 32., h, roof);
+            for u in [0., 8., 16., 24.] {
+                r(u, top, 2., h, 0x302e38);
+                r(u + 2., top, 1., h, 0xb7835c);
+            }
+            if !n {
+                r(0., top, 32., 3., 0xe4ae70);
+            }
+            if !s {
+                r(0., 7., 32., 3., 0x3c3232);
+                r(0., 7., 32., 1., 0xe4ae70);
+            }
+            for (u, end) in [(0., !w), (27., !e)] {
+                if end {
+                    r(u, top, 5., 32. - top, 0x50352c);
+                    r(
+                        u + 1.,
+                        top,
+                        2.,
+                        32. - top,
+                        if west { 0xe7b77e } else { 0xaa7555 },
+                    );
+                }
+            }
+            if (n || s) && (w || e) {
+                r(10., top, 12., h, 0x283444);
+                r(12., top, 8., h, roof);
+                r(12., top, 1., h, 0xe8b175);
+            }
+            if lamp_site([n, e, s, w], at(-1, 0), at(1, 0)) && (p.x + p.y) % 3 == 0 {
+                r(10., 10., 12., 16., 0x572f24);
                 r(11., 12., 10., 11., 0xdf6d28);
                 r(13., 13., 6., 8., 0xffdb79);
             }
@@ -339,4 +401,98 @@ pub fn wall(side: usize, p: IVec2) -> bool {
         _ => return false,
     }
     true
+}
+
+fn lamp_site(mask: [bool; 4], left: u8, right: u8) -> bool {
+    mask == [false, true, false, true] && [left, right].iter().all(|&c| matches!(c, b'H' | b'J'))
+}
+fn crown_alpha(d: f32) -> f32 {
+    let u = ((d - 0.72) / 0.55).clamp(0., 1.);
+    0.09 + 0.91 * u * u * (3. - 2. * u)
+}
+#[test]
+fn survival_lamp_and_canopy() {
+    for m in 0..16 {
+        let mask = [1, 2, 4, 8].map(|b| m & b != 0);
+        assert_eq!(lamp_site(mask, b'H', b'J'), m == 10);
+        assert!(!lamp_site(mask, b'd', b'H') && !lamp_site(mask, b'H', b'G'));
+    }
+    for k in 0..3 {
+        assert!((0..10).any(|x| size(ivec2(x, 0)) == k));
+    }
+    assert!(crown_alpha(0.) < 0.1 && crown_alpha(2.) == 1.);
+    for i in 0..200 {
+        let d = i as f32 / 100.;
+        assert!(crown_alpha(d) <= crown_alpha(d + 0.01));
+    }
+}
+fn size(t: IVec2) -> i32 {
+    (t.x * 13 + t.y * 17 + t.x * t.y).rem_euclid(3)
+}
+pub fn canopy(t: IVec2, people: &[Vec2]) {
+    let k = size(t);
+    if k == 0 {
+        return;
+    }
+    let base = crate::editor::board::center(t);
+    let crown = base - Vec2::Y * if k == 1 { 32. } else { 53. };
+    let d = people
+        .iter()
+        .map(|p| {
+            ((*p - Vec2::Y * 15. - crown) / vec2(39., if k == 1 { 45. } else { 63. })).length()
+        })
+        .fold(2., f32::min);
+    let alpha = crown_alpha(d);
+    for layer in 0..(k + 2) {
+        let y = crown.y + 18. - layer as f32 * 17.;
+        let w = if layer == 0 {
+            26.
+        } else {
+            35. - layer as f32 * 5.
+        };
+        for i in -3i32..=3 {
+            let x = crown.x + i as f32 * w / 4.;
+            let v = y + (i * i) as f32 * 1.2 + ((i + t.x + layer).rem_euclid(3) * 3) as f32;
+            for (offset, h, color) in [
+                (4., 21., 0x112f2b),
+                (0., 20., 0x225342),
+                (-2., 11., 0x397351),
+                (-4., 6., if k == 1 { 0x769944 } else { 0x5e925c }),
+                (-6., 3., 0xb1bf61),
+            ] {
+                let mut c = rgb(color);
+                c.a = alpha;
+                draw_rectangle(x.floor(), v + offset, (w / 4.).ceil() + 1., h, c);
+            }
+        }
+    }
+}
+pub fn wake(pos: Vec2, time: f32) {
+    let phase = (time * 1.7).fract();
+    for f in [phase, (phase + 0.5).fract()] {
+        draw_ellipse_lines(
+            pos.x,
+            pos.y - 10.,
+            10. + f * 10.,
+            3. + f * 3.,
+            0.,
+            1.5,
+            Color::new(0.67, 0.97, 0.98, 1. - f),
+        );
+    }
+    for i in 0..6 {
+        let t = (phase + i as f32 / 6.).fract();
+        draw_rectangle(
+            pos.x
+                + if i % 2 == 0 {
+                    10. + t * 5.
+                } else {
+                    -11. - t * 5.
+                },
+            pos.y - 10. - (t * 3.14).sin() * 6.,
+            2.,
+            2.,
+            Color::new(0.8, 1., 1., 1. - t),
+        );
+    }
 }

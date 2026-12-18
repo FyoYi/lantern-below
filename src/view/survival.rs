@@ -36,13 +36,13 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache)
         1.05,
         AQUA,
     );
-    label_shadow("选择线上空位，确认后仍可改选", 23., 114., 0.73, IVORY);
+    label_shadow("全图盲选，同区错位降落", 23., 114., 0.73, IVORY);
     label_shadow("全员确认开始，超时自动分配", 23., 129., 0.73, MUTED);
     label_shadow("空手出发，进屋搜集装备", 23., 150., 0.73, IVORY);
     label_shadow("留在安全区，活到最后", 23., 165., 0.73, IVORY);
     let (ready, total) = b.prep_ready_counts();
     label_shadow(
-        &format!("已确认  {ready} / {total}       红色为占用"),
+        &format!("已确认  {ready} / {total}       红色为富区"),
         23.,
         188.,
         0.7,
@@ -76,16 +76,14 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache)
     draw_hairline_rect(CONFIRM, AQUA);
     label_shadow(&msg, 109. - width(&msg, 0.9) * 0.5, 218., 0.9, AQUA);
     cache.draw_terrain(game, b, ORIGIN, SIDE, true);
-    let [a, c] = round.line.map(|v| ORIGIN + v * SIDE / b.board.size());
-    draw_line(a.x, a.y, c.x, c.y, 2., INK);
-    draw_line(a.x, a.y, c.x, c.y, 1., GOLD);
+
     let hover = point(b, p);
     for i in 0..b.spawn_points.len() {
         let at = project(b, i);
         let k = Some(SpawnChoice::Point(i));
         let color = if mine == k {
             GOLD
-        } else if b.selected_spawn.contains(&k) {
+        } else if round.rich.contains(&center(b.spawn_points[i])) {
             CORAL
         } else {
             AQUA
@@ -139,35 +137,52 @@ pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2) {
     rect(
         x,
         y,
-        100.,
-        if outside { 44. } else { 30. },
+        64.,
+        if outside { 51. } else { 36. },
         color_u8!(8, 13, 22, 211),
     );
     label_shadow(
-        &format!("存活 {}    第 {} 圈", b.survivors(), z.stage),
+        &format!("存活 {}  第{}圈", b.survivors(), z.stage),
         x + 4.,
         y + 3.,
-        0.7,
+        0.62,
         IVORY,
     );
     label_shadow(
         &format!(
-            "{}  {:02} s",
-            if z.moving {
-                "缩圈中"
-            } else {
-                "下次缩圈"
-            },
-            z.seconds.ceil()
+            "{} {:02}:{:02}",
+            if z.moving { "收缩" } else { "等待" },
+            z.seconds.ceil() as u32 / 60,
+            z.seconds.ceil() as u32 % 60
         ),
         x + 4.,
         y + 16.,
-        0.72,
+        0.62,
         AQUA,
     );
+    for i in 0..56 {
+        let t = i as f32 / 56.;
+        rect(
+            x + 4. + i as f32,
+            y + 29.,
+            1.,
+            3.,
+            if t < z.progress {
+                Color::new(0.2 + t * 0.6, 0.75, 1. - t * 0.5, 1.)
+            } else {
+                MUTED
+            },
+        );
+    }
+    let mark = x + 4. + 56. * (pos.distance(z.center) / z.radius.max(1.)).min(1.);
+    rect(mark, y + 27., 2., 7., IVORY);
     if outside {
+        draw_hairline_rect(
+            Rect::new(x, y, 64., 51.),
+            Color::new(1., 0.2, 0.12, 0.65 + 0.35 * (b.time * 7.).sin()),
+        );
         let dir = (z.center - pos).normalize_or_zero();
-        let a = origin + vec2(86., 31.);
+        let a = origin + vec2(56., 42.);
         draw_triangle(
             a + dir * 7.,
             a - dir * 5. + dir.perp() * 4.,
@@ -175,10 +190,13 @@ pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2) {
             CORAL,
         );
         label_shadow(
-            &format!("圈外  -{} HP/s", z.damage),
+            &format!(
+                "{:.0} 格",
+                (pos.distance(z.center) - z.radius) / crate::editor::board::TILE
+            ),
             x + 4.,
-            y + 29.,
-            0.72,
+            y + 36.,
+            0.62,
             CORAL,
         );
     }

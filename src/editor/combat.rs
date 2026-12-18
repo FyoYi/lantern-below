@@ -1175,6 +1175,7 @@ pub struct Battle {
     pub(crate) launches: [u32; MAX_SLOTS],
     pub(crate) paths: Vec<crate::net::protocol::NetTrail>,
     pub spawn_points: Vec<IVec2>,
+    pub marks: [Option<Vec2>; MAX_SLOTS],
     pub selected_spawn: [Option<SpawnChoice>; MAX_SLOTS],
     pub prep_timer: f32,
     pub prep_ready: [bool; MAX_SLOTS],
@@ -1508,6 +1509,7 @@ impl Battle {
             launches: [0; MAX_SLOTS],
             paths: Vec::new(),
             spawn_points,
+            marks: [None; MAX_SLOTS],
             selected_spawn,
             prep_timer: if prep_phase { 15.0 } else { 0.0 },
             prep_ready,
@@ -2564,11 +2566,6 @@ impl Battle {
         if self.survival.is_some() {
             if self.prep_timer <= 0.
                 || !matches!(choice,SpawnChoice::Point(i) if i<self.spawn_points.len())
-                || self
-                    .selected_spawn
-                    .iter()
-                    .enumerate()
-                    .any(|(i, c)| i != slot && *c == Some(choice))
             {
                 return false;
             }
@@ -3535,7 +3532,34 @@ impl Battle {
             .filter(|f| f.hp > 0.)?
             .pos;
         let max_sq = INTERACT_RADIUS * INTERACT_RADIUS;
-
+        if let Some(t) = self.board.door_near(f_pos)
+            && !self.drops.iter().any(|d| {
+                d.pos.distance(f_pos) < center(t).distance(f_pos)
+                    && d.pos.distance_squared(f_pos) <= max_sq
+            })
+        {
+            let close = !self.board.wall(t);
+            if close
+                && self
+                    .fighters
+                    .iter()
+                    .flatten()
+                    .any(|f| f.hp > 0. && (center(t) - f.pos).abs().max_element() < 16. + RADIUS)
+            {
+                return None;
+            }
+            self.board.set_cell(
+                t,
+                if close {
+                    CellKind::StoneHigh
+                } else {
+                    CellKind::Floor
+                },
+            );
+            self.board_version = self.board_version.wrapping_add(1);
+            self.notify_sound_event(SoundEvent::new(Some(human_slot), f_pos, SoundKind::Crate));
+            return Some((f_pos, None, true));
+        }
         if let Some(crate_idx) = self
             .crates
             .iter()
@@ -5812,7 +5836,9 @@ impl Battle {
             let mut throw = input.throw_grenade;
             if is_server_human {
                 throw = None;
-                if let Some((kind, _)) = f.loadout.active_throwable()
+                if self.board.water(f.pos) {
+                    f.grenade_hand.reset();
+                } else if let Some((kind, _)) = f.loadout.active_throwable()
                     && f.switch_cooldown <= 0.
                 {
                     let release = input.throw_grenade.filter(|req| req.kind == kind);

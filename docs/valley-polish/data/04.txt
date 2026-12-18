@@ -1,0 +1,5 @@
+cargo build --release --no-default-features --features server --bin lantern-server
+   Compiling lantern-below v0.2.0 (.)
+    Finished `release` profile [optimized] target(s) in 25.75s
+
+exit=0 seconds=26.130

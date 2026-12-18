@@ -363,7 +363,7 @@ impl Default for KeyBindings {
             InputBind::Key(KeyCode::R),
             InputBind::Key(KeyCode::F),
             InputBind::Key(KeyCode::B),
-            InputBind::Key(KeyCode::M),
+            InputBind::Key(KeyCode::CapsLock),
             InputBind::Key(KeyCode::Key1),
             InputBind::Key(KeyCode::Key2),
             InputBind::Key(KeyCode::Key3),
@@ -689,6 +689,23 @@ impl CareerStats {
 mod tests {
     use super::*;
 
+    #[test]
+    fn caps_and_custom_map_keys() {
+        let mut s = AppSettings::default();
+        assert_eq!(
+            s.keybinds.get(BindAction::Map),
+            InputBind::Key(KeyCode::CapsLock)
+        );
+        for k in [KeyCode::M, KeyCode::K, KeyCode::CapsLock] {
+            s.keybinds.set_with_swap(BindAction::Map, InputBind::Key(k));
+            assert_eq!(
+                AppSettings::decode_from_str(&s.encode())
+                    .keybinds
+                    .get(BindAction::Map),
+                InputBind::Key(k)
+            );
+        }
+    }
     #[test]
     fn settings_round_trip_and_corrupt_fallback() {
         let mut settings = AppSettings {

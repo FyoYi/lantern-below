@@ -1,0 +1,13 @@
+cargo test --lib server_rooms_menu -- --skip bots::
+   Compiling lantern-below v0.2.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.11s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 2 tests
+test online::room_page::tests::server_rooms_menu_layout_and_pinned_selection ... ok
+test online::room_page::tests::server_rooms_menu_switch_and_exit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 369 filtered out; finished in 0.00s
+
+
+exit=0 seconds=18.026

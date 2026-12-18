@@ -232,7 +232,17 @@ impl Prediction {
         }
         p.pos = map.move_body(p.pos, -portion, PLAYER_RADIUS, p.height);
         self.correction -= portion;
-        let sampled = map.move_body(p.pos, intent.velocity * self.remainder.max(0.), PLAYER_RADIUS, p.height);
+        let fraction = if matches!(&map,Map::Skirmish(s) if s.board.water(p.pos)) {
+            1. / 3.
+        } else {
+            1.
+        };
+        let sampled = map.move_body(
+            p.pos,
+            intent.velocity * self.remainder.max(0.) * fraction,
+            PLAYER_RADIUS,
+            p.height,
+        );
         let moving = total.length_squared() > 0.0001 || sampled.distance_squared(p.pos) > 0.0001;
         // Simulation is already on the server floor. Only bridge the visible
         // distance when the full path remains traversable at the new height.

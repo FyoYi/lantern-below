@@ -1,3 +1,4 @@
+pub mod atlas;
 pub mod valley;
 use crate::arena::{
     HEIGHT, Map, MapView, Obstacle, TARGET_CONSOLE_POS, TRAINING_BENCH_Y, TRAINING_LINE_Y, WIDTH,
@@ -165,7 +166,15 @@ impl MinimapCache {
                             _ => color_u8!(77, 91, 96, 255),
                         }
                     };
-                    let color=if matches!(side,193|255){valley::swatch(side,x,y)}else{color};
+                    let color =
+                        if side == 255 && b.board.material_is(ivec2(x, y), b'd') && kind.is_solid()
+                        {
+                            CORAL
+                        } else if matches!(side, 193 | 255) {
+                            valley::swatch(side, x, y)
+                        } else {
+                            color
+                        };
                     self.image.set_pixel(x as u32, y as u32, color);
                 }
             }
@@ -665,7 +674,13 @@ pub fn draw_world(
         AQUA
     };
     let feet = player.pos.round();
-    if active && vision_mask.is_none() {
+    if active
+        && vision_mask.is_none()
+        && !game
+            .battle
+            .as_ref()
+            .is_some_and(|b| b.board.water(player.pos))
+    {
         shadow(player.pos, 12.0 - player.height * 0.1);
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 3.0, INK);
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 1.0, ring_color);
@@ -812,11 +827,17 @@ pub fn draw_world(
                 .map(|target| (target.pos.y, Actor::Target(target, range.settings))),
         );
     }
+    let mut crowns = Vec::new();
+    let mut people = Vec::new();
+    if active {
+        people.push(player.pos);
+    }
     actors.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, actor) in actors {
         match actor {
             Actor::Player => draw_player(game, hero, weapons, ring_color, false),
             Actor::Rival(i, f, regen) => {
+                people.push(f.pos);
                 let (name, accent, is_enemy) = game.battle.as_ref().map_or_else(
                     || (crate::editor::IDS[i].to_owned(), crate::editor::ACCENTS[i], false),
                     |b| {
@@ -842,12 +863,19 @@ pub fn draw_world(
                     |b| b.skin_of(i),
                 );
                 draw_rival(
-                    hero, weapons, accent, f, skin, &name, false, regen, is_enemy, game.time,
+                    game, hero, weapons, accent, f, skin, &name, false, regen, is_enemy, game.time,
                 );
             }
             Actor::Crate(cr) => draw_supply_crate(cr, game.time),
             Actor::Drop(dr) => draw_ground_drop(weapons, gear, dr, game.time),
             Actor::Barricade(tile, kind, hp, seed) => {
+                if game
+                    .battle
+                    .as_ref()
+                    .is_some_and(|b| b.board.material_is(tile, b't'))
+                {
+                    crowns.push(tile);
+                }
                 if let Some(d) = game.drill() {
                     facility::wall(game, d, tile, kind, hp)
                 } else {
@@ -986,6 +1014,7 @@ pub fn draw_world(
             && let Some(f) = b.fighters[i].as_ref().filter(|f| f.hp > 0.)
         {
             draw_rival(
+                game,
                 hero,
                 weapons,
                 fighter_accent(b, i),
@@ -1057,6 +1086,9 @@ pub fn draw_world(
                 }
             }
         }
+    }
+    for t in crowns {
+        valley::canopy(t, &people);
     }
     draw_smoke_clouds(game, active_grenades, vision_mask, game.time);
 
@@ -1135,7 +1167,12 @@ fn draw_player(
 ) {
     let player = &game.player;
     let feet = player.pos.round();
-    if include_base {
+    if include_base
+        && !game
+            .battle
+            .as_ref()
+            .is_some_and(|b| b.board.water(player.pos))
+    {
         shadow(player.pos, 12.0 - player.height * 0.1);
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 3.0, INK);
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 1.0, ring_color);
@@ -1161,13 +1198,28 @@ fn draw_player(
     } else {
         WHITE
     };
-    hero.draw_skin(
-        game.player_skin,
-        &player.animation,
-        origin + Vec2::Y * GRIP_HEIGHT,
-        player.facing_left,
-        tint,
-    );
+    if game
+        .battle
+        .as_ref()
+        .is_some_and(|b| b.board.water(player.pos))
+    {
+        hero.wade(
+            game.player_skin,
+            &player.animation,
+            feet,
+            player.facing_left,
+            tint,
+        );
+        valley::wake(feet, game.time);
+    } else {
+        hero.draw_skin(
+            game.player_skin,
+            &player.animation,
+            origin + Vec2::Y * GRIP_HEIGHT,
+            player.facing_left,
+            tint,
+        );
+    }
     let grip_origin = origin + game.player_skin.grip_offset(player.facing_left);
     let draw_drop = if player.is_switching() {
         Vec2::Y * ((1.0 - player.switch_progress()) * 4.5).round()
@@ -1321,6 +1373,7 @@ fn armor_strip(armor: ArmorState, x: f32, y: f32, span: f32, h: f32) {
 }
 
 fn draw_rival(
+    game: &Game,
     hero: &HeroArt,
     weapons: &WeaponSprites,
     accent: Color,
@@ -1361,10 +1414,22 @@ fn draw_rival(
             1.,
         )
     };
-    if is_enemy {
-        hero.draw_outline_skin(skin, &f.animation, body_feet, left, color_u8!(255, 42, 42, 248));
+    let wet = game.battle.as_ref().is_some_and(|b| b.board.water(f.pos));
+    if is_enemy && !wet {
+        hero.draw_outline_skin(
+            skin,
+            &f.animation,
+            body_feet,
+            left,
+            color_u8!(255, 42, 42, 248),
+        );
     }
-    hero.draw_skin(skin, &f.animation, body_feet, left, tint);
+    if wet {
+        hero.wade(skin, &f.animation, feet, left, tint);
+        valley::wake(feet, time);
+    } else {
+        hero.draw_skin(skin, &f.animation, body_feet, left, tint);
+    }
     let grip_origin = origin + skin.grip_offset(left);
     if f.active_item() == Some(SlotItem::Weapon(WeaponKind::Saber)) {
         saber_trail(
@@ -1707,6 +1772,25 @@ pub fn draw_ui(
         hud(game, weapons, language);
     }
     if !paused && !matches!(game.phase, Phase::Won | Phase::Lost) && !show_map {
+        if let Some(b) = &game.battle {
+            atlas::marks(b, Vec2::ZERO, 0., Some(world_view));
+            if let Some(t) = b.board.door_near(game.player.pos) {
+                label_shadow(
+                    &format!(
+                        "[{}] {}",
+                        keybinds.get(BindAction::Interact).label(language),
+                        if b.board.wall(t) { "开门" } else { "关门" }
+                    ),
+                    216.,
+                    176.,
+                    0.85,
+                    GOLD,
+                );
+            }
+            if b.board.water(game.player.pos) {
+                label_shadow("涉水  ·  仅限手枪与冷兵器", 179., 195., 0.76, AQUA);
+            }
+        }
         draw_sound_prints(game, world_view);
         if let Some(banner) = game.kill_banner {
             draw_kill_banner(banner, game.battle.as_deref(), language);
@@ -1795,7 +1879,7 @@ pub fn draw_ui(
                 }
                 if b.survival.is_some() {
                     survival::hud(b, game.camera_subject(), vec2(score_x, kb_top));
-                    kb_bottom = kb_top + 45.;
+                    kb_bottom = kb_top + 52.;
                 } else {
                     kb_bottom = draw_compact_team_killboard(b, language, score_x, kb_top, 241.0);
                 }
@@ -3303,6 +3387,7 @@ fn draw_tactical_map_layer(
         game.fog.as_ref()
     };
     minimap_cache.draw_terrain(game, b, origin, extent, ignore_fog);
+    atlas::marks(b, origin, extent, None);
     survival::circles(b, Some((origin, extent)));
     let human = setup.human();
     let observer = if ignore_fog {
@@ -3463,6 +3548,11 @@ fn deployment_map(
     let origin = vec2(right_panel.x + (right_panel.w - extent) * 0.5, right_panel.y + 23.0);
     let frame = Rect::new(origin.x - 1.5, origin.y - 1.5, extent + 3.0, extent + 3.0);
     draw_rectangle(frame.x, frame.y, frame.w, frame.h, WELL_BG);
+    let r = Rect::new(origin.x, origin.y, extent, extent);
+    atlas::clip(Some(r));
+    let a = atlas::bounds(r);
+    let origin = a.point();
+    let extent = a.w;
     draw_tactical_map_layer(
         game,
         b,
@@ -3473,6 +3563,8 @@ fn deployment_map(
         game.dev_overlay.disable_player_fog,
         minimap_cache,
     );
+    atlas::clip(None);
+    atlas::legend(244., 241.);
     draw_hairline_rect(frame, with_alpha(BORDER_GOLD, 0.72));
 }
 

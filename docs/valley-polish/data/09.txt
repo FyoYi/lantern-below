@@ -1,0 +1,19 @@
+cargo test --lib profile::
+   Compiling lantern-below v0.2.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.86s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 8 tests
+test profile::legacy_rate_and_embedded_data ... ok
+test profile::patch_tracks_new_defaults_and_scope ... ok
+test profile::compressed_frame_integrity ... ok
+test profile::gun_lab_profiles ... ok
+test profile::schema_safety ... ok
+test profile::balance_profile_roundtrip ... ok
+test profile::frost_v9_active_and_share_migration ... ok
+test profile::backup_guard ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 361 filtered out; finished in 0.50s
+
+
+exit=0 seconds=15.214

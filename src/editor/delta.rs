@@ -80,6 +80,18 @@ pub fn map() -> &'static Valley {
     static V: std::sync::OnceLock<Valley> = std::sync::OnceLock::new();
     V.get_or_init(build)
 }
+pub fn doors() -> &'static [IVec2] {
+    static D: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
+    D.get_or_init(|| {
+        map()
+            .art
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| **a == b'd')
+            .map(|(i, _)| ivec2((i % N) as i32, (i / N) as i32))
+            .collect()
+    })
+}
 pub fn art(x: i32, y: i32) -> u8 {
     map().art[y as usize * N + x as usize]
 }
@@ -101,9 +113,9 @@ pub fn material(side: usize, x: i32, y: i32) -> u8 {
 fn terrain(a: u8) -> super::board::CellKind {
     match a {
         b'#' => Boundary,
-        b'W' => Void,
+        b'W' => Floor,
         b't' | b'k' | b'H' | b'J' => StoneHigh,
-        b'o' => StoneLow,
+        b'G' | b'o' => StoneLow,
         b'c' | b'b' | b'l' => WoodLow,
         _ => Floor,
     }
@@ -325,7 +337,8 @@ fn ruins_delta() {
             );
             assert_ne!(dist[index(p + d)], u16::MAX);
         }
-        let wall = ivec2(x + 3, y);
+        let wall = (x+1..x+w-1).map(|u|ivec2(u,y))
+            .find(|p|matches!(material(255,p.x,p.y), b'H'|b'J')).unwrap();
         assert!(!has_line_of_sight(
             b,
             center(wall - IVec2::Y),
@@ -355,7 +368,7 @@ fn ruins_delta() {
     );
     for i in x - w..=x + w {
         let p = center(ivec2(i, 2));
-        assert!(b.blocked(p, RADIUS));
+        assert!(b.material_is(ivec2(i,2), b'W') && !b.blocked(p, RADIUS));
         assert!(
             b.blocked_projectile(p, 1., 10.).is_none() && b.blocked_throwable(p, 1., 10.).is_none()
         );

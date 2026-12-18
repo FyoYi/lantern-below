@@ -1,0 +1,18 @@
+cargo test --lib transfer::
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 46.15s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 6 tests
+test transfer::tests::balance_fragment_limits_and_order ... ok
+test transfer::tests::workshop_v9_entry_migration_preserves_likes_and_official ... ok
+test transfer::tests::workshop_patch_roundtrip ... ok
+test transfer::tests::workshop_store_upload_list_download_like_and_admin ... ok
+test transfer::tests::repair_cloud_timeout ... ok
+test transfer::tests::balance_cloud_udp_publish_pull_and_replay ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 364 filtered out; finished in 20.33s
+
+
+exit=0 seconds=67.445

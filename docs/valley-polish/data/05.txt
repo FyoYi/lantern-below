@@ -1,0 +1,24 @@
+cargo test --lib survival -- --skip bots::
+   Compiling lantern-below v0.2.0 (.)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.53s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 13 tests
+test online::survival_selection_retries ... ok
+test view::atlas::survival_zoom_anchor ... ok
+test view::valley::survival_lamp_and_canopy ... ok
+test sound_print::survival_materials_and_energy ... ok
+test view::survival::survival_click_targets ... ok
+test editor::combat::survival::tests::survival_water ... ok
+test editor::combat::survival::tests::survival_same_sector_and_door ... ok
+test editor::combat::survival::tests::survival_window_authority_hit ... ok
+test editor::combat::survival::tests::survival_conflicts_and_finish ... ok
+test editor::combat::survival::tests::survival_humans ... ok
+test editor::combat::survival::tests::survival_geometry ... ok
+test editor::combat::survival::tests::survival_full_clock ... ok
+test editor::ruins::tests::survival_udp ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 358 filtered out; finished in 12.37s
+
+
+exit=0 seconds=27.812

@@ -1,0 +1,18 @@
+v16 seed=7522569580725613248 sites=20 humans=2 watch=1
+seat 0 private Some(Point(3)) public [(0, 3)]
+seat 1 private Some(Point(3)) public [(1, 3)]
+seat 2 private None public []
+timeout 19.969s separation 128px snap 587 bytes
+[lantern-server] listening on udp://127.0.0.1:34783 | bots registered: 9
+[room 2GL2] created by River (127.0.0.1:62818)
+[room 2GL2] Oak (127.0.0.1:62819) joined slot 1
+[room 2GL2] Watch (127.0.0.1:62820) joined slot 2
+[room 2GL2] match started (3 humans + 0 bots, seed=7522569580725613248)
+[room 2GL2] returned to lobby
+[room 2GL2] River (127.0.0.1:62818) left
+[room 2GL2] host promoted to Oak
+[room 2GL2] Oak (127.0.0.1:62819) left
+[room 2GL2] host promoted to Watch
+[room 2GL2] Watch (127.0.0.1:62820) left
+[room 2GL2] closed (empty)
+PeakWorkingSetBytes=17563648 CPUSeconds=0.546875

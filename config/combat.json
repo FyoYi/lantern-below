@@ -35,5 +35,12 @@
   "sound_explosion": 560,
   "sound_crate": 240,
   "sound_detour_penalty": 0.25,
+  "loss_low": 20.0,
+  "loss_tree": 30.0,
+  "loss_glass": 50.0,
+  "loss_door": 80.0,
+  "loss_wood": 95.0,
+  "loss_stone": 130.0,
+  "loss_shell": 220.0,
   "sound_speed": 600
 }

@@ -141,8 +141,18 @@ impl GameAudio {
         let [pin_wav, throw_wav, bounce_wav, frag_wav, smoke_wav, fire_wav] = synth_grenade_wavs();
         let [cb_fire_wav, cb_draw_wav, cb_latch_wav] = synth_crossbow_wavs();
         let [hit_confirm_wav, kill_confirm_wav] = synth_feedback_wavs();
+        let (door, splash) = valley_foley();
         let mut spatial = Vec::new();
-        for src in [STEP_WALK_1, STEP_RUN_1, LAND, SHOT_1, MAGAZINE_INSERT] {
+        for src in [
+            STEP_WALK_1,
+            STEP_RUN_1,
+            LAND,
+            SHOT_1,
+            MAGAZINE_INSERT,
+            &frag_wav,
+            &door,
+            &splash,
+        ] {
             for i in -4..=4 {
                 spatial.push(load(&pan_wav(src, i as f32 / 4.)).await);
             }
@@ -1130,6 +1140,29 @@ mod tests {
     }
 }
 
+fn valley_foley() -> (Vec<u8>, Vec<u8>) {
+    let mut seed = 129u32;
+    let mut wood = Vec::new();
+    let mut water = Vec::new();
+    let mut low = 0.;
+    for i in 0..13000 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = seed as i32 as f32 / i32::MAX as f32;
+        low += 0.18 * (noise - low);
+        let t = i as f32 / 44100.;
+        let u = (t - 0.073).max(0.);
+        wood.push(
+            (0.5 * (690. * t).sin() + 0.25 * noise) * (-39. * t).exp()
+                + 0.56 * (1580. * u).sin() * (-52. * u).exp(),
+        );
+        water.push(
+            (1.3 * low + 0.12 * (t * (2490. + 11500. * t)).sin())
+                * (-13. * t).exp()
+                * (t * 190.).min(1.),
+        );
+    }
+    (encode_mono_wav(&wood), encode_mono_wav(&water))
+}
 fn pan_wav(src: &[u8], pan: f32) -> Vec<u8> {
     let pcm = decode_wav_mono(src);
     let samples = pcm
@@ -1150,17 +1183,32 @@ impl GameAudio {
         e: crate::sound_print::SoundEvent,
         view: crate::arena::MapView,
     ) {
+        if let Some((p, d)) = crate::sound_print::propagate_sound_on_board(board, eye, e) {
+            self.spatial_cue(board, eye, e, view, p, d);
+        }
+    }
+    pub fn spatial_cue(
+        &self,
+        board: &crate::editor::board::Board,
+        eye: Vec2,
+        e: crate::sound_print::SoundEvent,
+        view: crate::arena::MapView,
+        apparent: Vec2,
+        dist: f32,
+    ) {
         use crate::sound_print::SoundKind::*;
         let i = match e.kind {
+            WalkStep | RunStep if board.water(e.pos) => 7,
+            Explosion => 5,
+            Crate => 6,
             WalkStep => 0,
             RunStep => 1,
             JumpLand => 2,
-            Gunshot => 3,
+            Gunshot | HeavyShot => 3,
             Reload => 4,
             _ => return,
         };
-        if let Some((apparent, dist)) = crate::sound_print::propagate_sound_on_board(board, eye, e)
-        {
+        if e.loudness > dist {
             let pan = view.screen_direction(apparent - eye).normalize_or_zero().x;
             let channel = (4. + 4. * pan).round() as usize;
             emit(
@@ -1173,7 +1221,18 @@ impl GameAudio {
 
 #[test]
 fn training_stereo_pcm() {
-    for src in [STEP_WALK_1, STEP_RUN_1, LAND, SHOT_1, MAGAZINE_INSERT] {
+    let [_, _, _, frag_wav, _, _] = synth_grenade_wavs();
+    let (door, splash) = valley_foley();
+    for src in [
+        STEP_WALK_1,
+        STEP_RUN_1,
+        LAND,
+        SHOT_1,
+        MAGAZINE_INSERT,
+        &frag_wav,
+        &door,
+        &splash,
+    ] {
         for pan in [-1., 1.] {
             let data = pan_wav(src, pan);
             assert_eq!(data[22], 2);
