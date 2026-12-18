@@ -1,0 +1,73 @@
+cargo check --locked --bin lantern-below
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.61s
+
+cargo check --locked --no-default-features --features server --bin lantern-server
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.48s
+
+cargo build --locked --release --bin lantern-below
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `release` profile [optimized] target(s) in 1m 00s
+
+cargo build --locked --release --no-default-features --features server --bin lantern-server
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+   Compiling glam v0.27.0
+    Finished `release` profile [optimized] target(s) in 1m 25s
+
+cargo build --offline --release --manifest-path target/proof/Cargo.toml --target-dir target
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+warning: value assigned to `new_rect` is never read
+   --> miniquad\src\native\windows.rs:253:13
+    |
+253 |             new_rect.bottom = new_rect.bottom - new_rect.top + new_y as i32;
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `set_or_replace_display` is never used
+   --> miniquad\src\lib.rs:102:4
+    |
+102 | fn set_or_replace_display(display: native::NativeDisplayData) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `miniquad` (lib) generated 2 warnings
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+   Compiling capture-survival v0.1.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218\target\proof)
+    Finished `release` profile [optimized] target(s) in 2m 08s
+
+capture-survival.exe
+deploy lost=false hp=0
+empty lost=false hp=5
+menu lost=false hp=5
+house lost=false hp=5
+inventory lost=false hp=5
+map lost=false hp=5
+storm lost=false hp=4
+end lost=true hp=0
+win lost=false hp=5
+occupied lost=false hp=0
+
+thread '<unnamed>' (12248) panicked at C:\Users\Fyoyi\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\quad-snd-0.2.8\src\wasapi_snd.rs:85:5:
+GetDefaultAudioEndPoint failed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `release` profile [optimized] target(s) in 40.41s
+     Running unittests src\lib.rs (target\release\build\lantern-below/1dc642ad3bda2a2a\out\lantern_below-1dc642ad3bda2a2a.exe)

@@ -283,7 +283,6 @@ impl Ruin {
         }
         b
     }
-    #[cfg(feature = "client")]
     pub fn packet(self) -> crate::net::protocol::CustomMap {
         let (side, cells) = crate::net::protocol::encode_board_rle(&self.board());
         crate::net::protocol::CustomMap {
@@ -416,7 +415,14 @@ mod tests {
     }
 
     #[test]
+    fn survival_udp() {
+        exercise_rooms(true);
+    }
+    #[test]
     fn ruins_udp() {
+        exercise_rooms(false);
+    }
+    fn exercise_rooms(survival: bool) {
         use crate::{
             authority,
             net::{client::NetClient, protocol::*},
@@ -426,7 +432,8 @@ mod tests {
             thread,
             time::{Duration, Instant},
         };
-        fn until(cs: &mut [NetClient], ok: impl Fn(&[NetClient]) -> bool) {
+        #[track_caller]
+        fn until(cs: &mut [NetClient], mut ok: impl FnMut(&[NetClient]) -> bool) {
             let start = Instant::now();
             loop {
                 for c in cs.iter_mut() {
@@ -483,6 +490,256 @@ mod tests {
             let code = cs[0].lobby.as_ref().unwrap().code.clone();
             cs[1].join_room(code.clone(), "B".into(), 1);
             until(&mut cs, |c| c[1].lobby.is_some());
+            if survival {
+                survival_rounds(lan, &mut cs, code, cfg);
+                tx.send(()).unwrap();
+                worker.join().unwrap();
+                continue;
+            }
+            fn survival_rounds(lan: bool, cs: &mut [NetClient], code: String, mut cfg: RoomConfig) {
+                cs[2].join_as(code, "watch".into(), 0, true);
+                until(cs, |c| c[2].lobby.is_some());
+                cfg.survival = true;
+                cs[0].host_set_config(cfg);
+                until(cs, |c| {
+                    c.iter().all(|p| p.lobby.as_ref().unwrap().config.survival)
+                });
+                let mut last = 0;
+                for round in 0..2 {
+                    cs[1].update_player(1, None, true);
+                    until(cs, |c| {
+                        c[0].lobby
+                            .as_ref()
+                            .unwrap()
+                            .slots
+                            .iter()
+                            .all(|s| s.spectator || s.ready)
+                    });
+                    cs[0].host_start_match();
+                    until(cs, |c| {
+                        c.iter()
+                            .all(|p| p.pending_match_start.is_some() && p.latest_snapshot.is_some())
+                    });
+                    let init = cs[0].pending_match_start.clone().unwrap();
+                    let match_id = init.match_id;
+                    assert_ne!(init.seed, last);
+                    last = init.seed;
+                    assert_eq!(init.spawn_points.len(), 20);
+                    assert!(cs[2].pending_match_start.as_ref().unwrap().spectator);
+                    // Simulate losing the guest's first request. Retry the same
+                    // sequence at the client cadence until both have an ACK.
+                    let mut attempt = 0;
+                    let mut next = Instant::now();
+                    until(cs, |c| {
+                        if Instant::now() >= next {
+                            for (i, peer) in c.iter().enumerate() {
+                                if attempt == 0 && i == 1 {
+                                    continue;
+                                }
+                                peer.send(&ClientPacket::Deploy {
+                                    match_id,
+                                    seq: 1,
+                                    point: 4,
+                                    ready: false,
+                                });
+                            }
+                            next = Instant::now() + Duration::from_millis(120);
+                            attempt += 1;
+                        }
+                        c[..2].iter().all(|p| p.latest_snapshot.as_ref().unwrap().deploy_ack == 1)
+                    });
+                    assert!(attempt >= 2);
+                    println!("lost first guest choice, acknowledged after {attempt} attempts");
+                    assert_eq!(
+                        cs[..2]
+                            .iter()
+                            .filter(|c| c
+                                .latest_snapshot
+                                .as_ref()
+                                .unwrap()
+                                .local_selected_spawn
+                                .is_some())
+                            .count(),
+                        1
+                    );
+                    use crate::editor::{board::cell, combat::survival::solo};
+                    let crate::arena::Map::Skirmish(mut setup) = solo() else {
+                        unreachable!()
+                    };
+                    setup.seed = last;
+                    let profile = crate::profile::Profile::legacy();
+                    let mirror = crate::game::Game::with_tuning(
+                        crate::arena::Map::Skirmish(setup),
+                        profile.tuning,
+                        profile.targets,
+                        profile.weapons,
+                    );
+                    let b = mirror.battle.as_ref().unwrap();
+                    let r = b.survival.as_ref().unwrap();
+                    assert_eq!(init.survival_geometry, Some([r.line[0], r.line[1], r.focus].map(|p| p.to_array())));
+                    let (k, gun, _) = b
+                        .spawn_points
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(k, &p)| {
+                            b.drops
+                                .chunks_exact(5)
+                                .map(move |g| (k, g[0], center(p).distance(g[0].pos)))
+                        })
+                        .filter(|(k, _, _)| k % 10 != 4)
+                        .min_by(|a, b| a.2.total_cmp(&b.2))
+                        .unwrap();
+                    let picks = [k, (k + 10) % 20];
+                    for (i, c) in cs[..2].iter().enumerate() {
+                        c.send(&ClientPacket::Deploy {
+                            match_id,
+                            seq: 2,
+                            point: picks[i] as u8,
+                            ready: true,
+                        });
+                        c.send(&ClientPacket::Deploy {
+                            match_id,
+                            seq: 1,
+                            point: 5,
+                            ready: false,
+                        });
+                    }
+                    next = Instant::now() + Duration::from_millis(120);
+                    until(cs, |c| {
+                        if Instant::now() >= next {
+                            for (i, peer) in c[..2].iter().enumerate() {
+                                if peer.latest_snapshot.as_ref().unwrap().deploy_ack < 2 {
+                                    peer.send(&ClientPacket::Deploy {
+                                        match_id,
+                                        seq: 2,
+                                        point: picks[i] as u8,
+                                        ready: true,
+                                    });
+                                }
+                            }
+                            next = Instant::now() + Duration::from_millis(120);
+                        }
+                        c.iter().all(|p| p.latest_snapshot.as_ref().unwrap().alive_count == 2)
+                    });
+                    for c in cs.iter() {
+                        let snap = c.latest_snapshot.as_ref().unwrap();
+                        assert!(
+                            snap.local_loadout.iter().all(Option::is_none)
+                                && snap.inventory.backpack.is_none()
+                        );
+                        for f in &snap.fighters {
+                            let (x, y) = init.spawn_points[picks[f.slot as usize]];
+                            assert_eq!(vec2(f.x, f.y), center(ivec2(x.into(), y.into())));
+                            assert!(f.held.is_none());
+                        }
+                        println!(
+                            "survival LAN={lan} round={round} seed={last} viewer={} bytes={} drops={}",
+                            snap.local_slot,
+                            encode_packet(snap).unwrap().len(),
+                            snap.drops.len()
+                        );
+                    }
+                    if round == 1 {
+                        cs[1].leave_room();
+                        until(cs, |c| {
+                            [0, 2].iter().all(|&i| {
+                                c[i].latest_snapshot
+                                    .as_ref()
+                                    .is_some_and(|s| s.match_ended && s.winner_team == Some(0))
+                            })
+                        });
+                    } else {
+                        // Drive the real UDP seat down the tile path and retry the same inventory command.
+                        let to = cell(gun.pos);
+                        let dist = b.board.distances(to);
+                        let mut tile = b.spawn_points[k];
+                        let start = Instant::now();
+                        while tile != to {
+                            tile = [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y]
+                                .map(|d| tile + d)
+                                .into_iter()
+                                .find(|&p| dist[index(p)] < dist[index(tile)])
+                                .unwrap();
+                            loop {
+                                for c in cs.iter_mut() {
+                                    c.poll();
+                                }
+                                let snap = cs[0].latest_snapshot.as_ref().unwrap();
+                                let f = snap.fighters.iter().find(|f| f.slot == 0).unwrap();
+                                let delta = center(tile) - vec2(f.x, f.y);
+                                if delta.length() < 5. {
+                                    break;
+                                }
+                                assert!(
+                                    start.elapsed() < Duration::from_secs(35),
+                                    "{tile:?} {delta:?}"
+                                );
+                                let axis = delta.normalize() * 100.;
+                                cs[0].send_input(NetInput {
+                                    move_x: axis.x as i8,
+                                    move_y: axis.y as i8,
+                                    aim_x: 1.,
+                                    switch_slot: 255,
+                                    ..Default::default()
+                                });
+                                thread::sleep(Duration::from_millis(10));
+                            }
+                        }
+                        cs[0].send_input(NetInput {
+                            switch_slot: 255,
+                            ..Default::default()
+                        });
+                        let take = ClientPacket::InventoryAction {
+                            match_id,
+                            seq: 1,
+                            action: crate::inventory_action::InventoryAction::Interact,
+                        };
+                        cs[0].send(&take);
+                        cs[0].send(&take);
+                        until(cs, |c| {
+                            c[0].latest_snapshot.as_ref().is_some_and(|s| {
+                                s.inventory_ack == 1
+                                    && s.local_loadout.iter().any(Option::is_some)
+                                    && s.drops.iter().all(|d| d.id != gun.id)
+                            })
+                        });
+                        until(cs, |c| {
+                            c[0].latest_snapshot
+                                .as_ref()
+                                .unwrap()
+                                .local_motion
+                                .switch_left
+                                <= 0.
+                        });
+                        for _ in 0..20 {
+                            cs[0].send_input(NetInput {
+                                flags: INPUT_PRESSED | INPUT_HELD,
+                                aim_x: 1.,
+                                switch_slot: 255,
+                                ..Default::default()
+                            });
+                            thread::sleep(Duration::from_millis(30));
+                            for c in cs.iter_mut() {
+                                c.poll();
+                            }
+                            if cs[0].latest_snapshot.as_ref().unwrap().local_shots > 0 {
+                                break;
+                            }
+                        }
+                        let snap = cs[0].latest_snapshot.as_ref().unwrap();
+                        assert!(snap.local_shots > 0);
+                        println!(
+                            "UDP walked to {tile:?}, took {} once, fired {} shots, ammo {}, payload {}",
+                            gun.id,
+                            snap.local_shots,
+                            snap.local_ammo,
+                            encode_packet(snap).unwrap().len()
+                        );
+                        cs[0].host_return_lobby();
+                        until(cs, |c| c.iter().all(|p| p.pending_return_lobby));
+                    }
+                }
+            }
             for (round, ruin) in [
                 Some(Ruin::Kiln),
                 Some(Ruin::Court),

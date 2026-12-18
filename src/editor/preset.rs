@@ -136,6 +136,7 @@ fn encode_rules(rules: MatchRules) -> String {
     let pm = match rules.play_mode {
         PlayMode::TeamDeathmatch => "tdm",
         PlayMode::ControlPoint => "cp",
+        PlayMode::Survival => "survival",
         PlayMode::Legacy => "legacy",
     };
     let tp = match rules.team_preset {
@@ -166,6 +167,7 @@ fn decode_rules(line: &str) -> Option<MatchRules> {
     let play_mode = match parts.next()? {
         "tdm" => PlayMode::TeamDeathmatch,
         "cp" => PlayMode::ControlPoint,
+        "survival" => PlayMode::Survival,
         "legacy" => PlayMode::Legacy,
         _ => return None,
     };

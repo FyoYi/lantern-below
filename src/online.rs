@@ -114,6 +114,49 @@ struct InterpFighter {
 
 mod motion;
 
+#[derive(Default)]
+struct DeploymentRequest {
+    seq: u32,
+    point: Option<u8>,
+    ready: bool,
+    resend_at: f32,
+}
+
+impl DeploymentRequest {
+    fn select(&mut self, point: u8, ready: bool) {
+        self.seq += 1;
+        self.point = Some(point);
+        self.ready = ready;
+        self.resend_at = 0.;
+    }
+
+    fn packet(&mut self, now: f32, match_id: u64) -> Option<crate::net::protocol::ClientPacket> {
+        let point = self.point?;
+        if now < self.resend_at {
+            return None;
+        }
+        self.resend_at = now + 0.12;
+        Some(crate::net::protocol::ClientPacket::Deploy {
+            match_id,
+            seq: self.seq,
+            point,
+            ready: self.ready,
+        })
+    }
+}
+
+#[test]
+fn survival_selection_retries() {
+    use crate::net::protocol::ClientPacket;
+    let mut pending = DeploymentRequest::default();
+    pending.select(3, false);
+    assert!(matches!(pending.packet(0., 14), Some(ClientPacket::Deploy { match_id: 14, seq: 1, point: 3, ready: false })));
+    assert!(pending.packet(0.05, 14).is_none());
+    assert!(pending.packet(0.13, 14).is_some());
+    pending.select(7, true);
+    assert!(matches!(pending.packet(0.14, 14), Some(ClientPacket::Deploy { match_id: 14, seq: 2, point: 7, ready: true })));
+}
+
 struct OnlineMatchState {
     init: MatchInit,
     game: Box<Game>,
@@ -142,6 +185,7 @@ struct OnlineMatchState {
     snapshot_clock: f32,
 
     inventory: crate::inventory_ui::InventoryUi,
+    deploy: DeploymentRequest,
     inventory_seq: u32,
     pending_inventory: std::collections::VecDeque<(u32, crate::inventory_action::InventoryAction)>,
     resend_at: f32,
@@ -222,7 +266,9 @@ impl OnlineMatchState {
         }
 
         let mut rules = MatchRules::default();
-        rules.play_mode = if init.config.control_point {
+        rules.play_mode = if init.config.survival {
+            PlayMode::Survival
+        } else if init.config.control_point {
             PlayMode::ControlPoint
         } else {
             PlayMode::TeamDeathmatch
@@ -253,6 +299,12 @@ impl OnlineMatchState {
         game.phase = Phase::Fighting;
         if let Some(b) = game.battle.as_mut() {
             b.enable_server_authoritative();
+            if let (Some(round), Some([a, c, focus])) = (&mut b.survival, init.survival_geometry) {
+                round.line = [a, c].map(Vec2::from_array);
+                round.focus = Vec2::from_array(focus);
+                // The client only displays the authority's nearby drops.
+                b.drops.clear();
+            }
             b.spawn_points = init
                 .spawn_points
                 .iter()
@@ -299,6 +351,7 @@ impl OnlineMatchState {
             snapshot_clock: 0.,
 
             inventory: Default::default(),
+            deploy: DeploymentRequest::default(),
             inventory_seq: 0,
             pending_inventory: Default::default(),
             resend_at: 0.,
@@ -481,6 +534,13 @@ impl OnlineMatchState {
                 })
                 .collect();
             b.prep_timer = snap.prep_timer;
+            if let Some(round) = &mut b.survival {
+                round.online_alive = Some(snap.alive_count);
+                b.selected_spawn.fill(None);
+                if snap.deploy_ack >= self.deploy.seq {
+                    self.deploy.point = None;
+                }
+            }
             for i in 0..MAX_SLOTS {
                 b.prep_ready[i] = (snap.prep_ready_mask >> i) & 1 != 0;
             }
@@ -1210,6 +1270,7 @@ impl OnlineController {
         let map = crate::net::protocol::CustomMap {
             deployment: Some(crate::net::protocol::Deployment {
                 config: RoomConfig {
+                    survival: false,
                     control_point: setup.rules.play_mode == PlayMode::ControlPoint,
                     seed: setup.seed,
                     team_preset: crate::net::protocol::team_preset_to_u8(setup.rules.team_preset),
@@ -1852,7 +1913,7 @@ impl OnlineController {
                     );
                 }
             }
-            for (idx, sp) in spawns.iter().enumerate() {
+            for (idx, sp) in spawns.iter().enumerate().filter(|_| !lobby.config.survival) {
                 let cx = map_box.x + 5.5 + (sp.x as f32 + 0.5) * cpx;
                 let cy = map_box.y + (sp.y as f32 + 0.5) * cpx;
                 draw_circle(cx, cy, 4.2, color_u8!(12, 26, 36, 220));
@@ -1861,9 +1922,21 @@ impl OnlineController {
                 let nw = width(&num, 0.40);
                 label(&num, cx - nw * 0.5, cy - 2.6, 0.40, IVORY);
             }
-            let meta = crate::editor::ruins::Ruin::identify(pb).map_or_else(
-                || format!("{}x{} · {}出生点", pb.side(), pb.side(), spawns.len()), |r| r.hint().to_owned());
-            draw_rectangle(map_box.x, map_box.bottom()-10., map_box.w, 10., color_u8!(8,12,18,230));
+            let meta = if lobby.config.survival {
+                "开局随机划线 · 20 个出生点".to_owned()
+            } else {
+                crate::editor::ruins::Ruin::identify(pb).map_or_else(
+                    || format!("{}x{} · {}出生点", pb.side(), pb.side(), spawns.len()),
+                    |r| r.hint().to_owned(),
+                )
+            };
+            draw_rectangle(
+                map_box.x,
+                map_box.bottom() - 10.,
+                map_box.w,
+                10.,
+                color_u8!(8, 12, 18, 230),
+            );
             label(&meta, map_box.x + 3.0, map_box.bottom() - 9.0, 0.44, AQUA);
         }
 
@@ -1894,9 +1967,22 @@ impl OnlineController {
             audio.play_ui_sfx(UiSfx::Click, now);
         }
         let team_btn = Rect::new(me_box.x + 44.0, me_box.y + 40.0, me_box.w - 49.0, 15.0);
-        let team_lbl = format!("阵营: {}队", my_team + 1);
-        let (ht, _) = rpg_button(team_btn, &team_lbl, ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9104);
-        if ht {
+        let team_lbl = if lobby.config.survival {
+            "个人单排".into()
+        } else {
+            format!("阵营: {}队", my_team + 1)
+        };
+        let (ht, _) = rpg_button(
+            team_btn,
+            &team_lbl,
+            ButtonStyle::Ghost,
+            false,
+            pointer,
+            click,
+            &mut self.hover,
+            9104,
+        );
+        if ht && !lobby.config.survival {
             let next_t = (my_team + 1) % 4;
             if let Some(c) = &self.client {
                 c.update_player(skin_to_u8(self.selected_skin), Some(next_t), ready);
@@ -1950,7 +2036,7 @@ impl OnlineController {
             } else {
                 view::short_bot_label(&s.name)
             };
-            let line = if s.spectator {
+            let line = if s.spectator || lobby.config.survival {
                 format!("{badge}{disp_name}")
             } else {
                 format!("{badge}{disp_name}·{}队", s.team + 1)
@@ -1991,7 +2077,9 @@ impl OnlineController {
             TeamPreset::Squad => "4人四排",
             TeamPreset::Custom => "自定义阵营",
         };
-        let mode = if cfg.control_point {
+        let mode = if cfg.survival {
+            "生存 · 单排".to_owned()
+        } else if cfg.control_point {
             "占点 · 双方".to_owned()
         } else {
             format!("团竞 · {preset_name}")
@@ -2008,7 +2096,9 @@ impl OnlineController {
         )
         .0 && lobby.is_host
         {
-            cfg.control_point = !cfg.control_point;
+            let cp = cfg.control_point;
+            cfg.control_point = !cp && !cfg.survival;
+            cfg.survival = cp;
             cfg_changed = true;
         }
         let watching = my_slot_info.is_some_and(|s| s.spectator);
@@ -2030,7 +2120,7 @@ impl OnlineController {
         {
             c.send(&crate::net::protocol::ClientPacket::Spectate(!watching));
         }
-        if lobby.is_host && !cfg.control_point {
+        if lobby.is_host && !cfg.control_point && !cfg.survival {
             let mode_r = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 4.0, 46.0, 14.0);
             let (hm, _) = rpg_button(mode_r, "切换", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9105);
             if hm {
@@ -2046,13 +2136,18 @@ impl OnlineController {
             }
         }
 
-        let goal = if cfg.control_point {
-            format!("目标分: {}", crate::balance::combat_balance().cp_target_score)
+        let goal = if cfg.survival {
+            "一命 · 最后生还".into()
+        } else if cfg.control_point {
+            format!(
+                "目标分: {}",
+                crate::balance::combat_balance().cp_target_score
+            )
         } else {
             format!("目标击杀: {}", cfg.target_kills)
         };
         label(&goal, cfg_box.x + 6.0, cfg_box.y + 25.0, 0.56, IVORY);
-        if lobby.is_host && !cfg.control_point {
+        if lobby.is_host && !cfg.control_point && !cfg.survival {
             let km = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 22.0, 21.0, 14.0);
             let kp = Rect::new(cfg_box.right() - 27.0, cfg_box.y + 22.0, 21.0, 14.0);
             let (hkm, _) = rpg_button(km, "-", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9106);
@@ -2072,7 +2167,7 @@ impl OnlineController {
         let caption = ruin.map_or_else(|| if lobby.custom_map.is_some() { "自制图".into() }
             else { format!("随机 #{}", cfg.seed % 1_000_000) }, |r| r.title().to_owned());
         label(&caption, cfg_box.x + 4., cfg_box.y + 44., 0.50, AQUA);
-        if lobby.is_host {
+        if lobby.is_host && !cfg.survival {
             let pick = Rect::new(cfg_box.right()-93., cfg_box.y+41., 39., 14.);
             if rpg_button(pick, "预设 >", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9160).0
                 && let Some(c) = &mut self.client {
@@ -2082,7 +2177,7 @@ impl OnlineController {
                 } else { c.send(&crate::net::protocol::ClientPacket::HostSetCustomMap(next.packet())); }
             }
         }
-        if lobby.is_host {
+        if lobby.is_host && !cfg.survival {
             let sr = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 41.0, 46.0, 14.0);
             let (hs, _) = rpg_button(sr, "随机图", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9108);
             if hs {
@@ -2099,8 +2194,15 @@ impl OnlineController {
         }
 
         // Host Add Bot picker
-        if lobby.is_host {
-            draw_accent_divider(cfg_box.x + 6.0, cfg_box.y + 60.0, cfg_box.w - 12.0, HAIRLINE);
+        if cfg.survival {
+            label("仅真人参战", cfg_box.x + 8., cfg_box.y + 72., 0.64, GOLD);
+        } else if lobby.is_host {
+            draw_accent_divider(
+                cfg_box.x + 6.0,
+                cfg_box.y + 60.0,
+                cfg_box.w - 12.0,
+                HAIRLINE,
+            );
             let bot_name = crate::view::short_bot_label(bot_preset_name(self.selected_bot_preset));
             label(&format!("人机: {bot_name}"), cfg_box.x + 6.0, cfg_box.y + 66.0, 0.54, GOLD);
             let bp = Rect::new(cfg_box.x + 6.0, cfg_box.y + 82.0, 22.0, 16.0);
@@ -2129,7 +2231,7 @@ impl OnlineController {
             label("等待房主配置并开始对局...", cfg_box.x + 8.0, cfg_box.y + 72.0, 0.56, MUTED);
         }
 
-        if lobby.is_host {
+        if lobby.is_host && !cfg.survival {
             let y = cfg_box.y + 104.;
             let btn = |x, w| Rect::new(rx + x, y, w, 17.);
             if rpg_button(
@@ -2305,7 +2407,9 @@ impl OnlineController {
         let is_prep = snap_opt.as_ref().is_some_and(|s| s.prep_timer > 0.0);
         let match_ended = snap_opt.as_ref().is_some_and(|s| s.match_ended);
         let is_alive = !is_prep && local_fighter.is_some_and(|f| f.hp > 0.0);
-        let needs_respawn_ui = !ms.init.spectator && !match_ended && (is_prep || !is_alive);
+        let needs_respawn_ui = !ms.init.spectator
+            && !match_ended
+            && (is_prep || (!ms.init.config.survival && !is_alive));
 
         ms.inventory.online = true;
         if !is_alive || ms.pause_open || match_ended {
@@ -2384,14 +2488,25 @@ impl OnlineController {
                 .enumerate()
                 .find_map(|(i, slot)| {
                     let f = slot.as_ref()?;
-                    (i != ls_idx && f.last.hp > 0.0 && ms.slot_team(i as u8) == my_team)
+                    (i != ls_idx
+                        && f.last.hp > 0.0
+                        && (ms.init.config.survival || ms.slot_team(i as u8) == my_team))
                         .then_some(f.render_pos)
                 })
                 .unwrap_or(Vec2::splat(world_size * 0.5))
         };
-        if ms.init.spectator {
+        let eliminated = ms.init.config.survival
+            && !ms.init.spectator
+            && !is_prep
+            && !is_alive
+            && !match_ended
+            && snap_opt.is_some();
+        if eliminated && ms.spectator_free {
+            ms.spectator_free = false;
+        }
+        if ms.init.spectator || eliminated {
             if !ms.pause_open && !match_ended && !show_map {
-                if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::V) {
+                if !eliminated && (is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::V)) {
                     ms.spectator_free = !ms.spectator_free;
                 }
                 if is_key_pressed(KeyCode::Tab) {
@@ -3004,7 +3119,11 @@ impl OnlineController {
             && let Some(&(seq, action)) = ms.pending_inventory.front()
             && let Some(client) = &self.client
         {
-            client.send(&crate::net::protocol::ClientPacket::InventoryAction { seq, action });
+            client.send(&crate::net::protocol::ClientPacket::InventoryAction {
+                match_id: ms.init.match_id,
+                seq,
+                action,
+            });
             ms.resend_at = now + 0.12;
         }
         // Handle clicks on single-player Respawn / Prep overlay -> instant local highlight + NetPrepAction!
@@ -3014,7 +3133,7 @@ impl OnlineController {
             && let (Some(b), Some(snap)) = (ms.game.battle.as_mut(), snap_opt.as_ref())
         {
             if click {
-                if ms.init.config.control_point {
+                if ms.init.config.survival || ms.init.config.control_point {
                     if view::respawn_confirm_hit(b, pointer) {
                         prep_action_to_send = Some(NetPrepAction::RequestDeploy);
                     } else if let Some(choice) = view::respawn_spawn_hit(b, pointer) {
@@ -3096,7 +3215,31 @@ impl OnlineController {
         if let Some(act) = prep_action_to_send
             && let Some(c) = &self.client
         {
-            c.send_prep_action(act);
+            if ms.init.config.survival {
+                let point = match act {
+                    NetPrepAction::SelectSpawn(NetSpawnChoice::Point(k)) => Some(k),
+                    NetPrepAction::RequestDeploy => ms.deploy.point.or_else(|| {
+                        snap_opt
+                            .as_ref()
+                            .and_then(|s| match s.local_selected_spawn {
+                                Some(NetSpawnChoice::Point(k)) => Some(k),
+                                _ => None,
+                            })
+                    }),
+                    _ => None,
+                };
+                if let Some(point) = point {
+                    ms.deploy.select(point, matches!(act, NetPrepAction::RequestDeploy));
+                }
+            } else {
+                c.send_prep_action(act);
+            }
+        }
+        if is_prep
+            && let Some(c) = &self.client
+            && let Some(packet) = ms.deploy.packet(now, ms.init.match_id)
+        {
+            c.send(&packet);
         }
         if host_return
             && let Some(c) = &self.client

@@ -786,6 +786,20 @@ pub async fn run_client() {
                         screen = AppScreen::Editor;
                         menu_sys.stack.clear();
                     }
+                    MenuCommand::Survival => {
+                        training_from_editor = false;
+                        enter_playing(
+                            editor::combat::survival::solo(),
+                            tuning,
+                            targets,
+                            &profiles,
+                            &settings.keybinds,
+                            &mut session,
+                            &mut screen,
+                            &mut menu_sys,
+                            &mut stats,
+                        );
+                    }
                     MenuCommand::StartTraining => {
                         training_from_editor = false;
                         loading!("正在准备训练场…");
@@ -976,8 +990,18 @@ pub async fn run_client() {
                 stats_dirty = false;
                 let _ = stats.save();
             }
-            screen = AppScreen::Editor;
-            menu_sys.stack.clear();
+            if session
+                .game
+                .battle
+                .as_ref()
+                .is_some_and(|b| b.survival.is_some())
+            {
+                screen = AppScreen::MainMenu;
+                menu_sys.stack.replace(MenuPage::MainMenu);
+            } else {
+                screen = AppScreen::Editor;
+                menu_sys.stack.clear();
+            }
             game_audio.play_ui_sfx(UiSfx::Click, now_clock);
             next_frame().await;
             continue;
@@ -1137,7 +1161,7 @@ pub async fn run_client() {
         } else {
             session.camera_shake = CameraShake::default();
         }
-        let world_view = frame_view(
+        let mut world_view = frame_view(
             session.camera,
             &mut session.camera_shake,
             settings.camera_rotation,
@@ -1289,6 +1313,19 @@ pub async fn run_client() {
                         if deployed { UiSfx::Confirm } else { UiSfx::Click },
                         now_clock,
                     );
+                } else if session
+                    .game
+                    .battle
+                    .as_ref()
+                    .is_some_and(|b| b.survival.is_some())
+                {
+                    if is_mouse_button_pressed(MouseButton::Left)
+                        && let Some(b) = session.game.battle.as_mut()
+                        && let Some(choice) = view::respawn_spawn_hit(b, pointer)
+                    {
+                        session.ui_holds_trigger = true;
+                        b.set_human_spawn_choice(choice);
+                    }
                 } else if is_cp {
                     if is_mouse_button_pressed(MouseButton::Left)
                         && let Some(item) = view::shop_picker_hit(pointer)
@@ -1577,6 +1614,17 @@ pub async fn run_client() {
                     game_audio.play_cue(cue, listener, game.time);
                 }
             });
+            if picking_respawn_early
+                && session.game.has_live_player()
+                && session
+                    .game
+                    .battle
+                    .as_ref()
+                    .is_some_and(|b| b.survival.is_some())
+            {
+                session.camera = MapView::follow(session.game.map, session.game.camera_subject());
+                world_view = session.camera;
+            }
         } else {
             session.game.suspend_input();
             session.ping_wheel.holding = false;

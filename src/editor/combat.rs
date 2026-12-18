@@ -1,5 +1,6 @@
 pub mod facility;
 mod human;
+pub mod survival;
 use super::{
     ai::{
         self, BotBrain, BotDropAction, BotInput, BotView, ControlZoneInfo, CrateInfo, DropInfo,
@@ -66,6 +67,7 @@ pub enum PlayMode {
     TeamDeathmatch,
     ControlPoint,
     Legacy,
+    Survival,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1061,6 +1063,7 @@ pub enum KillCause {
     Frag,
     Incendiary,
     Melee,
+    Storm,
 }
 
 #[derive(Clone, Copy)]
@@ -1108,6 +1111,7 @@ pub struct SupplyCrate {
 }
 
 pub struct Battle {
+    pub survival: Option<survival::Round>,
     ruin: Option<super::ruins::Ruin>,
     pub facility: Option<Box<facility::Facility>>,
     pub board: Board,
@@ -1220,11 +1224,15 @@ impl Battle {
         tuning: &Tuning,
         profiles: &WeaponProfiles,
     ) -> Self {
+        if rules.play_mode == PlayMode::Survival {
+            rules.team_preset = TeamPreset::Solo;
+        }
         if rules.play_mode != PlayMode::Legacy {
             rules.apply_for_board(&board, &slots);
             config.mode = match rules.play_mode {
                 PlayMode::TeamDeathmatch => MatchMode::LoadoutDeathmatch,
                 PlayMode::ControlPoint => MatchMode::LoadoutDeathmatch,
+                PlayMode::Survival => MatchMode::Elimination,
                 PlayMode::Legacy => config.mode,
             };
         }
@@ -1252,7 +1260,8 @@ impl Battle {
         let pending_ammo_packs = [0u8; MAX_SLOTS];
         let mut gold = [0u32; MAX_SLOTS];
         let mut human_initial_deploy = false;
-        let prep_phase = !cfg!(test) && rules.play_mode != PlayMode::Legacy;
+        let prep_phase = rules.play_mode == PlayMode::Survival
+            || !cfg!(test) && rules.play_mode != PlayMode::Legacy;
         let mut init_rng = seed ^ 0x9e37_79b9_7f4a_7c15;
         if init_rng == 0 {
             init_rng = 1;
@@ -1336,7 +1345,7 @@ impl Battle {
                     owned_weapon[i] = WeaponKind::Pistol;
                     gold[i] = bal.cp_start_gold;
                 }
-                PlayMode::Legacy => {
+                PlayMode::Legacy | PlayMode::Survival => {
                     owned_weapon[i] = slot.weapon;
                 }
             }
@@ -1344,6 +1353,7 @@ impl Battle {
             let spawn = center(slot.tile);
             let bot_mode = config.mode;
             let custom_bot = match slot.role {
+                _ if rules.play_mode == PlayMode::Survival => None,
                 Role::Bot(level) => crate::bots::create_bot_for_difficulty(
                     bot_mode,
                     level,
@@ -1502,6 +1512,7 @@ impl Battle {
             prep_timer: if prep_phase { 15.0 } else { 0.0 },
             prep_ready,
             bot_prep_delay,
+            survival: None,
         };
         if !prep_phase {
             for i in 0..MAX_SLOTS {
@@ -1513,7 +1524,7 @@ impl Battle {
                             battle.init_tdm_bot_loadout(i);
                         }
                     }
-                    PlayMode::ControlPoint | PlayMode::Legacy => {
+                    PlayMode::ControlPoint | PlayMode::Legacy | PlayMode::Survival => {
                         if PlayMode::Legacy == battle.rules.play_mode
                             && battle.fighters[i]
                                 .as_ref()
@@ -1530,6 +1541,9 @@ impl Battle {
             for _ in 0..zone_n {
                 battle.spawn_control_zone(None);
             }
+        }
+        if rules.play_mode == PlayMode::Survival {
+            battle.init_survival(seed);
         }
         battle
     }
@@ -1630,7 +1644,7 @@ impl Battle {
                         u16::MAX.saturating_sub(self.team_deaths(t)),
                     )
                 }),
-            PlayMode::Legacy => self.winner().map(|w| self.team_of(w)),
+            PlayMode::Legacy | PlayMode::Survival => self.winner().map(|w| self.team_of(w)),
         }
     }
 
@@ -1789,6 +1803,7 @@ impl Battle {
     pub fn is_deathmatch(&self) -> bool {
         match self.rules.play_mode {
             PlayMode::TeamDeathmatch | PlayMode::ControlPoint => true,
+            PlayMode::Survival => false,
             PlayMode::Legacy => !matches!(self.config.mode, MatchMode::Elimination),
         }
     }
@@ -1815,6 +1830,14 @@ impl Battle {
                 .active_teams()
                 .into_iter()
                 .any(|t| self.team_kills(t) >= self.config.target_kills),
+            PlayMode::Survival => match self.survivors() {
+                0 => true,
+                1 => self
+                    .survival
+                    .as_ref()
+                    .is_some_and(|round| round.players > 1 || self.time >= survival::END),
+                _ => false,
+            },
             PlayMode::Legacy => {
                 if self.is_deathmatch() {
                     self.total_kills() >= self.config.target_kills
@@ -2534,6 +2557,21 @@ impl Battle {
         if slot >= MAX_SLOTS || self.fighters[slot].is_none() {
             return false;
         }
+        if self.survival.is_some() {
+            if self.prep_timer <= 0.
+                || !matches!(choice,SpawnChoice::Point(i) if i<self.spawn_points.len())
+                || self
+                    .selected_spawn
+                    .iter()
+                    .enumerate()
+                    .any(|(i, c)| i != slot && *c == Some(choice))
+            {
+                return false;
+            }
+            if self.selected_spawn[slot] != Some(choice) {
+                self.prep_ready[slot] = false;
+            }
+        }
         match choice {
             SpawnChoice::Point(idx) => {
                 if idx >= self.spawn_points.len() {
@@ -2630,6 +2668,13 @@ impl Battle {
     }
 
     pub fn request_slot_respawn(&mut self, slot: usize) -> bool {
+        if self.survival.is_some() {
+            if slot >= MAX_SLOTS || self.prep_timer <= 0. || self.selected_spawn[slot].is_none() {
+                return false;
+            }
+            self.prep_ready[slot] = true;
+            return true;
+        }
         if (!self.is_deathmatch() && self.prep_timer <= 0.0) || slot >= MAX_SLOTS {
             return false;
         }
@@ -2757,7 +2802,7 @@ impl Battle {
         let score_of = |t: u8| match self.rules.play_mode {
             PlayMode::ControlPoint => self.team_scores[usize::from(t)],
             PlayMode::TeamDeathmatch => f32::from(self.team_kills(t)),
-            PlayMode::Legacy => f32::from(self.stats[slot].eliminations),
+            PlayMode::Legacy | PlayMode::Survival => f32::from(self.stats[slot].eliminations),
         };
         let my_team_score = score_of(my_team);
         let enemy_top_score = self
@@ -2768,7 +2813,9 @@ impl Battle {
             .fold(0.0_f32, f32::max);
         let target_score = match self.rules.play_mode {
             PlayMode::ControlPoint => crate::balance::combat_balance().cp_target_score,
-            PlayMode::TeamDeathmatch | PlayMode::Legacy => f32::from(self.config.target_kills),
+            PlayMode::TeamDeathmatch | PlayMode::Legacy | PlayMode::Survival => {
+                f32::from(self.config.target_kills)
+            }
         };
         let team_size = self
             .fighters
@@ -3028,7 +3075,7 @@ impl Battle {
         item: DropItem,
         death: Option<(u64, u64)>,
     ) {
-        if death.is_none() {
+        if death.is_none() && self.survival.is_none() {
             let ordinary = |d: &&GroundDrop| d.death.is_none() && d.landing.is_none() && !d.rack();
             if self.drops.iter().filter(ordinary).count() >= 64
                 && let Some(i) = self.drops.iter().position(|d| ordinary(&d))
@@ -3046,7 +3093,7 @@ impl Battle {
             origin,
             pos: drop_pos,
             item,
-            ttl: if death.is_some() {
+            ttl: if self.survival.is_some() || death.is_some() {
                 f32::MAX
             } else {
                 GROUND_DROP_TTL
@@ -3536,7 +3583,11 @@ impl Battle {
             self.pickup_source = None;
             return;
         }
-        if let Some(mut src) = self.pickup_source.take().filter(|s| s.death.is_some()) {
+        if let Some(mut src) = self
+            .pickup_source
+            .take()
+            .filter(|s| s.death.is_some() || self.survival.is_some())
+        {
             if let Some(d) = self.drops.iter_mut().find(|d| d.id == src.id) {
                 if let (DropItem::Slot(e), DropItem::Slot(extra)) = (&mut d.item, item) {
                     e.count += extra.count;
@@ -4286,7 +4337,11 @@ impl Battle {
                     d.last_vest = f.armor.level;
                 }
             }
-            let (hp_units, absorbed) = f.armor.absorb(effective_units, source);
+            let (hp_units, absorbed) = if explicit_cause == Some(KillCause::Storm) {
+                (effective_units, 0)
+            } else {
+                f.armor.absorb(effective_units, source)
+            };
             let dealt = hp_units.min(health);
             if dealt > 0 || absorbed > 0 {
                 f.flash = 0.13;
@@ -4480,6 +4535,9 @@ impl Battle {
     }
 
     pub fn survivors(&self) -> usize {
+        if let Some(n) = self.survival.as_ref().and_then(|r| r.online_alive) {
+            return n as usize;
+        }
         self.fighters.iter().flatten().filter(|f| f.hp > 0.).count()
     }
 
@@ -4589,6 +4647,13 @@ impl Battle {
         self.human_respawned = None;
         self.sound_events.clear();
         self.world_cues.clear();
+        if self.survival.is_some() {
+            if self.prep_timer > 0. {
+                self.deploy_survival(dt);
+                return;
+            }
+            self.storm_damage(dt);
+        }
         if self.prep_timer > 0.0 && !self.step_prep_phase(dt) {
             return;
         }
@@ -4696,7 +4761,7 @@ impl Battle {
             PlayMode::ControlPoint => {
                 self.step_control_points(dt);
             }
-            PlayMode::Legacy => {
+            PlayMode::Legacy | PlayMode::Survival => {
                 if self.config.mode == MatchMode::LootDeathmatch {
                     self.crate_timer -= dt;
                     if self.crate_timer <= 0.0 {
@@ -4726,7 +4791,10 @@ impl Battle {
                     if f.damage_window_timer <= 0.0 {
                         f.damage_window_max = 0;
                     }
-                    if f.hp < bal.regen_limit() && self.time - f.last_hurt >= bal.regen_delay {
+                    if self.survival.is_none()
+                        && f.hp < bal.regen_limit()
+                        && self.time - f.last_hurt >= bal.regen_delay
+                    {
                         f.hp = (f.hp + bal.regen_rate * dt).min(bal.regen_limit());
                     }
                     false
@@ -4866,7 +4934,7 @@ impl Battle {
                                 unlocked.first().copied().unwrap_or(f.slot.weapon)
                             }
                         },
-                        PlayMode::Legacy => match legacy_mode {
+                        PlayMode::Legacy | PlayMode::Survival => match legacy_mode {
                             MatchMode::Elimination => f.slot.weapon,
                             MatchMode::LootDeathmatch => WeaponKind::Dagger,
                             MatchMode::LoadoutDeathmatch => match f.slot.role {
@@ -4928,7 +4996,7 @@ impl Battle {
                     f.armor = match play_mode {
                         PlayMode::TeamDeathmatch => ArmorState::from_level(ArmorLevel::Lv1),
                         PlayMode::ControlPoint => ArmorState::from_level(bought_armor),
-                        PlayMode::Legacy => {
+                        PlayMode::Legacy | PlayMode::Survival => {
                             if legacy_mode == MatchMode::LootDeathmatch {
                                 ArmorState::NONE
                             } else {
@@ -4971,7 +5039,7 @@ impl Battle {
                                     Some(SlotEntry::throwable(kind, 1));
                             }
                         }
-                        PlayMode::Legacy => {
+                        PlayMode::Legacy | PlayMode::Survival => {
                             if legacy_mode == MatchMode::LoadoutDeathmatch
                                 && let Some(custom) = f.custom_bot.as_ref()
                                 && let Some(kind) =

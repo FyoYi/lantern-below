@@ -27,25 +27,33 @@ use crate::weapon_art::WeaponSprites;
 use crate::weapon_settings::WeaponProfiles;
 use macroquad::prelude::*;
 
-const NAV_ITEMS: [(&str, &str, ButtonStyle, usize, f32, f32); 10] = [
-    ("SOLO", "单人游戏", ButtonStyle::Hero, 1, 48.0, 18.0),
+const NAV_ITEMS: [(&str, &str, ButtonStyle, usize, f32, f32); 11] = [
+    ("SOLO", "单人游戏", ButtonStyle::Hero, 1, 46.0, 14.0),
+    (
+        "SURVIVAL",
+        "生存模式 · 雾汀河谷",
+        ButtonStyle::Primary,
+        10,
+        61.,
+        15.,
+    ),
     (
         "MULTIPLAYER",
         "多人模式",
         ButtonStyle::Primary,
         0,
-        68.0,
-        17.0,
+        77.0,
+        14.0,
     ),
     (
         "TRAINING RANGE",
         "训练场",
         ButtonStyle::Primary,
         2,
-        87.0,
-        16.0,
+        92.0,
+        14.0,
     ),
-    ("WORKSHOP", "配置商店", ButtonStyle::Primary, 9, 105.0, 16.0),
+    ("WORKSHOP", "配置商店", ButtonStyle::Primary, 9, 107.0, 14.0),
     (
         "DEPLOYMENTS",
         "布置存档管理",
@@ -140,6 +148,7 @@ pub enum MenuCommand {
     OpenLan,
     OpenEditor(Option<Setup>),
     StartTraining,
+    Survival,
     Resume,
     Restart,
     ReturnToEditor,
@@ -701,6 +710,7 @@ impl MenuSystem {
             }
             if hit {
                 match idx {
+                    10 => return MenuCommand::Survival,
                     9 => return MenuCommand::Hub,
                     0 => self.stack.push(MenuPage::Multiplayer),
                     1 => return MenuCommand::OpenEditor(None),

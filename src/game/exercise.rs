@@ -11,6 +11,9 @@ impl Game {
         }
     }
     pub fn return_to_editor(&self, from_editor: bool) -> bool {
+        if self.battle.as_ref().is_some_and(|b| b.survival.is_some()) {
+            return false;
+        }
         if self.drill().is_some() {
             from_editor
         } else {
@@ -18,6 +21,9 @@ impl Game {
         }
     }
     pub fn restart_map(&self) -> Map {
+        if self.battle.as_ref().is_some_and(|b| b.survival.is_some()) {
+            return crate::editor::combat::survival::solo();
+        }
         if self.drill().is_some() {
             Map::Training
         } else {

@@ -88,6 +88,7 @@ impl std::ops::DerefMut for MatchWorld {
     }
 }
 struct RunningMatch {
+    deploy_seq: [u32; MAX_SLOTS],
     match_id: u64,
     battle: MatchWorld,
     starts: Vec<(SocketAddr, MatchInit)>,
@@ -148,6 +149,16 @@ impl Room {
         for b in &self.bots {
             if b.slot < MAX_SLOTS {
                 used[b.slot] = true;
+            }
+        }
+        // Disconnected survivors remain in the standings. Late spectators must have their own slots.
+        if let Some(rm) = self
+            .running
+            .as_ref()
+            .filter(|m| m.battle.survival.is_some())
+        {
+            for (slot, fighter) in used.iter_mut().zip(&rm.battle.fighters) {
+                *slot |= fighter.is_some();
             }
         }
         used
@@ -218,6 +229,7 @@ impl Room {
             spectators: spectators as u8,
             capacity: MAX_HUMAN_PLAYERS_PER_ROOM as u8,
             bots: self.bots.len() as u8,
+            survival: self.config.survival,
             control_point: self.config.control_point,
             custom: self.custom_map.is_some(),
             map_players: usize::from(self.config.map_players)
@@ -254,6 +266,13 @@ impl Room {
         tuning: &Tuning,
         profiles: &WeaponProfiles,
     ) -> Vec<(SocketAddr, MatchInit)> {
+        if self.config.survival {
+            self.config.seed = crate::editor::combat::survival::seed();
+            self.config.control_point = false;
+            self.config.team_preset = 0;
+            self.custom_map = Some(crate::editor::ruins::Ruin::Delta.packet());
+            self.bots.clear();
+        }
         let total_participants =
             (self.humans.iter().filter(|h| !h.spectator).count() + self.bots.len()).max(2);
         let desired_players = usize::from(self.config.map_players)
@@ -331,7 +350,9 @@ impl Room {
         meta_slots.sort_by_key(|m| m.slot);
 
         let mut rules = MatchRules::default();
-        rules.play_mode = if self.config.control_point {
+        rules.play_mode = if self.config.survival {
+            PlayMode::Survival
+        } else if self.config.control_point {
             PlayMode::ControlPoint
         } else {
             PlayMode::TeamDeathmatch
@@ -424,6 +445,9 @@ impl Room {
             inits.push((
                 h.addr,
                 MatchInit {
+                    survival_geometry: battle.survival.as_ref().map(|round| {
+                        [round.line[0], round.line[1], round.focus].map(|p| p.to_array())
+                    }),
                     match_id,
                     spectator: h.spectator,
                     room_code: self.code.clone(),
@@ -439,6 +463,7 @@ impl Room {
         }
 
         self.running = Some(RunningMatch {
+            deploy_seq: [0; MAX_SLOTS],
             match_id,
             starts: inits.clone(),
             paths: VecDeque::new(),
@@ -631,7 +656,11 @@ pub(crate) fn snapshot_fighter(i: usize, f: &crate::editor::combat::Fighter) -> 
 fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMember) -> WorldSnapshot {
     let b = &rm.battle;
     let ls = human.slot;
-    let fog_of_war = fog_of_war && !human.spectator;
+    let fog_of_war = fog_of_war
+        && !human.spectator
+        && !(b.survival.is_some()
+            && b.fighters[ls].as_ref().is_some_and(|f| f.hp <= 0.)
+            && b.prep_timer <= 0.);
 
     let mut prep_ready_mask = 0u32;
     for i in 0..MAX_SLOTS {
@@ -644,7 +673,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
     if b.prep_timer > 0.0 {
         for i in 0..MAX_SLOTS {
             if b.fighters[i].is_some()
-                && b.same_team(ls, i)
+                && (b.survival.is_some() || b.same_team(ls, i))
                 && let Some(crate::editor::combat::SpawnChoice::Point(pt)) =
                     b.selected_spawn[i]
             {
@@ -662,7 +691,11 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
     let mut local_pending_weapon = weapon_to_u8(WeaponKind::Carbine);
     let mut local_respawn_timer = 0.0f32;
     if let Some(lf) = b.fighters[ls].as_ref() {
-        let (ammo, cap) = lf.ammo_and_cap();
+        let (ammo, cap) = if b.survival.is_some() && lf.loadout.active_weapon().is_none() {
+            (0, 0)
+        } else {
+            lf.ammo_and_cap()
+        };
         local_ammo = ammo;
         local_mag_cap = cap;
         local_reserve_ammo = lf
@@ -703,7 +736,11 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         if !visible {
             continue;
         }
-        fighters.push(snapshot_fighter(i, f));
+        let mut state = snapshot_fighter(i, f);
+        if b.survival.is_some() && f.loadout.active_weapon().is_none() {
+            state.rounds = 0;
+        }
+        fighters.push(state);
     }
 
     let local_pos = b.fighters[ls]
@@ -788,7 +825,10 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         .drops
         .iter()
         .filter(|d| d.landing.is_none())
-        .filter(|d| !fog_of_war || d.pos.distance_squared(local_pos) <= 420.0 * 420.0)
+        .filter(|d| {
+            (!fog_of_war && b.survival.is_none())
+                || d.pos.distance_squared(local_pos) <= 420.0 * 420.0
+        })
         .map(|d| NetDrop::from_item(d.id, d.pos.x, d.pos.y, d.age, d.ttl, d.item))
         .collect();
 
@@ -927,6 +967,8 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
                 ..human.motion
             }
         },
+        deploy_ack: rm.deploy_seq[ls],
+        alive_count: b.survivors() as u8,
         inventory_ack: human.inventory_seq,
         time: b.time,
         prep_timer: b.prep_timer,
@@ -1201,7 +1243,9 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                             let name = sanitize_nickname(&nickname);
                             let mut room = Room {
                                 package,
-                                custom_map: None,
+                                custom_map: config
+                                    .survival
+                                    .then(|| crate::editor::ruins::Ruin::Delta.packet()),
                                 code: code.clone(),
                                 host_addr: src,
                                 config,
@@ -1235,6 +1279,9 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 initial_slots
                             };
                             for bi in 0..initial_slots {
+                                if room.config.survival {
+                                    continue;
+                                }
                                 if let Some(slot) = room.first_free_slot() {
                                     let preset = ((bi + 1) % crate::net::protocol::bot_preset_count()) as u8;
                                     room.bots.push(BotMember {
@@ -1361,8 +1408,18 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 && room.running.is_none()
                                 && map.decode().is_some()
                             {
-                                if map.side==255 && room.humans.iter().any(|h|!h.valley_v2){
-                                    send_pkt(&socket,src,&ServerPacket::Error("房间成员需全部支持雾汀河谷".into()));continue;
+                                if room.config.survival
+                                    || map.deployment.as_ref().is_some_and(|d| d.config.survival)
+                                {
+                                    continue;
+                                }
+                                if map.side == 255 && room.humans.iter().any(|h| !h.valley_v2) {
+                                    send_pkt(
+                                        &socket,
+                                        src,
+                                        &ServerPacket::Error("房间成员需全部支持雾汀河谷".into()),
+                                    );
+                                    continue;
                                 }
                                 if let Some(d) = &map.deployment {
                                     room.config = d.config;
@@ -1381,6 +1438,13 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     room.custom_map = None;
                                 }
                                 room.config = config;
+                                if config.survival {
+                                    room.config.team_preset = 0;
+                                    room.config.control_point = false;
+                                    room.custom_map =
+                                        Some(crate::editor::ruins::Ruin::Delta.packet());
+                                    room.bots.clear();
+                                }
                                 broadcast_lobby(&socket, room);
                             }
                         }
@@ -1390,6 +1454,9 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 && room.host_addr == src
                                 && room.running.is_none()
                             {
+                                if room.config.survival {
+                                    continue;
+                                }
                                 if let Some(slot) = room.first_free_slot() {
                                     let count = crate::net::protocol::bot_preset_count().max(1);
                                     room.bots.push(BotMember {
@@ -1489,12 +1556,18 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 println!("[room {code}] returned to lobby");
                             }
                         }
-                        ClientPacket::InventoryAction { seq, action } => {
+                        ClientPacket::InventoryAction {
+                            match_id,
+                            seq,
+                            action,
+                        } => {
                             if let Some(room) =
                                 addr_to_room.get(&src).and_then(|code| rooms.get_mut(code))
                                 && let Some(h) = room.humans.iter_mut().find(|h| h.addr == src)
                                 && let Some(rm) = room.running.as_mut()
                                 && !rm.ended
+                                && match_id == rm.match_id
+                                && !h.spectator
                                 && seq > h.inventory_seq
                             {
                                 h.inventory_seq = seq;
@@ -1565,6 +1638,32 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 }
                             }
                         }
+                        ClientPacket::Deploy {
+                            match_id,
+                            seq,
+                            point,
+                            ready,
+                        } => {
+                            if let Some(room) =
+                                addr_to_room.get(&src).and_then(|code| rooms.get_mut(code))
+                                && let Some(h) =
+                                    room.humans.iter().find(|h| h.addr == src && !h.spectator)
+                                && let Some(rm) = room.running.as_mut()
+                                && rm.match_id == match_id
+                                && rm.battle.survival.is_some()
+                                && rm.battle.prep_timer > 0.
+                                && seq > rm.deploy_seq[h.slot]
+                            {
+                                rm.deploy_seq[h.slot] = seq;
+                                if rm.battle.set_slot_spawn_choice(
+                                    h.slot,
+                                    crate::editor::combat::SpawnChoice::Point(point as usize),
+                                ) && ready
+                                {
+                                    rm.battle.request_slot_respawn(h.slot);
+                                }
+                            }
+                        }
                         ClientPacket::PrepAction(act) => {
                             if let Some(code) = addr_to_room.get(&src)
                                 && let Some(room) = rooms.get_mut(code)
@@ -1575,7 +1674,10 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     .find(|h| h.addr == src)
                                     .map(|h| h.slot);
                                 if let (Some(slot), Some(rm)) = (slot, room.running.as_mut()) {
-                                    if rm.ended || rm.battle.fighters[slot].is_none() {
+                                    if rm.ended
+                                        || rm.battle.survival.is_some()
+                                        || rm.battle.fighters[slot].is_none()
+                                    {
                                         continue;
                                     }
                                     if rm.battle.rules.play_mode == PlayMode::ControlPoint
@@ -1667,10 +1769,27 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         path.tick = rm.tick;
                         let mut mask = 0u32;
                         for viewer in &room.humans {
-                            if !room.config.fog_of_war || viewer.spectator ||
-                                (fighter_visible_to_team(&rm.battle, viewer.slot, path.owner as usize, true)
-                                 && visible_point(&rm.battle, viewer.slot, vec2(path.x0, path.y0))
-                                 && visible_point(&rm.battle, viewer.slot, vec2(path.x1, path.y1))) {
+                            if !room.config.fog_of_war
+                                || viewer.spectator
+                                || (rm.battle.survival.is_some()
+                                    && rm.battle.fighters[viewer.slot]
+                                        .as_ref()
+                                        .is_some_and(|f| f.hp <= 0.))
+                                || (fighter_visible_to_team(
+                                    &rm.battle,
+                                    viewer.slot,
+                                    path.owner as usize,
+                                    true,
+                                ) && visible_point(
+                                    &rm.battle,
+                                    viewer.slot,
+                                    vec2(path.x0, path.y0),
+                                ) && visible_point(
+                                    &rm.battle,
+                                    viewer.slot,
+                                    vec2(path.x1, path.y1),
+                                ))
+                            {
                                 mask |= 1 << viewer.slot;
                             }
                         }
@@ -1786,7 +1905,13 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         .battle
                         .stats
                         .iter()
-                        .map(|s| usize::from(s.eliminations))
+                        .map(|s| {
+                            usize::from(if rm.battle.survival.is_some() {
+                                s.deaths
+                            } else {
+                                s.eliminations
+                            })
+                        })
                         .sum();
                     if total_kills > rm.prev_kill_count {
                         let new_n = (total_kills - rm.prev_kill_count).min(rm.battle.kill_feed.len());
@@ -1874,7 +1999,14 @@ fn remove_human_from_room(
             if let Some(rm) = &mut room.running {
                 rm.starts.retain(|(a, _)| *a != addr);
                 rm.battle.human_inputs[removed.slot] = None;
-                rm.battle.fighters[removed.slot] = None;
+                if rm.battle.survival.is_some() && !rm.ended && !removed.spectator {
+                    rm.battle.forfeit(removed.slot);
+                    if rm.battle.prep_timer > 0. {
+                        rm.battle.fighters[removed.slot] = None;
+                    }
+                } else if rm.battle.survival.is_none() {
+                    rm.battle.fighters[removed.slot] = None;
+                }
             }
             println!("[room {code}] {} ({addr}) left", removed.name);
         }

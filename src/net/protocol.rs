@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 13;
+pub const PROTOCOL_VERSION: u16 = 14;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -190,6 +190,7 @@ pub fn team_preset_from_u8(v: u8) -> TeamPreset {
 pub fn kill_cause_to_u8(c: KillCause) -> (u8, u8) {
     match c {
         KillCause::Weapon(w) => (0, weapon_to_u8(w)),
+        KillCause::Storm => (4, 0),
         KillCause::Frag => (1, 0),
         KillCause::Incendiary => (2, 0),
         KillCause::Melee => (3, 0),
@@ -198,6 +199,7 @@ pub fn kill_cause_to_u8(c: KillCause) -> (u8, u8) {
 
 pub fn kill_cause_from_u8(tag: u8, sub: u8) -> KillCause {
     match tag {
+        4 => KillCause::Storm,
         1 => KillCause::Frag,
         2 => KillCause::Incendiary,
         3 => KillCause::Melee,
@@ -309,6 +311,7 @@ pub(crate) fn decode_limited<T: for<'de> Deserialize<'de>>(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomConfig {
+    pub survival: bool,
     pub control_point: bool,
     pub seed: u64,
     pub team_preset: u8,      // 0=Solo, 1=Duo, 2=Squad, 3=Custom
@@ -322,6 +325,7 @@ pub struct RoomConfig {
 impl Default for RoomConfig {
     fn default() -> Self {
         Self {
+            survival: false,
             control_point: false,
             seed: 1234567,
             team_preset: 0, // Solo or Duo
@@ -521,6 +525,7 @@ pub enum ClientPacket {
     Spectate(bool),
     HostSetCustomMap(CustomMap),
     InventoryAction {
+        match_id: u64,
         seq: u32,
         action: crate::inventory_action::InventoryAction,
     },
@@ -559,6 +564,12 @@ pub enum ClientPacket {
     HostStartMatch,
     HostReturnLobby,
     Input(NetInput),
+    Deploy {
+        match_id: u64,
+        seq: u32,
+        point: u8,
+        ready: bool,
+    },
     PrepAction(NetPrepAction),
     ValleyV1,
     ValleyV2,
@@ -576,6 +587,8 @@ pub struct MatchSlotMeta {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MatchInit {
+    /// Authoritative line endpoints and final center, in world pixels.
+    pub survival_geometry: Option<[[f32; 2]; 3]>,
     pub match_id: u64,
     pub spectator: bool,
     pub room_code: String,
@@ -981,6 +994,8 @@ pub struct LocalMotion {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorldSnapshot {
+    pub deploy_ack: u32,
+    pub alive_count: u8,
     pub match_id: u64,
     pub landed: Vec<(u8, WeaponKind, [f32; 2], [f32; 2], f32)>,
     pub projectiles: Vec<(WeaponKind, [f32; 2], [f32; 2], f32)>,

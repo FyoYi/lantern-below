@@ -518,6 +518,7 @@ pub fn draw_world(
             );
         }
         if let Some(b) = &game.battle {
+            survival::circles(b, None);
             if !b.zones.is_empty() {
                 draw_control_zones(b, game.time);
             }
@@ -757,7 +758,10 @@ pub fn draw_world(
                         continue;
                     }
                     shadow(f.pos, (11. - f.lift() * 0.1).max(6.));
-                    actors.push((f.pos.y, Actor::Rival(i, f, f.is_regenerating(b.time))));
+                    actors.push((
+                        f.pos.y,
+                        Actor::Rival(i, f, b.survival.is_none() && f.is_regenerating(b.time)),
+                    ));
                 }
             }
         }
@@ -989,7 +993,7 @@ pub fn draw_world(
                 b.skin_of(i),
                 &fighter_display_name(b, i, language),
                 true,
-                f.is_regenerating(b.time),
+                b.survival.is_none() && f.is_regenerating(b.time),
                 false,
                 game.time,
             );
@@ -1789,7 +1793,12 @@ pub fn draw_ui(
                     }
                     kb_top = (score_top + box_h + 2.5).max(ly + 1.0);
                 }
-                kb_bottom = draw_compact_team_killboard(b, language, score_x, kb_top, 241.0);
+                if b.survival.is_some() {
+                    survival::hud(b, game.camera_subject(), vec2(score_x, kb_top));
+                    kb_bottom = kb_top + 45.;
+                } else {
+                    kb_bottom = draw_compact_team_killboard(b, language, score_x, kb_top, 241.0);
+                }
             }
 
             if matches!(game.phase, Phase::Fighting) && !show_map {
@@ -1888,6 +1897,18 @@ pub fn draw_ui(
                 }
                 if show_map {
                     deployment_map(game, b, setup, language, minimap_cache);
+                } else if b.survival.is_some()
+                    && b.time < 10.
+                    && respawn_rem.is_none()
+                    && game.has_live_player()
+                {
+                    outlined_label(
+                        &format!("{map_key_label} 地图  ·  入屋搜集装备"),
+                        score_x,
+                        kb_bottom + 3.,
+                        0.62,
+                        IVORY,
+                    );
                 } else if b.time < 5. && respawn_rem.is_none() && game.has_live_player() {
                     let hint_y = (kb_bottom + 3.0).min(234.0);
                     let radio_hint = if b.rules.play_mode != PlayMode::Legacy {
@@ -3282,6 +3303,7 @@ fn draw_tactical_map_layer(
         game.fog.as_ref()
     };
     minimap_cache.draw_terrain(game, b, origin, extent, ignore_fog);
+    survival::circles(b, Some((origin, extent)));
     let human = setup.human();
     let observer = if ignore_fog {
         None
@@ -3390,7 +3412,16 @@ fn deployment_map(
     rect(0.0, 0.0, WIDTH, HEIGHT, color_u8!(4, 7, 13, 174));
 
     let left_panel = Rect::new(16.0, 18.0, 204.0, 234.0);
-    draw_map_team_killboard(b, lang, left_panel);
+    if b.survival.is_some() {
+        draw_vgrad_rect(left_panel, PANEL_TOP, PANEL_BOT);
+        label_shadow("雾汀河谷   /   生存模式", 28., 34., 1., IVORY);
+        survival::hud(b, game.camera_subject(), vec2(28., 63.));
+        label_shadow("青色    当前安全区", 28., 130., 0.85, AQUA);
+        label_shadow("金色    下一安全区", 28., 151., 0.85, GOLD);
+        label_shadow("注意河道，提前寻找桥梁或浅滩", 28., 202., 0.72, MUTED);
+    } else {
+        draw_map_team_killboard(b, lang, left_panel);
+    }
 
     let right_panel = Rect::new(228.0, 18.0, 236.0, 234.0);
     draw_soft_shadow(right_panel, 4.0, 0.42);
@@ -3579,6 +3610,7 @@ fn draw_kill_cause_icon(
 ) {
     let outline = Color { a: alpha, ..INK };
     match cause {
+        KillCause::Storm => draw_circle_lines(center.x, center.y, 3., 1., CORAL),
         KillCause::Weapon(w) => {
             weapons.draw_silhouette_box(
                 w,
@@ -4335,12 +4367,16 @@ fn result_team_row_rect(vis_idx: usize) -> Rect {
     Rect::new(26., 65. + vis_idx as f32 * 18.5, 200., 17.0)
 }
 
+mod survival;
 const RESPAWN_CONFIRM_BTN: Rect = Rect::new(150.0, 218.0, 180.0, 24.0);
 const DEPLOY_CONFIRM_BTN: Rect = Rect::new(14.0, 232.0, 236.0, 24.0);
 const SPAWN_MAP_ORIGIN: Vec2 = Vec2::new(268.0, 42.0);
 const SPAWN_MAP_EXTENT: f32 = 192.0;
 
 pub fn respawn_confirm_hit(b: &Battle, pointer: Vec2) -> bool {
+    if b.survival.is_some() {
+        return survival::confirm(pointer);
+    }
     if b.rules.play_mode == PlayMode::ControlPoint {
         RESPAWN_CONFIRM_BTN.contains(pointer)
     } else {
@@ -4372,6 +4408,9 @@ fn respawn_throw_rect(index: usize) -> Rect {
 }
 
 pub fn respawn_spawn_hit(b: &Battle, pointer: Vec2) -> Option<SpawnChoice> {
+    if b.survival.is_some() {
+        return survival::point(b, pointer);
+    }
     let world_size = b.board.size();
     let to_map = |world: Vec2| SPAWN_MAP_ORIGIN + world * SPAWN_MAP_EXTENT / world_size;
     if !b.is_prep_phase()
@@ -5053,6 +5092,9 @@ fn draw_respawn_overlay(
     time: f32,
     minimap_cache: &mut MinimapCache,
 ) {
+    if b.survival.is_some() {
+        return survival::deploy(game, b, pointer, minimap_cache);
+    }
     if b.rules.play_mode == PlayMode::ControlPoint {
         draw_shop_overlay(b, remaining, weapons, lang, pointer, time);
         return;
@@ -5915,24 +5957,40 @@ fn match_result(
 ) {
     let tr = |en, zh| lang.text(en, zh);
     let teams = ranked_teams(b);
-    let win_team = b.winning_team().or_else(|| teams.first().map(|t| t.team));
+    let win_team = if b.survival.is_some() {
+        b.winning_team()
+    } else {
+        b.winning_team().or_else(|| teams.first().map(|t| t.team))
+    };
     let dm = b.is_deathmatch();
     let is_cp = b.rules.play_mode == PlayMode::ControlPoint;
-    let title = match win_team.and_then(|wt| teams.iter().find(|t| t.team == wt)) {
-        Some(wt) if wt.members.len() > 1 => {
-            format!("{} {} {}", tr("Team", "阵营"), wt.team + 1, tr("wins", "获胜"))
+    let title = if b.survival.is_some()
+        && b.survivors() == 0
+        && b.survival.as_ref().unwrap().players == 1
+    {
+        "生存结束".to_owned()
+    } else {
+        match win_team.and_then(|wt| teams.iter().find(|t| t.team == wt)) {
+            Some(wt) if wt.members.len() > 1 => {
+                format!(
+                    "{} {} {}",
+                    tr("Team", "阵营"),
+                    wt.team + 1,
+                    tr("wins", "获胜")
+                )
+            }
+            Some(wt) => {
+                let solo_name = fighter_display_name(b, wt.members[0], lang);
+                format!(
+                    "{}{} · {} {}",
+                    tr("T", "阵营"),
+                    wt.team + 1,
+                    solo_name,
+                    tr("wins", "获胜")
+                )
+            }
+            None => tr("Draw", "平局").to_owned(),
         }
-        Some(wt) => {
-            let solo_name = fighter_display_name(b, wt.members[0], lang);
-            format!(
-                "{}{} · {} {}",
-                tr("T", "阵营"),
-                wt.team + 1,
-                solo_name,
-                tr("wins", "获胜")
-            )
-        }
-        None => tr("Draw", "平局").to_owned(),
     };
 
     rect(0., 0., WIDTH, HEIGHT, color_u8!(4, 7, 13, 198));
@@ -6232,7 +6290,9 @@ fn match_result(
                 m_scale,
                 if local_rank == 0 { GOLD } else { IVORY },
             );
-            weapons.draw_silhouette(f.slot.weapon, vec2(349., ry + 4.5), IVORY);
+            if b.survival.is_none() || f.loadout.active_weapon().is_some() {
+                weapons.draw_silhouette(f.slot.weapon, vec2(349., ry + 4.5), IVORY);
+            }
             let st = b.stats[slot_idx];
             let mkd = if dm {
                 format!("{}/{}", st.eliminations, st.deaths)
@@ -6274,7 +6334,11 @@ fn match_result(
     }
     crate::title::button(
         EDIT_DEPLOYMENT,
-        tr("Edit deployment", "返回布置"),
+        if b.survival.is_some() {
+            tr("Main menu", "返回主菜单")
+        } else {
+            tr("Edit deployment", "返回布置")
+        },
         pointer,
         false,
         true,

@@ -1,0 +1,11 @@
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `release` profile [optimized] target(s) in 41.33s
+     Running unittests src\lib.rs (target\release\build\lantern-below/1dc642ad3bda2a2a\out\lantern_below-1dc642ad3bda2a2a.exe)
+
+thread 'editor::ruins::tests::survival_udp' (20300) panicked at src\editor\ruins.rs:444:17:
+timeout [None, None, None]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'game::play_trace::udp::ballistic_udp' (14876) panicked at src\online\gun_input.rs:244:9:
+unexpected echo 3 Carbine
+error: test failed, to rerun pass `--lib`

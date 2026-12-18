@@ -252,6 +252,7 @@ fn udp_two_clients_plus_bot_full_match_loop() {
     }
     assert_eq!(host.latest_snapshot.as_ref().unwrap().local_ammo, initial);
     let packet = ClientPacket::InventoryAction {
+        match_id: host.latest_snapshot.as_ref().unwrap().match_id,
         seq: 1,
         action: InventoryAction::Drag(PendingOrigin::CombatSlot(3), [160., 80.]),
     };
@@ -292,6 +293,7 @@ fn udp_two_clients_plus_bot_full_match_loop() {
         .unwrap()
         .id;
     host.send(&ClientPacket::InventoryAction {
+        match_id: host.latest_snapshot.as_ref().unwrap().match_id,
         seq: 2,
         action: InventoryAction::Quick(PendingOrigin::BagItem(item)),
     });
@@ -309,6 +311,7 @@ fn udp_two_clients_plus_bot_full_match_loop() {
         .ammo_count(cal);
     let bag_id = guest.latest_snapshot.as_ref().unwrap().inventory.items[0].id;
     guest.send(&ClientPacket::InventoryAction {
+        match_id: guest.latest_snapshot.as_ref().unwrap().match_id,
         seq: 1,
         action: InventoryAction::Drag(PendingOrigin::BagItem(bag_id), [30., 80.]),
     });
@@ -642,7 +645,7 @@ fn udp_recover_lost_start_and_ignore_reordered_snapshots() {
             let packet = &buf[..len];
             if from == server {
                 // Directory pages are outside the v8 gameplay envelope.
-                if packet.starts_with(b"LRP1") || packet.starts_with(b"LBC9") {
+                if packet.starts_with(b"LRP2") || packet.starts_with(b"LBC9") {
                     queued.push((Instant::now() + Duration::from_millis(85), packet.to_vec()));
                     continue;
                 }

@@ -1423,22 +1423,28 @@ impl Game {
                 if let Some(b) = &battle
                     && let Some(hf) = b.human()
                 {
-                    let start_weapon = hf.slot.weapon;
-                    player.loadout = hf.loadout;
-                    player.equip_fresh(start_weapon);
-                    player.save_active_ammo();
-                    if b.rules.play_mode != crate::editor::combat::PlayMode::Legacy {
-                        player.inventory.equip_backpack(BackpackKind::Lv1);
-                    }
-                    if let Some(cal) = AmmoCaliber::for_weapon(start_weapon) {
-                        let _ = player.inventory.add_item(InvItemKind::Ammo {
-                            caliber: cal,
-                            count: AmmoCaliber::reserve(start_weapon),
-                        });
+                    if b.survival.is_some() {
+                        player.loadout = Loadout::empty();
+                        player.weapon = None;
+                        player.inventory = PlayerInventory::new();
+                    } else {
+                        let start_weapon = hf.slot.weapon;
+                        player.loadout = hf.loadout;
+                        player.equip_fresh(start_weapon);
+                        player.save_active_ammo();
+                        if b.rules.play_mode != crate::editor::combat::PlayMode::Legacy {
+                            player.inventory.equip_backpack(BackpackKind::Lv1);
+                        }
+                        if let Some(cal) = AmmoCaliber::for_weapon(start_weapon) {
+                            let _ = player.inventory.add_item(InvItemKind::Ammo {
+                                caliber: cal,
+                                count: AmmoCaliber::reserve(start_weapon),
+                            });
+                        }
                     }
                 }
-                let inward = (Vec2::splat(setup.board.size() * 0.5) - player.pos)
-                    .normalize_or_zero();
+                let inward =
+                    (Vec2::splat(setup.board.size() * 0.5) - player.pos).normalize_or_zero();
                 if inward != Vec2::ZERO {
                     player.aim = inward;
                     player.facing_left = player.aim.x < 0.0;
@@ -1616,7 +1622,7 @@ impl Game {
 
     pub fn is_player_regenerating(&self) -> bool {
         if let Some(b) = &self.battle {
-            b.human().is_some_and(|f| f.is_regenerating(b.time))
+            b.survival.is_none() && b.human().is_some_and(|f| f.is_regenerating(b.time))
         } else {
             let b = crate::balance::combat_balance();
             self.player.health > 0
@@ -2041,6 +2047,15 @@ impl Game {
                 dt,
                 allow_ai_think,
             );
+            if !dedicated
+                && b.survival.is_some()
+                && self.player.health == 0
+                && let Some(f) = b.human().filter(|f| f.hp > 0.)
+            {
+                self.player.pos = f.pos;
+                self.player.last_clear_pos = f.pos;
+                self.player.aim = f.facing;
+            }
             if !dedicated
                 && active
                 && let Some(f) = b.human().filter(|f| f.hp > 0.)
@@ -3585,6 +3600,9 @@ impl Game {
                         if res.picked_up {
                             self.player.grenade_hand.reset();
                             self.player.apply_active_slot(true);
+                            if b.survival.is_some() {
+                                self.player.sync_inventory_reserve();
+                            }
                             b.sync_human_loadout(self.player.loadout);
                             if let Some(old) = res.displaced {
                                 b.restore_human_drop(

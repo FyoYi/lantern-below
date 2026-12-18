@@ -19,12 +19,16 @@ fn row(panel: Rect, i: usize) -> Rect {
 }
 
 fn details(r: &Entry) -> (String, String, &'static str) {
-    let mode = if r.control_point {
+    let mode = if r.survival {
+        "生存"
+    } else if r.control_point {
         "据点"
     } else {
         "团队死斗"
     };
-    let map = if r.custom {
+    let map = if r.survival {
+        "雾汀河谷".to_owned()
+    } else if r.custom {
         "自定义".to_owned()
     } else {
         format!("随机{}人图", r.map_players)
@@ -229,6 +233,7 @@ mod tests {
                 spectators: 1,
                 bots: 24,
                 capacity: 8,
+                survival: false,
                 control_point: false,
                 custom: false,
                 map_players: 32,
