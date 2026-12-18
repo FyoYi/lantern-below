@@ -177,6 +177,9 @@ struct OnlineMatchState {
     aim_dir: Vec2,
     input_accum: f32,
     ui_holds_trigger: bool,
+    observe_seq: u32,
+    observe_target: Option<u8>,
+    observe_retry: f32,
     spectator_free: bool,
     spectator_target_zoom: f32,
     prev_fire_down: bool,
@@ -343,6 +346,9 @@ impl OnlineMatchState {
             aim_dir: Vec2::X,
             input_accum: 0.0,
             ui_holds_trigger: false,
+            observe_seq: 0,
+            observe_target: None,
+            observe_retry: 0.,
             spectator_free: true,
             spectator_target_zoom: 1.,
             prev_fire_down: false,
@@ -2516,6 +2522,28 @@ impl OnlineController {
                         b.next_observer();
                     }
                     ms.spectator_free = false;
+                }
+            }
+            if ms.init.config.survival && !is_prep && !match_ended
+                && let Some(b) = ms.game.battle.as_mut()
+                && let Some(snap) = &snap_opt
+            {
+                let target = b.observed().filter(|_| !ms.spectator_free).map(|(i, _)| i as u8);
+                if target != ms.observe_target {
+                    ms.observe_target = target;
+                    ms.observe_seq += 1;
+                    ms.observe_retry = 0.;
+                }
+                if snap.observing != target {
+                    b.drops.clear();
+                }
+                if snap.observe_ack < ms.observe_seq && now >= ms.observe_retry
+                    && let Some(c) = &self.client
+                {
+                    c.send(&crate::net::protocol::ClientPacket::Observe {
+                        match_id: ms.init.match_id, seq: ms.observe_seq, target,
+                    });
+                    ms.observe_retry = now + 0.12;
                 }
             }
             if !ms.spectator_free {

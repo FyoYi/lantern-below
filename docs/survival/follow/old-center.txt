@@ -1,0 +1,24 @@
+running 1 test
+[room RXGF] created by A (127.0.0.1:58396)
+[room RXGF] Guest2 (127.0.0.1:58397) joined slot 1
+[room RXGF] Guest3 (127.0.0.1:58398) joined slot 2
+[room RXGF] match started (3 humans + 0 bots, seed=3040341960120750865)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=0 seed=3040341960120750865 viewer=0 bytes=705 drops=5
+survival LAN=true round=0 seed=3040341960120750865 viewer=1 bytes=705 drops=5
+survival LAN=true round=0 seed=3040341960120750865 viewer=2 bytes=570 drops=0
+test editor::ruins::tests::survival_udp ... FAILED
+
+failures:
+
+failures:
+    editor::ruins::tests::survival_udp
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 361 filtered out; finished in 2.58s
+
+
+thread 'editor::ruins::tests::survival_udp' (15020) panicked at src\editor\ruins.rs:845:29:
+assertion `left == right` failed
+  left: []
+ right: [216, 217, 218, 219, 220]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

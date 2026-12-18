@@ -1,0 +1,51 @@
+running 1 test
+test editor::ruins::tests::survival_udp ... [room FHLX] created by A (127.0.0.1:61006)
+[room FHLX] Guest2 (127.0.0.1:61007) joined slot 1
+[room FHLX] Guest3 (127.0.0.1:61008) joined slot 2
+[room FHLX] match started (3 humans + 0 bots, seed=8365255574869270974)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=0 seed=8365255574869270974 viewer=0 bytes=705 drops=5
+survival LAN=true round=0 seed=8365255574869270974 viewer=1 bytes=705 drops=5
+survival LAN=true round=0 seed=8365255574869270974 viewer=2 bytes=570 drops=0
+watch viewer=2 target=0 at=Vec2(1744.0485, 4107.483) legacy_center_distance=2336.1133 ids=[136, 137, 138, 139, 140] gun=136 bytes=701
+switch viewer=2 target=1 at=Vec2(7120.0, 6480.0) legacy_center_distance=3873.19 ids=[256, 257, 258, 259, 260] gun=136 bytes=701
+return viewer=2 target=0 at=Vec2(1744.0485, 4107.483) legacy_center_distance=2336.1133 ids=[136, 137, 138, 139, 140] gun=136 bytes=701
+pickup observer rejected, owner accepted, observer remaining ids=[137, 138, 139, 140]
+UDP walked to IVec2(54, 128), took 136 once, fired 1 shots, ammo 4, payload 800
+[room FHLX] returned to lobby
+[room FHLX] match started (3 humans + 0 bots, seed=6960374972381485791)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=1 seed=6960374972381485791 viewer=0 bytes=731 drops=6
+survival LAN=true round=1 seed=6960374972381485791 viewer=1 bytes=705 drops=5
+survival LAN=true round=1 seed=6960374972381485791 viewer=2 bytes=570 drops=0
+[room FHLX] Guest2 (127.0.0.1:61007) left
+[room FHLX] match finished, winner team=Some(0)
+[room 9ZSL] created by A (127.0.0.1:55715)
+[room 9ZSL] B (127.0.0.1:55716) joined slot 1
+[room 9ZSL] watch (127.0.0.1:55717) joined slot 2
+[room 9ZSL] match started (3 humans + 0 bots, seed=1945113671639404770)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=0 seed=1945113671639404770 viewer=0 bytes=835 drops=10
+survival LAN=false round=0 seed=1945113671639404770 viewer=1 bytes=705 drops=5
+survival LAN=false round=0 seed=1945113671639404770 viewer=2 bytes=570 drops=0
+watch viewer=2 target=0 at=Vec2(1360.0466, 3795.46) legacy_center_distance=2734.7961 ids=[126, 127, 128, 129, 130, 137, 139] gun=126 bytes=753
+switch viewer=2 target=1 at=Vec2(3056.0, 3216.0) legacy_center_distance=1339.803 ids=[146, 147, 148, 149, 150] gun=126 bytes=701
+return viewer=2 target=0 at=Vec2(1360.0466, 3795.46) legacy_center_distance=2734.7961 ids=[126, 127, 128, 129, 130, 137, 139] gun=126 bytes=753
+pickup observer rejected, owner accepted, observer remaining ids=[127, 128, 129, 130, 137, 139]
+UDP walked to IVec2(42, 118), took 126 once, fired 1 shots, ammo 29, payload 810
+[room 9ZSL] returned to lobby
+[room 9ZSL] match started (3 humans + 0 bots, seed=18077808109803898197)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=1 seed=18077808109803898197 viewer=0 bytes=705 drops=5
+survival LAN=false round=1 seed=18077808109803898197 viewer=1 bytes=705 drops=5
+survival LAN=false round=1 seed=18077808109803898197 viewer=2 bytes=570 drops=0
+[room 9ZSL] B (127.0.0.1:55716) left
+[room 9ZSL] match finished, winner team=Some(0)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 361 filtered out; finished in 8.93s
+
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `release` profile [optimized] target(s) in 1m 05s
+     Running unittests src\lib.rs (target\release\build\lantern-below/62629e3c6dd61560\out\lantern_below-62629e3c6dd61560.exe)

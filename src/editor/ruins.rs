@@ -416,13 +416,17 @@ mod tests {
 
     #[test]
     fn survival_udp() {
-        exercise_rooms(true);
+        exercise_rooms(true, false);
+    }
+    #[test]
+    fn valley_udp_full_clock() {
+        exercise_rooms(true, true);
     }
     #[test]
     fn ruins_udp() {
-        exercise_rooms(false);
+        exercise_rooms(false, false);
     }
-    fn exercise_rooms(survival: bool) {
+    fn exercise_rooms(survival: bool, full: bool) {
         use crate::{
             authority,
             net::{client::NetClient, protocol::*},
@@ -450,7 +454,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(3));
             }
         }
-        for lan in [true, false] {
+        for lan in [true, false].into_iter().filter(|lan| !full || !lan) {
             let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
             socket.set_nonblocking(true).unwrap();
             let addr = socket.local_addr().unwrap().to_string();
@@ -491,10 +495,215 @@ mod tests {
             cs[1].join_room(code.clone(), "B".into(), 1);
             until(&mut cs, |c| c[1].lobby.is_some());
             if survival {
-                survival_rounds(lan, &mut cs, code, cfg);
+                if full {
+                    cs.push(NetClient::connect(&addr).unwrap());
+                    cs[2].join_as(code.clone(), "watch".into(), 0, true);
+                    until(&mut cs, |c| c[2].lobby.is_some());
+                    cs[3].join_room(code.clone(), "C".into(), 1);
+                    until(&mut cs, |c| c[3].lobby.is_some());
+                    full_round(&mut cs, cfg);
+                } else {
+                    survival_rounds(lan, &mut cs, code, cfg);
+                }
                 tx.send(()).unwrap();
                 worker.join().unwrap();
                 continue;
+            }
+            // Real sockets and the normal server clock. Only movement and room packets;
+            // no access to authority state, damage overrides or clock manipulation.
+            fn full_round(cs: &mut [NetClient], mut cfg: RoomConfig) {
+                use crate::editor::{board::cell, combat::survival::solo};
+                cfg.survival = true;
+                cs[0].host_set_config(cfg);
+                until(cs, |c| {
+                    c.iter().all(|p| p.lobby.as_ref().unwrap().config.survival)
+                });
+                let mut last = 0;
+                for round in 0..2 {
+                    for i in [1, 3] {
+                        cs[i].update_player(1, None, true);
+                    }
+                    until(cs, |c| {
+                        c[0].lobby
+                            .as_ref()
+                            .unwrap()
+                            .slots
+                            .iter()
+                            .all(|s| s.spectator || s.ready)
+                    });
+                    cs[0].host_start_match();
+                    until(cs, |c| {
+                        c.iter()
+                            .all(|p| p.pending_match_start.is_some() && p.latest_snapshot.is_some())
+                    });
+                    let init = cs[0].pending_match_start.clone().unwrap();
+                    let match_id = init.match_id;
+                    assert_ne!(last, init.seed);
+                    last = init.seed;
+                    println!("full clock round={round} match={match_id} seed={last}");
+                    if round == 1 {
+                        assert!(
+                            cs.iter()
+                                .all(|p| p.latest_snapshot.as_ref().is_some_and(|s| s.prep_timer
+                                    > 0.
+                                    && s.observing.is_none()
+                                    && s.observe_ack == 0
+                                    && !s.match_ended))
+                        );
+                        return;
+                    }
+                    let crate::arena::Map::Skirmish(mut setup) = solo() else {
+                        unreachable!()
+                    };
+                    setup.seed = last;
+                    let profile = crate::profile::Profile::legacy();
+                    let mirror = crate::game::Game::with_tuning(
+                        crate::arena::Map::Skirmish(setup),
+                        profile.tuning,
+                        profile.targets,
+                        profile.weapons,
+                    );
+                    let b = mirror.battle.as_ref().unwrap();
+                    let r = b.survival.as_ref().unwrap();
+                    let focus = cell(r.focus);
+                    let near = b.board.distances(focus);
+                    let mut picks: Vec<_> = (0..20).collect();
+                    picks.sort_by_key(|&i| near[index(b.spawn_points[i])]);
+                    let offset = (-3..=3)
+                        .flat_map(|x| (-3..=3).map(move |y| focus + ivec2(x, y)))
+                        .filter(|&p| near[index(p)] == 3)
+                        .max_by_key(|&p| (p - focus).length_squared())
+                        .unwrap();
+                    let goals = [focus, offset];
+                    let paths = [near, b.board.distances(offset)];
+                    println!(
+                        "goals={goals:?}, spawns={:?}",
+                        [0, 1, 19].map(|i| b.spawn_points[picks[i]])
+                    );
+                    let mut retry = Instant::now();
+                    until(cs, |c| {
+                        if Instant::now() >= retry {
+                            for (i, k) in [(0, 0), (1, 1), (3, 19)] {
+                                c[i].send(&ClientPacket::Deploy {
+                                    match_id,
+                                    seq: 1,
+                                    point: picks[k] as u8,
+                                    ready: true,
+                                });
+                            }
+                            retry = Instant::now() + Duration::from_millis(120);
+                        }
+                        c.iter()
+                            .all(|p| p.latest_snapshot.as_ref().unwrap().alive_count == 3)
+                    });
+                    let start = Instant::now();
+                    let mut step = [b.spawn_points[picks[0]], b.spawn_points[picks[1]]];
+                    let mut done = [false; 2];
+                    let mut old = (0, 0, [0.; 3]);
+                    let mut death_follow = false;
+                    cs[2].send(&ClientPacket::Observe {
+                        match_id,
+                        seq: 1,
+                        target: Some(3),
+                    });
+                    loop {
+                        for p in cs.iter_mut() {
+                            p.poll();
+                        }
+                        let s = cs[2].latest_snapshot.clone().unwrap();
+                        let hp = [0, 1, 3]
+                            .map(|i| s.fighters.iter().find(|f| f.slot == i).map_or(0., |f| f.hp));
+                        let state = (r.zone(s.time).stage, s.alive_count, hp);
+                        if state != old {
+                            println!(
+                                "wall={:.2} sim={:.2} stage={} alive={} hp={hp:?} follow={:?}",
+                                start.elapsed().as_secs_f32(),
+                                s.time,
+                                state.0,
+                                state.1,
+                                s.observing
+                            );
+                            old = state;
+                        }
+                        assert!(start.elapsed().as_secs() < 550);
+                        if s.match_ended {
+                            break;
+                        }
+                        if hp[2] > 0. && s.time > 2. {
+                            assert_eq!(s.observing, Some(3));
+                        }
+                        if hp[2] <= 0. && !death_follow {
+                            assert_eq!(s.observing, Some(0));
+                            cs[3].send(&ClientPacket::Observe {
+                                match_id,
+                                seq: 1,
+                                target: Some(1),
+                            });
+                            death_follow = true;
+                        }
+                        for i in 0..2 {
+                            if done[i] {
+                                continue;
+                            }
+                            let f = s.fighters.iter().find(|f| f.slot == i as u8).unwrap();
+                            let pos = vec2(f.x, f.y);
+                            if pos.distance(center(step[i])) < 5. {
+                                if step[i] == goals[i] {
+                                    done[i] = true;
+                                    println!("seat {i} arrived {pos:?} sim={}", s.time);
+                                } else {
+                                    step[i] = [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y]
+                                        .map(|d| step[i] + d)
+                                        .into_iter()
+                                        .find(|&p| paths[i][index(p)] < paths[i][index(step[i])])
+                                        .unwrap();
+                                }
+                            }
+                            let axis = if done[i] {
+                                Vec2::ZERO
+                            } else {
+                                (center(step[i]) - pos).normalize() * 100.
+                            };
+                            cs[i].send_input(NetInput {
+                                move_x: axis.x as i8,
+                                move_y: axis.y as i8,
+                                aim_x: 1.,
+                                switch_slot: 255,
+                                ..Default::default()
+                            });
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    assert!(
+                        done == [true, true]
+                            && death_follow
+                            && old.0 == 6
+                            && old.2[0] > 0.
+                            && old.2[1] == 0.
+                    );
+                    until(cs, |c| {
+                        c.iter().all(|p| {
+                            p.latest_snapshot.as_ref().is_some_and(|s| {
+                                s.match_ended && s.winner_team == Some(0) && s.alive_count == 1
+                            })
+                        })
+                    });
+                    let dead = cs[3].latest_snapshot.as_ref().unwrap();
+                    assert_eq!((dead.observe_ack, dead.observing), (1, Some(0)));
+                    println!("all 4 clients agree on winner 0, eliminated observer now follows 0");
+                    cs[0].host_return_lobby();
+                    until(cs, |c| c.iter().all(|p| p.pending_return_lobby));
+                }
+            }
+            fn save_frame(lan: bool, label: &str, seed: u64, snap: &WorldSnapshot) {
+                if !lan && let Some(dir) = std::env::var_os("VALLEY_CAPTURE") {
+                    let bytes = encode_packet(&(seed, snap)).unwrap();
+                    std::fs::write(
+                        std::path::PathBuf::from(dir).join(format!("{label}.bin")),
+                        bytes,
+                    )
+                    .unwrap();
+                }
             }
             fn survival_rounds(lan: bool, cs: &mut [NetClient], code: String, mut cfg: RoomConfig) {
                 cs[2].join_as(code, "watch".into(), 0, true);
@@ -546,7 +755,9 @@ mod tests {
                             next = Instant::now() + Duration::from_millis(120);
                             attempt += 1;
                         }
-                        c[..2].iter().all(|p| p.latest_snapshot.as_ref().unwrap().deploy_ack == 1)
+                        c[..2]
+                            .iter()
+                            .all(|p| p.latest_snapshot.as_ref().unwrap().deploy_ack == 1)
                     });
                     assert!(attempt >= 2);
                     println!("lost first guest choice, acknowledged after {attempt} attempts");
@@ -576,7 +787,11 @@ mod tests {
                     );
                     let b = mirror.battle.as_ref().unwrap();
                     let r = b.survival.as_ref().unwrap();
-                    assert_eq!(init.survival_geometry, Some([r.line[0], r.line[1], r.focus].map(|p| p.to_array())));
+                    assert_eq!(
+                        init.survival_geometry,
+                        Some([r.line[0], r.line[1], r.focus].map(|p| p.to_array()))
+                    );
+                    let middle = Vec2::splat(b.board.size() * 0.5);
                     let (k, gun, _) = b
                         .spawn_points
                         .iter()
@@ -586,10 +801,20 @@ mod tests {
                                 .chunks_exact(5)
                                 .map(move |g| (k, g[0], center(p).distance(g[0].pos)))
                         })
-                        .filter(|(k, _, _)| k % 10 != 4)
+                        .filter(|(k, g, _)| *k != 4 && g.pos.distance(middle) > 950.)
                         .min_by(|a, b| a.2.total_cmp(&b.2))
                         .unwrap();
-                    let picks = [k, (k + 10) % 20];
+                    let second = (0..20)
+                        .filter(|&j| j != 4 && center(b.spawn_points[j]).distance(gun.pos) > 1200.)
+                        .min_by_key(|&j| {
+                            b.drops
+                                .iter()
+                                .map(|d| center(b.spawn_points[j]).distance(d.pos) as u32)
+                                .min()
+                                .unwrap()
+                        })
+                        .unwrap();
+                    let picks = [k, second];
                     for (i, c) in cs[..2].iter().enumerate() {
                         c.send(&ClientPacket::Deploy {
                             match_id,
@@ -619,7 +844,8 @@ mod tests {
                             }
                             next = Instant::now() + Duration::from_millis(120);
                         }
-                        c.iter().all(|p| p.latest_snapshot.as_ref().unwrap().alive_count == 2)
+                        c.iter()
+                            .all(|p| p.latest_snapshot.as_ref().unwrap().alive_count == 2)
                     });
                     for c in cs.iter() {
                         let snap = c.latest_snapshot.as_ref().unwrap();
@@ -689,11 +915,84 @@ mod tests {
                             switch_slot: 255,
                             ..Default::default()
                         });
+                        // Wait for the stop packet to settle before switching views.
+                        until(cs, |c| {
+                            c[2].latest_snapshot.as_ref().is_some_and(|s| {
+                                s.fighters
+                                    .iter()
+                                    .any(|f| f.slot == 0 && vec2(f.x, f.y).distance(gun.pos) < 12.)
+                            })
+                        });
+                        let observe = |seq, target| ClientPacket::Observe {
+                            match_id,
+                            seq,
+                            target,
+                        };
+                        assert!(cs[2].latest_snapshot.as_ref().unwrap().drops.is_empty());
+                        cs[0].send(&observe(1, Some(1)));
+                        cs[2].send(&observe(80, Some(255)));
+                        cs[2].send(&observe(81, Some(2)));
+                        cs[2].send(&ClientPacket::Observe {
+                            match_id: match_id + 1,
+                            seq: 82,
+                            target: Some(1),
+                        });
+                        for (seq, target, label) in
+                            [(1, 0, "watch"), (2, 1, "switch"), (3, 0, "return")]
+                        {
+                            let mut next = Instant::now();
+                            until(cs, |c| {
+                                if Instant::now() >= next {
+                                    c[2].send(&observe(seq, Some(target)));
+                                    c[2].send(&observe(seq - 1, Some(1 - target)));
+                                    next = Instant::now() + Duration::from_millis(120);
+                                }
+                                c[2].latest_snapshot.as_ref().is_some_and(|s| {
+                                    s.observe_ack == seq && s.observing == Some(target)
+                                })
+                            });
+                            let s = cs[2].latest_snapshot.as_ref().unwrap();
+                            let player = cs[0].latest_snapshot.as_ref().unwrap();
+                            assert_eq!((player.observing, player.observe_ack), (None, 0));
+                            assert!(player.drops.iter().any(|d| d.id == gun.id));
+                            let f = s.fighters.iter().find(|f| f.slot == target).unwrap();
+                            let pos = vec2(f.x, f.y);
+                            let ids = s.drops.iter().map(|d| d.id).collect::<Vec<_>>();
+                            let expected = b
+                                .drops
+                                .iter()
+                                .filter(|d| d.pos.distance_squared(pos) <= 420. * 420.)
+                                .map(|d| d.id)
+                                .collect::<Vec<_>>();
+                            assert_eq!(ids, expected);
+                            assert_eq!(ids.contains(&gun.id), target == 0);
+                            if target == 0 {
+                                assert!(pos.distance(middle) > 900.);
+                            }
+                            println!(
+                                "{label} viewer=2 target={target} at={pos:?} legacy_center_distance={} ids={ids:?} gun={} bytes={}",
+                                pos.distance(middle),
+                                gun.id,
+                                encode_packet(s).unwrap().len()
+                            );
+                            save_frame(lan, label, last, s);
+                        }
                         let take = ClientPacket::InventoryAction {
                             match_id,
                             seq: 1,
                             action: crate::inventory_action::InventoryAction::Interact,
                         };
+                        cs[2].send(&take);
+                        cs[2].send(&observe(4, Some(0)));
+                        until(cs, |c| {
+                            c[2].latest_snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.observe_ack == 4)
+                        });
+                        let watch = cs[2].latest_snapshot.as_ref().unwrap();
+                        assert_eq!(watch.inventory_ack, 0);
+                        assert!(watch.drops.iter().any(|d| d.id == gun.id));
+                        assert!(watch.local_loadout.iter().all(Option::is_none));
                         cs[0].send(&take);
                         cs[0].send(&take);
                         until(cs, |c| {
@@ -701,6 +1000,23 @@ mod tests {
                                 s.inventory_ack == 1
                                     && s.local_loadout.iter().any(Option::is_some)
                                     && s.drops.iter().all(|d| d.id != gun.id)
+                            })
+                        });
+                        until(cs, |c| {
+                            c[2].latest_snapshot.as_ref().is_some_and(|s| {
+                                s.observing == Some(0) && s.drops.iter().all(|d| d.id != gun.id)
+                            })
+                        });
+                        let watch = cs[2].latest_snapshot.as_ref().unwrap();
+                        println!(
+                            "pickup observer rejected, owner accepted, observer remaining ids={:?}",
+                            watch.drops.iter().map(|d| d.id).collect::<Vec<_>>()
+                        );
+                        save_frame(lan, "taken", last, watch);
+                        cs[2].send(&observe(5, None));
+                        until(cs, |c| {
+                            c[2].latest_snapshot.as_ref().is_some_and(|s| {
+                                s.observe_ack == 5 && s.observing.is_none() && s.drops.is_empty()
                             })
                         });
                         until(cs, |c| {

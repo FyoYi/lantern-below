@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 14;
+pub const PROTOCOL_VERSION: u16 = 15;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -573,6 +573,7 @@ pub enum ClientPacket {
     PrepAction(NetPrepAction),
     ValleyV1,
     ValleyV2,
+    Observe { match_id: u64, seq: u32, target: Option<u8> },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -994,6 +995,8 @@ pub struct LocalMotion {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorldSnapshot {
+    pub observing: Option<u8>,
+    pub observe_ack: u32,
     pub deploy_ack: u32,
     pub alive_count: u8,
     pub match_id: u64,

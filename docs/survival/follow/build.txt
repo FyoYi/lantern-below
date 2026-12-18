@@ -1,0 +1,80 @@
+c-client
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.48s
+
+c-server
+    Blocking waiting for file lock on package cache
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.63s
+
+b-client
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `release` profile [optimized] target(s) in 53.81s
+
+b-server
+    Blocking waiting for file lock on package cache
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `release` profile [optimized] target(s) in 20.51s
+
+replay2-build
+warning: value assigned to `new_rect` is never read
+   --> miniquad\src\native\windows.rs:253:13
+    |
+253 |             new_rect.bottom = new_rect.bottom - new_rect.top + new_y as i32;
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `set_or_replace_display` is never used
+   --> miniquad\src\lib.rs:102:4
+    |
+102 | fn set_or_replace_display(display: native::NativeDisplayData) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `miniquad` (lib) generated 2 warnings
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+   Compiling capture-survival v0.1.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218\target\proof)
+    Finished `release` profile [optimized] target(s) in 32.11s
+
+frame-watch
+udp frame watch tick=218 target=Some(0) ids=[(126, Vec2(1360.0, 3792.0)), (127, Vec2(1232.0, 3792.0)), (128, Vec2(1232.0, 3696.0)), (129, Vec2(1392.0, 3824.0)), (130, Vec2(1168.0, 3760.0)), (137, Vec2(1712.0, 4016.0)), (139, Vec2(1712.0, 3952.0))]
+watch lost=false hp=0
+
+thread '<unnamed>' (6884) panicked at C:\Users\Fyoyi\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\quad-snd-0.2.8\src\wasapi_snd.rs:85:5:
+GetDefaultAudioEndPoint failed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+frame-switch
+udp frame switch tick=220 target=Some(1) ids=[(146, Vec2(2896.0, 3440.0)), (147, Vec2(3024.0, 3440.0)), (148, Vec2(2992.0, 3504.0)), (149, Vec2(3088.0, 3408.0)), (150, Vec2(3120.0, 3504.0))]
+switch lost=false hp=0
+
+thread '<unnamed>' (13768) panicked at C:\Users\Fyoyi\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\quad-snd-0.2.8\src\wasapi_snd.rs:85:5:
+GetDefaultAudioEndPoint failed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+frame-return
+udp frame return tick=222 target=Some(0) ids=[(126, Vec2(1360.0, 3792.0)), (127, Vec2(1232.0, 3792.0)), (128, Vec2(1232.0, 3696.0)), (129, Vec2(1392.0, 3824.0)), (130, Vec2(1168.0, 3760.0)), (137, Vec2(1712.0, 4016.0)), (139, Vec2(1712.0, 3952.0))]
+return lost=false hp=0
+
+thread '<unnamed>' (22696) panicked at C:\Users\Fyoyi\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\quad-snd-0.2.8\src\wasapi_snd.rs:85:5:
+GetDefaultAudioEndPoint failed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+frame-taken
+udp frame taken tick=228 target=Some(0) ids=[(127, Vec2(1232.0, 3792.0)), (128, Vec2(1232.0, 3696.0)), (129, Vec2(1392.0, 3824.0)), (130, Vec2(1168.0, 3760.0)), (137, Vec2(1712.0, 4016.0)), (139, Vec2(1712.0, 3952.0))]
+taken lost=false hp=0
+
+thread '<unnamed>' (27216) panicked at C:\Users\Fyoyi\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\quad-snd-0.2.8\src\wasapi_snd.rs:85:5:
+GetDefaultAudioEndPoint failed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+postformat cargo check --locked --tests
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\valley-survival-20261218)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.11s

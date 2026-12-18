@@ -44,18 +44,93 @@ async fn main() {
     let b = g.battle.as_mut().unwrap();
     let (gun,ammo,k)=b.drops.chunks_exact(5).filter(|ds|matches!(ds[0].item,DropItem::Slot(e) if e.item==SlotItem::Weapon(WeaponKind::Carbine))).flat_map(|ds|b.spawn_points.iter().enumerate().map(move |(k,&p)|(ds[0].pos,ds[1].pos,k,center(p).distance(ds[0].pos)))).min_by(|a,b|a.3.total_cmp(&b.3)).map(|(a,b,k,_)|(a,b,k)).unwrap();
     b.set_human_spawn_choice(SpawnChoice::Point(k));
-    for name in [
-        "deploy",
-        "empty",
-        "menu",
-        "house",
-        "inventory",
-        "map",
-        "storm",
-        "end",
-        "win",
-        "occupied",
-    ] {
+    let frames = std::env::var_os("VALLEY_CAPTURE");
+    let names: &[&str] = if frames.is_some() {
+        &["watch", "switch", "return", "taken"]
+    } else {
+        &[
+            "deploy",
+            "empty",
+            "menu",
+            "house",
+            "inventory",
+            "map",
+            "storm",
+            "end",
+            "win",
+            "occupied",
+        ]
+    };
+    for &name in names {
+        if frames.is_some() && std::env::var("VALLEY_FRAME").is_ok_and(|f| f != name) {
+            continue;
+        }
+        if let Some(dir) = &frames {
+            use lantern_below::{
+                editor::combat::GroundDrop,
+                grenade::Loadout,
+                net::protocol::{WorldSnapshot, decode_packet},
+            };
+            let bytes =
+                std::fs::read(std::path::Path::new(dir).join(format!("{name}.bin"))).unwrap();
+            let (seed, snap): (u64, WorldSnapshot) = decode_packet(&bytes).unwrap();
+            let mut setup = s;
+            setup.seed = seed;
+            setup.fog_of_war = false;
+            // Empty local seat, followed by the two human seats in their wire order.
+            setup.slots[1] = s.slots[0];
+            setup.slots[2] = s.slots[0];
+            g = Box::new(Game::with_tuning(
+                Map::Skirmish(setup),
+                p.tuning,
+                p.targets,
+                p.weapons.clone(),
+            ));
+            let b = g.battle.as_mut().unwrap();
+            b.prep_timer = snap.prep_timer;
+            b.time = snap.time;
+            g.time = snap.time;
+            g.phase = Phase::Fighting;
+            b.fighters[0].as_mut().unwrap().hp = 0.;
+            for f in &snap.fighters {
+                let i = f.slot as usize + 1;
+                b.slot_names[i] = Some(format!("P{}", f.slot + 1));
+                let actor = b.fighters[i].as_mut().unwrap();
+                actor.hp = f.hp;
+                actor.pos = vec2(f.x, f.y);
+                actor.facing = vec2(f.aim_x, f.aim_y);
+                if let Some(SlotItem::Weapon(w)) = f.held {
+                    actor.loadout = Loadout::single_weapon(w);
+                }
+            }
+            if snap.observing == Some(1) {
+                b.next_observer();
+            }
+            assert_eq!(
+                b.observed().unwrap().0,
+                usize::from(snap.observing.unwrap()) + 1
+            );
+            b.drops = snap
+                .drops
+                .iter()
+                .map(|d| GroundDrop {
+                    landing: None,
+                    death: None,
+                    id: d.id,
+                    pos: vec2(d.x, d.y),
+                    origin: vec2(d.x, d.y),
+                    item: d.to_item(),
+                    ttl: d.ttl,
+                    age: d.age,
+                })
+                .collect();
+            println!(
+                "udp frame {name} tick={} target={:?} ids={:?}",
+                snap.tick,
+                snap.observing,
+                b.drops.iter().map(|d| (d.id, d.pos)).collect::<Vec<_>>()
+            );
+        }
         if matches!(name, "win" | "occupied") {
             let mut fixture = s;
             fixture.seed = 541;
@@ -118,6 +193,13 @@ async fn main() {
                 g.update_step(1. / 60., Default::default(), false, false);
             }
             g.refresh_fog();
+        }
+        if frames.is_some() {
+            g.refresh_fog();
+            // Prime numeric glyphs before the first frame of an isolated replay.
+            set_camera(&cam);
+            lantern_below::pixel_text::label("0123456789/", 0., 0., 1., WHITE);
+            set_default_camera();
         }
         let mv = MapView::follow(g.map, g.camera_subject());
         if name == "menu" {

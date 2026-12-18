@@ -1951,8 +1951,12 @@ impl Battle {
     }
 
     pub fn observed(&self) -> Option<(usize, &Fighter)> {
+        self.observed_from(self.observed_slot)
+    }
+
+    pub(crate) fn observed_from(&self, start: usize) -> Option<(usize, &Fighter)> {
         (0..self.fighters.len())
-            .map(|offset| (self.observed_slot + offset) % self.fighters.len())
+            .map(|offset| (start + offset) % self.fighters.len())
             .find_map(|i| {
                 self.fighters[i]
                     .as_ref()

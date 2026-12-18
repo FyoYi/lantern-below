@@ -60,6 +60,7 @@ struct HumanMember {
     ready: bool,
     last_seen: Instant,
     ping_ms: u16,
+    observe: (u32, Option<u8>),
     inventory_seq: u32,
     last_input_seq: u32,
     motion: crate::net::protocol::LocalMotion,
@@ -435,6 +436,7 @@ impl Room {
             h.last_input_seq = 0;
             h.motion = Default::default();
             h.pending_jump = 0;
+            h.observe = (0, None);
             h.inventory_seq = 0;
         }
 
@@ -821,13 +823,20 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         })
         .collect();
 
+    // The client can select only a living seat, never a world coordinate.
+    // Resolve deaths with the same circular order as Battle::observed.
+    let watching = b.survival.is_some()
+        && (human.spectator || b.fighters[ls].as_ref().is_some_and(|f| !f.alive()));
+    let followed = human.observe.1.filter(|_| watching && b.prep_timer <= 0.)
+        .and_then(|slot| b.observed_from(usize::from(slot)));
+    let origin = if watching { followed.map(|(_, f)| f.pos) } else { Some(local_pos) };
     let drops: Vec<NetDrop> = b
         .drops
         .iter()
         .filter(|d| d.landing.is_none())
         .filter(|d| {
             (!fog_of_war && b.survival.is_none())
-                || d.pos.distance_squared(local_pos) <= 420.0 * 420.0
+                || origin.is_some_and(|p| d.pos.distance_squared(p) <= 420.0 * 420.0)
         })
         .map(|d| NetDrop::from_item(d.id, d.pos.x, d.pos.y, d.age, d.ttl, d.item))
         .collect();
@@ -967,6 +976,8 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
                 ..human.motion
             }
         },
+        observing: followed.map(|(i, _)| i as u8),
+        observe_ack: human.observe.0,
         deploy_ack: rm.deploy_seq[ls],
         alive_count: b.survivors() as u8,
         inventory_ack: human.inventory_seq,
@@ -1260,6 +1271,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     last_seen: now,
                                     ping_ms: 0,
                                     spectator: false,
+                                    observe: (0, None),
                                     inventory_seq: 0,
                                     last_input_seq: 0,
                                     motion: Default::default(),
@@ -1350,6 +1362,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 last_seen: now,
                                 ping_ms: 0,
                                 spectator: spectate,
+                                observe: (0, None),
                                 inventory_seq: 0,
                                 last_input_seq: 0,
                                 motion: Default::default(),
@@ -1636,6 +1649,19 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     rm.battle.set_slot_input(slot, input);
                                     rm.battle.set_slot_pointer(slot, ni.pointer());
                                 }
+                            }
+                        }
+                        ClientPacket::Observe { match_id, seq, target } => {
+                            if let Some(room) = addr_to_room.get(&src).and_then(|code| rooms.get_mut(code))
+                                && let Some(h) = room.humans.iter_mut().find(|h| h.addr == src)
+                                && let Some(rm) = room.running.as_ref()
+                                && !rm.ended && rm.match_id == match_id && seq > h.observe.0
+                                && rm.battle.survival.is_some() && rm.battle.prep_timer <= 0.
+                                && (h.spectator || rm.battle.fighters[h.slot].as_ref().is_some_and(|f| !f.alive()))
+                                && target.is_none_or(|slot| rm.battle.fighters.get(usize::from(slot))
+                                    .and_then(Option::as_ref).is_some_and(|f| f.alive()))
+                            {
+                                h.observe = (seq, target);
                             }
                         }
                         ClientPacket::Deploy {
