@@ -76,6 +76,8 @@ pub(crate) fn team_color(team: u8) -> Color {
 
 const SAVE: Rect = Rect::new(69., 3., 79., 18.);
 const LOAD: Rect = Rect::new(152., 3., 81., 18.);
+const MODE_PICK: Rect = Rect::new(388., 48., 83., 17.);
+const MAP_PICK: Rect = Rect::new(239., 3., 107., 18.);
 const SEED_BUTTON: Rect = Rect::new(349., 3., 121., 18.);
 const SEED_CANCEL: Rect = Rect::new(133., 154., 83., 23.);
 const SEED_APPLY: Rect = Rect::new(230., 154., 117., 23.);
@@ -655,7 +657,7 @@ impl Editor {
         self.fog_of_war = !self.online || setup.fog_of_war;
         self.config = setup.config;
         self.rules = if setup.rules.play_mode != PlayMode::TeamDeathmatch
-            && !(self.online && setup.rules.play_mode == PlayMode::ControlPoint)
+            && !((self.online || super::ruins::Ruin::identify(&setup.board).is_some()) && setup.rules.play_mode == PlayMode::ControlPoint)
         {
             let mut r = MatchRules::default();
             r.team_preset = setup.rules.team_preset;
@@ -666,6 +668,9 @@ impl Editor {
         } else {
             setup.rules
         };
+        if super::ruins::Ruin::identify(&self.board).is_some() {
+            self.rules.apply_for_board(&self.board, &self.slots);
+        }
         self.spawn_count = self
             .slots
             .iter()
@@ -731,13 +736,30 @@ impl Editor {
     }
 
     fn randomize_level(&mut self, seed: u64, preserve_loadout: bool) {
+        self.replace_level(None, seed, preserve_loadout);
+    }
+
+    fn replace_level(&mut self, ruin: Option<super::ruins::Ruin>, seed: u64, preserve_loadout: bool) {
         self.brush.push_undo((self.board, self.slots));
         self.seed = seed;
-        let (board, spawns) = Board::generate_level(seed, self.spawn_count);
+        if ruin.is_none() && !self.online && self.rules.play_mode == PlayMode::ControlPoint {
+            self.rules.play_mode = PlayMode::TeamDeathmatch;
+            self.rules.team_preset = TeamPreset::Solo;
+        }
+        let (board, spawns) = ruin.map_or_else(|| Board::generate_level(seed, self.spawn_count),
+            |r| (r.board(), r.points(self.spawn_count)));
         self.board = board;
         let old = self.slots;
         let mut next = default_slots_for_spawns(&spawns);
-        if preserve_loadout {
+        if preserve_loadout && old.iter().filter(|s| s.role != Role::Empty).count() == spawns.len() {
+            next = old;
+            for slot in next.iter_mut().filter(|s| s.role == Role::Empty) {
+                slot.tile = spawns[0];
+            }
+            for (slot, tile) in next.iter_mut().filter(|s| s.role != Role::Empty).zip(spawns) {
+                slot.tile = tile;
+            }
+        } else if preserve_loadout {
             for (i, slot) in next.iter_mut().enumerate() {
                 if slot.role != Role::Empty && old[i].role != Role::Empty {
                     slot.role = old[i].role;
@@ -750,7 +772,7 @@ impl Editor {
             }
         }
         self.slots = next;
-        self.rules.apply_preset(&self.slots);
+        self.rules.apply_for_board(&self.board, &self.slots);
         self.last_line_tile = None;
         self.selected = self
             .slots
@@ -781,7 +803,7 @@ impl Editor {
             }
         }
         self.slots = default_slots_for_spawns(&spawns);
-        self.rules.apply_preset(&self.slots);
+        self.rules.apply_for_board(&self.board, &self.slots);
         self.selected = 0;
         self.last_line_tile = None;
         self.board_dirty = true;
@@ -800,9 +822,21 @@ impl Editor {
             .count()
             .clamp(2, MAX_SLOTS);
         self.spawn_count = active;
-        if tier_side(active) != self.board.side() {
+        if super::ruins::Ruin::identify(&self.board).is_none() && tier_side(active) != self.board.side() {
             self.randomize_level(self.seed, true);
         }
+    }
+
+    fn missing_opposition(&self) -> bool {
+        if self.rules.team_preset != TeamPreset::Custom
+            || self.rules.play_mode != PlayMode::TeamDeathmatch
+            || super::ruins::Ruin::identify(&self.board).is_none()
+        {
+            return false;
+        }
+        let mut teams = self.slots.iter().enumerate().filter(|(_, s)| s.role != Role::Empty)
+            .map(|(i, _)| self.rules.teams[i]);
+        teams.next().is_some_and(|first| teams.all(|t| t == first))
     }
 
     fn can_start(&self, tuning: &Tuning, profiles: &WeaponProfiles) -> bool {
@@ -814,6 +848,7 @@ impl Editor {
             .collect();
         let spawns: Vec<IVec2> = active_slots.iter().map(|s| s.tile).collect();
         active_slots.len() >= 2
+            && !self.missing_opposition()
             && self.board.connected_spawns(&spawns)
             && active_slots.iter().all(|s| {
                 if self.rules.play_mode == PlayMode::ControlPoint || s.role.is_bot() {
@@ -899,6 +934,12 @@ impl Editor {
                     }
                 }
             }
+            return Action::Edit;
+        }
+        if click && MAP_PICK.contains(p) {
+            self.brush.finish(self.board, self.slots);
+            let next = super::ruins::Ruin::next(super::ruins::Ruin::identify(&self.board));
+            self.replace_level(next, self.seed, true);
             return Action::Edit;
         }
         if click && SEED_BUTTON.contains(p) {
@@ -1061,6 +1102,18 @@ impl Editor {
         }
 
         if self.tab == EditorTab::Rules {
+            if MODE_PICK.contains(p) && (super::ruins::Ruin::identify(&self.board).is_some()
+                || self.rules.play_mode == PlayMode::ControlPoint)
+            {
+                self.rules.play_mode = if self.rules.play_mode == PlayMode::ControlPoint {
+                    self.rules.team_preset = TeamPreset::Solo;
+                    PlayMode::TeamDeathmatch
+                } else {
+                    PlayMode::ControlPoint
+                };
+                self.rules.apply_for_board(&self.board, &self.slots);
+                return Action::Edit;
+            }
             let active_cnt = self.active_spawns().len();
             if self.rules.play_mode == PlayMode::TeamDeathmatch {
                 let presets = [
@@ -1085,7 +1138,7 @@ impl Editor {
                             ));
                         } else {
                             self.rules.team_preset = preset_kind;
-                            self.rules.apply_preset(&self.slots);
+                            self.rules.apply_for_board(&self.board, &self.slots);
                         }
                         return Action::Edit;
                     }
@@ -1139,12 +1192,12 @@ impl Editor {
         if self.tab == EditorTab::Map {
             if SPAWN_DEC.contains(p) && self.spawn_count > 2 {
                 self.spawn_count -= 1;
-                self.randomize_level(self.seed, true);
+                self.replace_level(super::ruins::Ruin::identify(&self.board), self.seed, true);
                 return Action::Edit;
             }
             if SPAWN_INC.contains(p) && self.spawn_count < MAX_SLOTS {
                 self.spawn_count += 1;
-                self.randomize_level(self.seed, true);
+                self.replace_level(super::ruins::Ruin::identify(&self.board), self.seed, true);
                 return Action::Edit;
             }
             if RANDOM_LEVEL.contains(p) {
@@ -1267,7 +1320,7 @@ impl Editor {
         }
         if count_changed {
             self.sync_tier_if_crossed();
-            self.rules.apply_preset(&self.slots);
+            self.rules.apply_for_board(&self.board, &self.slots);
         }
         if self.slots[i].role.is_bot() {
             let authors = crate::bots::list_packages();
@@ -1314,7 +1367,8 @@ impl Editor {
                 }
             }
         }
-        if self.slots[i].role != Role::Empty && (TEAM_DEC.contains(p) || TEAM_INC.contains(p)) {
+        if !(self.rules.play_mode == PlayMode::ControlPoint && super::ruins::Ruin::identify(&self.board).is_some())
+            && self.slots[i].role != Role::Empty && (TEAM_DEC.contains(p) || TEAM_INC.contains(p)) {
             let max_teams = if self.rules.play_mode == PlayMode::ControlPoint {
                 2u8
             } else {
@@ -1372,19 +1426,10 @@ impl Editor {
         fitted_button(SAVE, tr("SAVE", "保存布置"), p, false, true);
         fitted_button(LOAD, tr("LOAD", "读取布置"), p, false, true);
 
-        let slot_col = ACCENTS[self.selected];
-        let head = match self.slots[self.selected].role.author() {
-            Some(author) => format!(
-                "{} {} · {}",
-                tr("Spawn", "角位"),
-                IDS[self.selected],
-                crate::view::short_bot_label(author)
-            ),
-            None => format!("{} {}", tr("Spawn", "角位"), IDS[self.selected]),
-        };
-        draw_circle(246.5, 11.5, 2.3, slot_col);
-        fitted(&head, 252., 7.5, 92., slot_col);
-
+        let ruin = super::ruins::Ruin::identify(&self.board);
+        let text = ruin.map_or_else(|| tr("Presets >", "预设地图 >").to_owned(),
+            |r| format!("{} > {}", r.title(), if super::ruins::Ruin::next(ruin).is_none() { tr("Random", "随机") } else { "" }));
+        fitted_button(MAP_PICK, &text, p, ruin.is_some(), true);
         let seed_hov = SEED_BUTTON.contains(p);
         draw_rectangle(
             SEED_BUTTON.x,
@@ -1402,7 +1447,7 @@ impl Editor {
             },
         );
         fitted(
-            &format!("# {}", self.seed),
+            &ruin.map_or_else(|| format!("# {}", self.seed), |r| r.hint().to_owned()),
             SEED_BUTTON.x + 6.,
             SEED_BUTTON.y + 4.5,
             SEED_BUTTON.w - 12.,
@@ -1598,7 +1643,8 @@ impl Editor {
                 MUTED
             };
             label_shadow(tr("Faction", "阵营"), 246., 204.5, 0.88, MUTED);
-            button(TEAM_DEC, "<", p, false, has_role);
+            let adjustable = has_role && !(ruin.is_some() && self.rules.play_mode == PlayMode::ControlPoint);
+            button(TEAM_DEC, "<", p, false, adjustable);
             draw_rectangle(TEAM_BOX.x, TEAM_BOX.y, TEAM_BOX.w, TEAM_BOX.h, WELL_BG);
             if has_role {
                 draw_hgrad_rect(
@@ -1639,7 +1685,7 @@ impl Editor {
                 TEAM_BOX.w - 16.,
                 t_color,
             );
-            button(TEAM_INC, ">", p, false, has_role);
+            button(TEAM_INC, ">", p, false, adjustable);
 
             let err_hint = if !self.board.connected_spawns(&active_spawns) && active_spawns.len() >= 2 {
                 Some(tr(
@@ -1771,12 +1817,16 @@ impl Editor {
         } else {
             let is_tdm = self.rules.play_mode == PlayMode::TeamDeathmatch;
             fitted(
-                tr("Team Mode (1P / 2P / 4P)", "组队模式（1人 / 2人 / 4人）"),
+                if is_tdm { tr("Team size", "组队模式") } else { tr("Two teams", "占点 · 双方") },
                 246.,
                 52.,
                 224.,
                 MUTED,
             );
+            if ruin.is_some() || !is_tdm {
+                fitted_button(MODE_PICK, if is_tdm { tr("TDM >", "团竞 > 占点") }
+                    else { tr("Control >", "占点 > 团竞") }, p, false, true);
+            }
             let preset_trough = Rect::new(245., 68., 226., 23.);
             draw_rectangle(
                 preset_trough.x,
@@ -1898,7 +1948,9 @@ impl Editor {
         let status_bar = Rect::new(9., 252., 224., 14.);
         draw_rectangle(status_bar.x, status_bar.y, status_bar.w, status_bar.h, WELL_BG);
         draw_hairline_rect(status_bar, HAIRLINE);
-        let status = if self.tab == EditorTab::Map {
+        let status = if self.missing_opposition() {
+            tr("Select at least two teams", "请分配至少两支队伍").to_owned()
+        } else if self.tab == EditorTab::Map {
             format!(
                 "{}%  ·  {}/{}P  ·  {}",
                 self.board.density(),
@@ -1912,7 +1964,7 @@ impl Editor {
                 self.board.density(),
                 active_spawns.len(),
                 MAX_SLOTS,
-                tr("CYAN = SPAWN POINTS", "青圈为开局随机出生点")
+                tr("CYAN = SPAWN POINTS", "青圈为可选出生点")
             )
         } else {
             format!(

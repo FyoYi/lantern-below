@@ -119,6 +119,17 @@ impl MatchRules {
         }
     }
 
+    pub fn apply_for_board(&mut self, board: &Board, slots: &[Slot; MAX_SLOTS]) {
+        self.apply_preset(slots);
+        // Control scoring has exactly two counters. Large ruins still need two sides.
+        if self.play_mode == PlayMode::ControlPoint && super::ruins::Ruin::identify(board).is_some() {
+            let active = slots.iter().filter(|s| s.role != Role::Empty).count();
+            for (rank, (i, _)) in slots.iter().enumerate().filter(|(_, s)| s.role != Role::Empty).enumerate() {
+                self.teams[i] = u8::from(rank >= active.div_ceil(2));
+            }
+        }
+    }
+
     pub fn apply_preset(&mut self, slots: &[Slot; MAX_SLOTS]) {
         let active: Vec<usize> = (0..MAX_SLOTS)
             .filter(|&i| slots[i].role != Role::Empty)
@@ -1097,6 +1108,7 @@ pub struct SupplyCrate {
 }
 
 pub struct Battle {
+    ruin: Option<super::ruins::Ruin>,
     pub facility: Option<Box<facility::Facility>>,
     pub board: Board,
     pub board_version: u32,
@@ -1209,7 +1221,7 @@ impl Battle {
         profiles: &WeaponProfiles,
     ) -> Self {
         if rules.play_mode != PlayMode::Legacy {
-            rules.apply_preset(&slots);
+            rules.apply_for_board(&board, &slots);
             config.mode = match rules.play_mode {
                 PlayMode::TeamDeathmatch => MatchMode::LoadoutDeathmatch,
                 PlayMode::ControlPoint => MatchMode::LoadoutDeathmatch,
@@ -1296,6 +1308,19 @@ impl Battle {
             }
         }
 
+        let ruin = super::ruins::Ruin::identify(&board).filter(|_| !spawn_points.is_empty());
+        if ruin.is_some() {
+            // Deal across teams first, then seat order. Opposing squads get mirrored pairs.
+            let mut order: Vec<_> = (0..MAX_SLOTS).filter(|&i| slots[i].role != Role::Empty).collect();
+            order.sort_by_key(|&i| (
+                (0..i).filter(|&j| slots[j].role != Role::Empty && rules.teams[j] == rules.teams[i]).count(),
+                rules.teams[i],
+            ));
+            for (idx, i) in order.into_iter().enumerate() {
+                selected_spawn[i] = Some(SpawnChoice::Point(idx));
+                slots[i].tile = spawn_points[idx];
+            }
+        }
         let fighters = std::array::from_fn(|i| {
             let mut slot = slots[i];
             if slot.role == Role::Empty {
@@ -1412,6 +1437,7 @@ impl Battle {
         let rng_state = seed ^ 0x9e37_79b9_7f4a_7c15;
         let crate_timer = (f32::from(config.crate_interval.max(1)) * 0.4).min(5.0);
         let mut battle = Self {
+            ruin,
             facility: None,
             board,
             board_version: 0,
@@ -3713,6 +3739,26 @@ impl Battle {
                 }
             }
             Some(SpawnChoice::Point(idx)) if idx < self.spawn_points.len() => {
+                if self.ruin.is_some() {
+                    let safe = |tile| {
+                        let p = center(tile);
+                        self.grenades.point_in_fire(p, RADIUS).is_none()
+                            && self.fighters.iter().enumerate().all(|(j, f)| {
+                                j == slot_idx || f.as_ref().is_none_or(|f| f.hp <= 0. ||
+                                    (f.pos.distance(p) > RADIUS * 2. &&
+                                     (self.same_team(slot_idx, j) || (f.pos.distance(p) >= 96.
+                                      && !fog::has_line_of_sight(&self.board, p, f.pos, true)))))
+                            })
+                    };
+                    if let Some(k) = (0..self.spawn_points.len()).map(|i| (idx+i)%self.spawn_points.len())
+                        .find(|&k| safe(self.spawn_points[k])) {
+                        self.selected_spawn[slot_idx] = Some(SpawnChoice::Point(k));
+                        return self.spawn_points[k];
+                    }
+                    let k = self.pick_safest_spawn_point_idx(slot_idx);
+                    self.selected_spawn[slot_idx] = Some(SpawnChoice::Point(k));
+                    return self.nearest_open_tile_to(self.spawn_points[k], true).unwrap_or(self.spawn_points[k]);
+                }
                 let anchor = self.spawn_points[idx];
                 if let Some(t) = self.nearest_open_tile_to(anchor, true) {
                     return t;
@@ -3855,7 +3901,14 @@ impl Battle {
                 candidates.push((imbalance + center_bias, p));
             }
         }
-        let pos = if candidates.is_empty() {
+        let altars = [0., -6., 6., -12., 12.].map(|y| world_mid + vec2(0., y * super::board::TILE));
+        let altar = self.ruin.and_then(|_| altars.into_iter().find(|p| {
+            avoid_pos.is_none_or(|a| p.distance(a) >= radius * 1.4)
+                && self.zones.iter().all(|z| z.pos.distance(*p) >= radius * 2.1)
+        }));
+        let pos = if let Some(p) = altar {
+            p
+        } else if candidates.is_empty() {
             world_mid
         } else {
             candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -4011,6 +4064,7 @@ impl Battle {
             for x in 0..side {
                 let tile = ivec2(x, y);
                 if self.board.cell_kind(tile) == CellKind::Floor
+                    && (self.ruin.is_none() || x.min(y).min(side-1-x).min(side-1-y) >= 6)
                     && !self.crates.iter().any(|c| c.tile == tile)
                 {
                     floor_tiles.push(tile);
@@ -4441,7 +4495,7 @@ impl Battle {
             if self.rules.play_mode == PlayMode::TeamDeathmatch {
                 self.init_tdm_bot_loadout(i);
             }
-            if !self.spawn_points.is_empty() {
+            if self.ruin.is_none() && !self.spawn_points.is_empty() {
                 let ally_choices: Vec<usize> = (0..MAX_SLOTS)
                     .filter(|&j| j != i && self.fighters[j].is_some() && self.same_team(i, j))
                     .filter_map(|j| match self.selected_spawn[j] {
@@ -6748,6 +6802,7 @@ pub fn tactical_spawn_count(player_count: usize) -> usize {
 }
 
 pub fn preview_random_spawn_points(board: &Board, player_count: usize, seed: u64) -> Vec<IVec2> {
+    if let Some(r) = super::ruins::Ruin::identify(board) { return r.points(player_count); }
     let mut rng = seed ^ 0x517c_c1b7_2722_0a95;
     if rng == 0 {
         rng = 1;
@@ -8778,6 +8833,58 @@ mod tests {
         }
         assert!(battle.is_finished());
         assert_eq!(battle.winning_team(), Some(0));
+    }
+
+    #[test]
+    fn ruins_human_rounds() {
+        for ruin in crate::editor::ruins::Ruin::ALL {
+            for mode in [PlayMode::TeamDeathmatch, PlayMode::ControlPoint] {
+                for count in [2, 3, 4, 7, 8, 9, 16, 17, 24, 32] {
+                    let mut slots = test_slots();
+                    for (slot, tile) in slots.iter_mut().zip(ruin.points(count)) {
+                        slot.role = Role::Human;
+                        slot.tile = tile;
+                    }
+                    let rules = MatchRules { play_mode: mode, zone_count: 3, ..Default::default() };
+                    let config = MatchConfig { target_kills: 2, ..Default::default() };
+                    let mut b = Battle::new_with_rules(ruin.board(), slots, config, rules, 77,
+                        &Tuning::default(), &WeaponProfiles::default());
+                    b.enable_server_authoritative();
+                    if mode == PlayMode::ControlPoint {
+                        assert_eq!(b.active_teams().len(), 2);
+                        assert_eq!(b.zones.len(), 3);
+                        assert!(b.zones.iter().all(|z| !b.board.blocked(z.pos, RADIUS)));
+                    } else {
+                        for i in 0..count { assert!(b.request_slot_respawn(i)); }
+                    }
+                    b.update(None, 1./60.);
+                    for i in 0..count {
+                        let f = b.fighters[i].as_ref().unwrap();
+                        assert!(f.hp > 0. && !b.board.blocked(f.pos, RADIUS));
+                        assert!(b.fighters[..i].iter().flatten().all(|o| o.pos.distance(f.pos) > 2.*RADIUS));
+                    }
+                    if count != 2 { continue; }
+                    b.fighters[0].as_mut().unwrap().invuln_timer = 0.;
+                    assert!(b.score_hit(1, 0, 25000, Vec2::X, DamageSource::Bullet) > 0);
+                    assert!(!b.request_slot_respawn(0));
+                    for _ in 0..320 { b.update(None, 1./60.); }
+                    assert!(b.set_slot_spawn_choice(0, SpawnChoice::Point(1)));
+                    assert!(b.request_slot_respawn(0));
+                    b.update(None, 1./60.);
+                    assert_eq!(b.fighters[0].as_ref().unwrap().pos, center(b.spawn_points[0]));
+                    if mode == PlayMode::ControlPoint {
+                        b.fighters[1].as_mut().unwrap().pos = b.zones[0].pos;
+                        b.team_scores[1] = crate::balance::combat_balance().cp_target_score - 0.01;
+                        b.update(None, 1./60.);
+                    } else {
+                        b.fighters[0].as_mut().unwrap().invuln_timer = 0.;
+                        b.score_hit(1, 0, 25000, Vec2::X, DamageSource::Bullet);
+                    }
+                    assert!(b.is_finished());
+                    assert_eq!(b.winning_team(), Some(1));
+                }
+            }
+        }
     }
 
     include!("combat/balance_tests.rs");

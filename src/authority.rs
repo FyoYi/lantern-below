@@ -343,9 +343,10 @@ impl Room {
         }
         rules.spawn_point_count = (desired_players as u8).clamp(4, 16);
         if self.config.control_point
+            || crate::editor::ruins::Ruin::identify(&board).is_some()
             || rules.team_preset != crate::editor::combat::TeamPreset::Custom
         {
-            rules.apply_preset(&slots);
+            rules.apply_for_board(&board, &slots);
             // Sync computed teams back into lobby & MatchSlotMeta!
             for m in &mut meta_slots {
                 m.team = rules.teams[usize::from(m.slot)];
@@ -381,11 +382,12 @@ impl Room {
             profiles.clone(),
         ));
         let battle = world.battle.as_mut().expect("skirmish world");
-        if self.custom_map.is_some() {
+        let authored = crate::editor::ruins::Ruin::identify(&board).is_some();
+        if self.custom_map.is_some() && !authored {
             battle.spawn_points = spawn_tiles;
         }
         // Single-player defaults every human to point zero. Spread online defaults over available spawns.
-        if !battle.spawn_points.is_empty() {
+        if !authored && !battle.spawn_points.is_empty() {
             for (i, h) in self.humans.iter().filter(|h| !h.spectator).enumerate() {
                 battle.selected_spawn[h.slot] =
                     Some(crate::editor::combat::SpawnChoice::Point(
@@ -1421,6 +1423,20 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     continue;
                                 }
                                 let p = room.package.p.clone();
+                                if !room.config.control_point
+                                    && team_preset_from_u8(room.config.team_preset) == crate::editor::TeamPreset::Custom
+                                    && let Some(map) = &room.custom_map
+                                    && map.decode().is_some_and(|(b,_)| crate::editor::ruins::Ruin::identify(&b).is_some())
+                                {
+                                    let max_team = (room.humans.iter().filter(|h| !h.spectator).count() + room.bots.len() - 1) as u8;
+                                    let mut teams = room.humans.iter().filter(|h| !h.spectator).map(|h| h.team)
+                                        .chain(room.bots.iter().map(|b| b.team)).enumerate()
+                                        .map(|(i,t)| map.deployment.as_ref().map_or(t, |d| d.positions[i].2).min(max_team));
+                                    if teams.next().is_some_and(|first| teams.all(|t| t == first)) {
+                                        send_pkt(&socket, src, &ServerPacket::Error("请分配至少两支队伍".into()));
+                                        continue;
+                                    }
+                                }
                                 let inits = room.start_match(&p.tuning, &p.weapons);
                                 println!(
                                     "[room {code}] match started ({} humans + {} bots, seed={})",

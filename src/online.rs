@@ -1796,6 +1796,8 @@ impl OnlineController {
             .as_ref()
             .and_then(crate::net::protocol::CustomMap::decode)
         {
+            let spawns = crate::editor::ruins::Ruin::identify(&board).map_or(spawns, |r|
+                r.points(lobby.slots.iter().filter(|s| !s.spectator).count()));
             self.preview_board = Some((lobby.config.seed, 0, board, spawns));
         } else if need_regen {
             let (b, sp) = Board::generate_level(lobby.config.seed, desired_players);
@@ -1808,7 +1810,7 @@ impl OnlineController {
         draw_hairline_rect(map_box, with_alpha(BORDER_GOLD, 0.5));
         if let Some((_, _, ref pb, ref spawns)) = self.preview_board {
             let side = pb.side().max(1) as f32;
-            let cpx = map_box.w / side;
+            let cpx = (map_box.w - 11.) / side;
             for ty in 0..pb.side() as i32 {
                 for tx in 0..pb.side() as i32 {
                     let kind = pb.cell_kind(ivec2(tx, ty));
@@ -1827,7 +1829,7 @@ impl OnlineController {
                         CellKind::StoneHigh | CellKind::Boundary => color_u8!(66, 78, 86, 255),
                     };
                     draw_rectangle(
-                        map_box.x + tx as f32 * cpx,
+                        map_box.x + 5.5 + tx as f32 * cpx,
                         map_box.y + ty as f32 * cpx,
                         cpx.ceil(),
                         cpx.ceil(),
@@ -1836,7 +1838,7 @@ impl OnlineController {
                 }
             }
             for (idx, sp) in spawns.iter().enumerate() {
-                let cx = map_box.x + (sp.x as f32 + 0.5) * cpx;
+                let cx = map_box.x + 5.5 + (sp.x as f32 + 0.5) * cpx;
                 let cy = map_box.y + (sp.y as f32 + 0.5) * cpx;
                 draw_circle(cx, cy, 4.2, color_u8!(12, 26, 36, 220));
                 draw_circle_lines(cx, cy, 4.2, 0.9, AQUA);
@@ -1844,7 +1846,9 @@ impl OnlineController {
                 let nw = width(&num, 0.40);
                 label(&num, cx - nw * 0.5, cy - 2.6, 0.40, IVORY);
             }
-            let meta = format!("{}x{} · {}出生点", pb.side(), pb.side(), spawns.len());
+            let meta = crate::editor::ruins::Ruin::identify(pb).map_or_else(
+                || format!("{}x{} · {}出生点", pb.side(), pb.side(), spawns.len()), |r| r.hint().to_owned());
+            draw_rectangle(map_box.x, map_box.bottom()-10., map_box.w, 10., color_u8!(8,12,18,230));
             label(&meta, map_box.x + 3.0, map_box.bottom() - 9.0, 0.44, AQUA);
         }
 
@@ -2011,7 +2015,14 @@ impl OnlineController {
             let mode_r = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 4.0, 46.0, 14.0);
             let (hm, _) = rpg_button(mode_r, "切换", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9105);
             if hm {
-                cfg.team_preset = (cfg.team_preset + 1) % 4;
+                let count = lobby.slots.iter().filter(|s| !s.spectator).count();
+                loop {
+                    cfg.team_preset = (cfg.team_preset + 1) % 4;
+                    if self.preview_board.as_ref().is_none_or(|(_,_,b,_)| crate::editor::ruins::Ruin::identify(b).is_none())
+                        || cfg.team_preset != 1 && cfg.team_preset != 2
+                        || cfg.team_preset == 1 && count >= 4
+                        || cfg.team_preset == 2 && count >= 8 { break; }
+                }
                 cfg_changed = true;
             }
         }
@@ -2037,7 +2048,18 @@ impl OnlineController {
             }
         }
 
-        label(&format!("地图种子: {}", cfg.seed % 1_000_000), cfg_box.x + 6.0, cfg_box.y + 44.0, 0.54, MUTED);
+        use crate::editor::ruins::Ruin;
+        let ruin = self.preview_board.as_ref().and_then(|(_,_,b,_)| Ruin::identify(b));
+        let caption = ruin.map_or_else(|| if lobby.custom_map.is_some() { "自制图".into() }
+            else { format!("随机 #{}", cfg.seed % 1_000_000) }, |r| r.title().to_owned());
+        label(&caption, cfg_box.x + 4., cfg_box.y + 44., 0.50, AQUA);
+        if lobby.is_host {
+            let pick = Rect::new(cfg_box.right()-93., cfg_box.y+41., 39., 14.);
+            if rpg_button(pick, "预设 >", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9160).0
+                && let Some(c) = &self.client {
+                c.send(&crate::net::protocol::ClientPacket::HostSetCustomMap(Ruin::next(ruin).unwrap_or(Ruin::Kiln).packet()));
+            }
+        }
         if lobby.is_host {
             let sr = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 41.0, 46.0, 14.0);
             let (hs, _) = rpg_button(sr, "随机图", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9108);
@@ -2174,7 +2196,7 @@ impl OnlineController {
             {
                 self.preset = (self.preset + 1) % crate::editor::preset::COUNT;
             }
-            if lobby.custom_map.is_some() && self.client.as_ref().is_none_or(|c| c.last_error.is_none()) {
+            if ruin.is_none() && lobby.custom_map.is_some() && self.client.as_ref().is_none_or(|c| c.last_error.is_none()) {
                 label_shadow("布置已应用 · 角色按房间分配，护甲和装备遵循模式规则", panel.x + 8., panel.bottom() - 10., 0.48, GOLD);
             }
         }

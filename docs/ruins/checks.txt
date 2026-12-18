@@ -1,0 +1,59 @@
+client-final     Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.80s
+server-final     Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.83s
+release-final     Finished `release` profile [optimized] target(s) in 1m 07s
+server-release-final     Finished `release` profile [optimized] target(s) in 26.22s
+lantern-below.exe SHA256 56b7c44be6d5e74e8fa644d36611bf604542852a0478667d98dbff78a84e1053
+lantern-server.exe SHA256 4c87f250bc7f1fa2fb1666ac161cee576ee6981e5523a52adc833013fad420a1
+4 picks + CP and 3 zones + 4 start clicks OK
+4 input packets OK
+headless
+running 3 tests
+test editor::combat::tests::gun_lab_humans ... ok
+test editor::combat::tests::ruins_human_rounds ... ok
+test editor::combat::tests::server_authoritative_control_death_respawn_and_finish ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 265 filtered out; finished in 0.54s
+verified
+running 38 tests
+test arena::tests::training_camera_follows_and_maps_mouse_positions_in_world_space ... ok
+test audio::training_stereo_pcm ... ok
+test client_app::training_skin_and_career ... ok
+test editor::combat::facility::training_facility::acoustic ... ok
+test editor::combat::facility::training_facility::arena ... ok
+test editor::combat::facility::training_facility::armor_and_windows ... ok
+test editor::combat::facility::training_facility::interleaved_rounds ... ok
+test editor::combat::facility::training_facility::isolation_and_angle ... ok
+test editor::combat::facility::training_facility::navigation_supply ... ok
+test editor::combat::facility::training_facility::performance ... ok
+test editor::combat::facility::training_facility::range_long ... ok
+test editor::combat::facility::training_facility::range_shots ... ok
+test editor::combat::facility::training_facility::routes_cadence_and_visibility ... ok
+test editor::combat::facility::training_facility::training_classic_bullseyes ... ok
+test editor::combat::facility::training_facility::training_hunt ... ok
+test editor::combat::facility::training_facility::training_real_consumption_outside_facility ... ok
+test editor::combat::facility::training_facility::training_retreat ... ok
+test editor::combat::facility::training_facility::training_stable_racks ... ok
+test editor::combat::facility::training_facility::training_supplies ... ok
+test editor::combat::facility::training_facility::training_throwables ... ok
+test editor::combat::facility::training_facility::training_vests_and_vision ... ok
+test editor::combat::facility::training_facility::utility ... ok
+test game::play_trace::ballistic_training_pause_and_edge ... ok
+test game::play_trace::udp::ballistic_udp ... ok
+test game::tests::a_moving_training_target_reports_damage_at_its_current_position ... ok
+test game::tests::carbine_dry_fire_aim_wall_hit_and_training_targets_emit_sound_cues ... ok
+test game::tests::frost_training_magnum_reload ... ok
+test game::tests::training_ammo_racks_attachment_stands_crossbow_and_dev_slot_locks ... ok
+test game::tests::training_range_tracks_near_and_far_hits_without_enemy_waves ... ok
+test game::tests::training_spear_throw_empties_hands_and_lands_as_a_timed_pickup ... ok
+test game::tests::training_weapon_swaps_and_bench_refills_have_separate_timers ... ok
+test online::training_match_armor_snapshot ... ok
+test training::tests::moving_targets_patrol_back_and_forth_while_fixed_targets_stay_put ... ok
+test training::tests::seconds_damage_expires_without_changing_the_total ... ok
+test training::tests::target_armor_absorbs_by_source_and_resets_on_recovery ... ok
+test view::facility::training_map_scaled_input ... ok
+test view::facility::training_nav_hit_and_export ... ok
+test view::training_and_match_durability ... ok
+
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 314 filtered out; finished in 76.82s
+final-tests
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 343 filtered out; finished in 27.95s
