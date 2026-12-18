@@ -14,7 +14,7 @@ pub fn swatch(side: usize, x: i32, y: i32) -> Color {
         b'p' => 0x98855f,
         b'g' => 0x59794b,
         b'u' => 0x335747,
-        b'm' => 0x6f8854,
+        b'm' => 0x87ae48,
         b'l' => 0x72472a,
         b't' => 0x203f37,
         b'o' | b'k' | b'#' => 0x617376,
@@ -22,7 +22,7 @@ pub fn swatch(side: usize, x: i32, y: i32) -> Color {
         b'G' => 0x86e2e3,
         b'd' => 0xffbf43,
         b'i' | b'c' | b'b' => 0x593c34,
-        b'f' => 0x888042,
+        b'f' => 0xc69d40,
         _ => 0x45654b,
     })
 }
@@ -158,13 +158,28 @@ pub fn ground(side: usize, p: IVec2) {
                     );
                 }
             }
-            if a == b'f' {
-                for j in 0..4 {
-                    let u = j as f32 * 8.;
-                    r(u, 0., 3., 32., 0x4e4f2e);
-                    for v in [4., 14., 24.] {
-                        r(u + 3., v, 5., 3., 0xc3993f);
-                        r(u + 4., v - 3., 2., 4., 0xf2cf61);
+            if crate::editor::delta::cover(side, p) {
+                let straw = a == b'f';
+                let (shade, stalk, tip) = if straw {
+                    (0x67431f, 0xc18a32, 0xffdb73)
+                } else {
+                    (0x213d29, 0x58822c, 0xaed754)
+                };
+                for row in 0..3 {
+                    for col in 0..4 {
+                        let u = col as f32 * 8. + rand(3);
+                        let v = row as f32 * 10. + 10.;
+                        r(u, v - 6., 7., 8., shade);
+                        for n in 0..3 {
+                            let h = 7. + rand(7);
+                            let blade = u + n as f32 * 2.;
+                            r(blade, v - h, 2., h, stalk);
+                            r(blade + n as f32 - 1., v - h - 2., 2., 5., tip);
+                            if straw {
+                                r(blade, v - h, 3., 2., tip);
+                            }
+                        }
+                        if straw { r(u, v - 4., 6., 2., shade); }
                     }
                 }
             }

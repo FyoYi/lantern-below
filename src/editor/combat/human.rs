@@ -109,6 +109,7 @@ impl HumanSeat {
             dt,
             controls,
         );
+        f.cover.sample(p, controls, attack.is_some());
         let _muzzle = crate::gun_settings::spread_scope(seed, slot, launch, true);
         self.rounds.clear();
         self.blocked = None;

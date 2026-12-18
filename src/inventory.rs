@@ -191,6 +191,7 @@ pub struct BagEntry {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq)]
 pub struct PlayerInventory {
     #[serde(default)]
     pub survival: bool,

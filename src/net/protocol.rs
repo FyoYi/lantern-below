@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 17;
+pub const PROTOCOL_VERSION: u16 = 18;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -605,6 +605,7 @@ pub struct MatchInit {
 }
 
 // Fighter visual flags
+pub const F_CONCEALED: u8 = 1 << 7;
 pub const F_RUNNING: u8 = 1 << 0;
 pub const F_RELOADING: u8 = 1 << 1;
 pub const F_AIMING: u8 = 1 << 2;

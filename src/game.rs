@@ -2058,6 +2058,7 @@ impl Game {
                     .flatten()
                     .find(|f| f.slot.role == crate::editor::Role::Human)
                 {
+                    f.cover.sample(&self.player, combat_controls, attack.is_some());
                     f.inventory.clone_from(&self.player.inventory);
                 }
                 self.player.save_active_ammo();
@@ -2085,6 +2086,7 @@ impl Game {
                 dt,
                 allow_ai_think,
             );
+            b.advance_cover(dt);
             if !dedicated
                 && b.survival.is_some()
                 && self.player.health == 0
@@ -3648,10 +3650,12 @@ impl Game {
         // The slot already owns this item. Recovery only makes it usable again,
         // even when another slot is selected or the backpack has no room.
         if self.player.loadout.thrown && b.recover_personal_throw().is_some() {
+            b.reveal_inventory_owner();
             self.player.loadout.thrown = false;
             return;
         }
         if let Some((at, picked_opt, opened_crate)) = b.take_nearest_human_interact() {
+            b.reveal_inventory_owner();
             if let Some(picked) = picked_opt {
                 match picked {
                     crate::editor::combat::DropItem::Slot(entry)

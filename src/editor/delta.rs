@@ -134,6 +134,11 @@ pub fn art(x: i32, y: i32) -> u8 {
 }
 
 // V1 saves carry their complete board. Retain the old material layer separately.
+pub fn cover(side: usize, t: IVec2) -> bool {
+    matches!(side, 193 | 255) && t.x >= 0 && t.y >= 0 && t.x < side as i32 && t.y < side as i32
+        && matches!(material(side, t.x, t.y), b'f' | b'm')
+}
+
 pub fn material(side: usize, x: i32, y: i32) -> u8 {
     if side == 193 {
         static OLD: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();

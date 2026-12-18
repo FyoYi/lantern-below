@@ -500,7 +500,7 @@ fn generate_room_code(rng: &mut u64, existing: &HashMap<String, Room>) -> String
     "ROOM".to_owned()
 }
 
-fn net_input_to_bot_input(ni: NetInput) -> BotInput {
+pub fn net_input_to_seat(ni: NetInput) -> BotInput {
     let throw_grenade = ni.throw_target().map(|target| GrenadeThrow {
         kind: grenade_from_u8(ni.throw_kind),
         target,
@@ -535,7 +535,8 @@ fn net_input_to_bot_input(ni: NetInput) -> BotInput {
     }
 }
 
-fn fighter_visible_to_team(battle: &Battle, viewer_slot: usize, target_slot: usize, fog_enabled: bool) -> bool {
+pub(crate) fn fighter_visible_to_team(battle: &Battle, viewer_slot: usize, target_slot: usize, fog_enabled: bool) -> bool {
+    if battle.hidden_from(viewer_slot, target_slot) { return false; }
     if !fog_enabled || battle.same_team(viewer_slot, target_slot) {
         return true;
     }
@@ -583,7 +584,7 @@ fn visible_point(battle: &Battle, viewer_slot: usize, point: Vec2) -> bool {
 
 pub(crate) fn snapshot_fighter(i: usize, f: &crate::editor::combat::Fighter) -> NetFighter {
     let frame = f.animation.frame();
-    let mut flags = 0u8;
+    let mut flags = if f.concealed() { crate::net::protocol::F_CONCEALED } else { 0 };
     if f.is_running() {
         flags |= F_RUNNING;
     }
@@ -734,7 +735,9 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         };
         let is_self = i == ls;
         let is_ally = b.same_team(ls, i);
-        let visible = is_self
+        let visible = human.spectator
+            || (b.survival.is_some() && b.fighters[ls].as_ref().is_some_and(|v| !v.alive()))
+            || is_self
             || is_ally
             || rm.ended
             || fighter_visible_to_team(b, ls, i, fog_of_war);
@@ -1678,7 +1681,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     if ni.flags & INPUT_DROP_SPARE != 0 {
                                         rm.battle.drop_slot_spare_weapon(slot);
                                     }
-                                    let mut input = net_input_to_bot_input(ni);
+                                    let mut input = net_input_to_seat(ni);
                                     if input.interact {
                                         rm.battle.0.slot_inventory(slot, None);
                                         input.interact = false;

@@ -432,6 +432,228 @@ mod browser {
         fn local(port: u16) -> Lan {
             Lan::init(Ipv4Addr::LOCALHOST, port, vec![])
         }
+        #[test]
+        fn grass_loopback() {
+            use crate::editor::{board::*, delta};
+            use crate::net::protocol::*;
+            use crate::sim_math::*;
+            let external = std::env::var("GRASS_DEDICATED_PORT")
+                .ok()
+                .map(|s| s.parse::<u16>().unwrap());
+            let port = external.unwrap_or_else(unused);
+            let mut server = local(port);
+            server.empty_lobby = true;
+            let connect = || NetClient::connect(&format!("127.0.0.1:{port}")).unwrap();
+            let config = RoomConfig {
+                survival: true,
+                ..Default::default()
+            };
+            let mut host = if external.is_some() {
+                let mut h = connect();
+                h.create_room("Host".into(), 0, config);
+                wait(|| {
+                    h.poll();
+                    h.lobby.is_some()
+                });
+                h
+            } else {
+                let mut h = Some(server.host(0).unwrap());
+                wait(|| {
+                    pump(&mut server, &mut h);
+                    !server.busy()
+                });
+                let mut h = h.unwrap();
+                h.host_set_config(config);
+                wait(|| {
+                    h.poll();
+                    h.lobby.as_ref().unwrap().config.survival
+                });
+                h
+            };
+            let code = host.lobby.as_ref().unwrap().code.clone();
+            let mut guest = connect();
+            guest.join_room(code.clone(), "Guest".into(), 1);
+            wait(|| {
+                host.poll();
+                guest.poll();
+                guest.lobby.is_some()
+            });
+            host.update_player(0, Some(0), true);
+            guest.update_player(1, Some(1), true);
+            wait(|| {
+                host.poll();
+                guest.poll();
+                let l = host.lobby.as_ref().unwrap();
+                l.slots.len() == 2 && l.slots.iter().all(|s| s.ready && s.is_human)
+            });
+            host.host_start_match();
+            wait(|| {
+                host.poll();
+                guest.poll();
+                host.pending_match_start.is_some() && guest.pending_match_start.is_some()
+            });
+            let init = host.pending_match_start.as_ref().unwrap();
+            let match_id = init.match_id;
+            let board = &delta::map().board;
+            // Find the shortest unobstructed walk from a shared deployment
+            // to cover within the other seat's line of sight.
+            let mut routes = Vec::new();
+            for (k, &(x, y)) in init.spawn_points.iter().enumerate() {
+                let p = ivec2(x as i32, y as i32);
+                let q = (0i32..=16)
+                    .flat_map(|d| {
+                        (-d..=d)
+                            .flat_map(move |x| [-(d - x.abs()), d - x.abs()].map(move |y| p + ivec2(x, y)))
+                    })
+                    .find(|&v| {
+                        board.in_bounds(v)
+                            && !board.blocked(center(v), 10.)
+                            && !board.water(center(v))
+                            && (v - p).length_squared() >= 16
+                    })
+                    .unwrap();
+                for (id, start, other) in [(0, p, q), (1, q, p)] {
+                    for y in -7..=7 {
+                        for x in -7..=7 {
+                            let t = start + ivec2(x, y);
+                            if !delta::cover(255, t)
+                                || (other - t).length_squared() > 100
+                                || (other - t).length_squared() < 2
+                            {
+                                continue;
+                            }
+                            if [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].into_iter().all(|a| {
+                                crate::editor::fog::has_line_of_sight(
+                                    board,
+                                    center(other),
+                                    center(t) + a * 7.,
+                                    false,
+                                )
+                            }) && (0..=64)
+                                .all(|n| !board.blocked(center(start).lerp(center(t), n as f32 / 64.), 11.))
+                            {
+                                routes.push(((start - t).length_squared(), k, id, t));
+                            }
+                        }
+                    }
+                }
+            }
+            let (_, k, id, t) = routes
+                .into_iter()
+                .min_by_key(|r| r.0)
+                .expect("open approach");
+            println!(
+                "dedicated={external:?} seed={} point={k} seat={id} cover={t:?}",
+                init.seed
+            );
+            let mut cs = if id == 0 {
+                [host, guest]
+            } else {
+                [guest, host]
+            };
+            for c in &cs {
+                c.send(&ClientPacket::Deploy {
+                    match_id,
+                    seq: 1,
+                    point: k as u8,
+                    ready: true,
+                });
+            }
+            let snap = |c: &NetClient| c.latest_snapshot.clone().unwrap();
+            let target = |c: &NetClient| snap(c).fighters.into_iter().find(|f| f.slot == id);
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                cs.iter().all(|c| {
+                    c.latest_snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.alive_count == 2)
+                })
+            });
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                let f = target(&cs[0]).unwrap();
+                let d = center(t) - vec2(f.x, f.y);
+                let a = d.clamp_length_max(14.) / 14.;
+                cs[0].send_input(NetInput {
+                    aim_x: 1.,
+                    move_x: (100. * a.x) as i8,
+                    move_y: (100. * a.y) as i8,
+                    ..Default::default()
+                });
+                d.length() < 4.
+            });
+            cs[0].send_input(NetInput {
+                aim_x: 1.,
+                ..Default::default()
+            });
+            let hidden = |c: &NetClient| target(c).is_some_and(|f| f.flags & F_CONCEALED != 0);
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                hidden(&cs[0]) && target(&cs[1]).is_none()
+            });
+            let mut watch = connect();
+            watch.join_as(code, "Watch".into(), 2, true);
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                watch.poll();
+                watch.latest_snapshot.is_some() && hidden(&watch)
+            });
+            watch.send(&ClientPacket::Observe {
+                match_id,
+                seq: 1,
+                target: Some(1 - id),
+            });
+            wait(|| {
+                watch.poll();
+                snap(&watch).observing == Some(1 - id) && hidden(&watch)
+            });
+            println!(
+                "before turn {:?}",
+                snap(&watch)
+                    .fighters
+                    .iter()
+                    .map(|f| (f.slot, f.x, f.y, f.flags))
+                    .collect::<Vec<_>>()
+            );
+
+            cs[0].send_input(NetInput {
+                aim_x: -1.,
+                ..Default::default()
+            });
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                watch.poll();
+                !hidden(&cs[0]) && target(&cs[1]).is_some() && !hidden(&watch)
+            });
+            let tick = snap(&cs[0]).tick;
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                watch.poll();
+                hidden(&cs[0]) && target(&cs[1]).is_none() && hidden(&watch)
+            });
+            let elapsed = snap(&cs[0]).tick - tick;
+            println!(
+                "v{PROTOCOL_VERSION} late spectator + follow, reveal tick {tick}, hidden again after {elapsed} ticks"
+            );
+            assert!((116..=126).contains(&elapsed));
+            for c in &mut cs {
+                c.leave_room();
+            }
+            watch.leave_room();
+        }
+
         fn unused() -> u16 {
             UdpSocket::bind("127.0.0.1:0")
                 .unwrap()

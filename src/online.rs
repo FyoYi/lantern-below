@@ -293,7 +293,8 @@ impl OnlineMatchState {
             seed: init.seed,
             board,
             slots,
-            fog_of_war: init.config.fog_of_war && !init.spectator,
+            // Free camera bypasses fog at draw time. Following uses the seat’s vision.
+            fog_of_war: init.config.fog_of_war,
             config,
             rules,
         };
@@ -3075,6 +3076,7 @@ impl OnlineController {
             for i in 0..MAX_SLOTS {
                 if let (Some(interp), Some(bf)) = (ms.fighters[i].as_ref(), b.fighters[i].as_mut()) {
                     let nf = interp.last;
+                    bf.cover.hidden = nf.flags & crate::net::protocol::F_CONCEALED != 0;
                     let arm = snapshot_armor(&nf);
                     let thr = (nf.throwable_kind < 3 && nf.throwable_count > 0)
                         .then(|| (grenade_from_u8(nf.throwable_kind), nf.throwable_count));

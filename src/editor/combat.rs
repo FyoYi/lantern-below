@@ -1,5 +1,6 @@
 pub mod facility;
 mod human;
+mod concealment;
 pub mod survival;
 use super::{
     ai::{
@@ -621,6 +622,7 @@ impl Arm {
 }
 
 pub struct Fighter {
+    pub(crate) cover: concealment::Cover,
     loot_owner: u64,
     death_batch: u64,
     pub melee: crate::spear::Spear,
@@ -1405,6 +1407,7 @@ impl Battle {
             };
             static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             Some(Fighter {
+                cover: Default::default(),
                 loot_owner: NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 death_batch: 0,
                 slot,
@@ -2314,6 +2317,7 @@ impl Battle {
     pub fn cycle_slot_fire_mode(&mut self, slot: usize) {
         if let Some(f) = self.fighters.get_mut(slot).and_then(|s| s.as_mut()) {
             if f.hp > 0. && f.loadout.active_weapon().is_some() && f.cycle_fire_mode() {
+                f.cover.reveal();
                 f.fire_modes[f.slot.weapon as usize] = f.fire_mode();
                 self.cues
                     .push((slot, WeaponCue::Action(SoundCue::ModeSelector)));
@@ -2337,6 +2341,7 @@ impl Battle {
             grenade::SLOT_PRIMARY_1
         };
         if let Some(spare) = f.loadout.slots[spare_slot].take() {
+            f.cover.reveal();
             let origin = f.pos;
             let drop_pos = f.pos + f.facing.normalize_or_zero() * 18.0;
             self.push_popped_drop(origin, drop_pos, DropItem::Slot(spare));
@@ -5042,6 +5047,7 @@ impl Battle {
                     f.last_attack = self.time - 100.0;
                     f.damage_window_timer = 0.0;
                     f.damage_window_max = 0;
+                    f.cover = Default::default();
                     f.respawn_timer = 0.0;
                     f.invuln_timer = bal.spawn_invuln;
                     f.camera_offset = initial_camera_offset(spawn, world_size);
@@ -5806,6 +5812,7 @@ impl Battle {
                 drop_action_count += 1;
             }
             if is_server_human {
+                if input.throw_grenade.is_some() { f.cover.reveal(); }
                 if let Some(target) = input.switch_slot.filter(|&s| s < grenade::COMBAT_SLOTS)
                     && target != f.loadout.active
                     && let Some(entry) = f.loadout.slot(target)

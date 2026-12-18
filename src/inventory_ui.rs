@@ -5,7 +5,7 @@ use crate::ammo::AmmoCaliber;
 use crate::arena::{HEIGHT, WIDTH};
 use crate::armor::ArmorLevel;
 use crate::attachments::AttachmentSlot;
-use crate::game::{EquippedSlotRef, Game, VicinityDisplay, VicinityEntry};
+use crate::game::{Game, VicinityDisplay, VicinityEntry};
 use crate::gear_art::GearSprites;
 use crate::grenade::{
     GrenadeKind, SLOT_PRIMARY_1, SLOT_PRIMARY_2, SLOT_SIDEARM, SLOT_THROWABLE, SlotItem,
@@ -211,61 +211,28 @@ impl InventoryUi {
     }
 
     fn handle_right_click(&mut self, game: &mut Game, vicinity: &[VicinityEntry], pointer: Vec2) {
-        if let Some(entry) = hit_vicinity(vicinity, self.vicinity_scroll, pointer) {
-            if self.online {
-                self.outgoing = Some(InventoryAction::Quick(PendingOrigin::Vicinity(
-                    entry.reference,
-                )));
-                return;
-            }
-            let _ = game.inv_quick_move_vicinity(entry.reference);
+        let source = if let Some(entry) = hit_vicinity(vicinity, self.vicinity_scroll, pointer) {
+            PendingOrigin::Vicinity(entry.reference)
+        } else if let Some(id) = hit_bag_item(game, self.bag_scroll, pointer) {
+            PendingOrigin::BagItem(id)
+        } else if let Some(slot) = (0..4).find_map(|idx| {
+            hit_mod_slot(idx, pointer)
+                .map(|mod_slot| PendingOrigin::ModSlot { slot_idx: idx, mod_slot })
+                .or_else(|| combat_slot_hit_rect(idx).contains(pointer).then_some(PendingOrigin::CombatSlot(idx)))
+        }) {
+            slot
+        } else if ARMOR_RECT.contains(pointer) {
+            PendingOrigin::ArmorSlot
+        } else if PACK_GEAR_RECT.contains(pointer) {
+            PendingOrigin::BackpackSlot
+        } else {
             return;
-        }
-        if let Some(bag_id) = hit_bag_item(game, self.bag_scroll, pointer) {
-            if self.online {
-                self.outgoing = Some(InventoryAction::Quick(PendingOrigin::BagItem(bag_id)));
-                return;
-            }
-            let _ = game.inv_quick_move_container(bag_id);
-            return;
-        }
-        for idx in 0..4 {
-            if let Some(mod_slot) = hit_mod_slot(idx, pointer) {
-                if self.online {
-                    self.outgoing = Some(InventoryAction::Quick(PendingOrigin::ModSlot {
-                        slot_idx: idx,
-                        mod_slot,
-                    }));
-                    return;
-                }
-                if let Some(removed) = game.inv_remove_attachment(idx, mod_slot) {
-                    game.inv_store_or_drop(InvItemKind::Attachment(removed));
-                }
-                return;
-            }
-            if combat_slot_hit_rect(idx).contains(pointer) {
-                if self.online {
-                    self.outgoing = Some(InventoryAction::Quick(PendingOrigin::CombatSlot(idx)));
-                    return;
-                }
-                let _ = game.inv_quick_move_equipped(EquippedSlotRef::Combat(idx));
-                return;
-            }
-        }
-        if ARMOR_RECT.contains(pointer) {
-            if self.online {
-                self.outgoing = Some(InventoryAction::Quick(PendingOrigin::ArmorSlot));
-                return;
-            }
-            let _ = game.inv_quick_move_equipped(EquippedSlotRef::Armor);
-            return;
-        }
-        if PACK_GEAR_RECT.contains(pointer) {
-            if self.online {
-                self.outgoing = Some(InventoryAction::Quick(PendingOrigin::BackpackSlot));
-                return;
-            }
-            let _ = game.inv_quick_move_equipped(EquippedSlotRef::Backpack);
+        };
+        let action = InventoryAction::Quick(source);
+        if self.online {
+            self.outgoing = Some(action);
+        } else {
+            action.apply(game);
         }
     }
 
@@ -279,7 +246,7 @@ impl InventoryUi {
                         )));
                         return;
                     }
-                    let _ = game.inv_quick_move_vicinity(entry.reference);
+                    InventoryAction::Quick(PendingOrigin::Vicinity(entry.reference)).apply(game);
                 }
                 VicinityDisplay::Item(item) => {
                     self.pending = Some(PendingPress {

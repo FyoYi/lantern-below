@@ -327,6 +327,18 @@ pub enum InventoryAction {
 
 impl InventoryAction {
     pub fn apply(self, game: &mut Game) {
+        let p = &game.player;
+        let before = (p.loadout, p.armor, p.inventory.clone());
+        self.execute(game);
+        let p = &game.player;
+        if (before.0 != p.loadout || before.1 != p.armor || before.2 != p.inventory)
+            && let Some(b) = &mut game.battle
+        {
+            b.reveal_inventory_owner();
+        }
+    }
+
+    fn execute(self, game: &mut Game) {
         use PendingOrigin::*;
         let src = match self {
             Self::Interact => {

@@ -368,6 +368,261 @@ mod tests {
         g
     }
     #[test]
+    fn valley_concealment_solo() {
+        let mut g = game(53, false);
+        let b = g.battle.as_mut().unwrap();
+        assert!(b.set_human_spawn_choice(SpawnChoice::Point(0)));
+        b.request_human_respawn();
+        step(&mut g, Default::default());
+        g.player.pos = center(ivec2(92, 31));
+        let hidden = |g: &Game| g.battle.as_ref().unwrap().human().unwrap().concealed();
+        for w in [WeaponKind::Dagger, WeaponKind::Carbine] {
+            g.player.loadout = Loadout::single_weapon(w);
+            g.player.equip_fresh(w);
+            for _ in 0..180 {
+                step(&mut g, Default::default());
+            }
+            assert!(hidden(&g));
+            step(
+                &mut g,
+                Controls {
+                    attack: true,
+                    attack_pressed: true,
+                    ..Default::default()
+                },
+            );
+            assert!(!hidden(&g));
+            for _ in 0..119 {
+                step(&mut g, Default::default());
+            }
+            assert!(!hidden(&g));
+            for _ in 0..120 {
+                step(&mut g, Default::default());
+            }
+            assert!(hidden(&g));
+        }
+        let b = g.battle.as_mut().unwrap();
+        b.push_ground_drop(
+            g.player.pos,
+            DropItem::Ammo {
+                caliber: AmmoCaliber::Mm556,
+                count: 10,
+            },
+        );
+        g.pick_up_skirmish_item();
+        assert!(!hidden(&g));
+        for _ in 0..121 {
+            step(&mut g, Default::default());
+        }
+        assert!(hidden(&g));
+        g.player.sync_inventory_reserve();
+        step(
+            &mut g,
+            Controls {
+                reload: true,
+                ..Default::default()
+            },
+        );
+        assert!(g.player.carbine.reload_progress().is_some());
+        assert!(!hidden(&g));
+        while g.player.carbine.reload_progress().is_some() {
+            step(&mut g, Default::default());
+            assert!(!hidden(&g));
+        }
+        for _ in 0..119 {
+            step(&mut g, Default::default());
+        }
+        assert!(!hidden(&g));
+        step(&mut g, Default::default());
+        assert!(hidden(&g));
+        use crate::inventory::InvItemKind;
+        use crate::inventory_action::{InventoryAction, PendingOrigin, mod_cell_rect};
+        g.player.inventory.equip_backpack(BackpackKind::Lv3);
+        let att = AttachmentKind::RedDot;
+        let item = InvItemKind::Attachment(att);
+        assert!(g.player.inventory.add_item(item).is_none());
+        let id = g
+            .player
+            .inventory
+            .items
+            .iter()
+            .find(|e| e.kind == item)
+            .unwrap()
+            .id;
+        let idx = g.player.loadout.active;
+        let cell = mod_cell_rect(idx, att.slot()).unwrap();
+        InventoryAction::Drag(PendingOrigin::BagItem(id), [cell.x + 1., cell.y + 1.]).apply(&mut g);
+        assert_eq!(
+            g.player.loadout.active_attachments().get(att.slot()),
+            Some(att)
+        );
+        assert!(!hidden(&g));
+        for _ in 0..121 {
+            step(&mut g, Default::default());
+        }
+        assert!(hidden(&g));
+        InventoryAction::Drag(
+            PendingOrigin::ModSlot {
+                slot_idx: idx,
+                mod_slot: att.slot(),
+            },
+            [40., 40.],
+        )
+        .apply(&mut g);
+        assert_eq!(g.player.loadout.active_attachments().get(att.slot()), None);
+        assert!(!hidden(&g));
+        for _ in 0..121 {
+            step(&mut g, Default::default());
+        }
+        assert!(hidden(&g));
+        g.player.loadout.slots[grenade::SLOT_THROWABLE] =
+            Some(grenade::SlotEntry::throwable(GrenadeKind::Smoke, 1));
+        step(
+            &mut g,
+            Controls {
+                switch_slot: Some(grenade::SLOT_THROWABLE),
+                ..Default::default()
+            },
+        );
+        assert!(!hidden(&g));
+        for _ in 0..200 {
+            step(&mut g, Default::default());
+        }
+        assert!(hidden(&g));
+        for _ in 0..150 {
+            step(
+                &mut g,
+                Controls {
+                    attack: true,
+                    ..Default::default()
+                },
+            );
+            assert!(!hidden(&g));
+        }
+        step(
+            &mut g,
+            Controls {
+                attack_released: true,
+                ..Default::default()
+            },
+        );
+        assert!(g.player.loadout.slots[grenade::SLOT_THROWABLE].is_none());
+        assert!(!hidden(&g));
+        g.player.pos = center(ivec2(16, 30));
+        step(&mut g, Default::default());
+        assert!(!hidden(&g));
+        g.player.pos = center(ivec2(158, 30));
+        for _ in 0..120 {
+            step(&mut g, Default::default());
+        }
+        assert!(!hidden(&g));
+        step(&mut g, Default::default());
+        assert!(hidden(&g));
+    }
+
+    #[test]
+    fn valley_concealment_human_seats() {
+        use crate::authority::fighter_visible_to_team as sees;
+        for t in [ivec2(92, 31), ivec2(158, 30)] {
+            let mut g = game(53, true);
+            let b = g.battle.as_mut().unwrap();
+            b.deploy_survival(21.);
+            assert!(
+                b.fighters
+                    .iter()
+                    .flatten()
+                    .all(|f| f.slot.role == Role::Human)
+            );
+            b.fixture_gun(WeaponKind::Carbine, false);
+            for (i, at) in [t - IVec2::X * 2, t + IVec2::X].into_iter().enumerate() {
+                let f = b.fighters[i].as_mut().unwrap();
+                f.pos = center(at);
+                f.previous = f.pos;
+                f.facing = Vec2::X;
+                f.invuln_timer = 0.;
+            }
+            use crate::authority::net_input_to_seat;
+            use crate::net::protocol::{INPUT_HELD, INPUT_JUMP, INPUT_PRESSED, NetInput};
+            let tick = |g: &mut Game, aim: Vec2, movement: Vec2, jump| {
+                g.battle.as_mut().unwrap().set_slot_input(
+                    1,
+                    net_input_to_seat(NetInput {
+                        aim_x: aim.x,
+                        aim_y: aim.y,
+                        move_x: (movement.x * 100.) as i8,
+                        flags: if jump { INPUT_JUMP } else { 0 },
+                        ..Default::default()
+                    }),
+                );
+                step(g, Default::default());
+            };
+            let idle = |g: &mut Game, n| {
+                for i in 0..n {
+                    tick(g, vec2(1., (i % 2) as f32 * 0.0001), Vec2::ZERO, false);
+                }
+            };
+            let hidden = |g: &Game| {
+                g.battle.as_ref().unwrap().fighters[1]
+                    .as_ref()
+                    .unwrap()
+                    .concealed()
+            };
+            idle(&mut g, 120);
+            assert!(!hidden(&g));
+            idle(&mut g, 1);
+            assert!(hidden(&g));
+            let b = g.battle.as_mut().unwrap();
+            assert!(!sees(b, 0, 1, true) && !sees(b, 0, 1, false) && sees(b, 1, 1, true));
+            let team = b.rules.teams[1];
+            b.rules.teams[1] = b.rules.teams[0];
+            assert!(sees(b, 0, 1, true));
+            b.rules.teams[1] = team;
+            for _ in 0..70 {
+                tick(&mut g, Vec2::Y, Vec2::ZERO, false);
+                tick(&mut g, Vec2::X, Vec2::ZERO, false);
+                assert!(!hidden(&g));
+            }
+            let b = g.battle.as_mut().unwrap();
+            assert!(sees(b, 0, 1, true));
+            b.board.set_cell(t, CellKind::StoneHigh);
+            assert!(!sees(b, 0, 1, true));
+            b.board.set_cell(t, CellKind::Floor);
+            idle(&mut g, 119);
+            assert!(!hidden(&g));
+            tick(&mut g, Vec2::X, Vec2::X, false);
+            idle(&mut g, 119);
+            assert!(!hidden(&g));
+            idle(&mut g, 1);
+            assert!(hidden(&g));
+            tick(&mut g, Vec2::X, Vec2::ZERO, true);
+            assert!(!hidden(&g));
+            idle(&mut g, 180);
+            assert!(hidden(&g));
+            let b = g.battle.as_mut().unwrap();
+            let hp = b.fighters[1].as_ref().unwrap().hp;
+            b.set_slot_input(
+                0,
+                net_input_to_seat(NetInput {
+                    aim_x: 1.,
+                    flags: INPUT_HELD | INPUT_PRESSED,
+                    ..Default::default()
+                }),
+            );
+            idle(&mut g, 14);
+            let b = g.battle.as_mut().unwrap();
+            assert!(b.fighters[1].as_ref().unwrap().hp < hp);
+            println!(
+                "cover {t:?} blind hit {} -> {}",
+                hp,
+                b.fighters[1].as_ref().unwrap().hp
+            );
+            b.fighters[1].as_mut().unwrap().pos = center(ivec2(16, 30));
+            idle(&mut g, 150);
+            assert!(!hidden(&g));
+        }
+    }
+
+    #[test]
     fn survival_window_authority_hit() {
         for jump in [false, true] {
             let mut g = game(53, true);

@@ -120,7 +120,7 @@ impl MinimapCache {
                 self.texture.set_filter(FilterMode::Nearest);
                 self.side = side;
             }
-            let active_fog = if ignore_fog || matches!(game.phase, Phase::Won | Phase::Lost) {
+            let active_fog = if ignore_fog || game.dev_overlay.disable_player_fog || matches!(game.phase, Phase::Won | Phase::Lost) {
                 None
             } else {
                 game.fog.as_ref()
@@ -752,6 +752,7 @@ pub fn draw_world(
                 }
             }
             let local_human = setup.human();
+            let viewer = if free_cam { None } else if active { local_human } else { watched };
             for (i, f) in b.fighters.iter().enumerate() {
                 if let Some(f) = f
                     && (game.drill().is_none()
@@ -762,6 +763,7 @@ pub fn draw_world(
                             visible.h + 64.,
                         )
                         .contains(f.pos))
+                    && !viewer.is_some_and(|v| b.hidden_from(v, i))
                     && Some(i) != local_human
                     && f.hp > 0.
                 {
@@ -1820,7 +1822,7 @@ pub fn draw_ui(
                     game,
                     b,
                     setup,
-                    free_cam || game.dev_overlay.disable_player_fog,
+                    free_cam,
                     minimap_cache,
                 );
             }
@@ -1982,7 +1984,7 @@ pub fn draw_ui(
                     draw_ping_wheel(ping_wheel, pointer, language);
                 }
                 if show_map {
-                    deployment_map(game, b, setup, language, minimap_cache);
+                    deployment_map(game, b, setup, language, free_cam, minimap_cache);
                 } else if b.survival.is_some()
                     && b.time < 10.
                     && respawn_rem.is_none()
@@ -3383,7 +3385,7 @@ fn draw_tactical_map_layer(
     minimap_cache: &mut MinimapCache,
 ) {
     let world_size = b.board.size();
-    let active_fog = if ignore_fog || matches!(game.phase, Phase::Won | Phase::Lost) {
+    let active_fog = if ignore_fog || game.dev_overlay.disable_player_fog || matches!(game.phase, Phase::Won | Phase::Lost) {
         None
     } else {
         game.fog.as_ref()
@@ -3455,6 +3457,7 @@ fn draw_tactical_map_layer(
             continue;
         };
         let is_ally = viewer_team.is_some_and(|vt| b.team_of(i) == vt && b.has_multi_member_teams());
+        if observer.is_some_and(|v| b.hidden_from(v, i)) { continue; }
         let visible = Some(i) == observer
             || (reveal_teammates && is_ally)
             || if let Some(fog) = active_fog {
@@ -3494,6 +3497,7 @@ fn deployment_map(
     b: &Battle,
     setup: crate::editor::Setup,
     lang: Language,
+    free_cam: bool,
     minimap_cache: &mut MinimapCache,
 ) {
     rect(0.0, 0.0, WIDTH, HEIGHT, color_u8!(4, 7, 13, 174));
@@ -3562,7 +3566,7 @@ fn deployment_map(
         origin,
         extent,
         true,
-        game.dev_overlay.disable_player_fog,
+        free_cam,
         minimap_cache,
     );
     atlas::clip(None);
