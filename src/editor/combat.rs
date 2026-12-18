@@ -1309,13 +1309,9 @@ impl Battle {
         }
 
         let ruin = super::ruins::Ruin::identify(&board).filter(|_| !spawn_points.is_empty());
-        if ruin.is_some() {
-            // Deal across teams first, then seat order. Opposing squads get mirrored pairs.
-            let mut order: Vec<_> = (0..MAX_SLOTS).filter(|&i| slots[i].role != Role::Empty).collect();
-            order.sort_by_key(|&i| (
-                (0..i).filter(|&j| slots[j].role != Role::Empty && rules.teams[j] == rules.teams[i]).count(),
-                rules.teams[i],
-            ));
+        if let Some(map) = ruin {
+            let active = (0..MAX_SLOTS).filter(|&i| slots[i].role != Role::Empty).collect();
+            let order = map.deployment(&rules.teams, active);
             for (idx, i) in order.into_iter().enumerate() {
                 selected_spawn[i] = Some(SpawnChoice::Point(idx));
                 slots[i].tile = spawn_points[idx];
@@ -3728,6 +3724,43 @@ impl Battle {
         None
     }
 
+    // Keep a safe selection. Otherwise prefer a clear pair of doors over a watched
+    // flank, without treating enemies behind the next bay's stone partition as campers.
+    fn ruin_spawn(&self, ruin: super::ruins::Ruin, slot: usize, requested: usize) -> usize {
+        let mut best = None;
+        for i in 0..self.spawn_points.len() {
+            let k = (requested + i) % self.spawn_points.len();
+            let tile = self.spawn_points[k];
+            let p = center(tile);
+            let inward = ruin.inward(tile);
+            let side = ivec2(inward.y, inward.x);
+            let doors = [center(tile - side), center(tile + side)];
+            let mut free = self.grenades.point_in_fire(p, RADIUS).is_none();
+            let mut hidden = true;
+            let mut clear = doors.map(|q| self.grenades.point_in_fire(q, RADIUS).is_none());
+            let mut nearest = self.board.size() * 2.;
+            for (j, other) in self.fighters.iter().enumerate() {
+                let Some(f) = other.as_ref().filter(|f| f.hp > 0.) else { continue };
+                if j == slot { continue; }
+                let d = f.pos.distance(p);
+                free &= d > RADIUS * 2.;
+                if self.same_team(slot, j) { continue; }
+                nearest = nearest.min(d);
+                hidden &= d >= 96. && !fog::has_line_of_sight(&self.board, p, f.pos, true);
+                for (door, ok) in doors.iter().zip(&mut clear) {
+                    *ok &= !fog::has_line_of_sight(&self.board, *door, f.pos, true);
+                }
+            }
+            let open = clear.into_iter().filter(|&x| x).count();
+            if i == 0 && free && hidden && open == 2 { return k; }
+            let score = (free, hidden, open, nearest as i32);
+            if best.is_none_or(|(prev, _)| score > prev) {
+                best = Some((score, k));
+            }
+        }
+        best.map_or(requested, |(_, k)| k)
+    }
+
     fn resolve_spawn_tile(&mut self, slot_idx: usize) -> IVec2 {
         match self.selected_spawn[slot_idx] {
             Some(SpawnChoice::Ally(ally)) if !self.is_ally_in_combat(ally) => {
@@ -3739,25 +3772,11 @@ impl Battle {
                 }
             }
             Some(SpawnChoice::Point(idx)) if idx < self.spawn_points.len() => {
-                if self.ruin.is_some() {
-                    let safe = |tile| {
-                        let p = center(tile);
-                        self.grenades.point_in_fire(p, RADIUS).is_none()
-                            && self.fighters.iter().enumerate().all(|(j, f)| {
-                                j == slot_idx || f.as_ref().is_none_or(|f| f.hp <= 0. ||
-                                    (f.pos.distance(p) > RADIUS * 2. &&
-                                     (self.same_team(slot_idx, j) || (f.pos.distance(p) >= 96.
-                                      && !fog::has_line_of_sight(&self.board, p, f.pos, true)))))
-                            })
-                    };
-                    if let Some(k) = (0..self.spawn_points.len()).map(|i| (idx+i)%self.spawn_points.len())
-                        .find(|&k| safe(self.spawn_points[k])) {
-                        self.selected_spawn[slot_idx] = Some(SpawnChoice::Point(k));
-                        return self.spawn_points[k];
-                    }
-                    let k = self.pick_safest_spawn_point_idx(slot_idx);
+                if let Some(ruin) = self.ruin {
+                    let k = self.ruin_spawn(ruin, slot_idx, idx);
                     self.selected_spawn[slot_idx] = Some(SpawnChoice::Point(k));
-                    return self.nearest_open_tile_to(self.spawn_points[k], true).unwrap_or(self.spawn_points[k]);
+                    let tile = self.spawn_points[k];
+                    return self.nearest_open_tile_to(tile, true).unwrap_or(tile);
                 }
                 let anchor = self.spawn_points[idx];
                 if let Some(t) = self.nearest_open_tile_to(anchor, true) {
@@ -8862,6 +8881,27 @@ mod tests {
                         let f = b.fighters[i].as_ref().unwrap();
                         assert!(f.hp > 0. && !b.board.blocked(f.pos, RADIUS));
                         assert!(b.fighters[..i].iter().flatten().all(|o| o.pos.distance(f.pos) > 2.*RADIUS));
+                    }
+                    let order = ruin.deployment(&b.rules.teams, (0..count).collect());
+                    for (point, slot) in order.into_iter().enumerate() {
+                        assert_eq!(b.fighters[slot].as_ref().unwrap().pos, center(b.spawn_points[point]));
+                    }
+                    if count == 32 && mode == PlayMode::TeamDeathmatch {
+                        // Replay every selectable point with an occupant, either watched door,
+                        // and a protected point beyond the partition. No AI seats.
+                        for f in b.fighters.iter_mut().flatten() { f.hp = 0.; }
+                        for (idx, &p) in b.spawn_points.iter().enumerate() {
+                            let v = ruin.inward(p);
+                            let side = ivec2(v.y, v.x);
+                            for t in [p, p + v*5 + side, p + v*5 - side] {
+                                let enemy = b.fighters[1].as_mut().unwrap();
+                                enemy.hp = 100.;
+                                enemy.pos = center(t);
+                                assert_ne!(b.ruin_spawn(ruin, 0, idx), idx);
+                            }
+                            b.fighters[1].as_mut().unwrap().pos = center(b.spawn_points[idx^1]);
+                            assert_eq!(b.ruin_spawn(ruin, 0, idx), idx);
+                        }
                     }
                     if count != 2 { continue; }
                     b.fighters[0].as_mut().unwrap().invuln_timer = 0.;

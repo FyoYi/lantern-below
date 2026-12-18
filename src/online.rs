@@ -1166,6 +1166,7 @@ pub struct OnlineController {
     editing: TextField,
     hover: UiHoverTracker,
     preview_anim: HeroAnimation,
+    preview_random_points: Vec<IVec2>,
     preview_board: Option<(u64, usize, Board, Vec<IVec2>)>,
     map_editor: Option<Box<crate::editor::Editor>>,
     preset: usize,
@@ -1255,6 +1256,7 @@ impl OnlineController {
             editing: TextField::None,
             hover: UiHoverTracker::default(),
             preview_anim: HeroAnimation::default(),
+            preview_random_points: Vec::new(),
             preview_board: None,
             map_editor: None,
             preset: 0,
@@ -1784,8 +1786,9 @@ impl OnlineController {
         draw_accent_divider(panel.x + 10.0, panel.y + 27.0, panel.w - 20.0, BORDER_GOLD);
 
         // Left: Live generated map preview (exact single-player Editor style with spawn points!)
+        let active = lobby.slots.iter().filter(|s| !s.spectator).count().max(2);
         let desired_players = usize::from(lobby.config.map_players)
-            .max(lobby.slots.iter().filter(|s| !s.spectator).count())
+            .max(active)
             .clamp(4, MAX_SLOTS);
         let need_regen = self
             .preview_board
@@ -1797,7 +1800,7 @@ impl OnlineController {
             .and_then(crate::net::protocol::CustomMap::decode)
         {
             let spawns = crate::editor::ruins::Ruin::identify(&board).map_or(spawns, |r|
-                r.points(lobby.slots.iter().filter(|s| !s.spectator).count()));
+                r.points(active));
             self.preview_board = Some((lobby.config.seed, 0, board, spawns));
         } else if need_regen {
             let (b, sp) = Board::generate_level(lobby.config.seed, desired_players);
@@ -1809,6 +1812,18 @@ impl OnlineController {
         draw_rectangle(map_box.x, map_box.y, map_box.w, map_box.h, color_u8!(8, 12, 18, 255));
         draw_hairline_rect(map_box, with_alpha(BORDER_GOLD, 0.5));
         if let Some((_, _, ref pb, ref spawns)) = self.preview_board {
+            // Retain the generator's original slot list for editing. Match deployment
+            // uses tactical points derived from the actual non-spectator population.
+            let spawns = if lobby.custom_map.is_none() {
+                if need_regen || self.preview_random_points.len() != active {
+                    self.preview_random_points = crate::editor::combat::preview_random_spawn_points(
+                        pb, active, lobby.config.seed,
+                    );
+                }
+                &self.preview_random_points
+            } else {
+                spawns
+            };
             let side = pb.side().max(1) as f32;
             let cpx = (map_box.w - 11.) / side;
             for ty in 0..pb.side() as i32 {
@@ -1919,7 +1934,7 @@ impl OnlineController {
                     color_u8!(15, 22, 34, 200)
                 },
             );
-            let tc = team_color(s.team);
+            let tc = if s.spectator { MUTED } else { team_color(s.team) };
             draw_rectangle(row.x, row.y, 3.0, row.h, tc);
             let badge = if s.spectator {
                 "[观]"
@@ -1935,7 +1950,11 @@ impl OnlineController {
             } else {
                 view::short_bot_label(&s.name)
             };
-            let line = format!("{badge}{disp_name}·{}队", s.team + 1);
+            let line = if s.spectator {
+                format!("{badge}{disp_name}")
+            } else {
+                format!("{badge}{disp_name}·{}队", s.team + 1)
+            };
             label(&line, row.x + 5.0, row.y + 4.0, 0.46, if s.is_human { IVORY } else { MUTED });
 
             if self.lan.is_some() && s.is_human && !s.spectator {

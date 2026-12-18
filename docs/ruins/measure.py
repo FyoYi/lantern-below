@@ -6,9 +6,11 @@ lines=data.decode('utf-16' if data.startswith(b'\xff\xfe') else 'utf-8').splitli
 root=Path(__file__).parent
 out=open(root/'routes.csv','w',encoding='utf-8-sig',newline='')
 table=csv.writer(out)
-table.writerow('map point pair x y exits hard_cover_s altar_s north_s south_s reserve_N_s reserve_S_s contact_s delta_altar_s delta_contact_s'.split())
+table.writerow('map point pair x y exits hard_cover_s altar_s north_s south_s reserve_N_s reserve_S_s mirror_contact_s delta_altar_s delta_mirror_contact_s'.split())
 teams=csv.writer(open(root/'teams.csv','w',encoding='utf-8-sig',newline=''))
 teams.writerow('map players mode team points cover_s center_s north_s south_s first_contact_s center_gap_s contact_gap_s'.split())
+with open(root/'exposure.csv',encoding='utf8') as f:
+ seen={(r['map'],int(r['players']),r['mode'],int(r['point'])-1):float(r['exposed_new']) for r in csv.DictReader(f)}
 for key,title in zip(['Kiln','Court','Bridge'],['灰烬窑','三灯庭','断星桥']):
  i=next(i for i,row in enumerate(lines) if key+' BBB' in row)
  plan=lines[i].split()[-1]
@@ -53,16 +55,18 @@ for key,title in zip(['Kiln','Court','Bridge'],['灰烬窑','三灯庭','断星�
   assert all(abs(a-b)<1e-7 for a,b in zip(row,rows[j^1]))
   table.writerow([title,j+1,(j^1)+1,*p,*[round(t,3) for t in row+delta]])
  print(key,'exits',min(r[0] for r in rows),'center/contact',[(round(min(r[k] for r in rows),2),round(max(r[k] for r in rows),2))for k in (2,-1)])
- # Same order as Battle. First member of each team, then second, etc.
- for count in range(2,33):
-  for mode,size in [('CP',(count+1)//2),('Duo',2),('Squad',4),('Solo',1)]:
-   if mode!='CP' and count<2*size:continue
-   order=sorted(range(count),key=lambda i:(i%size,i//size))
-   for team in range((count+size-1)//size):
-    ids=[i for i,slot in enumerate(order) if slot//size==team]
-    fastest=[min(rows[i][k] for i in ids) for k in [1,2,3,4,-1]]
-    delta=[min(rows[i][k] for i in ids)-min(row[k] for row in rows[:count]) for k in (2,-1)]
-    teams.writerow([title,count,mode,team,' '.join(str(i+1) for i in ids),*[round(v,3) for v in fastest+delta]])
+ # Use the real Rust seat allocation, including incomplete squads.
+ for line in lines:
+  if not line.startswith('ORDER '+key+' '):continue
+  _,_,count,mode,*order=line.split()
+  count=int(count)
+  factions=[int(t.split(':')[1]) for t in order]
+  first=[seen[key,count,mode,i] for i in range(count)]
+  for team in sorted(set(factions)):
+   ids=[i for i,t in enumerate(factions) if t==team]
+   fastest=[min(rows[i][k] for i in ids) for k in [1,2,3,4]]+[min(first[i] for i in ids)]
+   delta=[fastest[1]-min(row[2] for row in rows[:count]),fastest[-1]-min(first)]
+   teams.writerow([title,count,mode,team,' '.join(str(i+1) for i in ids),*[round(v,3) for v in fastest+delta]])
  # Overview with paths computed on the actual layout.
  scale=20;w=n*scale;h=w+144
  def center(t):return t*scale+10

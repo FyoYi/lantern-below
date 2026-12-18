@@ -33,9 +33,9 @@ impl Ruin {
     }
     fn mid(self) -> i32 {
         match self {
-            Self::Kiln => 20,
-            Self::Court => 22,
-            Self::Bridge => 24,
+            Self::Kiln => 25,
+            Self::Court => 26,
+            Self::Bridge => 28,
         }
     }
     pub fn identify(b: &Board) -> Option<Self> {
@@ -47,18 +47,83 @@ impl Ruin {
         let m = self.mid();
         let mut pts = Vec::with_capacity(MAX_SLOTS);
         // Keep every duel pair equidistant from *each* altar, including rotations.
-        for offset in [2, 6, 10, 14] {
+        // Open four widely separated sectors before filling the gaps between them.
+        let transverse = if self == Self::Court {
+            [10, 6, 14, 2]
+        } else {
+            [14, 6, 2, 10]
+        };
+        for (offset, across) in [6, 14, 2, 10].into_iter().zip(transverse) {
             for y in [m - offset, m + offset] {
                 pts.extend([ivec2(2, y), ivec2(2 * m - 2, y)]);
             }
-        }
-        for offset in [10, 6, 14, 2] {
             for y in [2, 2 * m - 2] {
-                pts.extend([ivec2(m - offset, y), ivec2(m + offset, y)]);
+                pts.extend([ivec2(m - across, y), ivec2(m + across, y)]);
             }
         }
         pts.truncate(n.clamp(2, MAX_SLOTS));
         pts
+    }
+    /// Point index -> active slot. Preserve paired starts for two teams, including odd counts.
+    pub(super) fn deployment(self, teams: &[u8; MAX_SLOTS], mut slots: Vec<usize>) -> Vec<usize> {
+        slots.sort_by_key(|&i| (teams[i], i));
+        let mut groups = slots.iter().map(|&i| teams[i]).collect::<Vec<_>>();
+        groups.dedup();
+        if groups.len() <= 2 {
+            let mut ranks = [0; MAX_SLOTS];
+            for group in groups {
+                for (rank, &slot) in slots.iter().filter(|&&i| teams[i] == group).enumerate() {
+                    ranks[slot] = rank;
+                }
+            }
+            slots.sort_by_key(|&i| (ranks[i], teams[i]));
+        } else if groups.len() < slots.len() {
+            // Give each squad a contiguous arc. Put the largest gaps between enemies.
+            let ps = self.points(slots.len());
+            let m = self.mid();
+            let mut ring: Vec<_> = (0..slots.len()).collect();
+            ring.sort_by_key(|&i| {
+                let p = ps[i];
+                if p.y == 2 {
+                    p.x
+                } else if p.x == 2 * m - 2 {
+                    2 * m + p.y
+                } else if p.y == 2 * m - 2 {
+                    6 * m - p.x
+                } else {
+                    8 * m - p.y
+                }
+            });
+            let n = ring.len();
+            let phase = (0..n)
+                .max_by_key(|&shift| {
+                    let mut min = i32::MAX;
+                    let mut sum = 0;
+                    for i in 0..n {
+                        if teams[slots[i]] != teams[slots[(i + 1) % n]] {
+                            let gap = (ps[ring[(i + shift) % n]] - ps[ring[(i + shift + 1) % n]])
+                                .length_squared();
+                            min = min.min(gap);
+                            sum += gap;
+                        }
+                    }
+                    (min, sum)
+                })
+                .unwrap();
+            let sorted = slots.clone();
+            for (i, slot) in sorted.into_iter().enumerate() {
+                slots[ring[(i + phase) % n]] = slot;
+            }
+        }
+        slots
+    }
+    pub(super) fn inward(self, p: IVec2) -> IVec2 {
+        let m = self.mid();
+        if p.x == 2 || p.x == 2 * m - 2 {
+            ivec2((m - p.x).signum(), 0)
+        } else {
+            ivec2(0, (m - p.y).signum())
+        }
     }
     pub fn board(self) -> Board {
         let m = self.mid();
@@ -68,24 +133,28 @@ impl Ruin {
                 b.set_cell(p, Boundary);
             }
         }
-        // Rear gallery and two side doors behind each blast screen.
-        for p in self.points(MAX_SLOTS) {
-            let v = if p.x == 2 || p.x == 2 * m - 2 {
-                ivec2((m - p.x).signum(), 0)
-            } else {
-                ivec2(0, (m - p.y).signum())
-            };
-            let d = ivec2(v.y, v.x);
-            for i in -1..=1 {
-                b.set_cell(p + 2 * v + i * d, StoneHigh);
-            }
-            b.set_cell(p + v, StoneHigh);
-            for i in [-2, 2] {
-                let cap = p + i * d;
-                if (cap - ivec2(m, m)).dot(d).abs() < 16 {
-                    b.set_cell(cap - v, StoneHigh);
+        // Seal the shared rear gallery. Both side doors turn behind independent stone screens.
+        for i in 1..=6 {
+            for j in 1..=m - 16 {
+                for x in [i, 2 * m - i] {
+                    for y in [j, 2 * m - j] {
+                        b.set_cell(ivec2(x, y), StoneHigh);
+                        b.set_cell(ivec2(y, x), StoneHigh);
+                    }
                 }
-                b.set_cell(cap, StoneHigh);
+            }
+        }
+        for p in self.points(MAX_SLOTS) {
+            let v = self.inward(p);
+            let d = ivec2(v.y, v.x);
+            for depth in [1, 2, 3, 5] {
+                b.set_cell(p + v * depth, StoneHigh);
+            }
+            for sign in [-1, 1] {
+                for depth in -1..=4 {
+                    b.set_cell(p + v * depth + d * (sign * 2), StoneHigh);
+                }
+                b.set_cell(p + v * 6 + d * sign, StoneHigh);
             }
         }
         // Quarter plans reflected through both axes. Coordinates relative to the altar.
@@ -100,15 +169,9 @@ impl Ruin {
                 }
             }
         };
-        // Diagonal baffles between adjacent banks.
-        if self == Self::Kiln {
-            for a in [4, 6] {
-                block(m - a, m - a, 1, 1, StoneHigh);
-            }
-        } else {
-            let a = if self == Self::Court { 5 } else { 6 };
-            block(m - a, m - a, 1, 1, StoneHigh);
-        }
+        // Split the corner return lanes, outside the mouths of both adjacent banks.
+        let corner = if self == Self::Kiln { 8 } else { 9 };
+        block(m - corner, m - corner, 1, 1, StoneHigh);
         match self {
             Self::Kiln => {
                 for (x, y) in [(2, 2), (8, 2), (2, 8), (8, 8)] {
@@ -251,6 +314,48 @@ mod tests {
                     ps[..n]
                 );
             }
+            use crate::editor::{MatchRules, PlayMode, Role, Slot, TeamPreset};
+            for n in 2..=32 {
+                let mut slots = [Slot::empty(IVec2::ZERO); MAX_SLOTS];
+                for i in 0..n {
+                    slots[i].role = Role::Human;
+                    slots[i].tile = ps[i];
+                }
+                for (name, mode, preset, min) in [
+                    ("Solo", PlayMode::TeamDeathmatch, TeamPreset::Solo, 2),
+                    ("Duo", PlayMode::TeamDeathmatch, TeamPreset::Duo, 4),
+                    ("Squad", PlayMode::TeamDeathmatch, TeamPreset::Squad, 8),
+                    ("CP", PlayMode::ControlPoint, TeamPreset::Squad, 2),
+                ] {
+                    if n < min {
+                        continue;
+                    }
+                    let mut rules = MatchRules {
+                        play_mode: mode,
+                        team_preset: preset,
+                        ..Default::default()
+                    };
+                    rules.apply_for_board(&b, &slots);
+                    let order = r.deployment(&rules.teams, (0..n).collect());
+                    let mut check = order.clone();
+                    check.sort_unstable();
+                    assert_eq!(check, (0..n).collect::<Vec<_>>());
+                    if name == "CP" {
+                        assert!(
+                            order
+                                .iter()
+                                .enumerate()
+                                .all(|(i, &slot)| rules.teams[slot] as usize == i % 2)
+                        );
+                    }
+                    let seats = order
+                        .iter()
+                        .map(|&i| format!("{}:{}", i, rules.teams[i]))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    println!("ORDER {r:?} {n} {name} {seats}");
+                }
+            }
             assert_eq!(r.packet().decode(), Some((b, ps)));
         }
     }
@@ -327,6 +432,7 @@ mod tests {
             for (round, ruin) in [
                 Some(Ruin::Kiln),
                 Some(Ruin::Court),
+                Some(Ruin::Court),
                 Some(Ruin::Bridge),
                 None,
             ]
@@ -357,7 +463,18 @@ mod tests {
                         })
                     })
                 });
-                for (i, p) in cs[..2].iter().enumerate() {
+                let active = if round == 3 { 3 } else { 2 };
+                if round >= 3 {
+                    cs[2].send(&ClientPacket::Spectate(active == 2));
+                    until(&mut cs, |c| {
+                        c.iter().all(|p| {
+                            p.lobby.as_ref().is_some_and(|l| {
+                                l.slots.iter().filter(|s| !s.spectator).count() == active
+                            })
+                        })
+                    });
+                }
+                for (i, p) in cs[..active].iter().enumerate() {
                     p.update_player(i as u8, Some(i as u8), true);
                 }
                 until(&mut cs, |c| {
@@ -391,69 +508,165 @@ mod tests {
                     ruin.map_or_else(|| Board::generate_level(cfg.seed, 8).0, |r| r.board());
                 for (i, p) in cs.iter().enumerate() {
                     let a = p.pending_match_start.as_ref().unwrap();
-                    assert_eq!(a.spectator, i == 2);
+                    assert_eq!(a.spectator, i >= active);
+                    if let Some(r) = ruin {
+                        let preview = r
+                            .points(active)
+                            .iter()
+                            .map(|p| (p.x as i16, p.y as i16))
+                            .collect::<Vec<_>>();
+                        assert_eq!(a.spawn_points, preview);
+                    } else {
+                        let preview = crate::editor::combat::preview_random_spawn_points(
+                            &expected, active, cfg.seed,
+                        );
+                        assert_eq!(
+                            a.spawn_points,
+                            preview
+                                .iter()
+                                .map(|p| (p.x as i16, p.y as i16))
+                                .collect::<Vec<_>>()
+                        );
+                    }
                     assert_eq!(decode_board_rle(a.board_side, &a.board_rle), expected);
                     assert_eq!(
                         a.spawn_points,
                         cs[0].pending_match_start.as_ref().unwrap().spawn_points
                     );
-                    if i < 2 {
+                    if i < active {
                         p.send_prep_action(NetPrepAction::RequestDeploy);
                     }
                 }
                 until(&mut cs, |c| {
                     c.iter().all(|p| {
                         p.latest_snapshot.as_ref().is_some_and(|s| {
-                            s.fighters.len() == 2 && s.fighters.iter().all(|f| f.hp > 0.)
+                            s.fighters.len() == active && s.fighters.iter().all(|f| f.hp > 0.)
                         })
                     })
                 });
-                println!("lan={lan} round={round} {ruin:?} all deployed");
-                if round == 1 {
-                    // Recorded human movement through the west dogleg and north nave.
+                if let Some(r) = ruin {
+                    let points = r.points(active);
+                    for p in &cs {
+                        for f in &p.latest_snapshot.as_ref().unwrap().fighters {
+                            assert_eq!(vec2(f.x, f.y), center(points[f.slot as usize]));
+                        }
+                    }
+                }
+                println!("lan={lan} round={round} {ruin:?} {active} humans deployed");
+                if round == 1 || round == 2 {
+                    // Script the two human seats through opposite stone doors to the same aisle.
+                    let walkers = if round == 1 { 1 } else { 2 };
                     for (x, y) in [
                         (2, 21),
-                        (3, 21),
-                        (3, 22),
-                        (6, 22),
-                        (6, 20),
-                        (22, 20),
-                        (22, 22),
+                        (7, 21),
+                        (7, 22),
+                        (12, 22),
+                        (12, 24),
+                        (if round == 1 { 26 } else { 24 }, 24),
                     ] {
-                        let goal = center(ivec2(x, y));
                         let start = Instant::now();
                         loop {
                             for c in &mut cs {
                                 c.poll();
                             }
-                            let snapshot = cs[0].latest_snapshot.as_ref().unwrap();
-                            if snapshot.match_ended {
+                            let mut ready = true;
+                            for (i, c) in cs[..walkers].iter_mut().enumerate() {
+                                let goal = center(ivec2(if i == 0 { x } else { 52 - x }, y));
+                                let snap = c.latest_snapshot.as_ref().unwrap();
+                                let f = snap
+                                    .fighters
+                                    .iter()
+                                    .find(|f| f.slot == snap.local_slot)
+                                    .unwrap();
+                                let delta = goal - vec2(f.x, f.y);
+                                assert!(
+                                    start.elapsed() < Duration::from_secs(14),
+                                    "goal {goal:?} delta {delta:?}"
+                                );
+                                let axis = if delta.length() < 5. {
+                                    Vec2::ZERO
+                                } else {
+                                    ready = false;
+                                    delta.normalize() * 100.
+                                };
+                                c.send_input(NetInput {
+                                    move_x: axis.x as i8,
+                                    move_y: axis.y as i8,
+                                    aim_x: 1.,
+                                    ..Default::default()
+                                });
+                            }
+                            if ready {
                                 break;
                             }
-                            let f = snapshot
-                                .fighters
-                                .iter()
-                                .find(|f| f.slot == snapshot.local_slot)
-                                .unwrap();
-                            let delta = goal - vec2(f.x, f.y);
-                            if delta.length() < 5. {
-                                break;
-                            }
-                            assert!(
-                                start.elapsed() < Duration::from_secs(16),
-                                "goal {goal:?}, delta {delta:?}"
-                            );
-                            let axis = delta.normalize() * 100.;
-                            cs[0].send_input(NetInput {
-                                move_x: axis.x as i8,
-                                move_y: axis.y as i8,
-                                aim_x: 1.,
-                                ..Default::default()
-                            });
                             thread::sleep(Duration::from_millis(15));
                         }
                     }
+                }
+                if round == 2 {
+                    let start = Instant::now();
+                    for frame in 0..480 {
+                        for c in &mut cs {
+                            c.poll();
+                        }
+                        let snap = cs[0].latest_snapshot.as_ref().unwrap();
+                        let f = snap.fighters.iter().find(|f| f.slot == 1).unwrap();
+                        if f.hp <= 0. {
+                            break;
+                        }
+                        let a = snap.fighters.iter().find(|f| f.slot == 0).unwrap();
+                        let d = vec2(f.x - a.x, f.y - a.y).normalize();
+                        let flags = match frame % 12 {
+                            0 => INPUT_HELD | INPUT_PRESSED,
+                            1..=7 => INPUT_HELD,
+                            _ => 0,
+                        };
+                        cs[0].send_input(NetInput {
+                            aim_x: d.x,
+                            aim_y: d.y,
+                            flags,
+                            ..Default::default()
+                        });
+                        thread::sleep(Duration::from_millis(16));
+                    }
                     cs[0].send_input(NetInput::default());
+                    until(&mut cs, |c| {
+                        c.iter().all(|p| {
+                            p.latest_snapshot
+                                .as_ref()
+                                .unwrap()
+                                .fighters
+                                .iter()
+                                .any(|f| f.slot == 1 && f.hp <= 0.)
+                        })
+                    });
+                    until(&mut cs, |c| {
+                        c[1].latest_snapshot.as_ref().unwrap().local_respawn_timer <= 0.
+                    });
+                    cs[1].send_prep_action(NetPrepAction::RequestDeploy);
+                    until(&mut cs, |c| {
+                        c.iter().all(|p| {
+                            p.latest_snapshot
+                                .as_ref()
+                                .unwrap()
+                                .fighters
+                                .iter()
+                                .any(|f| {
+                                    f.slot == 1
+                                        && f.hp > 0.
+                                        && Ruin::Court
+                                            .points(2)
+                                            .iter()
+                                            .any(|&t| center(t) == vec2(f.x, f.y))
+                                })
+                        })
+                    });
+                    println!(
+                        "lan={lan} all three clients confirmed death and respawn {:?}",
+                        start.elapsed()
+                    );
+                }
+                if round == 1 {
                     until(&mut cs, |c| {
                         c.iter().all(|p| {
                             p.latest_snapshot
