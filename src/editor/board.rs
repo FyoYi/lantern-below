@@ -1,7 +1,7 @@
 use crate::sim_math::*;
 use std::collections::VecDeque;
 
-pub const SIDE: usize = 80;
+pub const SIDE: usize = super::delta::N;
 pub const TILE: f32 = 32.;
 pub const SIZE: f32 = SIDE as f32 * TILE;
 pub const RADIUS: f32 = 4.;
@@ -33,6 +33,7 @@ pub const fn tier_side(player_count: usize) -> usize {
 
 pub const fn tier_label(side: usize) -> &'static str {
     match side {
+        193 => "193x193",
         80 => "XL (80x80)",
         68 => "L (68x68)",
         56 => "M (56x56)",
@@ -758,13 +759,19 @@ impl Board {
         (a.y..=b.y).any(|y| (a.x..=b.x).any(|x| self.wall(ivec2(x, y))))
     }
 
+    fn flight_cell(&self, p: IVec2) -> CellKind {
+        match self.cell_kind(p) {
+            CellKind::Void if self.side() == super::delta::N => CellKind::Floor,
+            k => k,
+        }
+    }
     pub fn blocked_projectile(&self, p: Vec2, radius: f32, height: f32) -> Option<IVec2> {
         let a = cell(p - radius);
         let b = cell(p + radius);
         for y in a.y..=b.y {
             for x in a.x..=b.x {
                 let tile = ivec2(x, y);
-                if self.cell_kind(tile).blocks_projectile(height) {
+                if self.flight_cell(tile).blocks_projectile(height) {
                     return Some(tile);
                 }
             }
@@ -778,7 +785,7 @@ impl Board {
         for y in a.y..=b.y {
             for x in a.x..=b.x {
                 let tile = ivec2(x, y);
-                if self.cell_kind(tile).blocks_throwable(height) {
+                if self.flight_cell(tile).blocks_throwable(height) {
                     return Some(tile);
                 }
             }
@@ -880,7 +887,7 @@ impl Board {
             return (limit.max(0.0), None);
         }
         let mut p = cell(from);
-        if self.cell_kind(p).blocks_projectile(height) {
+        if self.flight_cell(p).blocks_projectile(height) {
             return (0.0, Some(p));
         }
         let step = ivec2(
@@ -906,10 +913,10 @@ impl Board {
             if (tx - ty).abs() <= 1e-6 {
                 let ax = p + ivec2(step.x, 0);
                 let ay = p + ivec2(0, step.y);
-                if self.cell_kind(ax).blocks_projectile(height) {
+                if self.flight_cell(ax).blocks_projectile(height) {
                     return (t.max(0.), Some(ax));
                 }
-                if self.cell_kind(ay).blocks_projectile(height) {
+                if self.flight_cell(ay).blocks_projectile(height) {
                     return (t.max(0.), Some(ay));
                 }
             }
@@ -921,7 +928,7 @@ impl Board {
                 p.y += step.y;
                 ty += stride.y;
             }
-            if self.cell_kind(p).blocks_projectile(height) {
+            if self.flight_cell(p).blocks_projectile(height) {
                 return (t.max(0.), Some(p));
             }
         }

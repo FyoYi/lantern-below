@@ -1829,7 +1829,7 @@ impl OnlineController {
             for ty in 0..pb.side() as i32 {
                 for tx in 0..pb.side() as i32 {
                     let kind = pb.cell_kind(ivec2(tx, ty));
-                    let col = match kind {
+                    let col = if pb.side()==193 {crate::view::valley::swatch(tx,ty)}else{match kind {
                         CellKind::Void => color_u8!(7, 10, 16, 255),
                         CellKind::Floor => {
                             if (tx + ty) % 2 == 0 {
@@ -1842,7 +1842,7 @@ impl OnlineController {
                         CellKind::WoodHigh => color_u8!(110, 70, 38, 255),
                         CellKind::StoneLow => color_u8!(96, 110, 118, 255),
                         CellKind::StoneHigh | CellKind::Boundary => color_u8!(66, 78, 86, 255),
-                    };
+                    }};
                     draw_rectangle(
                         map_box.x + 5.5 + tx as f32 * cpx,
                         map_box.y + ty as f32 * cpx,

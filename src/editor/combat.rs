@@ -4084,6 +4084,9 @@ impl Battle {
                 let tile = ivec2(x, y);
                 if self.board.cell_kind(tile) == CellKind::Floor
                     && (self.ruin.is_none() || x.min(y).min(side-1-x).min(side-1-y) >= 6)
+                    && (self.ruin != Some(super::ruins::Ruin::Delta)
+                        || (matches!(super::delta::art(x,y), b'i' | b'r' | b'f')
+                            && self.spawn_points.iter().all(|s| (tile - *s).length_squared() > 36)))
                     && !self.crates.iter().any(|c| c.tile == tile)
                 {
                     floor_tiles.push(tile);
@@ -8865,7 +8868,7 @@ mod tests {
                         slot.tile = tile;
                     }
                     let mut rules = MatchRules { play_mode: mode, zone_count: 3, ..Default::default() };
-                    let moon = ruin == crate::editor::ruins::Ruin::Moon;
+                    let moon = matches!(ruin,crate::editor::ruins::Ruin::Moon|crate::editor::ruins::Ruin::Delta);
                     if moon && count == 8 { rules.team_preset = TeamPreset::Squad; }
                     let config = MatchConfig { target_kills: 2, ..Default::default() };
                     let mut b = Battle::new_with_rules(ruin.board(), slots, config, rules, 77,

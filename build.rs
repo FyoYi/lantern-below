@@ -441,6 +441,10 @@ fn emit_embedded_configs(manifest_dir: &Path, out_dir: &Path) {
 }
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref()==Ok("windows") {
+        let flag=if std::env::var("CARGO_CFG_TARGET_ENV").as_deref()==Ok("msvc"){"/STACK:67108864"}else{"-Wl,--stack,67108864"};
+        println!("cargo:rustc-link-arg={flag}");
+    }
     println!("cargo:rerun-if-changed=build.rs");
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));

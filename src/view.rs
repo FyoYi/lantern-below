@@ -1,3 +1,4 @@
+pub mod valley;
 use crate::arena::{
     HEIGHT, Map, MapView, Obstacle, TARGET_CONSOLE_POS, TRAINING_BENCH_Y, TRAINING_LINE_Y, WIDTH,
 };
@@ -164,6 +165,7 @@ impl MinimapCache {
                             _ => color_u8!(77, 91, 96, 255),
                         }
                     };
+                    let color=if side==193{valley::swatch(x,y)}else{color};
                     self.image.set_pixel(x as u32, y as u32, color);
                 }
             }
@@ -182,6 +184,19 @@ impl MinimapCache {
                 ..Default::default()
             },
         );
+        if side==crate::editor::delta::N {
+            let unit=extent/side as f32;
+            for y in crate::editor::delta::CROSS{
+                let (x,w)=crate::editor::delta::channel(y);
+                let col=if crate::editor::delta::art(x,y)==b'~'{AQUA}else{GOLD};
+                draw_rectangle(origin.x+(x-w-1)as f32*unit,origin.y+y as f32*unit,(w*2+3)as f32*unit,1.5,col);
+            }
+            for (x,y,name) in crate::editor::delta::TOWNS{
+                let at=origin+vec2(x as f32,y as f32)*unit;
+                if extent>=140. {label_shadow(name,at.x-width(name,0.39)/2.,at.y-2.,0.39,IVORY);}
+                else {draw_rectangle(at.x-1.,at.y-1.,2.,2.,IVORY);}
+            }
+        }
     }
 }
 
@@ -369,6 +384,12 @@ impl FogRenderer {
 
     pub fn draw(&mut self, fog: &crate::editor::fog::FogOfWar) {
         use crate::editor::fog::Visibility;
+        let n=fog.grid() as u16;
+        if self.image.width!=n {
+            self.image=Image::gen_image_color(n,n,FOG_UNEXPLORED);
+            self.texture=Texture2D::from_image(&self.image);
+            self.texture.set_filter(FilterMode::Linear);
+        }
         let (pixels, _) = self.image.bytes.as_chunks_mut::<4>();
         for (cell, pixel) in pixels.iter_mut().enumerate() {
             *pixel = match fog.cell_state(cell) {
@@ -826,7 +847,7 @@ pub fn draw_world(
                 if let Some(d) = game.drill() {
                     facility::wall(game, d, tile, kind, hp)
                 } else {
-                    barricade(tile, kind, hp, seed, game.time)
+                    if !(game.battle.as_ref().is_some_and(|b|b.board.side()==193)&&valley::wall(tile)){barricade(tile, kind, hp, seed, game.time)}
                 }
             }
             Actor::Enemy(enemy) => creature(enemy, game.time),
@@ -999,7 +1020,7 @@ pub fn draw_world(
                         if let Some(d) = game.drill() {
                             facility::wall(game, d, tile, kind, hp)
                         } else {
-                            barricade(tile, kind, hp, setup.seed, game.time);
+                            if !(board.side()==193&&valley::wall(tile)){barricade(tile, kind, hp, setup.seed, game.time);}
                         }
                     }
                 }
@@ -2151,6 +2172,7 @@ fn match_floor(
             let tile = ivec2(x, y);
             let kind = board.cell_kind(tile);
             let base = tile.as_vec2() * TILE;
+            if board_side==193 {valley::ground(tile);continue;}
             if kind == CellKind::Void {
                 rect(base.x, base.y, TILE, TILE, FOG_UNEXPLORED);
                 if board.cell_kind(tile - IVec2::Y) == CellKind::Floor {

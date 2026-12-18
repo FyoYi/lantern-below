@@ -55,13 +55,22 @@ fn tile_index(tile: IVec2) -> usize {
     tile.y as usize * SIDE + tile.x as usize
 }
 
+fn resolution(world_size: f32) -> usize {
+    if world_size > 80. * TILE {
+        SIDE * 2
+    } else {
+        GRID
+    }
+}
+
 fn cell_coords(pos: Vec2, world_size: f32) -> Option<(usize, usize)> {
     if !pos.is_finite() || pos.x < 0.0 || pos.y < 0.0 || pos.x > world_size || pos.y > world_size {
         return None;
     }
-    let cell_step = world_size / GRID as f32;
-    let gx = (pos.x / cell_step).floor().clamp(0.0, (GRID - 1) as f32) as usize;
-    let gy = (pos.y / cell_step).floor().clamp(0.0, (GRID - 1) as f32) as usize;
+    let grid = resolution(world_size);
+    let cell_step = world_size / grid as f32;
+    let gx = (pos.x / cell_step).floor().clamp(0.0, (grid - 1) as f32) as usize;
+    let gy = (pos.y / cell_step).floor().clamp(0.0, (grid - 1) as f32) as usize;
     Some((gx, gy))
 }
 
@@ -315,14 +324,34 @@ impl FogOfWar {
         }
 
         let side = board.side();
-        let cell_step = self.world_size / GRID as f32;
+        let grid = self.grid();
+        if self.visible_cells.len() != grid * grid {
+            self.visible_cells.resize(grid * grid, false);
+            self.visual_visible.resize(grid * grid, false);
+            for v in &mut self.visual_explored {
+                v.resize(grid * grid, false);
+            }
+        }
+        let cell_step = self.world_size / grid as f32;
         let cos_sq = COS_HALF_FOV * COS_HALF_FOV;
-        for gy in 0..GRID {
+        // No sample can be visible beyond the longest ray plus the existing
+        // edge tolerance. Keep the original full-grid scan on smaller boards.
+        let reach = ray_dist.iter().copied().fold(SELF_RADIUS, f32::max) + 1.5;
+        let span = |v: f32| {
+            if side <= 80 {
+                return 0..grid;
+            }
+            let lo = ((v - reach) / cell_step).floor() as usize;
+            let hi = ((v + reach) / cell_step).ceil() as usize;
+            lo.saturating_sub(1)..hi.saturating_add(1).min(grid)
+        };
+        let columns = span(eye.x);
+        for gy in span(eye.y) {
             let cy = (gy as f32 + 0.5) * cell_step;
             let dy = cy - eye.y;
             let ty = ((cy / TILE).floor() as usize).min(side - 1);
-            let row = gy * GRID;
-            for gx in 0..GRID {
+            let row = gy * grid;
+            for gx in columns.clone() {
                 let cx = (gx as f32 + 0.5) * cell_step;
                 let tx = ((cx / TILE).floor() as usize).min(side - 1);
                 let tile = ivec2(tx as i32, ty as i32);
@@ -375,12 +404,12 @@ impl FogOfWar {
                 if !self.visible_tiles[t_idx] || !kind.is_obstacle() {
                     continue;
                 }
-                let x0 = ((tx as f32 * TILE / cell_step).floor() as usize).min(GRID - 1);
-                let x1 = (((tx + 1) as f32 * TILE / cell_step).ceil() as usize).min(GRID);
-                let base_y0 = ((ty as f32 * TILE / cell_step).floor() as usize).min(GRID - 1);
-                let base_y1 = (((ty + 1) as f32 * TILE / cell_step).ceil() as usize).min(GRID);
+                let x0 = ((tx as f32 * TILE / cell_step).floor() as usize).min(grid - 1);
+                let x1 = (((tx + 1) as f32 * TILE / cell_step).ceil() as usize).min(grid);
+                let base_y0 = ((ty as f32 * TILE / cell_step).floor() as usize).min(grid - 1);
+                let base_y1 = (((ty + 1) as f32 * TILE / cell_step).ceil() as usize).min(grid);
                 for gy in base_y0..base_y1 {
-                    let row = gy * GRID;
+                    let row = gy * grid;
                     for gx in x0..x1 {
                         self.visible_cells[row + gx] = true;
                     }
@@ -388,9 +417,11 @@ impl FogOfWar {
 
                 let rise = board::barricade_rise(kind);
                 let top_world = (ty as f32 * TILE - rise).max(0.0);
-                let vis_y0 = (top_world / cell_step).floor().clamp(0.0, (GRID - 1) as f32) as usize;
+                let vis_y0 = (top_world / cell_step)
+                    .floor()
+                    .clamp(0.0, (grid - 1) as f32) as usize;
                 for gy in vis_y0..base_y1 {
-                    let row = gy * GRID;
+                    let row = gy * grid;
                     for gx in x0..x1 {
                         let idx = row + gx;
                         self.visual_visible[idx] = true;
@@ -401,23 +432,34 @@ impl FogOfWar {
         }
     }
 
+    pub fn grid(&self) -> usize {
+        resolution(self.world_size)
+    }
     pub fn smoke_clear(&self, target: Vec2) -> bool {
         let delta = target - self.eye;
         ray_smoke_distance(self.eye, delta.normalize_or_zero(), &self.smokes) >= delta.length()
     }
     pub fn can_see_point(&self, board: &Board, target: Vec2) -> bool {
-        can_see_with_smoke(board, self.eye, self.facing, self.jumping, &self.smokes, target)
+        can_see_with_smoke(
+            board,
+            self.eye,
+            self.facing,
+            self.jumping,
+            &self.smokes,
+            target,
+        )
     }
 
     pub fn can_see_wall_only(&self, board: &Board, target: Vec2) -> bool {
-        !self.fog_enabled || can_see_with_smoke(board, self.eye, self.facing, self.jumping, &[], target)
+        !self.fog_enabled
+            || can_see_with_smoke(board, self.eye, self.facing, self.jumping, &[], target)
     }
 
     pub fn is_world_visible(&self, pos: Vec2) -> bool {
         let Some((gx, gy)) = cell_coords(pos, self.world_size) else {
             return false;
         };
-        self.visible_cells[gy * GRID + gx]
+        self.visible_cells[gy * self.grid() + gx]
     }
 
     pub fn is_tile_visible(&self, tile: IVec2) -> bool {
@@ -781,13 +823,7 @@ mod tests {
             false,
             eye + vec2(deg61.x, -deg61.y) * 200.0
         ));
-        assert!(!can_see(
-            &board,
-            eye,
-            facing,
-            false,
-            eye + Vec2::Y * 80.0
-        ));
+        assert!(!can_see(&board, eye, facing, false, eye + Vec2::Y * 80.0));
         assert!(!can_see(
             &board,
             eye,
@@ -797,13 +833,7 @@ mod tests {
         ));
 
         // Turning toward -X reverses 120-degree cone
-        assert!(can_see(
-            &board,
-            eye,
-            Vec2::NEG_X,
-            false,
-            vec2(20.0, eye.y)
-        ));
+        assert!(can_see(&board, eye, Vec2::NEG_X, false, vec2(20.0, eye.y)));
         assert!(!can_see(
             &board,
             eye,
@@ -949,7 +979,21 @@ mod tests {
         let inside_eye = smokes[0].center;
         let near_inside = inside_eye + Vec2::X * 14.0;
         let far_outside = inside_eye + Vec2::X * 80.0;
-        assert!(can_see_with_smoke(&board, inside_eye, Vec2::X, false, &smokes, near_inside));
-        assert!(!can_see_with_smoke(&board, inside_eye, Vec2::X, false, &smokes, far_outside));
+        assert!(can_see_with_smoke(
+            &board,
+            inside_eye,
+            Vec2::X,
+            false,
+            &smokes,
+            near_inside
+        ));
+        assert!(!can_see_with_smoke(
+            &board,
+            inside_eye,
+            Vec2::X,
+            false,
+            &smokes,
+            far_outside
+        ));
     }
 }

@@ -7,15 +7,23 @@ pub enum Ruin {
     Court,
     Bridge,
     Moon,
+    Delta,
 }
 impl Ruin {
-    pub const ALL: [Self; 4] = [Self::Kiln, Self::Court, Self::Bridge, Self::Moon];
+    pub const ALL: [Self; 5] = [
+        Self::Kiln,
+        Self::Court,
+        Self::Bridge,
+        Self::Moon,
+        Self::Delta,
+    ];
     pub fn title(self) -> &'static str {
         match self {
             Self::Kiln => "灰烬窑",
             Self::Court => "三灯庭",
             Self::Bridge => "断星桥",
             Self::Moon => "蚀月坞",
+            Self::Delta => "雾汀河谷",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -24,6 +32,7 @@ impl Ruin {
             Self::Court => "4-12人 · 三线夺点",
             Self::Bridge => "6-16人 · 长短交锋",
             Self::Moon => "推荐4v4 · 双区转线",
+            Self::Delta => "8–32人 · 河谷远征",
         }
     }
     pub fn next(current: Option<Self>) -> Option<Self> {
@@ -32,6 +41,7 @@ impl Ruin {
             Some(Self::Kiln) => Some(Self::Court),
             Some(Self::Court) => Some(Self::Bridge),
             Some(Self::Bridge) => Some(Self::Moon),
+            Some(Self::Moon) => Some(Self::Delta),
             _ => None,
         }
     }
@@ -41,6 +51,7 @@ impl Ruin {
             Self::Court => 26,
             Self::Bridge => 28,
             Self::Moon => 24,
+            Self::Delta => 96,
         }
     }
     pub fn identify(b: &Board) -> Option<Self> {
@@ -50,6 +61,9 @@ impl Ruin {
     }
     pub fn points(self, n: usize) -> Vec<IVec2> {
         let m = self.mid();
+        if self == Self::Delta {
+            return super::delta::points(n);
+        }
         let mut pts = Vec::with_capacity(MAX_SLOTS);
         if self == Self::Moon {
             // Four mirrored pairs in the gatehouses. Extra seats use screened outposts.
@@ -149,13 +163,16 @@ impl Ruin {
     }
     pub(super) fn inward(self, p: IVec2) -> IVec2 {
         let m = self.mid();
-        if self == Self::Moon || p.x == 2 || p.x == 2 * m - 2 {
+        if self == Self::Delta || self == Self::Moon || p.x == 2 || p.x == 2 * m - 2 {
             ivec2((m - p.x).signum(), 0)
         } else {
             ivec2(0, (m - p.y).signum())
         }
     }
     pub fn board(self) -> Board {
+        if self == Self::Delta {
+            return super::delta::map().board;
+        }
         if self == Self::Moon {
             // Hand-drawn in Board's native cell alphabet. Ignore platform line endings.
             const CELLS: &str = include_str!("moon.txt");
@@ -208,7 +225,7 @@ impl Ruin {
         let corner = if self == Self::Kiln { 8 } else { 9 };
         block(m - corner, m - corner, 1, 1, StoneHigh);
         match self {
-            Self::Moon => unreachable!(),
+            Self::Moon | Self::Delta => unreachable!(),
             Self::Kiln => {
                 for (x, y) in [(2, 2), (8, 2), (2, 8), (8, 8)] {
                     block(x, y, 3, 1, StoneHigh);
@@ -291,7 +308,7 @@ mod tests {
     };
     #[test]
     fn ruins_geometry() {
-        for r in Ruin::ALL {
+        for r in Ruin::ALL.into_iter().filter(|r| *r != Ruin::Delta) {
             let b = r.board();
             let ps = r.points(32);
             let m = r.mid();
@@ -473,14 +490,25 @@ mod tests {
                 Some(Ruin::Bridge),
                 None,
                 Some(Ruin::Moon),
+                Some(Ruin::Delta),
+                Some(Ruin::Delta),
+                None,
             ]
             .into_iter()
             .enumerate()
             {
-                let four = ruin == Some(Ruin::Moon);
+                let late = round == 6;
+                if late {
+                    cs.pop().unwrap().leave_room();
+                    until(&mut cs, |c| c[0].lobby.as_ref().unwrap().slots.len() == 7);
+                }
+                let four = round >= 5 && !late;
+                if late {
+                    cfg.team_preset = 0;
+                }
                 if four {
                     cfg.team_preset = 2;
-                    for i in 3..8 {
+                    for i in cs.len()..8 {
                         let mut c = NetClient::connect(&addr).unwrap();
                         c.join_room(code.clone(), format!("seat{i}"), 0);
                         cs.push(c);
@@ -511,7 +539,9 @@ mod tests {
                         })
                     })
                 });
-                let active = if four {
+                let active = if late {
+                    7
+                } else if four {
                     8
                 } else if round == 3 {
                     3
@@ -520,6 +550,9 @@ mod tests {
                 };
                 if round >= 3 {
                     cs[2].send(&ClientPacket::Spectate(active == 2));
+                    if round == 7 {
+                        cs[7].send(&ClientPacket::Spectate(false));
+                    }
                     until(&mut cs, |c| {
                         c.iter().all(|p| {
                             p.lobby.as_ref().is_some_and(|l| {
@@ -552,6 +585,11 @@ mod tests {
                 until(&mut cs, |c| {
                     c[..2].iter().all(|p| p.pending_match_start.is_some())
                 });
+                if late {
+                    let mut observer = NetClient::connect(&addr).unwrap();
+                    observer.join_as(code.clone(), "watch".into(), 0, true);
+                    cs.push(observer);
+                }
                 if round == 0 {
                     cs[2].join_as(code.clone(), "C".into(), 2, true);
                 }
@@ -603,7 +641,7 @@ mod tests {
                     for p in &cs {
                         for f in &p.latest_snapshot.as_ref().unwrap().fighters {
                             let i = f.slot as usize;
-                            let point = if four {
+                            let point = if four && ruin.is_some() {
                                 let a = p.pending_match_start.as_ref().unwrap();
                                 assert!(a.slots.iter().any(|s| s.slot == f.slot
                                     && s.is_human
@@ -617,6 +655,40 @@ mod tests {
                     }
                 }
                 println!("lan={lan} round={round} {ruin:?} {active} humans deployed");
+                if ruin == Some(Ruin::Delta) {
+                    let start = center(Ruin::Delta.points(active)[0]);
+                    let init = cs[0].pending_match_start.as_ref().unwrap();
+                    println!(
+                        "WIRE lan={lan} late={late} init_body={} lobby_body={}",
+                        encode_packet(init).unwrap().len(),
+                        encode_packet(cs[0].lobby.as_ref().unwrap()).unwrap().len()
+                    );
+                    let now = Instant::now();
+                    loop {
+                        for c in &mut cs {
+                            c.poll();
+                        }
+                        if cs.iter().all(|c| {
+                            c.latest_snapshot
+                                .as_ref()
+                                .unwrap()
+                                .fighters
+                                .iter()
+                                .any(|f| f.slot == 0 && f.y >= start.y + 20.)
+                        }) {
+                            break;
+                        }
+                        assert!(now.elapsed() < Duration::from_secs(5));
+                        cs[0].send_input(NetInput {
+                            move_y: 100,
+                            aim_y: 1.,
+                            ..Default::default()
+                        });
+                        thread::sleep(Duration::from_millis(15));
+                    }
+                    cs[0].send_input(NetInput::default());
+                    println!("WALK lan={lan} all clients confirmed downstream movement");
+                }
                 if round == 1 || round == 2 {
                     // Script the two human seats through opposite stone doors to the same aisle.
                     let walkers = if round == 1 { 1 } else { 2 };

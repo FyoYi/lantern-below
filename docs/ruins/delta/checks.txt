@@ -1,0 +1,157 @@
+client     Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.09s
+server     Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.26s
+client-release     Finished `release` profile [optimized] target(s) in 35.96s
+server-release     Finished `release` profile [optimized] target(s) in 20.73s
+lantern-below 0aa10c8cc10d1c8981f01c376b43c0d7e0ea90874bb1f3c92d9750df2062a11d
+lantern-server fc42fd913581ac68f03ad3772342617295e7f3564c853953e581a3c97efff1d0
+6 picks and 6 starts, Squad, 8 humans deployed and verified OK
+6 input packets OK
+client
+test editor::board::tests::random_level_generator_builds_varied_shapes_and_requested_spawns
+test editor::combat::tests::gun_lab_humans
+test editor::combat::tests::ruins_human_rounds
+test editor::delta::ruins_delta
+WALK IVec2(1, 96) IVec2(191, 96) 192 tiles 46.545 seconds at 132
+WALK IVec2(60, 1) IVec2(60, 191) 208 tiles 50.424 seconds at 132
+SURVEY 52 houses 121 doors
+BENCH Moon packet 1713 fog_us 4457 bfs_us 301
+BENCH Delta packet 162 fog_us 5508 bfs_us 2035
+test editor::fog::tests::cone_120_degrees_and_infinite_range
+test editor::fog::tests::explored_persists_after_turning_away_or_landing
+test editor::fog::tests::low_vs_high_obstacle_vision_when_ground_vs_jumping
+test editor::fog::tests::scene_vision_checks_120_degrees_and_low_vs_tall_obstacles
+test editor::fog::tests::smoke_occludes_sightlines_and_caps_inside_vision
+test editor::preset::tests::author_role_round_trips_in_preset
+test editor::preset::tests::fog_setting_round_trips_and_v2_remains_compatible
+test editor::preset::tests::v4_preserves_custom_shape_obstacles_and_eight_spawns
+test editor::preset::tests::versioned_deployments_keep_equipment_and_reject_incomplete_slots
+test editor::ruins::tests::ruins_geometry
+test editor::ruins::tests::ruins_udp
+[room DFYJ] match started (2 humans + 0 bots, seed=1234567)
+lan=true round=0 Some(Kiln) 2 humans deployed
+[room DFYJ] match started (3 humans + 0 bots, seed=1234567)
+lan=true round=1 Some(Court) 2 humans deployed
+lan=true three clients confirmed control victory
+[room DFYJ] match started (3 humans + 0 bots, seed=1234567)
+lan=true round=2 Some(Court) 2 humans deployed
+lan=true all three clients confirmed death and respawn 6.364316s
+[room DFYJ] match started (3 humans + 0 bots, seed=1234567)
+lan=true round=3 Some(Bridge) 3 humans deployed
+[room DFYJ] match started (3 humans + 0 bots, seed=1234568)
+lan=true round=4 None 2 humans deployed
+[room DFYJ] match started (8 humans + 0 bots, seed=1234568)
+lan=true round=5 Some(Moon) 8 humans deployed
+[room DFYJ] match started (7 humans + 0 bots, seed=1234568)
+lan=true round=6 Some(Delta) 7 humans deployed
+WIRE lan=true late=true init_body=240 lobby_body=390
+WALK lan=true all clients confirmed downstream movement
+[room DFYJ] match started (8 humans + 0 bots, seed=1234568)
+lan=true round=7 Some(Delta) 8 humans deployed
+WIRE lan=true late=false init_body=263 lobby_body=390
+WALK lan=true all clients confirmed downstream movement
+[room DFYJ] match started (8 humans + 0 bots, seed=1234569)
+lan=true round=8 None 8 humans deployed
+[room 8AJC] match started (2 humans + 0 bots, seed=1234567)
+lan=false round=0 Some(Kiln) 2 humans deployed
+[room 8AJC] match started (3 humans + 0 bots, seed=1234567)
+lan=false round=1 Some(Court) 2 humans deployed
+lan=false three clients confirmed control victory
+[room 8AJC] match started (3 humans + 0 bots, seed=1234567)
+lan=false round=2 Some(Court) 2 humans deployed
+lan=false all three clients confirmed death and respawn 6.3544073s
+[room 8AJC] match started (3 humans + 0 bots, seed=1234567)
+lan=false round=3 Some(Bridge) 3 humans deployed
+[room 8AJC] match started (3 humans + 0 bots, seed=1234568)
+lan=false round=4 None 2 humans deployed
+[room 8AJC] match started (8 humans + 0 bots, seed=1234568)
+lan=false round=5 Some(Moon) 8 humans deployed
+[room 8AJC] match started (7 humans + 0 bots, seed=1234568)
+lan=false round=6 Some(Delta) 7 humans deployed
+WIRE lan=false late=true init_body=226 lobby_body=375
+WALK lan=false all clients confirmed downstream movement
+[room 8AJC] match started (8 humans + 0 bots, seed=1234568)
+lan=false round=7 Some(Delta) 8 humans deployed
+WIRE lan=false late=false init_body=248 lobby_body=375
+WALK lan=false all clients confirmed downstream movement
+[room 8AJC] match started (8 humans + 0 bots, seed=1234569)
+lan=false round=8 None 8 humans deployed
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 338 filtered out; finished in 82.65s
+server
+test editor::combat::tests::gun_lab_humans
+test editor::combat::tests::ruins_human_rounds
+test editor::combat::tests::server_authoritative_control_death_respawn_and_finish
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 265 filtered out; finished in 2.22s
+release
+test editor::delta::ruins_delta
+WALK IVec2(1, 96) IVec2(191, 96) 192 tiles 46.545 seconds at 132
+WALK IVec2(60, 1) IVec2(60, 191) 208 tiles 50.424 seconds at 132
+SURVEY 52 houses 121 doors
+BENCH Moon packet 1713 fog_us 1364 bfs_us 16
+BENCH Delta packet 162 fog_us 221 bfs_us 320
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 352 filtered out; finished in 0.09s
+Before ray-bounds optimization
+BENCH Moon packet 1713 fog_us 1377 bfs_us 12
+BENCH Delta packet 162 fog_us 6313 bfs_us 314
+running 38 tests
+test arena::tests::training_camera_follows_and_maps_mouse_positions_in_world_space ... ok
+test audio::training_stereo_pcm ... ok
+test client_app::training_skin_and_career ... ok
+test editor::combat::facility::training_facility::acoustic ... ok
+test editor::combat::facility::training_facility::arena ... ok
+test editor::combat::facility::training_facility::armor_and_windows ... ok
+test editor::combat::facility::training_facility::interleaved_rounds ... ok
+test editor::combat::facility::training_facility::isolation_and_angle ... ok
+test editor::combat::facility::training_facility::navigation_supply ... ok
+test editor::combat::facility::training_facility::performance ... ok
+test editor::combat::facility::training_facility::range_long ... ok
+test editor::combat::facility::training_facility::range_shots ... ok
+test editor::combat::facility::training_facility::routes_cadence_and_visibility ... ok
+test editor::combat::facility::training_facility::training_classic_bullseyes ... ok
+test editor::combat::facility::training_facility::training_hunt ... ok
+test editor::combat::facility::training_facility::training_real_consumption_outside_facility ... ok
+test editor::combat::facility::training_facility::training_retreat ... ok
+test editor::combat::facility::training_facility::training_stable_racks ... ok
+test editor::combat::facility::training_facility::training_supplies ... ok
+test editor::combat::facility::training_facility::training_throwables ... ok
+test editor::combat::facility::training_facility::training_vests_and_vision ... ok
+test editor::combat::facility::training_facility::utility ... ok
+test game::play_trace::ballistic_training_pause_and_edge ... ok
+test game::play_trace::udp::ballistic_udp ... ok
+test game::tests::a_moving_training_target_reports_damage_at_its_current_position ... ok
+test game::tests::carbine_dry_fire_aim_wall_hit_and_training_targets_emit_sound_cues ... ok
+test game::tests::frost_training_magnum_reload ... ok
+test game::tests::training_ammo_racks_attachment_stands_crossbow_and_dev_slot_locks ... ok
+test game::tests::training_range_tracks_near_and_far_hits_without_enemy_waves ... ok
+test game::tests::training_spear_throw_empties_hands_and_lands_as_a_timed_pickup ... ok
+test game::tests::training_weapon_swaps_and_bench_refills_have_separate_timers ... ok
+test online::training_match_armor_snapshot ... ok
+test training::tests::moving_targets_patrol_back_and_forth_while_fixed_targets_stay_put ... ok
+test training::tests::seconds_damage_expires_without_changing_the_total ... ok
+test training::tests::target_armor_absorbs_by_source_and_resets_on_recovery ... ok
+test view::facility::training_map_scaled_input ... ok
+test view::facility::training_nav_hit_and_export ... ok
+test view::training_and_match_durability ... ok
+
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 315 filtered out; finished in 48.94s
+Kiln geometry and 32 spawns identical to ca3db51
+Court geometry and 32 spawns identical to ca3db51
+Bridge geometry and 32 spawns identical to ca3db51
+Moon geometry and 32 spawns identical to ca3db51
+atlas.png 1440 810
+bridge.png 1440 810
+clean.png 1930 1930
+door.png 1440 810
+fields.png 1440 810
+ford.png 1440 810
+hall.png 1440 810
+inside.png 1440 810
+lobby.png 1440 810
+menu.png 1440 810
+mini.png 1440 810
+outside.png 1440 810
+routes.png 2560 2070
+shore.png 1440 810
+starts.png 2560 2070
+town.png 1440 810
+village.png 1440 810
+woods.png 1440 810

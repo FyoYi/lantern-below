@@ -133,6 +133,10 @@ impl NetClient {
     }
 
     pub fn send(&self, pkt: &ClientPacket) {
+        if matches!(pkt, ClientPacket::CreateRoom { .. } | ClientPacket::JoinRoom { .. })
+            || (matches!(pkt, ClientPacket::Ping { .. }) && self.lobby.is_some()) {
+            self.send(&ClientPacket::ValleyV1);
+        }
         if let Some(bytes) = encode_packet(pkt) {
             let _ = self.socket.send_to(&bytes, self.server_addr);
         }

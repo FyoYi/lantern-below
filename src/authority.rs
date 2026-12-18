@@ -50,6 +50,7 @@ const MAX_RETAINED_EVENTS: usize = 64;
 
 #[derive(Clone)]
 struct HumanMember {
+    valley_v1: bool,
     spectator: bool,
     addr: SocketAddr,
     slot: usize,
@@ -1035,6 +1036,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
     let mut directory = Index::default();
     let mut budget = 32;
     let mut window = Instant::now();
+    let mut valley = HashMap::new();
     let mut rooms: HashMap<String, Room> = HashMap::new();
     let mut addr_to_room: HashMap<SocketAddr, String> = HashMap::new();
     let mut rng_state: u64 = std::time::SystemTime::now()
@@ -1118,10 +1120,15 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         && let Some(room) = rooms.get_mut(code)
                         && let Some(h) = room.humans.iter_mut().find(|h| h.addr == src)
                     {
+                        if matches!(pkt,ClientPacket::ValleyV1) { h.valley_v1 = true; continue; }
                         h.last_seen = now;
                     }
 
                     match pkt {
+                        ClientPacket::ValleyV1 => {
+                            if valley.len()>4096 {valley.retain(|_,t:&mut std::time::Instant| t.elapsed().as_secs()<15);}
+                            if valley.len()<8192 {valley.insert(src,std::time::Instant::now());}
+                        }
                         ClientPacket::RecoverMatch => {
                             if let Some(room) =
                                 addr_to_room.get(&src).and_then(|code| rooms.get(code))
@@ -1197,6 +1204,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 host_addr: src,
                                 config,
                                 humans: vec![HumanMember {
+                                    valley_v1: valley.remove(&src).is_some_and(|t| t.elapsed().as_secs()<15),
                                     addr: src,
                                     slot: 0,
                                     name: name.clone(),
@@ -1257,6 +1265,9 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 );
                                 continue;
                             };
+                            if room.custom_map.as_ref().is_some_and(|m|m.side==193) && !valley.get(&src).is_some_and(|t|t.elapsed().as_secs()<15) {
+                                send_pkt(&socket,src,&ServerPacket::Error("雾汀河谷需要新版客户端，请更新或重试".into()));continue;
+                            }
                             if room.running.is_some() && !spectate {
                                 send_pkt(
                                     &socket,
@@ -1280,6 +1291,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                             let name = if local.is_some() { format!("Guest{}", slot + 1) } else { sanitize_nickname(&nickname) };
                             let team = (room.humans.len() as u8) % 4;
                             room.humans.push(HumanMember {
+                                valley_v1: valley.remove(&src).is_some_and(|t| t.elapsed().as_secs()<15),
                                 addr: src,
                                 slot,
                                 name: name.clone(),
@@ -1346,6 +1358,9 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 && room.running.is_none()
                                 && map.decode().is_some()
                             {
+                                if map.side==193 && room.humans.iter().any(|h|!h.valley_v1){
+                                    send_pkt(&socket,src,&ServerPacket::Error("房间成员需全部支持雾汀河谷".into()));continue;
+                                }
                                 if let Some(d) = &map.deployment {
                                     room.config = d.config;
                                 }
