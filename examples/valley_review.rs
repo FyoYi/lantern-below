@@ -35,7 +35,7 @@ async fn main() {
     let mut menu = MenuSystem::new();
     for name in [
         "main", "solo", "multi", "deploy", "house", "closed", "river", "forest", "lamp", "storm",
-        "jump", "map",
+        "wait", "shrink", "break", "sill", "map", "jump",
     ] {
         set_camera(&camera);
         clear_background(color_u8!(14, 23, 31, 255));
@@ -75,7 +75,9 @@ async fn main() {
             }
             let b = g.battle.as_mut().unwrap();
             let pos = center(at);
-            if name == "closed" {
+            if name == "house" {
+                b.board.set_cell(ivec2(20, 28), CellKind::Floor);
+            } else {
                 b.board.set_cell(ivec2(20, 28), CellKind::StoneHigh);
             }
             if name == "map" {
@@ -88,6 +90,18 @@ async fn main() {
                 b.fighters[0].as_mut().unwrap().pos = pos;
                 b.time = 96.;
                 g.dev_overlay.disable_player_fog = true;
+            }
+            if name == "wait" {
+                b.time = 45.;
+            }
+            if name == "shrink" {
+                b.time = 109.;
+            }
+            if name == "break" || name == "sill" {
+                b.shatter(ivec2(22, 28), 95.91);
+                if name == "sill" {
+                    b.time = 97.;
+                }
             }
             if name == "storm" {
                 b.time = 280.;

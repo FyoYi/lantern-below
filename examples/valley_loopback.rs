@@ -80,6 +80,8 @@ fn main() {
     });
     for c in &cs {
         let s = c.latest_snapshot.as_ref().unwrap();
+        assert_eq!(s.shut.len(), lantern_below::editor::delta::doors().len());
+        assert!(s.shattered.is_empty());
         assert!(s.ally_spawns.iter().all(|p| p.0 == s.local_slot));
         println!(
             "seat {} private {:?} public {:?}",

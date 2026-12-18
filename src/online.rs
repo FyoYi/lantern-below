@@ -169,6 +169,7 @@ struct OnlineMatchState {
     result_ui: view::ResultScreenState,
     slots_meta: [Option<MatchSlotMeta>; MAX_SLOTS],
     fighters: [Option<InterpFighter>; MAX_SLOTS],
+    heard_initial_world: bool,
     local_pred_pos: Vec2,
     local_pred_height: f32,
     motion: motion::Prediction,
@@ -338,6 +339,7 @@ impl OnlineMatchState {
             result_ui: view::ResultScreenState::default(),
             slots_meta,
             fighters: std::array::from_fn(|_| None),
+            heard_initial_world: false,
             local_pred_pos: world_mid,
             local_pred_height: 0.0,
             motion: Default::default(),
@@ -421,8 +423,27 @@ impl OnlineMatchState {
         let ls = self.init.local_slot;
         let ls_idx = usize::from(ls);
         if let Some(b) = self.game.battle.as_mut() {
-            if b.board.side() == 255 {
-                for &t in crate::editor::delta::doors() {
+            if matches!(b.board.side(), 193 | 255) {
+                for &(id, time) in &snap.shattered {
+                    if let Some(&t) = crate::editor::delta::panes().get(id as usize) {
+                        if b.shatter(t, time) && self.heard_initial_world && snap.time - time < 0.35
+                        {
+                            let eye = if self.init.spectator {
+                                self.camera.offset + vec2(WIDTH, HEIGHT) * 0.5
+                            } else {
+                                self.local_pred_pos
+                            };
+                            audio.glass(
+                                &b.board,
+                                eye,
+                                crate::editor::board::center(t),
+                                self.camera,
+                            );
+                        }
+                    }
+                }
+                self.heard_initial_world = true;
+                for &t in crate::editor::delta::house_doors(b.board.side()) {
                     let close = snap.shut.contains(&[t.x as u8, t.y as u8]);
                     if close != b.board.wall(t) {
                         b.board.set_cell(

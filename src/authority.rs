@@ -1039,6 +1039,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
             })
             .filter_map(|(i, m)| m.map(|p| (i as u8, p.to_array())))
             .collect(),
+        shattered: b.shattered.clone(),
         shut,
         damaged_tiles,
         team_pings,

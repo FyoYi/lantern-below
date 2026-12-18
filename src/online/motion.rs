@@ -268,6 +268,35 @@ mod tests {
     use crate::game::Game;
 
     #[test]
+    fn survival_predicted_sill() {
+        use crate::editor::{board::center, combat::survival::solo};
+        let mut game = Game::for_map(solo());
+        let t = crate::sim_math::ivec2(18, 30);
+        game.battle.as_mut().unwrap().shatter(t, 0.);
+        let map = game.live_map();
+        for dir in [Vec2::X, -Vec2::X] {
+            let mut pred = Prediction::default();
+            let p = &mut game.player;
+            p.pos = center(t) - dir * 32.;
+            p.remember_floor(map);
+            for tick in 1..=44 {
+                pred.advance(
+                    p,
+                    map,
+                    Controls {
+                        jump: tick == 1,
+                        movement: dir,
+                        ..Default::default()
+                    },
+                    tick,
+                    SIM_STEP,
+                );
+            }
+            assert!(p.height == 0. && (p.pos - center(t)).dot(dir) > 21.);
+        }
+    }
+
+    #[test]
     fn unified_play_replay_airborne_across_delayed_and_repeated_snapshots() {
         let map = Map::Combat;
         let mut game = Game::for_map(map);

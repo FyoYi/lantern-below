@@ -228,7 +228,18 @@ impl Player {
             self.vertical_speed -= bal.gravity * dt;
         }
         if map.blocked(self.pos, PLAYER_RADIUS, self.height) {
-            self.pos = self.last_clear_pos;
+            // Finish a short walking jump only if the centre crossed the sill.
+            // Keep the tangential coordinate and require a clear landing on the far side.
+            self.pos = if let Map::Skirmish(s) = &map
+                && was_airborne
+                && self.height == 0.
+            {
+                s.board
+                    .sill_landing(self.pos, self.last_clear_pos, PLAYER_RADIUS)
+                    .unwrap_or(self.last_clear_pos)
+            } else {
+                self.last_clear_pos
+            };
         }
         let landed = was_airborne && self.height == 0.;
         if landed {
@@ -1050,6 +1061,7 @@ pub(crate) struct Pellet {
 
 #[derive(Default)]
 pub(crate) struct RoundVolley {
+    pub(crate) panes: Vec<IVec2>,
     hits: Vec<(TargetId, u16, Vec2, Gun, f32, u64, f32)>,
     pub(crate) wood_hits: Vec<(IVec2, u32)>,
     pub(crate) wall_hit: Option<Vec2>,
@@ -1091,6 +1103,11 @@ impl RoundVolley {
         let advance = target.map_or(open, |(_, fraction)| open * fraction);
         pellet.distance += advance;
         let end = pellet.origin + pellet.direction * pellet.distance;
+        if let Map::Skirmish(s) = &live_map {
+            let wall = if target.is_none() { hit_tile } else { None };
+            s.board
+                .round_panes(from, end, pellet.height, wall, &mut self.panes);
+        }
         if pellet.distance > visible_from {
             let lift = Vec2::Y * pellet.height;
             trace(Tracer {
@@ -1418,6 +1435,14 @@ impl Game {
         };
         let mut player = Player::new(map, tuning, profiles);
         if let Some(hf) = battle.as_ref().and_then(|b| b.human()) {
+            if let Map::Skirmish(setup) = &map
+                && setup
+                    .board
+                    .material_is(crate::editor::board::cell(player.pos), b'd')
+            {
+                player.pos = hf.pos;
+                player.last_clear_pos = hf.pos;
+            }
             player.armor = hf.armor;
             if hf.hp <= 0.0 {
                 player.health = 0;
@@ -3201,6 +3226,9 @@ impl Game {
         let (shot, blocked_point, blocked_tile) = self.player.launch_shell(
             live_map, self.launch_id, baseline, contact, |p| self.pellets.push(p));
         if let Some(hit_pt) = blocked_point {
+            if let (Some(t), Some(b)) = (blocked_tile, &mut self.battle) {
+                b.shatter(t, b.time);
+            }
             if let Some(tile) = blocked_tile
                 && let Map::Skirmish(setup) = live_map
                 && setup.board.cell_kind(tile).destructible()
@@ -3280,6 +3308,11 @@ impl Game {
                 }
                 remaining.1 -= amount;
                 self.push_damage_popup(remaining.0, amount as u16);
+            }
+        }
+        if let Some(b) = &mut self.battle {
+            for t in volley.panes {
+                b.shatter(t, b.time);
             }
         }
         for (tile, damage) in volley.wood_hits {

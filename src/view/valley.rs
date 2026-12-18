@@ -218,7 +218,8 @@ pub fn ground(side: usize, p: IVec2) {
         }
     }
 }
-pub fn wall(side: usize, p: IVec2) -> bool {
+pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
+    let side = b.board.side();
     let x = p.x as f32 * 32.;
     let y = p.y as f32 * 32.;
     let r = |u: f32, v: f32, w: f32, h: f32, c| draw_rectangle(x + u, y + v, w, h, rgb(c));
@@ -262,6 +263,32 @@ pub fn wall(side: usize, p: IVec2) -> bool {
             }
             r(20., 8., 6., 9., 0x372222);
             r(21., 9., 5., 4., 0xffdf65);
+        }
+        b'G' if b.board.broken_pane(p) => {
+            r(0., 22., 32., 10., 0x513d39);
+            r(0., 22., 32., 3., 0xddad7d);
+            for u in [0., 29.] { r(u, -5., 3., 28., 0x233d43); }
+            for (u, v) in [(4.,18.), (7.,21.), (19.,20.), (26.,17.)] {
+                draw_triangle(vec2(x+u,y+v), vec2(x+u-1.,y+23.), vec2(x+u+3.,y+23.), rgb(0xa6edee));
+            }
+            if let Some(&(_, time)) = b.shattered.iter().rev().find(|&&(i,_)| crate::editor::delta::panes()[i as usize] == p) {
+                let t = (b.time-time)/0.32;
+                if (0.0..1.).contains(&t) {
+                    for i in 0..11 {
+                        let dir = Vec2::from_angle(i as f32 * 2.4);
+                        let a = vec2(
+                            x + 7. + (i * 7 % 19) as f32,
+                            y + 5. + (i * 11 % 13) as f32 + 19. * t * t,
+                        ) + dir * (t * (10. + (i % 4) as f32 * 4.));
+                        draw_triangle(
+                            a + dir * 3.,
+                            a - dir.perp() * 1.3,
+                            a + dir.perp() * 1.3,
+                            Color::new(0.77, 1., 1., 1. - t),
+                        );
+                    }
+                }
+            }
         }
         b'G' => {
             draw_rectangle(x, y - 5., 32., 33., Color::new(0.31, 0.79, 0.88, 0.45));

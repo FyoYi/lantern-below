@@ -130,6 +130,59 @@ pub(super) fn circles(b: &Battle, map: Option<(Vec2, f32)>) {
         }
     }
 }
+pub(super) fn compact(b: &Battle, pos: Vec2, c: Vec2) {
+    let z = b.survival.as_ref().unwrap().zone(b.time);
+    let outside = pos.distance(z.center) > z.radius;
+    let tone = if z.moving { GOLD } else { AQUA };
+    draw_circle(
+        c.x,
+        c.y,
+        3.2,
+        if outside {
+            color_u8!(187, 38, 25, 255)
+        } else {
+            WELL_BG
+        },
+    );
+    let point = |i: usize| Vec2::from_angle((i as f32 / 32. - 0.25) * std::f32::consts::TAU);
+    for i in 0..32 {
+        let a = point(i);
+        let d = point(i + 1);
+        let color = if (i as f32) < 32. * z.progress {
+            tone
+        } else {
+            with_alpha(tone, 0.35)
+        };
+        draw_triangle(c + a * 2.35, c + a * 3.12, c + d * 3.12, color);
+        draw_triangle(c + a * 2.35, c + d * 3.12, c + d * 2.35, color);
+    }
+    if outside {
+        let d = (z.center - pos).normalize_or_zero();
+        for sign in [-1., 1.] {
+            draw_triangle(
+                c + d * 2.2,
+                c - d * 1.5 + d.perp() * sign * 1.55,
+                c - d * 0.6,
+                WHITE,
+            );
+        }
+    } else if z.moving {
+        for sign in [-1., 1.] {
+            let d = Vec2::X * sign;
+            draw_triangle(
+                c + d * 0.2,
+                c + d * 1.65 + Vec2::Y,
+                c + d * 1.65 - Vec2::Y,
+                tone,
+            );
+        }
+    } else {
+        for dx in [-1.2, 0.4] {
+            draw_rectangle(c.x + dx, c.y - 1.22, 0.8, 2.44, tone);
+        }
+    }
+}
+
 pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2) {
     let z = b.survival.as_ref().unwrap().zone(b.time);
     let outside = pos.distance(z.center) > z.radius;

@@ -37,6 +37,7 @@ impl SoundBank {
 
 pub struct GameAudio {
     spatial: Vec<Sound>,
+    water_gate: WaterGate,
     pub volume: u8,
     pub master_volume: u8,
     pub sfx_volume: u8,
@@ -142,6 +143,7 @@ impl GameAudio {
         let [cb_fire_wav, cb_draw_wav, cb_latch_wav] = synth_crossbow_wavs();
         let [hit_confirm_wav, kill_confirm_wav] = synth_feedback_wavs();
         let (door, splash) = valley_foley();
+        let glass = glass_wav();
         let mut spatial = Vec::new();
         for src in [
             STEP_WALK_1,
@@ -152,6 +154,7 @@ impl GameAudio {
             &frag_wav,
             &door,
             &splash,
+            &glass,
         ] {
             for i in -4..=4 {
                 spatial.push(load(&pan_wav(src, i as f32 / 4.)).await);
@@ -159,6 +162,7 @@ impl GameAudio {
         }
         Self {
             spatial,
+            water_gate: WaterGate::default(),
             volume,
             master_volume: volume,
             sfx_volume: 100,
@@ -1144,7 +1148,7 @@ fn valley_foley() -> (Vec<u8>, Vec<u8>) {
     let mut seed = 129u32;
     let mut wood = Vec::new();
     let mut water = Vec::new();
-    let mut low = 0.;
+    let (mut low, mut body, mut deep) = (0., 0., 0.);
     for i in 0..13000 {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let noise = seed as i32 as f32 / i32::MAX as f32;
@@ -1155,11 +1159,19 @@ fn valley_foley() -> (Vec<u8>, Vec<u8>) {
             (0.5 * (690. * t).sin() + 0.25 * noise) * (-39. * t).exp()
                 + 0.56 * (1580. * u).sin() * (-52. * u).exp(),
         );
-        water.push(
-            (1.3 * low + 0.12 * (t * (2490. + 11500. * t)).sin())
+        // Two low-passed surges and a short rising bubble, taper before the next run step.
+        body += 0.115 * (low - body);
+        deep += 0.067 * (body - deep);
+        if i < 7938 {
+            let attack = (t / 0.029).min(1.);
+            let envelope = attack
+                * attack
+                * (3. - 2. * attack)
                 * (-13. * t).exp()
-                * (t * 190.).min(1.),
-        );
+                * ((0.18 - t) / 0.045).min(1.);
+            let bubble = (t * (940. + 2500. * t)).sin();
+            water.push((1.08 * deep + 0.16 * body + 0.068 * bubble) * envelope);
+        }
     }
     (encode_mono_wav(&wood), encode_mono_wav(&water))
 }
@@ -1175,9 +1187,70 @@ fn pan_wav(src: &[u8], pan: f32) -> Vec<u8> {
     out[32..34].copy_from_slice(&4u16.to_le_bytes());
     out
 }
+fn glass_wav() -> Vec<u8> {
+    let mut seed = 39u32;
+    let samples: Vec<_> = (0..10000)
+        .map(|i| {
+            let t = i as f32 / 44100.;
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let crack = 0.21 * seed as i32 as f32 / i32::MAX as f32 * (-95. * t).exp();
+            crack
+                + [1270., 2300., 1670., 3200., 1990.]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(j, hz)| {
+                        let u = (t - j as f32 * 0.019).max(0.);
+                        0.13 * (u * hz * std::f32::consts::TAU).sin() * (-36. * u).exp()
+                    })
+                    .sum::<f32>()
+        })
+        .collect();
+    encode_mono_wav(&samples)
+}
+
+#[derive(Default)]
+struct WaterGate {
+    sources: [Option<std::time::Instant>; 32],
+    last: Option<std::time::Instant>,
+}
+impl WaterGate {
+    fn allow(&mut self, source: Option<usize>, now: std::time::Instant) -> bool {
+        let slot = &mut self.sources[source.unwrap_or(0).min(31)];
+        if slot.is_some_and(|t| now.duration_since(t).as_millis() < 165)
+            || self
+                .last
+                .is_some_and(|t| now.duration_since(t).as_millis() < 90)
+        {
+            return false;
+        }
+        *slot = Some(now);
+        self.last = Some(now);
+        true
+    }
+}
+
 impl GameAudio {
-    pub fn exercise(
+    pub fn glass(
         &self,
+        board: &crate::editor::board::Board,
+        eye: Vec2,
+        pos: Vec2,
+        view: crate::arena::MapView,
+    ) {
+        let event =
+            crate::sound_print::SoundEvent::new(None, pos, crate::sound_print::SoundKind::Crate);
+        if let Some((p, d)) = crate::sound_print::propagate_sound_on_board(board, eye, event) {
+            let pan = view.screen_direction(p - eye).normalize_or_zero().x;
+            let channel = (4. + 4. * pan).round() as usize;
+            emit(
+                &self.spatial[8 * 9 + channel],
+                self.effective_gain() * (1. - d / event.loudness) * 0.58,
+            );
+        }
+    }
+
+    pub fn exercise(
+        &mut self,
         board: &crate::editor::board::Board,
         eye: Vec2,
         e: crate::sound_print::SoundEvent,
@@ -1188,7 +1261,7 @@ impl GameAudio {
         }
     }
     pub fn spatial_cue(
-        &self,
+        &mut self,
         board: &crate::editor::board::Board,
         eye: Vec2,
         e: crate::sound_print::SoundEvent,
@@ -1209,6 +1282,9 @@ impl GameAudio {
             _ => return,
         };
         if e.loudness > dist {
+            if i == 7 && !self.water_gate.allow(e.source, std::time::Instant::now()) {
+                return;
+            }
             let pan = view.screen_direction(apparent - eye).normalize_or_zero().x;
             let channel = (4. + 4. * pan).round() as usize;
             emit(
@@ -1247,4 +1323,67 @@ fn training_stereo_pcm() {
             assert!(energy[(pan > 0.) as usize] > 0);
         }
     }
+}
+
+#[cfg(test)]
+fn legacy_valley_foley() -> (Vec<u8>, Vec<u8>) {
+    let mut seed = 129u32;
+    let mut wood = Vec::new();
+    let mut water = Vec::new();
+    let mut low = 0.;
+    for i in 0..13000 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = seed as i32 as f32 / i32::MAX as f32;
+        low += 0.18 * (noise - low);
+        let t = i as f32 / 44100.;
+        let u = (t - 0.073).max(0.);
+        wood.push(
+            (0.5 * (690. * t).sin() + 0.25 * noise) * (-39. * t).exp()
+                + 0.56 * (1580. * u).sin() * (-52. * u).exp(),
+        );
+        water.push(
+            (1.3 * low + 0.12 * (t * (2490. + 11500. * t)).sin())
+                * (-13. * t).exp()
+                * (t * 190.).min(1.),
+        );
+    }
+    (encode_mono_wav(&wood), encode_mono_wav(&water))
+}
+
+#[test]
+fn survival_water_mix() {
+    use std::time::{Instant, Duration};
+    let mut animation = crate::hero::HeroAnimation::default();
+    let mut gate = WaterGate::default();
+    let start = Instant::now();
+    let mut times = vec![];
+    for frame in 0..240 {
+        if animation
+            .advance_with_motion(1. / 60., true, true, false, false)
+            .is_some()
+        {
+            let now = start + Duration::from_secs_f64(frame as f64 / 60.);
+            assert!(gate.allow(Some(0), now));
+            assert!(!gate.allow(Some(0), now + Duration::from_millis(120)));
+            assert!(!gate.allow(Some(1), now + Duration::from_millis(40)));
+            times.push(frame * 735);
+        }
+    }
+    println!("water step samples at 44100 Hz {times:?}");
+    assert!(times.len() >= 18);
+    let mut peaks = vec![];
+    for (label, wav) in [("before", legacy_valley_foley().1), ("after", valley_foley().1)] {
+        let pcm = decode_wav_mono(&pan_wav(&wav, 0.));
+        let mut mix = vec![0f32; 44100 * 5];
+        for &i in &times {
+            for (sample, v) in mix[i..].iter_mut().zip(&pcm) {
+                *sample += v * 0.65;
+            }
+        }
+        peaks.push(mix.iter().map(|s| s.abs()).fold(0., f32::max));
+        if let Ok(dir) = std::env::var("VALLEY_WAV") {
+            std::fs::write(format!("{dir}/{label}.wav"), encode_mono_wav(&mix)).unwrap();
+        }
+    }
+    assert!(peaks[1] < peaks[0] * 0.65);
 }

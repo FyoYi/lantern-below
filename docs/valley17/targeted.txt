@@ -1,0 +1,223 @@
+running 37 tests
+test audio::survival_water_mix ... water step samples at 44100 Hz [8820, 17640, 26460, 35280, 44100, 52920, 61740, 70560, 79380, 88200, 97020, 105840, 114660, 123480, 132300, 141120, 149940, 158760, 167580]
+ok
+test audio::training_stereo_pcm ... ok
+test editor::combat::facility::training_facility::training_vests_and_vision ... ok
+test editor::combat::survival::tests::survival_conflicts_and_finish ... timeout, contention, armor bypass, reentry, no regen, simultaneous draw, single whole gun drop passed
+ok
+test editor::combat::survival::tests::survival_full_clock ... walk 2759 ticks to IVec2(32, 125)
+continuous 60 Hz stage 1 time 45.99947 hp 100
+continuous 60 Hz stage 2 time 175.00139 hp 100
+continuous 60 Hz stage 3 time 290.00665 hp 100
+continuous 60 Hz stage 4 time 370.00378 hp 100
+continuous 60 Hz stage 5 time 420.00824 hp 100
+continuous 60 Hz stage 6 time 452.00043 hp 100
+solo survived 482.00977 s, all 284 floor items persisted
+ok
+test editor::combat::survival::tests::survival_geometry ... 128 rounds, 7168 homes, 36352 items, nested circles and reachable focus
+ok
+test editor::combat::survival::tests::survival_humans ... walk 43 ticks to IVec2(211, 157)
+walk 15 ticks to IVec2(210, 157)
+server=false ammo after firing=Some((27, 30)) drops=282
+reloaded without pack Some((30, 30))
+walk 43 ticks to IVec2(211, 157)
+walk 15 ticks to IVec2(210, 157)
+server=true ammo after firing=Some((27, 30)) drops=282
+reloaded without pack Some((30, 30))
+ok
+test editor::combat::survival::tests::survival_same_sector_and_door ... ok
+test editor::combat::survival::tests::survival_saved_threshold ... ok
+test editor::combat::survival::tests::survival_shotgun_pane ... shotgun server=false x=16 broken [(22, 0.4333335)]
+shotgun server=true x=16 broken [(22, 0.4333335)]
+shotgun server=false x=17 broken [(22, 0.4166668)]
+shotgun server=true x=17 broken [(22, 0.4166668)]
+ok
+test editor::combat::survival::tests::survival_sills ... 540 directional walking jumps
+ok
+test editor::combat::survival::tests::survival_water ... ok
+test editor::combat::survival::tests::survival_window_authority_hit ... frame 2 from Vec2(551.875, 974.875) to Vec2(574.328, 973.3744) height 10
+jump=false target=100
+frame 2 from Vec2(551.875, 974.8444) to Vec2(573.8605, 971.2717) height 13.969444
+frame 3 from Vec2(573.8605, 971.2717) to Vec2(596.89166, 967.52905) height 13.969444
+frame 4 from Vec2(596.89166, 967.52905) to Vec2(613.6162, 964.8113) height 13.969444
+jump=true target=85
+ok
+test editor::delta::ruins_delta ... Board bytes 65072
+START 76 132 60
+START 179 131 60
+START 61 79 114
+START 180 92 88
+START 68 181 113
+START 186 178 110
+START 23 60 171
+START 214 58 156
+START 46 150 104
+START 213 129 94
+START 14 219 205
+START 229 229 204
+START 15 14 225
+START 220 11 209
+START 125 7 134
+START 175 14 161
+START 13 114 131
+START 239 125 122
+START 16 191 175
+START 243 176 167
+START 71 43 144
+START 186 60 126
+START 99 226 131
+START 198 197 141
+START 38 247 209
+START 216 240 202
+START 89 169 80
+START 172 158 76
+START 31 6 217
+START 237 36 201
+START 15 236 221
+START 247 223 216
+WALK IVec2(1, 128) IVec2(253, 128) 280 tiles 67.879 seconds at 132
+WALK IVec2(60, 1) IVec2(60, 253) 284 tiles 68.848 seconds at 132
+HOME 18 28 10 8
+HOME 31 32 8 8
+HOME 23 44 9 11
+HOME 38 51 12 7
+HOME 49 30 7 10
+HOME 10 57 8 7
+HOME 72 23 9 8
+HOME 82 41 12 9
+HOME 96 24 8 11
+HOME 106 37 9 7
+HOME 95 56 7 8
+HOME 181 14 12 7
+HOME 194 23 9 9
+HOME 208 15 7 12
+HOME 188 36 11 8
+HOME 172 41 9 8
+HOME 219 31 13 7
+HOME 202 61 7 12
+HOME 215 70 9 8
+HOME 230 59 12 9
+HOME 228 83 8 10
+HOME 209 90 8 7
+HOME 191 79 10 8
+HOME 232 97 11 7
+HOME 18 97 8 8
+HOME 34 113 11 9
+HOME 50 96 8 8
+HOME 49 122 9 11
+HOME 27 133 7 8
+HOME 89 104 11 7
+HOME 105 111 8 8
+HOME 95 121 12 9
+HOME 77 117 8 10
+HOME 114 99 7 9
+HOME 194 132 14 9
+HOME 213 141 10 7
+HOME 209 153 8 11
+HOME 178 146 11 10
+HOME 181 161 8 7
+HOME 22 152 7 10
+HOME 31 177 9 8
+HOME 46 162 13 8
+HOME 53 178 9 12
+HOME 66 167 8 9
+HOME 38 195 11 8
+HOME 70 208 10 7
+HOME 82 224 7 10
+HOME 99 212 12 9
+HOME 107 228 10 7
+HOME 91 237 9 8
+HOME 193 215 10 11
+HOME 213 205 9 7
+HOME 226 215 13 8
+HOME 201 232 10 8
+HOME 184 230 7 10
+HOME 236 196 8 10
+SURVEY 56 houses 148 doors
+BENCH Moon packet 1713 fog_us 3865 bfs_us 453
+BENCH Delta packet 162 fog_us 7725 bfs_us 2663
+ok
+test editor::preset::tests::ruins_valley_saves ... SAVE 193 bytes 37946
+SAVE 255 bytes 65754
+ok
+test editor::ruins::tests::survival_udp ... [room HGNZ] created by A (127.0.0.1:56897)
+[room HGNZ] Guest2 (127.0.0.1:56898) joined slot 1
+[room HGNZ] Guest3 (127.0.0.1:56899) joined slot 2
+[room HGNZ] match started (3 humans + 0 bots, seed=16295176833290640149)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=0 seed=16295176833290640149 viewer=0 bytes=1026 drops=5
+survival LAN=true round=0 seed=16295176833290640149 viewer=1 bytes=1078 drops=7
+survival LAN=true round=0 seed=16295176833290640149 viewer=2 bytes=891 drops=0
+watch viewer=2 target=0 at=Vec2(6832.0, 2992.0) legacy_center_distance=2959.265 ids=[106, 107, 108, 109, 110] gun=106 bytes=1022
+switch viewer=2 target=1 at=Vec2(5936.0, 5264.0) legacy_center_distance=2201.4976 ids=[189, 190, 191, 192, 193, 194, 195] gun=106 bytes=1074
+return viewer=2 target=0 at=Vec2(6832.0, 2992.0) legacy_center_distance=2959.265 ids=[106, 107, 108, 109, 110] gun=106 bytes=1022
+pickup observer rejected, owner accepted, observer remaining ids=[107, 108, 109, 110]
+UDP walked to IVec2(210, 92), took 106 once, fired 1 shots, ammo 2, payload 1063
+[room HGNZ] Guest4 (127.0.0.1:57580) joined slot 3
+LAN=true pane IVec2(209, 92) synced to both players, observer and late spectator
+[room HGNZ] Guest4 (127.0.0.1:57580) left
+[room HGNZ] returned to lobby
+[room HGNZ] match started (3 humans + 0 bots, seed=3058832670069873799)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=1 seed=3058832670069873799 viewer=0 bytes=1026 drops=5
+survival LAN=true round=1 seed=3058832670069873799 viewer=1 bytes=1130 drops=9
+survival LAN=true round=1 seed=3058832670069873799 viewer=2 bytes=891 drops=0
+LAN=true door IVec2(213, 144) closed=false verified on all seats
+[room HGNZ] Guest4 (127.0.0.1:57581) joined slot 3
+[room HGNZ] Guest4 (127.0.0.1:57581) left
+LAN=true door IVec2(213, 144) closed=true verified on all seats
+[room HGNZ] Guest2 (127.0.0.1:56898) left
+[room HGNZ] match finished, winner team=Some(0)
+[room ZX62] created by A (127.0.0.1:57583)
+[room ZX62] B (127.0.0.1:57584) joined slot 1
+[room ZX62] watch (127.0.0.1:57585) joined slot 2
+[room ZX62] match started (3 humans + 0 bots, seed=13048494493151636490)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=0 seed=13048494493151636490 viewer=0 bytes=1026 drops=5
+survival LAN=false round=0 seed=13048494493151636490 viewer=1 bytes=1026 drops=5
+survival LAN=false round=0 seed=13048494493151636490 viewer=2 bytes=891 drops=0
+watch viewer=2 target=0 at=Vec2(3536.0, 1267.4226) legacy_center_distance=2864.7039 ids=[46, 47, 48, 49, 50] gun=46 bytes=1022
+switch viewer=2 target=1 at=Vec2(464.0, 1936.0) legacy_center_distance=4203.8306 ids=[26, 27, 28, 29, 30] gun=46 bytes=1022
+return viewer=2 target=0 at=Vec2(3536.0, 1267.4226) legacy_center_distance=2864.7039 ids=[46, 47, 48, 49, 50] gun=46 bytes=1022
+pickup observer rejected, owner accepted, observer remaining ids=[47, 48, 49, 50]
+UDP walked to IVec2(109, 38), took 46 once, fired 1 shots, ammo 0, payload 1367
+[room ZX62] late (127.0.0.1:52643) joined slot 3
+LAN=false pane IVec2(109, 37) synced to both players, observer and late spectator
+[room ZX62] late (127.0.0.1:52643) left
+[room ZX62] returned to lobby
+[room ZX62] match started (3 humans + 0 bots, seed=7199823222965718976)
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=1 seed=7199823222965718976 viewer=0 bytes=1026 drops=5
+survival LAN=false round=1 seed=7199823222965718976 viewer=1 bytes=1026 drops=5
+survival LAN=false round=1 seed=7199823222965718976 viewer=2 bytes=891 drops=0
+LAN=false door IVec2(116, 232) closed=false verified on all seats
+[room ZX62] late-door (127.0.0.1:52644) joined slot 3
+[room ZX62] late-door (127.0.0.1:52644) left
+LAN=false door IVec2(116, 232) closed=true verified on all seats
+[room ZX62] B (127.0.0.1:57584) left
+[room ZX62] match finished, winner team=Some(0)
+ok
+test net::directory::tests::server_rooms_rejects_short_invalid_and_excess_queries ... ok
+test net::directory::tests::server_rooms_snapshot_retry_and_reordering ... ok
+test net::protocol::server_authoritative_udp_bulk_loot ... ok
+test net::protocol::unified_play_motion_requires_matching_wire_versions ... ok
+test online::motion::tests::server_authoritative_fractional_motion_stops_and_reverses_at_render_rate ... ok
+test online::motion::tests::server_authoritative_gap_discards_jump_and_separates_camera ... ok
+test online::motion::tests::survival_predicted_sill ... ok
+test online::motion::tests::unified_play_blocked_input_finishes_jump_on_last_open_floor ... ok
+test online::motion::tests::unified_play_body_displacement_replays_without_retriggering_feedback ... ok
+test online::motion::tests::unified_play_coalesced_movement_does_not_replay_acked_translation ... ok
+test online::motion::tests::unified_play_immediate_press_rejection_and_respawn ... ok
+test online::motion::tests::unified_play_replay_airborne_across_delayed_and_repeated_snapshots ... ok
+test online::room_page::tests::server_rooms_menu_layout_and_pinned_selection ... ok
+test online::room_page::tests::server_rooms_menu_switch_and_exit ... ok
+test online::survival_selection_retries ... ok
+test sound_print::survival_materials_and_energy ... material loss [0.0, 20.0, 30.0, 50.0, 80.0, 95.0, 130.0, 220.0]
+ok
+test sound_print::tests::sound_print_cutoff_and_linear_distance_scaling ... ok
+test sound_print::tests::sound_wave_rays_bend_around_wall_and_stay_within_loudness ... ok
+test view::atlas::survival_zoom_anchor ... ok
+test view::survival::survival_click_targets ... ok
+test view::valley::survival_lamp_and_canopy ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 339 filtered out; finished in 21.89s

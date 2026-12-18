@@ -202,7 +202,7 @@ impl Map {
 
     pub fn blocked(self, pos: Vec2, radius: f32, height: f32) -> bool {
         if let Self::Skirmish(s) = self {
-            return s.board.blocked(pos, radius);
+            return s.board.body_blocked(pos, radius, height);
         }
         self.obstacles().iter().any(|obstacle| {
             if height >= obstacle.height {

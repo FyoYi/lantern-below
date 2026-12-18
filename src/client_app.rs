@@ -1603,6 +1603,11 @@ pub async fn run_client() {
                     ..combat_input(&settings.keybinds, inv_open)
                 }
             };
+            let mut panes = session
+                .game
+                .battle
+                .as_ref()
+                .map_or(0, |b| b.shattered.len());
             session.game.advance_frame(get_frame_time(), input, |game| {
                 stats_dirty |= record_peak(game, &mut stats);
                 if let Some(b) = &game.battle {
@@ -1626,6 +1631,13 @@ pub async fn run_client() {
                             }
                         }
                     }
+                    for &(id, _) in b.shattered.iter().skip(panes) {
+                        let pos = crate::editor::board::center(
+                            crate::editor::delta::panes()[id as usize],
+                        );
+                        game_audio.glass(&b.board, listener, pos, world_view);
+                    }
+                    panes = b.shattered.len();
                     for &(id, cue) in &b.cues {
                         let f = b.fighters[id].as_ref().unwrap();
                         if !matches!(

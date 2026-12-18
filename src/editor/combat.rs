@@ -1116,6 +1116,7 @@ pub struct Battle {
     pub facility: Option<Box<facility::Facility>>,
     pub board: Board,
     pub board_version: u32,
+    pub shattered: Vec<(u16, f32)>,
     ai_tick_counter: u32,
     pub config: MatchConfig,
     pub rules: MatchRules,
@@ -1217,7 +1218,7 @@ impl Battle {
     }
 
     pub fn new_with_rules(
-        board: Board,
+        mut board: Board,
         mut slots: [Slot; MAX_SLOTS],
         mut config: MatchConfig,
         mut rules: MatchRules,
@@ -1225,6 +1226,18 @@ impl Battle {
         tuning: &Tuning,
         profiles: &WeaponProfiles,
     ) -> Self {
+        board.reset_house_state();
+        // Old presets could place a spawn on a threshold that used to be floor.
+        for i in 0..slots.len() {
+            let t = slots[i].tile;
+            if slots[i].role != Role::Empty && board.material_is(t, b'd') {
+                if let Some(p) = [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].into_iter()
+                    .map(|d| t + d).find(|&p| !board.wall(p)
+                        && slots.iter().all(|s| s.role == Role::Empty || s.tile != p)) {
+                    slots[i].tile = p;
+                }
+            }
+        }
         if rules.play_mode == PlayMode::Survival {
             rules.team_preset = TeamPreset::Solo;
         }
@@ -1448,6 +1461,7 @@ impl Battle {
             facility: None,
             board,
             board_version: 0,
+            shattered: Vec::new(),
             ai_tick_counter: 0,
             config,
             rules,
@@ -1915,6 +1929,16 @@ impl Battle {
                 (s.eliminations, s.damage, u16::MAX.saturating_sub(s.deaths))
             })
             .map(|(i, _)| i)
+    }
+
+    pub fn shatter(&mut self, tile: IVec2, time: f32) -> bool {
+        if !self.board.break_pane(tile) {
+            return false;
+        }
+        self.shattered
+            .push((self.board.pane_id(tile).unwrap() as u16, time));
+        self.board_version = self.board_version.wrapping_add(1);
+        true
     }
 
     pub fn obstacle_hp(&self, tile: IVec2) -> u16 {
@@ -2904,6 +2928,19 @@ impl Battle {
         })
     }
 
+    pub fn interact_door(&self, pos: Vec2) -> Option<IVec2> {
+        let t = self.board.door_near(pos)?;
+        let distance = center(t).distance(pos);
+        // At the threshold F must work even when loot sits on the inner tile.
+        let loot_first = distance > 26.
+            && self.drops.iter().any(|d| {
+                d.landing.is_none()
+                    && d.pos.distance(pos) < distance
+                    && d.pos.distance_squared(pos) <= INTERACT_RADIUS * INTERACT_RADIUS
+            });
+        (!loot_first).then_some(t)
+    }
+
     pub fn nearest_interactable(&self, pos: Vec2) -> Option<(Vec2, Option<DropItem>)> {
         let max_sq = INTERACT_RADIUS * INTERACT_RADIUS;
         if let Some(cr) = self
@@ -3532,19 +3569,14 @@ impl Battle {
             .filter(|f| f.hp > 0.)?
             .pos;
         let max_sq = INTERACT_RADIUS * INTERACT_RADIUS;
-        if let Some(t) = self.board.door_near(f_pos)
-            && !self.drops.iter().any(|d| {
-                d.pos.distance(f_pos) < center(t).distance(f_pos)
-                    && d.pos.distance_squared(f_pos) <= max_sq
-            })
-        {
+        if let Some(t) = self.interact_door(f_pos) {
             let close = !self.board.wall(t);
             if close
                 && self
                     .fighters
                     .iter()
                     .flatten()
-                    .any(|f| f.hp > 0. && (center(t) - f.pos).abs().max_element() < 16. + RADIUS)
+                    .any(|f| f.hp > 0. && (center(t) - f.pos).abs().max_element() <= 16. + crate::arena::PLAYER_RADIUS)
             {
                 return None;
             }
@@ -6160,7 +6192,8 @@ impl Battle {
                     // The bot convergence heuristic must never steer a human shot.
                     if let Some(seat) = &mut self.seats[i] {
                         if let Some(tile) = seat.blocked.take()
-                            && self.board.cell_kind(tile).destructible()
+                            && (self.board.cell_kind(tile).destructible()
+                                || self.board.material_is(tile, b'G'))
                             && barrel_wood_count < barrel_wood_hits.len()
                         {
                             let units = (s[Field::Pellets]
@@ -6243,7 +6276,8 @@ impl Battle {
                             if open < barrel_len {
                                 barrel_blocked = true;
                                 if let Some(tile) = wall_tile
-                                    && self.board.cell_kind(tile).destructible()
+                                    && (self.board.cell_kind(tile).destructible()
+                                        || self.board.material_is(tile, b'G'))
                                     && barrel_wood_count < barrel_wood_hits.len()
                                 {
                                     let units = (s[Field::Pellets]
@@ -6525,8 +6559,9 @@ impl Battle {
                 .detonate_immediate(kind, pos, Some(slot), self.map_view());
             self.resolve_detonation(&det);
         }
-        // Process barrel-obstructing wood obstacle hits.
+        // Process barrel contacts once the fighter borrows are released.
         for &(tile, units) in &barrel_wood_hits[..barrel_wood_count] {
+            self.shatter(tile, self.time);
             self.damage_obstacle(tile, units);
         }
 
@@ -6603,6 +6638,7 @@ impl Battle {
         let same_team_lut: [[bool; MAX_SLOTS]; MAX_SLOTS] =
             std::array::from_fn(|a| std::array::from_fn(|b| self.same_team(a, b)));
         let mut wood_hits = Vec::new();
+        let mut pane_hits = Vec::new();
         self.bullets.retain_mut(|b| {
             if b.human_launch.is_some() || b.is_human_throw() {
                 // Human rounds run after world effects, as in Game::update_step.
@@ -6670,6 +6706,11 @@ impl Battle {
             let prev_traveled = b.traveled;
             let from = b.pos;
             b.pos += b.dir * distance;
+            if matches!(b.source, DamageSource::Bullet) {
+                let wall = if hit.is_none() { wall_tile } else { None };
+                self.board
+                    .round_panes(from, b.pos, b.height, wall, &mut pane_hits);
+            }
             b.traveled += distance;
             let vis_from = b.visible_after.max(prev_traveled);
             if b.traveled > vis_from && !(self.server_authoritative && b.owner_is_human && b.special.is_some()) {
@@ -6728,6 +6769,9 @@ impl Battle {
             }
             hit.is_none() && open >= step && b.traveled + 0.001 < b.range
         });
+        for t in pane_hits {
+            self.shatter(t, self.time);
+        }
         for (tile, units) in wood_hits {
             self.damage_obstacle(tile, units);
         }

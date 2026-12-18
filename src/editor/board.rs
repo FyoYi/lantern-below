@@ -145,6 +145,7 @@ impl CellKind {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Board {
     side: u8,
+    broken: [u64; 5],
     pub(crate) observation_windows: bool,
     cells: [CellKind; CELLS],
 }
@@ -208,6 +209,7 @@ impl Board {
         let clamped = side.clamp(14, SIDE) as u8;
         Self {
             side: clamped,
+            broken: [0; 5],
             observation_windows: false,
             cells: [CellKind::Floor; CELLS],
         }
@@ -745,7 +747,9 @@ impl Board {
     }
 
     pub fn material_is(&self, t: IVec2, m: u8) -> bool {
-        self.side() == 255 && self.in_bounds(t) && super::delta::art(t.x, t.y) == m
+        (self.side() == 255 || (self.side() == 193 && m == b'd'))
+            && self.in_bounds(t)
+            && super::delta::material(self.side(), t.x, t.y) == m
     }
     pub fn water(&self, pos: Vec2) -> bool {
         self.material_is(cell(pos), b'W')
@@ -757,21 +761,105 @@ impl Board {
             .filter(|&p| self.material_is(p, b'd') && center(p).distance(pos) <= 44.)
             .min_by_key(|&p| center(p).distance(pos) as i32)
     }
+    pub(super) fn reset_house_state(&mut self) {
+        self.broken.fill(0);
+        for &t in super::delta::house_doors(self.side()) {
+            self.set_cell(t, CellKind::StoneHigh);
+        }
+    }
+    // Only inspect the portion actually travelled. Low shots stop at the sill,
+    // while elevated rounds keep both their original trajectory and damage.
+    pub(crate) fn round_panes(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        height: f32,
+        wall: Option<IVec2>,
+        hits: &mut Vec<IVec2>,
+    ) {
+        if self.side() != super::delta::N {
+            return;
+        }
+        if let Some(t) = wall
+            && self.material_is(t, b'G')
+        {
+            hits.push(t);
+        }
+        if height <= LOW_OBSTACLE_HEIGHT {
+            return;
+        }
+        let steps = (from.distance(to) / 1.5).ceil().max(1.) as usize;
+        for i in 0..=steps {
+            let t = cell(from.lerp(to, i as f32 / steps as f32));
+            if self.material_is(t, b'G') && hits.last() != Some(&t) {
+                hits.push(t);
+            }
+        }
+    }
+    pub fn pane_id(&self, t: IVec2) -> Option<usize> {
+        if !self.material_is(t, b'G') {
+            return None;
+        }
+        super::delta::panes()
+            .binary_search_by_key(&index(t), |&p| index(p))
+            .ok()
+    }
+    pub fn broken_pane(&self, t: IVec2) -> bool {
+        self.pane_id(t)
+            .is_some_and(|i| self.broken[i / 64] & (1 << (i % 64)) != 0)
+    }
+    pub fn break_pane(&mut self, t: IVec2) -> bool {
+        let Some(i) = self.pane_id(t) else { return false };
+        let word = &mut self.broken[i/64];
+        let bit = 1 << (i%64);
+        let intact = *word & bit == 0;
+        *word |= bit;
+        intact
+    }
     pub fn glass(&self, t: IVec2) -> bool {
-        self.material_is(t, b'G')
+        self.material_is(t, b'G') && !self.broken_pane(t)
             || self.observation_windows && matches!((t.x, t.y), (22, 3..=4) | (19, 18..=19))
     }
     pub fn opaque(&self, t: IVec2, jumping: bool) -> bool {
-        !self.glass(t) && self.cell_kind(t).blocks_vision(jumping)
+        !self.glass(t) && !self.broken_pane(t) && self.cell_kind(t).blocks_vision(jumping)
     }
     pub fn wall(&self, p: IVec2) -> bool {
         self.cell_kind(p).is_solid()
     }
 
     pub fn blocked(&self, p: Vec2, radius: f32) -> bool {
+        self.body_blocked(p, radius, 0.)
+    }
+    pub fn sill_landing(&self, pos: Vec2, start: Vec2, radius: f32) -> Option<Vec2> {
+        let lo = cell(pos - radius);
+        let hi = cell(pos + radius);
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let t = ivec2(x, y);
+                if !self.broken_pane(t) {
+                    continue;
+                }
+                let axis = if self.wall(t + IVec2::X) {
+                    Vec2::Y
+                } else {
+                    Vec2::X
+                };
+                let offset = (pos - center(t)).dot(axis);
+                if offset * (start - center(t)).dot(axis) >= 0. {
+                    continue;
+                }
+                let end = pos + axis * ((TILE * 0.5 + radius + 0.1) * offset.signum() - offset);
+                if !self.blocked(end, radius) {
+                    return Some(end);
+                }
+            }
+        }
+        None
+    }
+    pub fn body_blocked(&self, p: Vec2, radius: f32, height: f32) -> bool {
         let a = cell(p - radius);
         let b = cell(p + radius);
-        (a.y..=b.y).any(|y| (a.x..=b.x).any(|x| self.wall(ivec2(x, y))))
+        (a.y..=b.y).any(|y| (a.x..=b.x).any(|x| self.wall(ivec2(x, y)) && !(height > 0. && self.broken_pane(ivec2(x, y)))))
     }
 
     fn flight_cell(&self, p: IVec2) -> CellKind {

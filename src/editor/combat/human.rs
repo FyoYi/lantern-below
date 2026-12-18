@@ -306,6 +306,9 @@ impl Battle {
                     self.projectile_impact(target, group.iter().map(|h| h.2 * h.4).sum());
                 }
             }
+            for t in volley.panes {
+                self.shatter(t, self.time);
+            }
             for (tile, units) in volley.wood_hits {
                 self.damage_obstacle(tile, units);
             }

@@ -771,6 +771,8 @@ fn survival_materials_and_energy() {
     let a = center(t - IVec2::Y);
     let z = center(t + IVec2::Y);
     let event = SoundEvent::new(None, z, SoundKind::Gunshot);
+    assert_eq!(transmission(&b, a, z), 80.);
+    b.set_cell(t, Floor);
     let open = propagate_sound_on_board(&b, a, event).unwrap().1;
     b.set_cell(t, StoneHigh);
     assert_eq!(transmission(&b, a, z), 80.);

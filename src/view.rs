@@ -167,9 +167,11 @@ impl MinimapCache {
                         }
                     };
                     let color =
-                        if side == 255 && b.board.material_is(ivec2(x, y), b'd') && kind.is_solid()
+                        if b.board.material_is(ivec2(x, y), b'd') && kind.is_solid()
                         {
                             CORAL
+                        } else if b.board.broken_pane(ivec2(x, y)) {
+                            color_u8!(120, 94, 78, 255)
                         } else if matches!(side, 193 | 255) {
                             valley::swatch(side, x, y)
                         } else {
@@ -879,7 +881,7 @@ pub fn draw_world(
                 if let Some(d) = game.drill() {
                     facility::wall(game, d, tile, kind, hp)
                 } else {
-                    if !(game.battle.as_ref().is_some_and(|b|matches!(b.board.side(),193|255)&&valley::wall(b.board.side(),tile))){barricade(tile, kind, hp, seed, game.time)}
+                    if !(game.battle.as_ref().is_some_and(|b|matches!(b.board.side(),193|255)&&valley::wall(b,tile))){barricade(tile, kind, hp, seed, game.time)}
                 }
             }
             Actor::Enemy(enemy) => creature(enemy, game.time),
@@ -1053,7 +1055,7 @@ pub fn draw_world(
                         if let Some(d) = game.drill() {
                             facility::wall(game, d, tile, kind, hp)
                         } else {
-                            if !(matches!(board.side(),193|255)&&valley::wall(board.side(),tile)){barricade(tile, kind, hp, setup.seed, game.time);}
+                            if !(game.battle.as_ref().is_some_and(|b| matches!(board.side(),193|255)&&valley::wall(b,tile))){barricade(tile, kind, hp, setup.seed, game.time);}
                         }
                     }
                 }
@@ -1774,7 +1776,7 @@ pub fn draw_ui(
     if !paused && !matches!(game.phase, Phase::Won | Phase::Lost) && !show_map {
         if let Some(b) = &game.battle {
             atlas::marks(b, Vec2::ZERO, 0., Some(world_view));
-            if let Some(t) = b.board.door_near(game.player.pos) {
+            if let Some(t) = b.interact_door(game.player.pos) {
                 label_shadow(
                     &format!(
                         "[{}] {}",
@@ -1878,8 +1880,8 @@ pub fn draw_ui(
                     kb_top = (score_top + box_h + 2.5).max(ly + 1.0);
                 }
                 if b.survival.is_some() {
-                    survival::hud(b, game.camera_subject(), vec2(score_x, kb_top));
-                    kb_bottom = kb_top + 52.;
+                    survival::compact(b, game.camera_subject(), vec2(33., kb_top + 3.5));
+                    kb_bottom = kb_top + 7.;
                 } else {
                     kb_bottom = draw_compact_team_killboard(b, language, score_x, kb_top, 241.0);
                 }

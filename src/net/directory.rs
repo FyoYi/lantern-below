@@ -1,4 +1,4 @@
-//! Optional directory for v16. Padded requests bound the reply to one
+//! Optional directory for v17. Padded requests bound the reply to one
 //! datagram no larger than the request. No game or session data on this wire.
 use bincode::Options;
 use serde::{Deserialize, Serialize};
@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const QUERY: &[u8; 4] = b"LRQ4";
-const REPLY: &[u8; 4] = b"LRP4";
+const QUERY: &[u8; 4] = b"LRQ5";
+const REPLY: &[u8; 4] = b"LRP5";
 const SIZE: usize = 1024;
 const PAGE: usize = 32;
 const MAX_ROOMS: usize = 32usize.pow(4) + 1; // four base32 digits plus fallback

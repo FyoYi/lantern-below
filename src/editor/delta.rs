@@ -80,6 +80,43 @@ pub fn map() -> &'static Valley {
     static V: std::sync::OnceLock<Valley> = std::sync::OnceLock::new();
     V.get_or_init(build)
 }
+pub fn panes() -> &'static [IVec2] {
+    static PANES: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
+    PANES.get_or_init(|| {
+        let panes: Vec<_> = map()
+            .art
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| **a == b'G')
+            .map(|(i, _)| ivec2((i % N) as i32, (i / N) as i32))
+            .collect();
+        assert!(panes.len() <= 320);
+        panes
+    })
+}
+#[cfg(test)]
+pub fn with_open_doors(mut board: Board) -> Board {
+    for &t in doors() {
+        assert!(board.wall(t));
+        board.set_cell(t, Floor);
+    }
+    board
+}
+pub fn house_doors(side: usize) -> &'static [IVec2] {
+    match side {
+        N => doors(),
+        193 => {
+            static LEGACY: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
+            LEGACY.get_or_init(|| {
+                (0..193)
+                    .flat_map(|y| (0..193).map(move |x| ivec2(x, y)))
+                    .filter(|p| material(193, p.x, p.y) == b'd')
+                    .collect()
+            })
+        }
+        _ => &[],
+    }
+}
 pub fn doors() -> &'static [IVec2] {
     static D: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
     D.get_or_init(|| {
@@ -114,7 +151,7 @@ fn terrain(a: u8) -> super::board::CellKind {
     match a {
         b'#' => Boundary,
         b'W' => Floor,
-        b't' | b'k' | b'H' | b'J' => StoneHigh,
+        b'd' | b't' | b'k' | b'H' | b'J' => StoneHigh,
         b'G' | b'o' => StoneLow,
         b'c' | b'b' | b'l' => WoodLow,
         _ => Floor,
@@ -221,7 +258,7 @@ fn ruins_delta() {
         }
     }
 
-    let b = &v.board;
+    let b = &with_open_doors(v.board);
     let dist = b.distances(ivec2(127, 127));
     for y in 1..254 {
         for x in 1..254 {

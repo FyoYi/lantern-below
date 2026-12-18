@@ -401,6 +401,8 @@ mod tests {
             let hp = b.fighters[1].as_ref().unwrap().hp;
             println!("jump={jump} target={hp}");
             assert_eq!(hp < max_hp(), jump);
+            assert!(b.board.broken_pane(ivec2(18, 30)));
+            assert_eq!(b.shattered.len(), 1);
         }
     }
     #[test]
@@ -420,7 +422,15 @@ mod tests {
         let z = center(t + IVec2::Y);
         b.fighters[0].as_mut().unwrap().pos = a;
         b.fighters[1].as_mut().unwrap().pos = z;
-        for close in [true, false] {
+        assert!(b.board.wall(t));
+        for close in [false, true] {
+            if close {
+                g.battle.as_mut().unwrap().fighters[1].as_mut().unwrap().pos =
+                    center(t) + Vec2::Y * 20.5;
+                g.slot_inventory(0, None);
+                assert!(!g.battle.as_ref().unwrap().board.wall(t));
+                g.battle.as_mut().unwrap().fighters[1].as_mut().unwrap().pos = z;
+            }
             g.slot_inventory(0, None);
             let b = g.battle.as_ref().unwrap();
             assert_eq!(b.board.blocked(center(t), RADIUS), close);
@@ -452,6 +462,126 @@ mod tests {
             b.blocked_projectile(p, 1., 10.).is_some()
                 && b.blocked_projectile(p, 1., 18.).is_none()
         );
+    }
+    #[test]
+    fn survival_saved_threshold() {
+        for mut board in [delta::legacy_board(), Ruin::Delta.board()] {
+            let doors = delta::house_doors(board.side());
+            assert_eq!(doors.len(), if board.side() == 193 { 121 } else { 148 });
+            for &t in doors {
+                board.set_cell(t, CellKind::Floor);
+            }
+            let Map::Skirmish(mut setup) = solo() else {
+                unreachable!()
+            };
+            setup.board = board;
+            setup.slots[0].tile = doors[0];
+            setup.rules = crate::editor::MatchRules::legacy(&setup.slots, setup.config);
+            let mut g = Game::for_map(Map::Skirmish(setup));
+            let b = g.battle.as_ref().unwrap();
+            assert!(doors.iter().all(|&p| b.board.wall(p)));
+            assert_eq!(g.player.pos, b.human().unwrap().pos);
+            assert!(!b.board.blocked(b.human().unwrap().pos, 5.));
+            g.pick_up_skirmish_item();
+            assert!(!g.battle.as_ref().unwrap().board.wall(doors[0]));
+        }
+    }
+    #[test]
+    fn survival_shotgun_pane() {
+        for (server, x) in [(false, 16), (true, 16), (false, 17), (true, 17)] {
+            let mut g = game(53, server);
+            let b = g.battle.as_mut().unwrap();
+            b.deploy_survival(21.);
+            b.fixture_gun(WeaponKind::Shotgun, false);
+            let pos = center(ivec2(x, 30)) + Vec2::Y * 4.;
+            let f = b.fighters[0].as_mut().unwrap();
+            f.pos = pos;
+            f.previous = pos;
+            f.facing = Vec2::X;
+            g.player.pos = pos;
+            g.player.aim = Vec2::X;
+            g.player.facing_left = false;
+            g.player.equip_fresh(WeaponKind::Shotgun);
+            g.player.loadout = Loadout::single_weapon(WeaponKind::Shotgun);
+            for frame in 0..40 {
+                // Let the weapon turn to the window before firing.
+                let fire = frame == 24;
+                if server {
+                    g.battle.as_mut().unwrap().set_slot_input(
+                        0,
+                        BotInput {
+                            aim: Vec2::X,
+                            pressed: fire,
+                            held: fire,
+                            ..Default::default()
+                        },
+                    );
+                }
+                step(
+                    &mut g,
+                    Controls {
+                        aim_at: Some(crate::game::AimTarget::Direction(Vec2::X)),
+                        attack: fire,
+                        attack_pressed: fire,
+                        ..Default::default()
+                    },
+                );
+            }
+            let b = g.battle.as_ref().unwrap();
+            println!("shotgun server={server} x={x} broken {:?}", b.shattered);
+            assert!(b.board.broken_pane(ivec2(18, 30)), "server={server} x={x}");
+            assert_eq!(b.shattered.len(), 1);
+        }
+    }
+    #[test]
+    fn survival_sills() {
+        let mut g = game(137, false);
+        let b = g.battle.as_mut().unwrap();
+        let mut count = 0;
+        for &t in delta::panes() {
+            let at = center(t);
+            let axis = if b.board.wall(t + IVec2::X) {
+                Vec2::Y
+            } else {
+                Vec2::X
+            };
+            assert!(b.board.body_blocked(at, 5., 18.));
+            assert!(b.shatter(t, 1.) && !b.shatter(t, 2.));
+            assert!(!b.board.glass(t) && !b.board.opaque(t, false));
+            assert!(b.board.blocked(at, 5.) && !b.board.body_blocked(at, 5., 12.));
+            assert!(b.board.body_blocked(at + axis.perp() * 13., 5., 20.));
+            let map = b.map_view();
+            for dir in [axis, -axis] {
+                let p = &mut g.player;
+                p.pos = at - dir * TILE;
+                p.remember_floor(map);
+                for tick in 0..44 {
+                    p.step_vertical(map, tick == 0, SIM_STEP);
+                    p.move_intent(map, dir * 66., SIM_STEP);
+                    p.remember_floor(map);
+                }
+                assert!(
+                    p.height == 0. && (p.pos - at).dot(dir) > 21. && !b.board.blocked(p.pos, 5.),
+                    "{t:?} {dir:?}"
+                );
+                count += 1;
+            }
+        }
+        assert_eq!(b.shattered.len(), delta::panes().len());
+        let mut setup = b.map_view();
+        if let Map::Skirmish(s) = &mut setup {
+            s.board.set_cell(delta::doors()[0], CellKind::Floor);
+            s.board.reset_house_state();
+            assert!(delta::doors().iter().all(|&t| s.board.wall(t)));
+            assert!(delta::panes().iter().all(|&t| s.board.glass(t)));
+        }
+        let fresh = game(137, false);
+        assert!(
+            delta::panes()
+                .iter()
+                .all(|&t| fresh.battle.as_ref().unwrap().board.glass(t))
+        );
+        println!("{count} directional walking jumps");
     }
     #[test]
     fn survival_water() {
@@ -494,7 +624,7 @@ mod tests {
     #[test]
     fn survival_geometry() {
         let board = Ruin::Delta.board();
-        let dist = board.distances(ivec2(127, 127));
+        let dist = delta::with_open_doors(board).distances(ivec2(127, 127));
         for seed in 0..4096 {
             let count = if seed % 2 == 0 { 20 } else { 32 };
             let (rich, points) = sectors(&board, &mut Roll(seed), count);
@@ -555,7 +685,11 @@ mod tests {
     }
     fn walk(g: &mut Game, to: Vec2, server: bool) {
         let b = g.battle.as_ref().unwrap();
-        let dist = b.board.distances(cell(to));
+        let mut route = b.board;
+        for &door in delta::doors() {
+            route.set_cell(door, CellKind::Floor);
+        }
+        let dist = route.distances(cell(to));
         let mut tile = cell(b.human().unwrap().pos);
         let mut ticks = 0;
         while tile != cell(to) {
@@ -566,6 +700,18 @@ mod tests {
                 .unwrap();
             loop {
                 let b = g.battle.as_mut().unwrap();
+                if b.board.material_is(tile, b'd')
+                    && b.board.wall(tile)
+                    && b.human().unwrap().pos.distance(center(tile)) <= 26.
+                {
+                    if server {
+                        g.slot_inventory(0, None);
+                    } else {
+                        g.pick_up_skirmish_item();
+                    }
+                    assert!(!g.battle.as_ref().unwrap().board.wall(tile));
+                    continue;
+                }
                 let delta = center(tile) - b.human().unwrap().pos;
                 if delta.length() < 2.5 {
                     break;
