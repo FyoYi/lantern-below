@@ -8864,7 +8864,9 @@ mod tests {
                         slot.role = Role::Human;
                         slot.tile = tile;
                     }
-                    let rules = MatchRules { play_mode: mode, zone_count: 3, ..Default::default() };
+                    let mut rules = MatchRules { play_mode: mode, zone_count: 3, ..Default::default() };
+                    let moon = ruin == crate::editor::ruins::Ruin::Moon;
+                    if moon && count == 8 { rules.team_preset = TeamPreset::Squad; }
                     let config = MatchConfig { target_kills: 2, ..Default::default() };
                     let mut b = Battle::new_with_rules(ruin.board(), slots, config, rules, 77,
                         &Tuning::default(), &WeaponProfiles::default());
@@ -8886,6 +8888,21 @@ mod tests {
                     for (point, slot) in order.into_iter().enumerate() {
                         assert_eq!(b.fighters[slot].as_ref().unwrap().pos, center(b.spawn_points[point]));
                     }
+                    if moon && count == 8 && mode == PlayMode::TeamDeathmatch {
+                        assert_eq!(&b.rules.teams[..8], &[0,0,0,0,1,1,1,1]);
+                        for slot in [0, 4] {
+                            b.fighters[slot].as_mut().unwrap().invuln_timer = 0.;
+                            assert!(b.score_hit(slot ^ 4, slot, 25000, Vec2::X, DamageSource::Bullet) > 0);
+                        }
+                        for _ in 0..320 { b.update(None, 1./60.); }
+                        for slot in [0, 4] {
+                            let point = slot / 4;
+                            assert!(b.set_slot_spawn_choice(slot, SpawnChoice::Point(point)));
+                            assert!(b.request_slot_respawn(slot));
+                            b.update(None, 1./60.);
+                            assert_eq!(b.fighters[slot].as_ref().unwrap().pos, center(b.spawn_points[point]));
+                        }
+                    }
                     if count == 32 && mode == PlayMode::TeamDeathmatch {
                         // Replay every selectable point with an occupant, either watched door,
                         // and a protected point beyond the partition. No AI seats.
@@ -8893,7 +8910,8 @@ mod tests {
                         for (idx, &p) in b.spawn_points.iter().enumerate() {
                             let v = ruin.inward(p);
                             let side = ivec2(v.y, v.x);
-                            for t in [p, p + v*5 + side, p + v*5 - side] {
+                            let depth = if moon { 0 } else { 5 };
+                            for t in [p, p + v*depth + side, p + v*depth - side] {
                                 let enemy = b.fighters[1].as_mut().unwrap();
                                 enemy.hp = 100.;
                                 enemy.pos = center(t);

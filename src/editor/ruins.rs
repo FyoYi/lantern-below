@@ -6,14 +6,16 @@ pub enum Ruin {
     Kiln,
     Court,
     Bridge,
+    Moon,
 }
 impl Ruin {
-    pub const ALL: [Self; 3] = [Self::Kiln, Self::Court, Self::Bridge];
+    pub const ALL: [Self; 4] = [Self::Kiln, Self::Court, Self::Bridge, Self::Moon];
     pub fn title(self) -> &'static str {
         match self {
             Self::Kiln => "灰烬窑",
             Self::Court => "三灯庭",
             Self::Bridge => "断星桥",
+            Self::Moon => "蚀月坞",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -21,6 +23,7 @@ impl Ruin {
             Self::Kiln => "2-6人 · 近战绕袭",
             Self::Court => "4-12人 · 三线夺点",
             Self::Bridge => "6-16人 · 长短交锋",
+            Self::Moon => "推荐4v4 · 双区转线",
         }
     }
     pub fn next(current: Option<Self>) -> Option<Self> {
@@ -28,6 +31,7 @@ impl Ruin {
             None => Some(Self::Kiln),
             Some(Self::Kiln) => Some(Self::Court),
             Some(Self::Court) => Some(Self::Bridge),
+            Some(Self::Bridge) => Some(Self::Moon),
             _ => None,
         }
     }
@@ -36,6 +40,7 @@ impl Ruin {
             Self::Kiln => 25,
             Self::Court => 26,
             Self::Bridge => 28,
+            Self::Moon => 24,
         }
     }
     pub fn identify(b: &Board) -> Option<Self> {
@@ -46,6 +51,31 @@ impl Ruin {
     pub fn points(self, n: usize) -> Vec<IVec2> {
         let m = self.mid();
         let mut pts = Vec::with_capacity(MAX_SLOTS);
+        if self == Self::Moon {
+            // Four mirrored pairs in the gatehouses. Extra seats use screened outposts.
+            for (x, y) in [
+                (6, 21),
+                (3, 26),
+                (3, 21),
+                (6, 26),
+                (9, 11),
+                (7, 38),
+                (13, 9),
+                (10, 35),
+                (18, 18),
+                (10, 28),
+                (17, 8),
+                (16, 38),
+                (15, 22),
+                (19, 43),
+                (20, 32),
+                (20, 3),
+            ] {
+                pts.extend([ivec2(x, y), ivec2(2 * m - x, y)]);
+            }
+            pts.truncate(n.clamp(2, MAX_SLOTS));
+            return pts;
+        }
         // Keep every duel pair equidistant from *each* altar, including rotations.
         // Open four widely separated sectors before filling the gaps between them.
         let transverse = if self == Self::Court {
@@ -119,13 +149,18 @@ impl Ruin {
     }
     pub(super) fn inward(self, p: IVec2) -> IVec2 {
         let m = self.mid();
-        if p.x == 2 || p.x == 2 * m - 2 {
+        if self == Self::Moon || p.x == 2 || p.x == 2 * m - 2 {
             ivec2((m - p.x).signum(), 0)
         } else {
             ivec2(0, (m - p.y).signum())
         }
     }
     pub fn board(self) -> Board {
+        if self == Self::Moon {
+            // Hand-drawn in Board's native cell alphabet. Ignore platform line endings.
+            const CELLS: &str = include_str!("moon.txt");
+            return Board::decode(&CELLS.lines().collect::<String>()).expect("invalid Moon plan");
+        }
         let m = self.mid();
         let mut b = Board::blank_with_side((2 * m + 1) as usize);
         for i in 0..=2 * m {
@@ -173,6 +208,7 @@ impl Ruin {
         let corner = if self == Self::Kiln { 8 } else { 9 };
         block(m - corner, m - corner, 1, 1, StoneHigh);
         match self {
+            Self::Moon => unreachable!(),
             Self::Kiln => {
                 for (x, y) in [(2, 2), (8, 2), (2, 8), (8, 8)] {
                     block(x, y, 3, 1, StoneHigh);
@@ -290,7 +326,9 @@ mod tests {
                 for x in 0..2 * m {
                     let p = ivec2(x, y);
                     assert_eq!(b.cell_kind(p), b.cell_kind(ivec2(2 * m - x, y)));
-                    assert_eq!(b.cell_kind(p), b.cell_kind(ivec2(x, 2 * m - y)));
+                    if r != Ruin::Moon {
+                        assert_eq!(b.cell_kind(p), b.cell_kind(ivec2(x, 2 * m - y)));
+                    }
                     if !b.wall(p) {
                         for dir in [IVec2::X, IVec2::Y] {
                             if !b.wall(p + dir) {
@@ -340,7 +378,7 @@ mod tests {
                     let mut check = order.clone();
                     check.sort_unstable();
                     assert_eq!(check, (0..n).collect::<Vec<_>>());
-                    if name == "CP" {
+                    if name == "CP" || (name == "Squad" && n == 8) {
                         assert!(
                             order
                                 .iter()
@@ -392,8 +430,7 @@ mod tests {
             let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
             socket.set_nonblocking(true).unwrap();
             let addr = socket.local_addr().unwrap().to_string();
-            let mut cs: [NetClient; 3] =
-                std::array::from_fn(|_| NetClient::connect(&addr).unwrap());
+            let mut cs: Vec<_> = (0..3).map(|_| NetClient::connect(&addr).unwrap()).collect();
             let owner =
                 SocketAddr::from(([127, 0, 0, 1], cs[0].socket.local_addr().unwrap().port()));
             let (tx, rx) = std::sync::mpsc::channel();
@@ -435,11 +472,22 @@ mod tests {
                 Some(Ruin::Court),
                 Some(Ruin::Bridge),
                 None,
+                Some(Ruin::Moon),
             ]
             .into_iter()
             .enumerate()
             {
-                let count = if round == 0 { 2 } else { 3 };
+                let four = ruin == Some(Ruin::Moon);
+                if four {
+                    cfg.team_preset = 2;
+                    for i in 3..8 {
+                        let mut c = NetClient::connect(&addr).unwrap();
+                        c.join_room(code.clone(), format!("seat{i}"), 0);
+                        cs.push(c);
+                        until(&mut cs, |c| c[i].lobby.is_some());
+                    }
+                }
+                let count = if round == 0 { 2 } else { cs.len() };
                 cfg.control_point = round == 1;
                 if ruin.is_none() {
                     cfg.seed += 1;
@@ -463,7 +511,13 @@ mod tests {
                         })
                     })
                 });
-                let active = if round == 3 { 3 } else { 2 };
+                let active = if four {
+                    8
+                } else if round == 3 {
+                    3
+                } else {
+                    2
+                };
                 if round >= 3 {
                     cs[2].send(&ClientPacket::Spectate(active == 2));
                     until(&mut cs, |c| {
@@ -475,7 +529,7 @@ mod tests {
                     });
                 }
                 for (i, p) in cs[..active].iter().enumerate() {
-                    p.update_player(i as u8, Some(i as u8), true);
+                    p.update_player((i % 3) as u8, if four { None } else { Some(i as u8) }, true);
                 }
                 until(&mut cs, |c| {
                     c[0].lobby
@@ -548,7 +602,17 @@ mod tests {
                     let points = r.points(active);
                     for p in &cs {
                         for f in &p.latest_snapshot.as_ref().unwrap().fighters {
-                            assert_eq!(vec2(f.x, f.y), center(points[f.slot as usize]));
+                            let i = f.slot as usize;
+                            let point = if four {
+                                let a = p.pending_match_start.as_ref().unwrap();
+                                assert!(a.slots.iter().any(|s| s.slot == f.slot
+                                    && s.is_human
+                                    && s.team as usize == i / 4));
+                                (i % 4) * 2 + i / 4
+                            } else {
+                                i
+                            };
+                            assert_eq!(vec2(f.x, f.y), center(points[point]));
                         }
                     }
                 }

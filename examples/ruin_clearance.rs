@@ -14,7 +14,7 @@ const WALK: f32 = 132.;
 const STEP: i32 = 8;
 
 // Millipixels for deterministic priority-queue ordering.
-fn reach(b: &Board, start: Vec2) -> Vec<(f32, Vec2)> {
+fn reach(b: &Board, start: Vec2, horizon: f32) -> Vec<(f32, Vec2)> {
     let n = b.side() * 32 / STEP as usize;
     let mut costs = vec![i32::MAX; n * n];
     let index = |x: i32, y: i32| (y / STEP) as usize * n + (x / STEP) as usize;
@@ -27,7 +27,7 @@ fn reach(b: &Board, start: Vec2) -> Vec<(f32, Vec2)> {
             continue;
         }
         let t = cost as f32 / (1000. * WALK);
-        if t > 3.4 {
+        if t > horizon {
             break;
         }
         let p = vec2(x as f32, y as f32);
@@ -60,7 +60,7 @@ fn sees(b: &Board, p: Vec2, q: Vec2) -> bool {
 }
 
 fn audit(name: &str, version: &str, b: Board, spawn: Vec<Vec2>, limit: usize) {
-    let paths: Vec<_> = spawn.iter().map(|&p| reach(&b, p)).collect();
+    let paths: Vec<_> = spawn.iter().map(|&p| reach(&b, p, 3.4)).collect();
     for (n, held) in [(3, false), (limit, false), (32, false), (32, true)] {
         let mut best = 3.401;
         let mut pair = None;
@@ -106,7 +106,60 @@ fn audit(name: &str, version: &str, b: Board, spawn: Vec<Vec2>, limit: usize) {
     }
 }
 
+// Directed exposure against every opposing seat, regardless of the route taken.
+fn moon() {
+    let b = Ruin::Moon.board();
+    let paths: Vec<_> = Ruin::Moon
+        .points(8)
+        .into_iter()
+        .map(|p| reach(&b, center(p), 10.))
+        .collect();
+    let goals = [(24, 9), (24, 24), (24, 37)];
+    println!("point,opponent,first_jump_view_s,A_s,M_s,B_s");
+    for (i, own) in paths.iter().enumerate() {
+        let mut best = 5.5;
+        let mut enemy = None;
+        for (j, other) in paths.iter().enumerate() {
+            if i % 2 == j % 2 {
+                continue;
+            }
+            for &(t, p) in own {
+                if t >= best {
+                    break;
+                }
+                for &(u, q) in other {
+                    if u >= best {
+                        break;
+                    }
+                    if (q.x - p.x).abs() >= WIDTH || (q.y - p.y).abs() >= HEIGHT {
+                        continue;
+                    }
+                    if sees(&b, q, p) {
+                        best = t.max(u);
+                        enemy = Some(j + 1);
+                        break;
+                    }
+                }
+            }
+        }
+        let [a, m, z] = goals.map(|(x, y)| {
+            own.iter()
+                .find(|(_, p)| *p == center(ivec2(x, y)))
+                .unwrap()
+                .0
+        });
+        println!(
+            "{},{},{best:.3},{a:.3},{m:.3},{z:.3}",
+            i + 1,
+            enemy.expect("no contact within 5.5 s")
+        );
+    }
+}
+
 fn main() {
+    if std::env::args().any(|arg| arg == "--moon") {
+        return moon();
+    }
     println!("map,build,solo,one_stationary,i,j,first_view_s");
     let mut old = include_str!("../docs/ruins/baseline.txt").lines();
     for (r, limit) in Ruin::ALL.into_iter().zip([6, 12, 16]) {

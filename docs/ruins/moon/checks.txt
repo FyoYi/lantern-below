@@ -1,0 +1,51 @@
+client     Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 17s
+server     Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.83s
+client-release     Finished `release` profile [optimized] target(s) in 1m 07s
+server-release     Finished `release` profile [optimized] target(s) in 22.28s
+lantern-below.exe SHA256 a1c50a5d90d1ec8024477452f04e2fc0e6d86f37a95da6018eb416f9e540c0ed
+lantern-server.exe SHA256 1f215aa243f34267e50ecb02fb9adc57b8a1f4144ba6d7fb552151cd1b071004
+5 picks and 5 starts, Squad, 8 humans deployed and verified OK
+5 input packets OK
+Kiln board, 32 points and 116 seat orders match 992ab26
+Court board, 32 points and 116 seat orders match 992ab26
+Bridge board, 32 points and 116 seat orders match 992ab26
+verify
+test editor::board::tests::random_level_generator_builds_varied_shapes_and_requested_spawns
+test editor::combat::tests::gun_lab_humans
+test editor::combat::tests::ruins_human_rounds
+test editor::preset::tests::author_role_round_trips_in_preset
+test editor::preset::tests::fog_setting_round_trips_and_v2_remains_compatible
+test editor::preset::tests::v4_preserves_custom_shape_obstacles_and_eight_spawns
+test editor::preset::tests::versioned_deployments_keep_equipment_and_reject_incomplete_slots
+test editor::ruins::tests::ruins_geometry
+test editor::ruins::tests::ruins_udp
+[room BGWX] match started (2 humans + 0 bots, seed=1234567)
+[room BGWX] match started (3 humans + 0 bots, seed=1234567)
+[room BGWX] match started (3 humans + 0 bots, seed=1234567)
+[room BGWX] match started (3 humans + 0 bots, seed=1234567)
+[room BGWX] match started (3 humans + 0 bots, seed=1234568)
+[room BGWX] match started (8 humans + 0 bots, seed=1234568)
+[room 4TX3] match started (2 humans + 0 bots, seed=1234567)
+[room 4TX3] match started (3 humans + 0 bots, seed=1234567)
+[room 4TX3] match started (3 humans + 0 bots, seed=1234567)
+[room 4TX3] match started (3 humans + 0 bots, seed=1234567)
+[room 4TX3] match started (3 humans + 0 bots, seed=1234568)
+[room 4TX3] match started (8 humans + 0 bots, seed=1234568)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 343 filtered out; finished in 69.93s
+server-test
+test editor::combat::tests::gun_lab_humans
+test editor::combat::tests::ruins_human_rounds
+test editor::combat::tests::server_authoritative_control_death_respawn_and_finish
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 265 filtered out; finished in 0.89s
+alley.png 1440 810
+clean.png 1690 1690
+east.png 1440 810
+flank.png 1440 810
+lobby.png 1440 810
+menu.png 1440 810
+mid.png 1440 810
+panorama.png 2352 2352
+quay.png 1440 810
+rotate.png 2286 1690
+routes.png 2286 1690
+west.png 1440 810
