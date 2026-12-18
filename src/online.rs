@@ -1829,7 +1829,7 @@ impl OnlineController {
             for ty in 0..pb.side() as i32 {
                 for tx in 0..pb.side() as i32 {
                     let kind = pb.cell_kind(ivec2(tx, ty));
-                    let col = if pb.side()==193 {crate::view::valley::swatch(tx,ty)}else{match kind {
+                    let col = if matches!(pb.side(),193|255) {crate::view::valley::swatch(pb.side(),tx,ty)}else{match kind {
                         CellKind::Void => color_u8!(7, 10, 16, 255),
                         CellKind::Floor => {
                             if (tx + ty) % 2 == 0 {
@@ -2075,8 +2075,11 @@ impl OnlineController {
         if lobby.is_host {
             let pick = Rect::new(cfg_box.right()-93., cfg_box.y+41., 39., 14.);
             if rpg_button(pick, "预设 >", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9160).0
-                && let Some(c) = &self.client {
-                c.send(&crate::net::protocol::ClientPacket::HostSetCustomMap(Ruin::next(ruin).unwrap_or(Ruin::Kiln).packet()));
+                && let Some(c) = &mut self.client {
+                let next=Ruin::next(ruin).unwrap_or(Ruin::Kiln);
+                if next==Ruin::Delta && !c.valley_v2 {
+                    c.last_error=Some("尚未确认新版河谷支持，请重试或更新房主服务端".into());
+                } else { c.send(&crate::net::protocol::ClientPacket::HostSetCustomMap(next.packet())); }
             }
         }
         if lobby.is_host {

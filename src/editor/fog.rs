@@ -57,7 +57,7 @@ fn tile_index(tile: IVec2) -> usize {
 
 fn resolution(world_size: f32) -> usize {
     if world_size > 80. * TILE {
-        SIDE * 2
+        (world_size / TILE) as usize * 2
     } else {
         GRID
     }

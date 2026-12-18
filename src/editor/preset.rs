@@ -596,4 +596,26 @@ mod tests {
         assert!(encoded.contains(&expected_line));
         assert!(decode(&encoded) == Some(setup));
     }
+
+    #[test]
+    fn ruins_valley_saves() {
+        use crate::editor::{delta, ruins::Ruin};
+        for (board, expected, tile) in [
+            (delta::legacy_board(), None, crate::sim_math::ivec2(56,93)),
+            (Ruin::Delta.board(), Some(Ruin::Delta), Ruin::Delta.points(2)[0]),
+        ] {
+            let mut slots = [Slot::empty(tile); MAX_SLOTS];
+            slots[0].role = Role::Human;
+            let config = MatchConfig::default();
+            let setup = Setup {
+                seed: 42, board, slots, fog_of_war: true, config,
+                rules: MatchRules::legacy(&slots, config),
+            };
+            let saved = encode(setup);
+            let loaded = decode(&saved).unwrap();
+            assert!(setup == loaded);
+            assert_eq!(Ruin::identify(&loaded.board), expected);
+            println!("SAVE {} bytes {}", board.side(), saved.len());
+        }
+    }
 }

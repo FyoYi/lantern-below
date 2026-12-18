@@ -1,97 +1,117 @@
-client     Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.09s
-server     Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.26s
-client-release     Finished `release` profile [optimized] target(s) in 35.96s
-server-release     Finished `release` profile [optimized] target(s) in 20.73s
-lantern-below 0aa10c8cc10d1c8981f01c376b43c0d7e0ea90874bb1f3c92d9750df2062a11d
-lantern-server fc42fd913581ac68f03ad3772342617295e7f3564c853953e581a3c97efff1d0
+client     Finished `dev` profile [unoptimized + debuginfo] target(s) in 58.89s
+server     Finished `dev` profile [unoptimized + debuginfo] target(s) in 29.94s
+client-release     Finished `release` profile [optimized] target(s) in 35.64s
+server-release     Finished `release` profile [optimized] target(s) in 21.47s
+lantern-below ed1be2021fda65f1263c8006a15c9f15398e099d3104044a98abcef97bcc1019
+lantern-server 92dfefaa1ec30abfbf660f0e24063399a1c5bdaa37afa50a38ee4418baf11053
 6 picks and 6 starts, Squad, 8 humans deployed and verified OK
 6 input packets OK
 client
+test editor::board::tests::cell_heights_distinguish_low_cover_high_walls_and_sealing
 test editor::board::tests::random_level_generator_builds_varied_shapes_and_requested_spawns
 test editor::combat::tests::gun_lab_humans
 test editor::combat::tests::ruins_human_rounds
 test editor::delta::ruins_delta
-WALK IVec2(1, 96) IVec2(191, 96) 192 tiles 46.545 seconds at 132
-WALK IVec2(60, 1) IVec2(60, 191) 208 tiles 50.424 seconds at 132
-SURVEY 52 houses 121 doors
-BENCH Moon packet 1713 fog_us 4457 bfs_us 301
-BENCH Delta packet 162 fog_us 5508 bfs_us 2035
+WALK IVec2(1, 128) IVec2(253, 128) 282 tiles 68.364 seconds at 132
+WALK IVec2(60, 1) IVec2(60, 253) 284 tiles 68.848 seconds at 132
+SURVEY 56 houses 148 doors
+BENCH Moon packet 1713 fog_us 3767 bfs_us 459
+BENCH Delta packet 162 fog_us 7555 bfs_us 2663
 test editor::fog::tests::cone_120_degrees_and_infinite_range
 test editor::fog::tests::explored_persists_after_turning_away_or_landing
 test editor::fog::tests::low_vs_high_obstacle_vision_when_ground_vs_jumping
 test editor::fog::tests::scene_vision_checks_120_degrees_and_low_vs_tall_obstacles
 test editor::fog::tests::smoke_occludes_sightlines_and_caps_inside_vision
-test editor::preset::tests::author_role_round_trips_in_preset
-test editor::preset::tests::fog_setting_round_trips_and_v2_remains_compatible
-test editor::preset::tests::v4_preserves_custom_shape_obstacles_and_eight_spawns
-test editor::preset::tests::versioned_deployments_keep_equipment_and_reject_incomplete_slots
+test editor::preset::tests::ruins_valley_saves
 test editor::ruins::tests::ruins_geometry
 test editor::ruins::tests::ruins_udp
-[room DFYJ] match started (2 humans + 0 bots, seed=1234567)
+[room XR2K] match started (2 humans + 0 bots, seed=1234567)
 lan=true round=0 Some(Kiln) 2 humans deployed
-[room DFYJ] match started (3 humans + 0 bots, seed=1234567)
+[room XR2K] match started (3 humans + 0 bots, seed=1234567)
 lan=true round=1 Some(Court) 2 humans deployed
 lan=true three clients confirmed control victory
-[room DFYJ] match started (3 humans + 0 bots, seed=1234567)
+[room XR2K] match started (3 humans + 0 bots, seed=1234567)
 lan=true round=2 Some(Court) 2 humans deployed
-lan=true all three clients confirmed death and respawn 6.364316s
-[room DFYJ] match started (3 humans + 0 bots, seed=1234567)
+lan=true all three clients confirmed death and respawn 6.3901713s
+[room XR2K] match started (3 humans + 0 bots, seed=1234567)
 lan=true round=3 Some(Bridge) 3 humans deployed
-[room DFYJ] match started (3 humans + 0 bots, seed=1234568)
+[room XR2K] match started (3 humans + 0 bots, seed=1234568)
 lan=true round=4 None 2 humans deployed
-[room DFYJ] match started (8 humans + 0 bots, seed=1234568)
+[room XR2K] match started (8 humans + 0 bots, seed=1234568)
 lan=true round=5 Some(Moon) 8 humans deployed
-[room DFYJ] match started (7 humans + 0 bots, seed=1234568)
+[room XR2K] match started (7 humans + 0 bots, seed=1234568)
 lan=true round=6 Some(Delta) 7 humans deployed
 WIRE lan=true late=true init_body=240 lobby_body=390
 WALK lan=true all clients confirmed downstream movement
-[room DFYJ] match started (8 humans + 0 bots, seed=1234568)
+[room XR2K] match started (8 humans + 0 bots, seed=1234568)
 lan=true round=7 Some(Delta) 8 humans deployed
 WIRE lan=true late=false init_body=263 lobby_body=390
 WALK lan=true all clients confirmed downstream movement
-[room DFYJ] match started (8 humans + 0 bots, seed=1234569)
+[room XR2K] match started (8 humans + 0 bots, seed=1234569)
 lan=true round=8 None 8 humans deployed
-[room 8AJC] match started (2 humans + 0 bots, seed=1234567)
+[room QG9W] match started (2 humans + 0 bots, seed=1234567)
 lan=false round=0 Some(Kiln) 2 humans deployed
-[room 8AJC] match started (3 humans + 0 bots, seed=1234567)
+[room QG9W] match started (3 humans + 0 bots, seed=1234567)
 lan=false round=1 Some(Court) 2 humans deployed
 lan=false three clients confirmed control victory
-[room 8AJC] match started (3 humans + 0 bots, seed=1234567)
+[room QG9W] match started (3 humans + 0 bots, seed=1234567)
 lan=false round=2 Some(Court) 2 humans deployed
-lan=false all three clients confirmed death and respawn 6.3544073s
-[room 8AJC] match started (3 humans + 0 bots, seed=1234567)
+lan=false all three clients confirmed death and respawn 6.387611s
+[room QG9W] match started (3 humans + 0 bots, seed=1234567)
 lan=false round=3 Some(Bridge) 3 humans deployed
-[room 8AJC] match started (3 humans + 0 bots, seed=1234568)
+[room QG9W] match started (3 humans + 0 bots, seed=1234568)
 lan=false round=4 None 2 humans deployed
-[room 8AJC] match started (8 humans + 0 bots, seed=1234568)
+[room QG9W] match started (8 humans + 0 bots, seed=1234568)
 lan=false round=5 Some(Moon) 8 humans deployed
-[room 8AJC] match started (7 humans + 0 bots, seed=1234568)
+[room QG9W] match started (7 humans + 0 bots, seed=1234568)
 lan=false round=6 Some(Delta) 7 humans deployed
 WIRE lan=false late=true init_body=226 lobby_body=375
 WALK lan=false all clients confirmed downstream movement
-[room 8AJC] match started (8 humans + 0 bots, seed=1234568)
+[room QG9W] match started (8 humans + 0 bots, seed=1234568)
 lan=false round=7 Some(Delta) 8 humans deployed
 WIRE lan=false late=false init_body=248 lobby_body=375
 WALK lan=false all clients confirmed downstream movement
-[room 8AJC] match started (8 humans + 0 bots, seed=1234569)
+[room QG9W] match started (8 humans + 0 bots, seed=1234569)
 lan=false round=8 None 8 humans deployed
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 338 filtered out; finished in 82.65s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 341 filtered out; finished in 80.36s
 server
 test editor::combat::tests::gun_lab_humans
 test editor::combat::tests::ruins_human_rounds
 test editor::combat::tests::server_authoritative_control_death_respawn_and_finish
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 265 filtered out; finished in 2.22s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 265 filtered out; finished in 3.43s
 release
 test editor::delta::ruins_delta
-WALK IVec2(1, 96) IVec2(191, 96) 192 tiles 46.545 seconds at 132
-WALK IVec2(60, 1) IVec2(60, 191) 208 tiles 50.424 seconds at 132
+WALK IVec2(1, 128) IVec2(253, 128) 282 tiles 68.364 seconds at 132
+WALK IVec2(60, 1) IVec2(60, 253) 284 tiles 68.848 seconds at 132
+SURVEY 56 houses 148 doors
+BENCH Moon packet 1713 fog_us 1343 bfs_us 13
+BENCH Delta packet 162 fog_us 371 bfs_us 615
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 353 filtered out; finished in 0.11s
+test editor::delta::ruins_delta ... Board bytes 65027
+test editor::preset::tests::ruins_valley_saves ... SAVE 193 bytes 37946
+SAVE 255 bytes 65754
+V1 rejected in both directions lan=true
+V1 rejected in both directions lan=false
+v1 Release runs
 SURVEY 52 houses 121 doors
-BENCH Moon packet 1713 fog_us 1364 bfs_us 16
-BENCH Delta packet 162 fog_us 221 bfs_us 320
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 352 filtered out; finished in 0.09s
-Before ray-bounds optimization
-BENCH Moon packet 1713 fog_us 1377 bfs_us 12
-BENCH Delta packet 162 fog_us 6313 bfs_us 314
+BENCH Delta packet 162 fog_us 311 bfs_us 350
+peakWS=16949248 privateSampleMax=8859648
+SURVEY 52 houses 121 doors
+BENCH Delta packet 162 fog_us 224 bfs_us 321
+peakWS=16044032 privateSampleMax=8863744
+SURVEY 52 houses 121 doors
+BENCH Delta packet 162 fog_us 224 bfs_us 322
+peakWS=16048128 privateSampleMax=8855552
+v2 Release runs
+SURVEY 56 houses 148 doors
+BENCH Delta packet 162 fog_us 370 bfs_us 625
+peakWS=38162432 privateSampleMax=14217216
+SURVEY 56 houses 148 doors
+BENCH Delta packet 162 fog_us 374 bfs_us 618
+peakWS=21446656 privateSampleMax=14192640
+SURVEY 56 houses 148 doors
+BENCH Delta packet 162 fog_us 365 bfs_us 607
+peakWS=21450752 privateSampleMax=14155776
 running 38 tests
 test arena::tests::training_camera_follows_and_maps_mouse_positions_in_world_space ... ok
 test audio::training_stereo_pcm ... ok
@@ -132,26 +152,30 @@ test view::facility::training_map_scaled_input ... ok
 test view::facility::training_nav_hit_and_export ... ok
 test view::training_and_match_durability ... ok
 
-test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 315 filtered out; finished in 48.94s
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 316 filtered out; finished in 46.07s
 Kiln geometry and 32 spawns identical to ca3db51
 Court geometry and 32 spawns identical to ca3db51
 Bridge geometry and 32 spawns identical to ca3db51
 Moon geometry and 32 spawns identical to ca3db51
 atlas.png 1440 810
+bend.png 1440 810
 bridge.png 1440 810
-clean.png 1930 1930
+clean.png 2550 2550
 door.png 1440 810
 fields.png 1440 810
 ford.png 1440 810
+grove.png 1440 810
 hall.png 1440 810
+hamlet.png 1440 810
 inside.png 1440 810
 lobby.png 1440 810
 menu.png 1440 810
 mini.png 1440 810
 outside.png 1440 810
-routes.png 2560 2070
+rocks.png 1440 810
+routes.png 3190 2690
 shore.png 1440 810
-starts.png 2560 2070
+starts.png 3190 2690
 town.png 1440 810
 village.png 1440 810
 woods.png 1440 810

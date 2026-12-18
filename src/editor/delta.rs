@@ -1,65 +1,75 @@
 //! Mistwater valley. Materials are derived from an immutable survey, damage lives on Board.
 use super::board::{Board, CellKind::*, MAX_SLOTS};
 use crate::sim_math::*;
-pub const N: usize = 193;
-pub const CROSS: [i32; 7] = [15, 44, 71, 96, 124, 150, 177];
+pub const N: usize = 255;
+pub const CROSS: [i32; 8] = [23, 56, 89, 128, 150, 176, 209, 237];
 pub const TOWNS: [(i32, i32, &str); 10] = [
-    (29, 25, "松塔寨"),
-    (68, 39, "旧磨坊"),
-    (151, 22, "北港"),
-    (156, 63, "赤瓦镇"),
-    (32, 85, "梯田"),
-    (75, 97, "灯站"),
-    (153, 113, "盐仓"),
-    (42, 139, "石场"),
-    (70, 171, "苇洲"),
-    (143, 163, "南埠"),
+    (32, 38, "松塔寨"),
+    (93, 36, "旧磨坊"),
+    (198, 27, "北港"),
+    (219, 78, "赤瓦镇"),
+    (39, 112, "梯田"),
+    (101, 115, "灯站"),
+    (198, 150, "盐仓"),
+    (46, 176, "石场"),
+    (91, 223, "苇洲"),
+    (211, 221, "南埠"),
 ];
 pub fn channel(y: i32) -> (i32, i32) {
-    let a = [94, 105, 112, 103, 96, 105, 114, 118, 108, 99, 101, 111, 106];
-    let i = (y.clamp(0, 191) / 16) as usize;
-    (
-        a[i] + (a[i + 1] - a[i]) * (y % 16) / 16,
-        3 + (y / 9 % 5 - 2).abs(),
-    )
+    let (_, l, r) = [
+        (23, 151, 172),
+        (56, 146, 167),
+        (89, 125, 139),
+        (128, 147, 165),
+        (150, 156, 165),
+        (176, 120, 138),
+        (209, 143, 177),
+        (237, 119, 171),
+    ]
+    .into_iter()
+    .find(|c| c.0 == y)
+    .unwrap();
+    ((l + r) / 2, (r - l) / 2)
 }
 pub fn points(n: usize) -> Vec<IVec2> {
-    let mut ps = vec![];
-    for (x, y) in [
-        (56, 93),
-        (54, 129),
-        (50, 56),
-        (21, 110),
-        (75, 67),
-        (20, 41),
-        (53, 155),
-        (20, 168),
-        (70, 12),
-        (12, 68),
-        (14, 128),
-        (38, 12),
-        (80, 138),
-        (38, 181),
-        (65, 111),
-        (30, 65),
-    ] {
-        // Offset some western starts to compensate for eastern river detours.
-        let west = match (x, y) {
-            (54, 129) => (49, 129),
-            (50, 56) => (44, 52),
-            (75, 67) => (66, 64),
-            (20, 41) => (13, 38),
-            (20, 168) => (17, 171),
-            (70, 12) => (66, 10),
-            (38, 12) => (34, 8),
-            (80, 138) => (75, 143),
-            (65, 111) => (61, 114),
-            p => p,
-        };
-        ps.extend([ivec2(west.0, west.1), ivec2(192 - x, y)]);
-    }
-    ps.truncate(n.clamp(2, MAX_SLOTS));
-    ps
+    [
+        (76, 132),
+        (179, 131),
+        (61, 79),
+        (180, 92),
+        (68, 181),
+        (186, 178),
+        (23, 60),
+        (214, 58),
+        (46, 150),
+        (213, 129),
+        (14, 219),
+        (229, 229),
+        (15, 14),
+        (220, 11),
+        (125, 7),
+        (175, 14),
+        (13, 114),
+        (239, 125),
+        (16, 191),
+        (243, 176),
+        (71, 43),
+        (186, 60),
+        (99, 226),
+        (198, 197),
+        (38, 247),
+        (216, 240),
+        (89, 169),
+        (172, 158),
+        (31, 6),
+        (237, 36),
+        (15, 236),
+        (247, 223),
+    ]
+    .into_iter()
+    .take(n.clamp(2, MAX_SLOTS))
+    .map(|(x, y)| ivec2(x, y))
+    .collect()
 }
 pub struct Valley {
     pub board: Board,
@@ -73,190 +83,103 @@ pub fn map() -> &'static Valley {
 pub fn art(x: i32, y: i32) -> u8 {
     map().art[y as usize * N + x as usize]
 }
+
+// V1 saves carry their complete board. Retain the old material layer separately.
+pub fn material(side: usize, x: i32, y: i32) -> u8 {
+    if side == 193 {
+        static OLD: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        OLD.get_or_init(|| {
+            include_str!("valley193.txt")
+                .lines()
+                .flat_map(str::bytes)
+                .collect()
+        })[y as usize * 193 + x as usize]
+    } else {
+        art(x, y)
+    }
+}
+fn terrain(a: u8) -> super::board::CellKind {
+    match a {
+        b'#' => Boundary,
+        b'W' => Void,
+        b't' | b'k' | b'H' | b'J' => StoneHigh,
+        b'o' => StoneLow,
+        b'c' | b'b' | b'l' => WoodLow,
+        _ => Floor,
+    }
+}
 fn build() -> Valley {
     let mut board = Board::blank_with_side(N);
-    let mut art = vec![b'.'; N * N];
-    let mut homes = vec![];
-    let mut random = 197324u32;
-    let mut rand = |n: i32| {
-        random = random.wrapping_mul(1664525).wrapping_add(1013904223);
-        ((random >> 8) % n as u32) as i32
-    };
-    for y in 0..193 {
-        let (r, w) = channel(y);
-        for x in 0..193 {
-            let p = ivec2(x, y);
-            let d = (x - r).abs();
-            let cross = CROSS.iter().position(|v: &i32| (y - *v).abs() <= 1);
-            let road =
-                cross.is_some() || [28, 60, 135, 167].iter().any(|a: &i32| (x - *a).abs() <= 1);
-            let k = if x == 0 || y == 0 || x == 192 || y == 192 {
-                board.set_cell(p, Boundary);
-                b'#'
-            } else if d <= w + 1 {
-                if let Some(i) = cross {
-                    if i % 3 == 1 { b'~' } else { b'=' }
-                } else if d <= w {
-                    board.set_cell(p, Void);
-                    b'W'
-                } else {
-                    b's'
-                }
-            } else if road {
-                b'r'
-            } else if (x < 55 && y > 69 && y < 110) || (x > 125 && y > 135) {
-                b'f'
-            } else {
-                b'.'
-            };
-            art[(y * 193 + x) as usize] = k;
-        }
+    let art: Vec<_> = include_str!("valley255.txt")
+        .lines()
+        .flat_map(str::bytes)
+        .collect();
+    assert_eq!(art.len(), N * N);
+    for (i, &a) in art.iter().enumerate() {
+        board.set_cell(ivec2((i % N) as i32, (i / N) as i32), terrain(a));
     }
-    // Small woods, boulders and farm hedges. Keep the roads open.
-    for _ in 0..460 {
-        let cx = rand(185) + 4;
-        let cy = rand(185) + 4;
-        let forest = rand(3) != 0;
-        for _ in 0..7 {
-            let x = cx + rand(9) - 4;
-            let y = cy + rand(9) - 4;
-            let i = (y * 193 + x) as usize;
-            if !matches!(art[i], b'.' | b'f') || (x - 96).abs() < 4 && (y - 96).abs() < 17 {
-                continue;
-            }
-            let p = ivec2(x, y);
-            if forest {
-                art[i] = b't';
-                board.set_cell(p, StoneHigh)
-            } else {
-                art[i] = b'o';
-                board.set_cell(p, StoneLow)
-            }
-        }
+    Valley {
+        board,
+        art,
+        homes: vec![
+            (18, 28, 10, 8),
+            (31, 32, 8, 8),
+            (23, 44, 9, 11),
+            (38, 51, 12, 7),
+            (49, 30, 7, 10),
+            (10, 57, 8, 7),
+            (72, 23, 9, 8),
+            (82, 41, 12, 9),
+            (96, 24, 8, 11),
+            (106, 37, 9, 7),
+            (95, 56, 7, 8),
+            (181, 14, 12, 7),
+            (194, 23, 9, 9),
+            (208, 15, 7, 12),
+            (188, 36, 11, 8),
+            (172, 41, 9, 8),
+            (219, 31, 13, 7),
+            (202, 61, 7, 12),
+            (215, 70, 9, 8),
+            (230, 59, 12, 9),
+            (228, 83, 8, 10),
+            (209, 90, 8, 7),
+            (191, 79, 10, 8),
+            (232, 97, 11, 7),
+            (18, 97, 8, 8),
+            (34, 113, 11, 9),
+            (50, 96, 8, 8),
+            (49, 122, 9, 11),
+            (27, 133, 7, 8),
+            (89, 104, 11, 7),
+            (105, 111, 8, 8),
+            (95, 121, 12, 9),
+            (77, 117, 8, 10),
+            (114, 99, 7, 9),
+            (194, 132, 14, 9),
+            (213, 141, 10, 7),
+            (209, 153, 8, 11),
+            (178, 146, 11, 10),
+            (181, 161, 8, 7),
+            (22, 152, 7, 10),
+            (31, 177, 9, 8),
+            (46, 162, 13, 8),
+            (53, 178, 9, 12),
+            (66, 167, 8, 9),
+            (38, 195, 11, 8),
+            (70, 208, 10, 7),
+            (82, 224, 7, 10),
+            (99, 212, 12, 9),
+            (107, 228, 10, 7),
+            (91, 237, 9, 8),
+            (193, 215, 10, 11),
+            (213, 205, 9, 7),
+            (226, 215, 13, 8),
+            (201, 232, 10, 8),
+            (184, 230, 7, 10),
+            (236, 196, 8, 10),
+        ],
     }
-    // Long dry-stone terraces, an old quarry and the ruined arches of the east road.
-    for (cx, cy, len) in [
-        (9, 76, 31),
-        (17, 103, 30),
-        (26, 121, 32),
-        (118, 53, 35),
-        (126, 132, 43),
-        (136, 183, 26),
-    ] {
-        for n in 0..len {
-            let p = ivec2(cx + n, cy + n / 9);
-            let i = (p.y * 193 + p.x) as usize;
-            if n % 10 < 7 && matches!(art[i], b'.' | b'f' | b't' | b'o') {
-                board.set_cell(p, StoneLow);
-                art[i] = b'o';
-            }
-        }
-    }
-    let points = points(32);
-    for (j, &(cx, cy, _)) in TOWNS.iter().enumerate() {
-        for (k, (dx, dy)) in [(-16, -12), (-4, -13), (9, -10), (-15, 3), (-3, 4), (10, 3)]
-            .into_iter()
-            .enumerate()
-        {
-            // Stagger the harbour terraces and wind the mill and quarry lanes.
-            let dx = dx
-                + match j {
-                    1 | 7 if k >= 3 => 4,
-                    2 | 9 if k < 3 => -4,
-                    4 if k >= 3 => -5,
-                    _ => 0,
-                };
-            let dy = dy
-                + match j {
-                    2 | 6 | 9 => [0, 3, -2, 0, 3, -2][k],
-                    0 | 3 => [-3, 1, 0, -3, 1, 0][k],
-                    _ => 0,
-                };
-            let x = cx + dx;
-            let y = cy + dy;
-            let w = if (k + j) % 3 == 0 { 10 } else { 8 };
-            let h = if k % 2 == 0 { 8 } else { 9 };
-            if points
-                .iter()
-                .any(|p| (x - 3..=x + w + 2).contains(&p.x) && (y - 3..=y + h + 2).contains(&p.y))
-            {
-                continue;
-            }
-            if (y - 1..=y + h).any(|v| {
-                (x - 1..=x + w)
-                    .any(|u| matches!(art[(v * 193 + u) as usize], b'W' | b'=' | b'~' | b's'))
-            }) {
-                continue;
-            }
-            homes.push((x, y, w, h));
-            for v in -1..=h {
-                for u in -1..=w {
-                    let p = ivec2(x + u, y + v);
-                    let i = (p.y * 193 + p.x) as usize;
-                    let (kind, a) = if u < 0 || v < 0 || u >= w || v >= h {
-                        (Floor, b'r')
-                    } else if u == 0 || u == w - 1 || v == 0 || v == h - 1 {
-                        if (v == 0 && u == 2)
-                            || (v == h - 1 && u == w - 3)
-                            || (w == 10 && u == 0 && v == 4)
-                        {
-                            (Floor, b'd')
-                        } else {
-                            (StoneHigh, if j % 2 == 0 { b'H' } else { b'J' })
-                        }
-                    } else if u == w / 2 && (if (j + k) % 2 == 0 { v <= 3 } else { v >= h - 4 }) {
-                        (StoneHigh, b'H')
-                    } else if u == w - 2 && (v == 1 || v == 2) {
-                        (WoodLow, b'b')
-                    } else if (u == 1 && v == 2) || (u == w - 2 && v == h - 3) {
-                        (WoodLow, b'c')
-                    } else {
-                        (Floor, b'i')
-                    };
-                    board.set_cell(p, kind);
-                    art[i] = a;
-                }
-            }
-        }
-    }
-    for p in points {
-        for dx in -3..=3 {
-            for dy in -3..=3 {
-                let q = p + ivec2(dx, dy);
-                let i = (q.y * 193 + q.x) as usize;
-                if matches!(art[i], b't' | b'o') {
-                    art[i] = b'.';
-                    board.set_cell(q, Floor)
-                }
-            }
-        }
-        for dy in [-3, 3] {
-            for dx in -2..=2 {
-                let q = p + ivec2(dx, dy);
-                board.set_cell(q, StoneHigh);
-                art[(q.y * 193 + q.x) as usize] = b'k';
-            }
-        }
-        for dx in [-2, 2] {
-            for dy in -1..=1 {
-                let q = p + ivec2(dx, dy);
-                board.set_cell(q, StoneHigh);
-                art[(q.y * 193 + q.x) as usize] = b'k';
-            }
-        }
-    }
-    // Remove tiny inaccessible grass pockets inside dense woods.
-    let d = board.distances(ivec2(96, 96));
-    for y in 1..192 {
-        for x in 1..192 {
-            let p = ivec2(x, y);
-            if !board.wall(p) && d[super::board::index(p)] == u16::MAX {
-                board.set_cell(p, StoneHigh);
-                art[(y * 193 + x) as usize] = b't';
-            }
-        }
-    }
-    Valley { board, art, homes }
 }
 #[cfg(all(test, feature = "client"))]
 #[test]
@@ -267,9 +190,42 @@ fn ruins_delta() {
         ruins::Ruin,
     };
     use crate::net::protocol::*;
+    println!("Board bytes {}", std::mem::size_of::<Board>());
     let v = map();
+    for i in 0..N * N {
+        let p = ivec2((i % N) as i32, (i / N) as i32);
+        if matches!(v.art[i], b't' | b'k' | b'l' | b'o') {
+            let high = matches!(v.art[i], b't' | b'k');
+            assert!(v.board.blocked(center(p), RADIUS));
+            assert!(v.board.opaque(p, false));
+            assert_eq!(v.board.opaque(p, true), high);
+            assert!(v.board.blocked_projectile(center(p), 0., 10.).is_some());
+            assert_eq!(
+                v.board.blocked_projectile(center(p), 0., 18.).is_some(),
+                high
+            );
+        } else if !v.board.wall(p) {
+            assert!(!v.board.blocked(center(p), RADIUS));
+        }
+    }
+
     let b = &v.board;
-    let dist = b.distances(ivec2(96, 96));
+    let dist = b.distances(ivec2(127, 127));
+    for y in 1..254 {
+        for x in 1..254 {
+            let p = ivec2(x, y);
+            if !b.wall(p) {
+                assert_ne!(dist[index(p)], u16::MAX);
+            }
+        }
+    }
+    let mut legacy = Ruin::Delta.packet();
+    legacy.side = 193;
+    legacy.cells = vec![(0, 193), (1, 254)];
+    assert!(legacy.decode().is_none());
+    legacy.side = 255;
+    assert!(legacy.decode().is_none());
+
     for row in v.art.chunks(N) {
         println!("VAL {}", std::str::from_utf8(row).unwrap());
     }
@@ -303,8 +259,8 @@ fn ruins_delta() {
         steps
     };
     for (a, c) in [
-        (ivec2(1, 96), ivec2(191, 96)),
-        (ivec2(60, 1), ivec2(60, 191)),
+        (ivec2(1, 128), ivec2(253, 128)),
+        (ivec2(60, 1), ivec2(60, 253)),
     ] {
         let steps = traverse(a, c);
         println!(
@@ -325,7 +281,12 @@ fn ruins_delta() {
         println!("HOME {x} {y} {w} {h}");
         // Verify the walk between opposite exterior thresholds stays indoors.
         let mut seen = std::collections::HashSet::new();
-        let mut todo = vec![ivec2(x + 2, y)];
+        let entries: Vec<_> = (x..x + w)
+            .flat_map(|u| (y..y + h).map(move |v| ivec2(u, v)))
+            .filter(|p| art(p.x, p.y) == b'd')
+            .collect();
+        assert!(entries.len() >= 2);
+        let mut todo = vec![entries[0]];
         while let Some(p) = todo.pop() {
             if !seen.insert(p) {
                 continue;
@@ -342,15 +303,17 @@ fn ruins_delta() {
                 }
             }
         }
-        assert!(seen.contains(&ivec2(x + w - 3, y + h - 1)));
-        for (p, d) in [
-            (ivec2(x + 2, y), IVec2::Y),
-            (ivec2(x + w - 3, y + h - 1), -IVec2::Y),
-            (ivec2(x, y + 4), IVec2::X),
-        ] {
-            if art(p.x, p.y) != b'd' {
-                continue;
-            }
+        for p in entries {
+            assert!(seen.contains(&p));
+            let d = if p.y == y {
+                IVec2::Y
+            } else if p.y == y + h - 1 {
+                -IVec2::Y
+            } else if p.x == x {
+                IVec2::X
+            } else {
+                -IVec2::X
+            };
             doors += 1;
             walk(p - d, p + d);
             walk(p + d, p - d);
@@ -381,9 +344,9 @@ fn ruins_delta() {
         walk(a, c);
         walk(c, a);
     }
-    let (x, w) = channel(84);
-    let a = ivec2(x - w - 1, 84);
-    let c = ivec2(x + w + 1, 84);
+    let (x, w) = (144, 9);
+    let a = ivec2(x - w - 1, 2);
+    let c = ivec2(x + w + 1, 2);
     assert!(has_line_of_sight(b, center(a), center(c), false));
     assert!(
         b.clearance_with_hit(center(a), Vec2::X, center(a).distance(center(c)), 10.)
@@ -391,7 +354,7 @@ fn ruins_delta() {
             .is_none()
     );
     for i in x - w..=x + w {
-        let p = center(ivec2(i, 84));
+        let p = center(ivec2(i, 2));
         assert!(b.blocked(p, RADIUS));
         assert!(
             b.blocked_projectile(p, 1., 10.).is_none() && b.blocked_throwable(p, 1., 10.).is_none()
@@ -420,4 +383,15 @@ fn ruins_delta() {
             now.elapsed().as_micros() / 40
         );
     }
+}
+
+#[cfg(test)]
+pub(super) fn legacy_board() -> Board {
+    let mut board = Board::blank_with_side(193);
+    for y in 0..193 {
+        for x in 0..193 {
+            board.set_cell(ivec2(x, y), terrain(material(193, x, y)));
+        }
+    }
+    board
 }

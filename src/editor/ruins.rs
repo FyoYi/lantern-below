@@ -51,7 +51,7 @@ impl Ruin {
             Self::Court => 26,
             Self::Bridge => 28,
             Self::Moon => 24,
-            Self::Delta => 96,
+            Self::Delta => 127,
         }
     }
     pub fn identify(b: &Board) -> Option<Self> {
@@ -539,6 +539,29 @@ mod tests {
                         })
                     })
                 });
+                if round == 6 {
+                    assert!(cs.iter().all(|c| c.valley_v2));
+                    let old = UdpSocket::bind("127.0.0.1:0").unwrap();
+                    old.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                    for pkt in [ClientPacket::ValleyV1, ClientPacket::JoinRoom {
+                        code: code.clone(), nickname: "legacy".into(), skin: 0, spectate: true,
+                    }] {
+                        old.send_to(&encode_packet(&pkt).unwrap(), &addr).unwrap();
+                    }
+                    let mut buf = [0; 4096];
+                    let len = old.recv(&mut buf).unwrap();
+                    assert!(matches!(decode_packet::<ServerPacket>(&buf[..len]),Some(ServerPacket::Error(e)) if e.contains("河谷")));
+                    let mut peer = NetClient::connect(&old.local_addr().unwrap().to_string()).unwrap();
+                    let mut snap = cs[0].lobby.clone().unwrap();
+                    let map = snap.custom_map.as_mut().unwrap();
+                    map.side = 193;
+                    map.cells = vec![(0,193),(1,254)];
+                    old.send_to(&encode_packet(&ServerPacket::Lobby(snap)).unwrap(),
+                        SocketAddr::from(([127,0,0,1],peer.socket.local_addr().unwrap().port()))).unwrap();
+                    until(std::slice::from_mut(&mut peer), |c| c[0].last_error.is_some());
+                    assert!(peer.lobby.is_none() && peer.last_error.unwrap().contains("旧版"));
+                    println!("V1 rejected in both directions lan={lan}");
+                }
                 let active = if late {
                     7
                 } else if four {

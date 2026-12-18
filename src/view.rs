@@ -165,7 +165,7 @@ impl MinimapCache {
                             _ => color_u8!(77, 91, 96, 255),
                         }
                     };
-                    let color=if side==193{valley::swatch(x,y)}else{color};
+                    let color=if matches!(side,193|255){valley::swatch(side,x,y)}else{color};
                     self.image.set_pixel(x as u32, y as u32, color);
                 }
             }
@@ -847,7 +847,7 @@ pub fn draw_world(
                 if let Some(d) = game.drill() {
                     facility::wall(game, d, tile, kind, hp)
                 } else {
-                    if !(game.battle.as_ref().is_some_and(|b|b.board.side()==193)&&valley::wall(tile)){barricade(tile, kind, hp, seed, game.time)}
+                    if !(game.battle.as_ref().is_some_and(|b|matches!(b.board.side(),193|255)&&valley::wall(b.board.side(),tile))){barricade(tile, kind, hp, seed, game.time)}
                 }
             }
             Actor::Enemy(enemy) => creature(enemy, game.time),
@@ -1020,7 +1020,7 @@ pub fn draw_world(
                         if let Some(d) = game.drill() {
                             facility::wall(game, d, tile, kind, hp)
                         } else {
-                            if !(board.side()==193&&valley::wall(tile)){barricade(tile, kind, hp, setup.seed, game.time);}
+                            if !(matches!(board.side(),193|255)&&valley::wall(board.side(),tile)){barricade(tile, kind, hp, setup.seed, game.time);}
                         }
                     }
                 }
@@ -2172,7 +2172,7 @@ fn match_floor(
             let tile = ivec2(x, y);
             let kind = board.cell_kind(tile);
             let base = tile.as_vec2() * TILE;
-            if board_side==193 {valley::ground(tile);continue;}
+            if matches!(board_side,193|255) {valley::ground(board_side as usize,tile);continue;}
             if kind == CellKind::Void {
                 rect(base.x, base.y, TILE, TILE, FOG_UNEXPLORED);
                 if board.cell_kind(tile - IVec2::Y) == CellKind::Floor {

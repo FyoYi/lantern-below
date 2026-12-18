@@ -33,6 +33,7 @@ pub const fn tier_side(player_count: usize) -> usize {
 
 pub const fn tier_label(side: usize) -> &'static str {
     match side {
+        255 => "255x255",
         193 => "193x193",
         80 => "XL (80x80)",
         68 => "L (68x68)",
@@ -761,7 +762,7 @@ impl Board {
 
     fn flight_cell(&self, p: IVec2) -> CellKind {
         match self.cell_kind(p) {
-            CellKind::Void if self.side() == super::delta::N => CellKind::Floor,
+            CellKind::Void if matches!(self.side(),193|255) => CellKind::Floor,
             k => k,
         }
     }

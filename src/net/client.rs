@@ -63,6 +63,7 @@ pub struct NetClient {
     recover_at: Instant,
     pub ping_ms: u16,
     pub connected: bool,
+    pub valley_v2: bool,
     pub last_error: Option<String>,
     pub rooms: Vec<Entry>,
     browser: Browser,
@@ -108,6 +109,7 @@ impl NetClient {
             recover_at: now,
             ping_ms: 0,
             connected: false,
+            valley_v2: false,
             last_error: None,
             rooms: Vec::new(),
             browser: Browser::default(),
@@ -135,7 +137,7 @@ impl NetClient {
     pub fn send(&self, pkt: &ClientPacket) {
         if matches!(pkt, ClientPacket::CreateRoom { .. } | ClientPacket::JoinRoom { .. })
             || (matches!(pkt, ClientPacket::Ping { .. }) && self.lobby.is_some()) {
-            self.send(&ClientPacket::ValleyV1);
+            self.send(&ClientPacket::ValleyV2);
         }
         if let Some(bytes) = encode_packet(pkt) {
             let _ = self.socket.send_to(&bytes, self.server_addr);
@@ -315,6 +317,15 @@ impl NetClient {
                     self.last_recv_at = Instant::now();
                     self.connected = true;
                     match pkt {
+                        ServerPacket::ValleyV2 => self.valley_v2=true,
+                        ServerPacket::Lobby(ref s) | ServerPacket::ReturnedToLobby(ref s) if s.custom_map.as_ref().is_some_and(|m| m.side==193) => {
+                            self.leave_room();
+                            self.last_error=Some("房主使用旧版河谷，请更新服务端".into());
+                        }
+                        ServerPacket::MatchStart(ref m) if m.board_side==193 => {
+                            self.leave_room();
+                            self.last_error=Some("旧版河谷无法联机，请更新服务端".into());
+                        }
                         ServerPacket::Pong { client_time_ms } => {
                             let rtt = self.now_ms().wrapping_sub(client_time_ms);
                             self.ping_ms = rtt.min(9999) as u16;

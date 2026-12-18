@@ -4085,7 +4085,7 @@ impl Battle {
                 if self.board.cell_kind(tile) == CellKind::Floor
                     && (self.ruin.is_none() || x.min(y).min(side-1-x).min(side-1-y) >= 6)
                     && (self.ruin != Some(super::ruins::Ruin::Delta)
-                        || (matches!(super::delta::art(x,y), b'i' | b'r' | b'f')
+                        || (matches!(super::delta::art(x,y), b'i' | b'r' | b'f' | b'p')
                             && self.spawn_points.iter().all(|s| (tile - *s).length_squared() > 36)))
                     && !self.crates.iter().any(|c| c.tile == tile)
                 {

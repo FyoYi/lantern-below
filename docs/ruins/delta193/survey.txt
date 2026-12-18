@@ -1,0 +1,278 @@
+VAL #################################################################################################################################################################################################
+VAL #..........................rrr...........t.................rrr...........t..............sWWWWWWWWWWWs.................................rrr.............................rrr.......................#
+VAL #..........t...............rrr.............................rrr.............o.............sWWWWWWWWWWWs................................rrr.............................rrr.......................#
+VAL #...........t..............rrr.......t..t..................rrrt.............o.............sWWWWWWWWWWWs...............................rrr.............................rrr.....t.................#
+VAL #..........t...............rrr.............................rrr....t.....tt.t..t...........sWWWWWWWWWWWs...............................rrr..............o......o.......rrr..........t............#
+VAL #..........t...............rrr..kkkkk......................rrr.................o...........sWWWWWWWWWWWs..............................rrr..o...........o.o............rrr......t.t.tt...........#
+VAL #...t......................rrr...........t............t.t..rrr......t........o..............sWWWWWWWWWWWs...............o...........o.rrr..o..........................rrr..........t............#
+VAL #..tt....tt..t.t...........rrr..k...k...t...............tt.rrr..kkkkk.......................sWWWWWWWWWWWs.......t.....................rrr......t........o.....o.......rrr.......................#
+VAL #....t....tt...t...........rrr..k...k................t.....rrr..............tt...............sWWWWWWWWWWWs.............o..............rrr....t.........o..............rrrt......................#
+VAL #.........t.rrrrrrrrrrrr...rrr..k...k...t.........t.....t..rrrt.k...k..........................sWWWWWWWWWs....ttt.......kkkkk.....rrrrrrrrrr.t..........kkkkk.........rrr...........t...........#
+VAL #...........rHHdHHHHHHHr.t.rrr.............................rrr..k...k........ooo...............sWWWWWWWWWs........o...............rHHdHHHHHr..........................rrr....t..tt......t.......#
+VAL #...........rHiiiiHiibHr...rrr..kkkkk................t.....rrr..k...k...........................sWWWWWWWWWstt..t........k...k.....rHiiiHibHrt.....o.....k...k.........rrr....tt..t...to.........#
+VAL #...........rHciiiHiibHrrrrrrrrrrr....................t....rrr...................................sWWWWWWWWWs.........o..k...k.....rHciiHibHr......t.....k...k.........rrr.........to.t..oo.....t#
+VAL #...........rHiiiiHiiiHrrHHdHHHHHr..................t......rrr..kkkkk........................o...sWWWWWWWWWs....o..o....k...k.....rHiiiHiiHro..t.....tt.k...k.........rrr..t........o..o....t...#
+VAL #rrrrrrrrrrrrdiiiiiiiiHrrHiiiiibHrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr===========rrrrrrrrrrrrrrrrrrrrrrHiiiiiiHrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrrHiiiiiiicHrrHciiiibHrrrrrHHdHHHHHrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr===========rrrrrrrrrrkkkkkrrrrrrHiiiiicHrrrrrrrrrrrrrkkkkkrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrrHiiiiiiiiHrrHiiiiiiHrrrrrHiiiHibHrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr===========rrrrrrrrrrrrrrrrrrrrHiiiiiiHrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #...........rHHHHHHHdHHrrHiiiiiiHr...rHciiHibHr............rrr................tt....................sWWWWWWWWWs....t..............rHHHHHdHHr..........................rrr.o......ttot.oo......tt#
+VAL #...........rrrrrrrrrrrrrHiiiHiiHr...rHiiiHiiHr............rrr.........t.....t..t................o...sWWWWWWWs.......o....o.......rrrrrrrrrr.....t......o.............rrr......t.to.............#
+VAL #..............t........rHiiiHicHr...rHiiiiiiHr............rrr............t..t....t......tt.....o..o..sWWWWWWWs......o................rrr.........t...tto.............rrr......oo.....ot........#
+VAL #.................t....trHiiiHiiHr.oorHiiiiicHr............rrr.......t.......t...................o..o.sWWWWWWWs.......................rrr.............t..t............rrr...o..ot..o............#
+VAL #.......................rHHHHHdHHro..rHiiiiiiHrt...........rrro........t...t...........................sWWWWWWWs...t..................rrr........t.....t..............rrro..........tt.t........#
+VAL #.......................rrrrrrrrrr...rHHHHHdHHr............rrr.....tt.t......t..........to.t...........sWWWWWWWst.....................rrr............t..t.......rrrrrrrrrr..t......t..t.........#
+VAL #..........................rrr..o....rrrrrrrrrr.o.......o..rrr......t...................................sWWWWWWWs.....o.o.............rrr.t...t...........tt....rHHdHHHHHro......t.t............#
+VAL #............rrrrrrrrrrrr..rrr...................o.........rrr......t.t..t.....t....t.......o...........sWWWWWWWs......o..............rrrrrrrrrrr..t..t......t..rHiiiiibHr......t...............#
+VAL #............rHHdHHHHHHHr..rrr....oo.........o..t.........orrr.rrrrrrrrrrt....t..t..............o.o.....sWWWWWWWs......o..............rrHHdHHHHHr...............rHciiiibHr.......o..t...........#
+VAL #............rHiiiiiiibHr..rrr..o...oo........o....rrrrrrrrrrr.rJJdJJJJJr.t....t..t......oo......o.......sWWWWWWWs....................rrHiiiiibHr.......t.......rHiiiiiiHr......................#
+VAL #.........ot.rHciiiiiibHr..rrr...o....rrrrrrrrrr...rJJdJJJJJrr.rJiiiHibJrt.......t......t...t..o....o.o.sWWWWWWWWWso..................rrHciiiibHr........t.....trHiiiiiiHr..t...................#
+VAL #...........orHiiiiiiiiHr..rrr..o...o.rHHdHHHHHr..orJiiiiibJrr.rJciiHibJr...rrrrrrrrrrrr......o..........sWWWWWWWWWs..................rrHiiiiiiHr..rrrrrrrrrrrrtrHiiiHiiHr................t.....#
+VAL #.........t..rdiiiiiiiiHrrrrrrrrrrr.oorHiiiiibHr.o.rJciiiibJrr.rJiiiHiiJr...rJJdJJJJJJJr......o........o.sWWWWWWWWWs......o...........rrHiiiiiiHr..rHHdHHHHHHHr.rHiiiHicHr..t..........t........#
+VAL #............rHiiiiHiiiHrrHHdHHHHHr...rHciiiibHr.o.rJiiiiiiJrrorJiiiiiiJr...rJiiiiiiibJr..................sWWWWWWWWWs.................rrHiiiHiiHr..rHiiiiHiibHr.rHiiiHiiHr..................t...#
+VAL #.......o.t.trHiiiiHiicHrrHiiiHibHr...rHiiiiiiHro..rJiiiHiiJrr.rJiiiiiiJr...rJciiiiiibJr...............o..sWWWWWWWWWso...o..o.oo......rrHiiiHicHr..rHciiiHiibHr.rHHHHHdHHr..t...................#
+VAL #.........t.orHiiiiHiiiHrrHciiHibHr...rHiiiiiiHr...rJiiiHicJrr.rJiiiiicJr...rJiiiiiiiiJr...................sWWWWWWWWWs...to...........rrHiiiHiiHr..rHiiiiHiiiHr.rrrrrrrrrr.t...t.t......t.......#
+VAL #............rHHHHHHHdHHrrHiiiHiiHr...rHiiiHiiHr...rJiiiHiiJrr.rJiiiiiiJr...rdiiiiHiiiJr.................o.sWWWWWWWWWs.o...o.o........rrHHHHHdHHr..rdiiiiiiiiHr..oo...rrr..t................t.t.#
+VAL #............rrrrrrrrrrrrrHiiiiiiHr...rHiiiHicHr...rJJJJJdJJrr.rJJJJJdJJr.t.rJiiiiHiicJr...........o.oo.o.sWWWWWWWWWs.o.......ot......rrrrrrrrrrr..rHiiiiiiicHr...o..trrr.....t.................#
+VAL #..........kkkkk.........rHiiiiicHr...rHiiiHiiHr...rrrrrrrrrrr.rrrrrrrrrr...rJiiiiHiiiJr..................sWWWWWWWWWsto...........t.t.rrr..........rHiiiiiiiiHr.......rrr.......................#
+VAL #........................rHiiiiiiHr...rHHHHHdHHr.....o.....rrr..............rJJJJJJJdJJr................sWWWWWWWWWWWs.................rrr.......t..rHHHHHHHdHHr.......rrrt...t..................#
+VAL #..........k...k........trHHHHHdHHr...rrrrrrrrrr...........rrr........t.....rrrrrrrrrrrr................sWWWWWWWWWWWs....t....tt.t.to.rrr.........trrrrrrrrrrrr....t..rrr......t................#
+VAL #..........k...k....t....rrrrrrrrrr.....o..................rrr........t...t.t..........................sWWWWWWWWWWWs..........o......orrr..........t..................rrr.kkkkk..t..............#
+VAL #..........k...k........t..rrr............o................rrr..............................o..........sWWWWWWWWWWWs..................rrr.................t...........rrr.......................#
+VAL #..........................rrr.........o..........t........rrr.......t.......tt............o..........sWWWWWWWWWWWs...........t.t..o..rrr.............................rrr.k...k.................#
+VAL #..........kkkkk...tt......rrr...............t..........rrrrrrrrrr.........t.....rrrrrrrrrrrr........sWWWWWWWWWWWs................t..trrr......t......................rrr.k...k.................#
+VAL #.............t......t.....rrr.......oo............t....rJJdJJJJJr..rrrrrrrrrr...rJJdJJJJJJJr.o......sWWWWWWWWWWWst............ot.....rrr...........t..t..............rrr.k...k.................#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrJiiiHibJrrrrJJdJJJJJrrrrrJiiiiHiibJrrrrrrrr~~~~~~~~~~~~~rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrJciiHibJrrrrJiiiiibJrrrrrJciiiHiibJrrrrrrrr~~~~~~~~~~~~~rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrkkkkkrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrJiiiHiiJrrrrJciiiibJrrrrrJiiiiHiiiJrrrrrrr~~~~~~~~~~~~~rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #.........t................rrr..........................rJiiiiiiJr..rJiiiiiiJr..trdiiiiiiiiJr......sWWWWWWWWWWWs.t....................rrr.........t...................rrr..............o........#
+VAL #...o............t...t.....rrr..............t...........rJiiiiiiJr..rJiiiHiiJr...rJiiiiiiiiJr.....sWWWWWWWWWWWs........t..............rrr..tt.........................rrr.......................#
+VAL #..........t......tt.......rrr..........................rJiiiiicJr..rJiiiHicJr...rJiiiiiiicJr....sWWWWWWWWWWWs..........t............trrrt...tttt.....................rrr.......................#
+VAL #.....o..................torrr............kkkkk.........rJiiiiiiJr..rJiiiHiiJr..trJiiiiiiiiJr....sWWWWWWWWWWWs........................rrr....t.t......................rrr..................o....#
+VAL #........................o.rrrt.........t...............rJJJJJdJJr..rJJJJJdJJr.otrJJJJJJJdJJr....sWWWWWWWWWWWs...t..................t.rrr.t............rrrrrrrrrr...t.rrr............o...o......#
+VAL #.....................t....rrro...........k...k.........rrrrrrrrrr..rrrrrrrrrr...rrrrrrrrrrrr...sWWWWWWWWWWWs.........................rrr.......t......rJJdJJJJJr.....rrr................o......#
+VAL #..o.o.oo........t.t..o....rrr.........t..k...k......t.t...rrr...............t.t...tot..o.......sWWWWWWWWWWWs.......................t.rrr.t....t.......rJiiiHibJr...rrrrrrrrrr..................#
+VAL #...o............t....tt.ttrrr............k...k.......t....rrr.........t.t..t.....t............sWWWWWWWWWWWs..........ooooooo.........rrr...kkkkk......rJciiHibJr...rJJdJJJJJr.........o.....o..#
+VAL #..................t.......rrr...........................t.rrr........t......t..ttt.tot...o.....sWWWWWWWWWs............t........oooooorrr............t.rJiiiHiiJrt..rJiiiiibJr..................#
+VAL #............t.....t.......rrr............kkkkk.........t..rrrt.............t.......ot..ot.....sWWWWWWWWWs............................rrr.o.k...k.....trJiiiiiiJr...rJciiiibJr........o.........#
+VAL #..........................rrrt.tt.........................rrr..................t..tt..tt......sWWWWWWWWWs..t.t.......................rrr...k...k...ooorJiiiiiiJr...rJiiiiiiJr..o...............#
+VAL #........t..t..t..........trrr......t......................rrr..................tt..t..........sWWWWWWWWWs.......t.t..................rrrt..k...k......rJiiiiicJr...rJiiiHiiJro.......o.........#
+VAL #..oo......t...t...........rrr.........................t...rrr...o...ot.......................sWWWWWWWWWs....t.t.....................trrr..............rJiiiiiiJr...rJiiiHicJr....o.............#
+VAL #o.o......t.ttt......t..t..rrr...tt........................rrr.......o............t..o..o.....sWWWWWWWWWs...........t.................rrr...kkkkk......rJJJJJdJJr...rJiiiHiiJroo...o............#
+VAL #.....t..t...t.....oo......rrr........t...................trrr..........o..oo..t.tt.t.....o..sWWWWWWWWWs..o......t...........o......t.rrr...oo.........rrrrrrrrrr...rJJJJJdJJr.....o............#
+VAL #...........t..............rrr.t....t...............tt..t..rrr..kkkkk.........t..............sWWWWWWWWWs........tt.t...t.......o...o..rrr...........................rrrrrrrrrr........o.........#
+VAL #..........t......o........rkkkkk.t....t...................rrr..................t...t.......sWWWWWWWWWs..o......t....oo..............orrr.o.rrrrrrrrrrrr........kkkkk.rrr.t............o..o.....#
+VAL #............t.t...........rrr.......t............t........rrr..k...k.......t..o.t...........sWWWWWWWs..o.............................rrr...rJJdJJJJJJJr......t.......rrr...t....o.....o........#
+VAL #..........t..t............rkr..k.........................trrr..k...k....o..t..t...t........sWWWWWWWs..........o...kkkkk......t....o.trrr..trJiiiiHiibJr........k...k.rrrt.....o...o...o........#
+VAL #.........kkkkk.........o..rkr..k.o.......................trrr..k...k....o.....t.....t......sWWWWWWWs.....o...ot.........t......to....rrrt..rJciiiHiibJr......t.k...krrrrrrrrrr...kkkkk....o....#
+VAL #.t.t.....................orkr..k.................t........rrr.................o......o......sWWWWWWWs........o....k...k.tt.....t.....rrr...rJiiiiHiiiJr...t....k...krJJdJJJJJr.........o.tot...#
+VAL #.........k...k...........orrr.....o..ot....t.tt...........rrr..kkkkk...............o....o.t.sWWWWWWWs..........t..k...k...to.tt.....trrr...rdiiiiiiiiJr.............rJiiiHibJro..k...k..oo.....#
+VAL #.........k...k.......o....rkkkkk....o.........t..t........rrr.............................t..sWWWWWWWs............k...k...o........t.rrr...rJiiiiiiiiJr........kkkkkrJciiHibJr...k...k..o.o....#
+VAL #.........k...k............rrr....o..o...t....t....oo.o....rrr..........................o.....sWWWWWWWs......................o.t..t...rrr...rJiiiiiiicJr..t.t........rJiiiHiiJr...k...k.........#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr=========rrrrrrrrrrrkkkkkrrrrrrrrrrrrrrrrrrrrrJiiiiiiiiJrrrrrrrrrrrrrrrJiiiiiiJrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrkkkkkrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr=========rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrJJJJJJJdJJrrrrrrrrrrrrrrrJiiiiiiJrrrrkkkkkrrrrrrrrr#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrHHdHHHHHrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr===========rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrJiiiiicJrrrrrrrrrrrrrrrrrr#
+VAL #ffffffffffffffrHHdHHHHHrofrHiiiiibHrffffffttfffffffoff.t..rrr........................o.........sWWWWWWWWWs.................tt..t.....rrr....t.......tt..o....t......rJiiiiiiJr..o.....o........#
+VAL #ffffffffffffffrHiiiHibHrffrHciiiibHrfffrrrrrrrrrrrrfff.ot.rrr..................................sWWWWWWWWWst.................t...t..ttrrr......tt.t.t..............o.rJJJJJdJJro.o..o.o.........#
+VAL #fffffffftffftfrHciiHibHrffrHiiiiiiHrfffrHHdHHHHHHHrffooto.rrr................................ot.sWWWWWWWWWs.t........................rrr.............o.......toooo..rrrrrrrrrr.o......o..o.....#
+VAL #ffffffffoooooorHiiiHiiHrffrHiiiiiiHrfffrHiiiiHiibHrfff.o..rrrt................................t.sWWWWWWWWWs.t.............o.to.......rrr..t.....tt.oo.............ottrrr............t..........#
+VAL #ffffffffffffffrHiiiiiiHrofrHiiiHiiHrfffrHciiiHiibHrftf.t..rrr...................................tsWWWWWWWWWst..........t.t...t.....t.rrr.t....................o......rrr..........t......tt....#
+VAL #fffftfffffffffrHiiiiicHrffrHiiiHicHrfffrHiiiiHiiiHrftf..t.rrr.t..................................sWWWWWWWWWs...........t............trrr..............t...t........t.rrrt............o.t.......#
+VAL #ffffffffffftffrHiiiiiiHrofrHiiiHiiHrffordiiiiiiiiHrfff.to.rrr.....................................sWWWWWWWWWs.........o........o.o...rrrt.............t............t.rrr..............o........#
+VAL #fffffftfffffffrHHHHHdHHrffrHHHHHdHHrfffrHiiiiiiicHrttf....rrr......................................sWWWWWWWWWs.............o.........rrr.........t....tt.............rrr.............tt.t..t...#
+VAL #ffffffffffffffrrrrrrrrrrffrrrrrrrrrrfofrHiiiiiiiiHrfff....rrr.....................t...............sWWWWWWWWWWWs.........o..o.o.......rrr.......t.........t....t..o...rrr..t....................#
+VAL #fffffofffffffffffffffffoffrrrfffoffffffrHHHHHHHdHHrffo....rrr......................................sWWWWWWWWWWWs.......t.t...tt......rrr.................t........ooorrrt.........t.t...t.t....#
+VAL #fffffffffffffffffoffffffffrrrffffffofftrrrrrrrrrrrrfft....rrr........rrrrrrrrrrrr..................sWWWWWWWWWWWs.........o...........rrr..............tt.............rrr............t..t.......#
+VAL #fffffofftfffffffffffffffftrrrfofffffofffffffffffffffff..o.rrr........rJJdJJJJJJJr...................sWWWWWWWWWWWs........t...........rrr.............t...t.......o.o.rrro............t.t.t.....#
+VAL #ffffffffffffofffffffffffffrrrttfotfftffffffffffffffoff..o.rrr........rJiiiiHiibJrtt.................sWWWWWWWWWWWs...t......tot.......rrr...............t.............rrr...........t...tt.t.tt.#
+VAL #fffffffftfofffffffffffffffrrrtfffffftftfftfffftfoftfff....rrr........rJciiiHiibJr.rrrrrrrrrr.........sWWWWWWWWWWWs.....to.t..to......rrr...........t..t...t..........rrr.......................#
+VAL #ffffffffffrrrrrrrrrrffffffrrrofffffrrrrrrrrrrrrffftfff.o..rrr........rJiiiiHiiiJrtrJJdJJJJJr.........sWWWWWWWWWWWs.....t......t......rrr..............ttt..........o.rrr.............t.........#
+VAL #ffffffffffrHHdHHHHHrffrrrrrrrrrrftfrHHdHHHHHHHrfffffof....rrr........rdiiiiiiiiJr.rJiiiiibJr..........sWWWWWWWWWWWs..................rrr...........t.................rrr.............t.........#
+VAL #ffffoftfffrHiiiiibHrffrHHdHHHHHrfffrHiiiiiiibHrfffffff..t.rrr........rJiiiiiiiiJrtrJciiiibJr........o..sWWWWWWWWWWWs.................rrr.............................rrr..............t........#
+VAL #ffffftffffrHciiiibHrffrHiiiHibHrtffrHciiiiiibHrffffffkkkkkrrr........rJiiiiiiicJrtrJiiiiiiJr...........sWWWWWWWWWWWs.................kkkkk........t..................rrr....................t..#
+VAL #fffftftfffrHiiiiiiHrffrHciiHibHrfffrHiiiiiiiiHrfffffff....rrr.....t..rJiiiiiiiiJr.rJiiiHiiJr............sWWWWWWWWWWWs.....t..........rrr.............................rrr.......................#
+VAL #ffffffffftrHiiiiiiHrffrHiiiHiiHrfffrdiiiiiiiiHrfoffffk...krrr........rJJJJJJJdJJr.rJiiiHicJr............sWWWWWWWWWWWs...t............krr.k................t..........rrr.......................#
+VAL #fftfftffofrHiiiHiiHrffrHiiiiiiHrfffrHiiiiHiiiHrfffftfk...krrr....o..trrrrrrrrrrrr.rJiiiHiiJr.............sWWWWWWWWWWWs...............krr.k...............t...........rrr..ot.t................o#
+VAL #ffffftfftfrHiiiHicHrffrHiiiiicHrfffrHiiiiHiicHrffffffk...krrrt.t.........t........rJJJJJdJJr.............sWWWWWWWWWWWs...............krr.k..............t............rrr..........o............#
+VAL #rrrrrrrrrrrHiiiHiiHrrrrHiiiiiiHrrrrrHiiiiHiiiHrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr=============rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrHHHHHdHHrrrrHHHHHdHHrrrrrHHHHHHHdHHrrrrrrrkkkkkrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr=============rrrrrrrrrrrrrkkkkkrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr=============rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #ffftffoffffffffffffofoffffrrrffffffffffffffffffoffffft..t.rrrt.t.t..t.o...............t....................sWWWWWWWWWWWst..t.........rrr................t.......o....rrr.........t.o......ot...#
+VAL #ftffoofffffffffffffoffffffrrrfffffffffffffftffffffffff..t.rrrrrrrrrrto.............rrrrrrrrrr...............sWWWWWWWWWs.t............rrrt............................rrr..o...o....o........o..#
+VAL #ffffffffofffffffofffffffffrrrffffffftfffffffffffffffff....rJJdJJJJJr..rrrrrrrrrrrr.rJJdJJJJJr................sWWWWWWWWWst............rrrrrrrrrrrrrr...t.t....o.......rrr.....o.......t.........#
+VAL #fffffffftfffffffffffffffffrrrfffffffffffffffffffffffff....rJiiiHibJr..rJJdJJJJJJJr.rJiiiHibJr............t...sWWWWWWWWWs........ooo..rrrHHdHHHHHHHr..........o.......rrr..o......t....to.to....#
+VAL #fffffffffffttfffffffffffffrrrfffofffffttfftfffffffffff....rJciiHibJr..rJiiiiiiibJr.rJciiHibJr................sWWWWWWWWWst........t..orrrHiiiiHiibHrrrrrrrrrrr...t....rrr....oot......t.........#
+VAL #ffffftffffffffffooooooofffrrrftoofffffffffffffffffffff....rJiiiHiiJrt.rJciiiiiibJr.rJiiiHiiJr...........t....sWWWWWWWWWs.............rrrHciiiHiibHrrHHdHHHHHr......o.rrr..o.........t..........#
+VAL #ffffffffffftffffffffffffffrrroooofffffffffffffffffffff....rJiiiiiiJrt.rJiiiiiiiiJr.rJiiiiiiJr...........t.....sWWWWWWWWWs............rrrHiiiiHiiiHrrHiiiiibHr.....t..rrr.......................#
+VAL #ffffffffffffffttofffofffffrrrfofffffooooooofffffffffff....rJiiiiiiJr.ordiiiiHiiiJr.rJiiiiiiJr.................sWWWWWWWWWs.........o..rrrdiiiiiiiiHrrHciiiibHrt..t....rrr........o.....t........#
+VAL #fffffffffftftffffffffftfffrrrfffffffffffffffffffffffff....rJiiiiicJr..rJiiiiHiicJr.rJiiiiicJr.......o.........sWWWWWWWWWs............rrrHiiiiiiicHrrHiiiiiiHr...t....rrr..o..................t.#
+VAL #ffffffftffffffffffkkkkkftfrrrtofffffffffffffffffffffff....rJiiiiiiJr.trJiiiiHiiiJr.rJiiiiiiJr........t........sWWWWWWWWWso.o.........rrrHiiiiiiiiHrrHiiiiiiHrt..to...rrrkkkkk.t..........tt....#
+VAL #fftfffftfffffttftfffffffffrrrfffffffofffffffffffffffff....rJJJJJdJJr..rJJJJJJJdJJr.rJJJJJdJJr.......t...........sWWWWWWWs.o.kkkkk....rrrHHHHHHHdHHrrHiiiHiiHrt.......rrr...........tt..........#
+VAL #fffffffffftfffftffkf.fkfffrrrfffffffffffffffffffffffff....rrrrrrrrrr..rrrrrrrrrrrr.rrrrrrrrrr.........t........tsWWWWWWWs............rrrrrrrrrrrrrrrHiiiHicHrt.......rrrk...k....t.....t..tt...#
+VAL #..................k...k...rrr..o............t.............rrr...o........................................t...t..sWWWWWWWs...k...k....rrr......t....rHiiiHiiHrt.......rrrk...k.t......tttt......#
+VAL #..................k...k...rrr................t............kkkkk...o..t.t..t.............o..........t...t.....t..sWWWWWWWs...k...k....rrr...........rHHHHHdHHr........rrrk...k......t...........#
+VAL #........tt......t.........rrr................t.....t..o...rrr.............t..........oo..t.t.....................sWWWWWWWs..k...k....rrr...........rrrrrrrrrr...o....rrr..............t........#
+VAL #.....t.....t......kkkkk...rrr............t..t.....t.......krr.k........t..............t.t........................sWWWWWWWso..........rrr..............t...t......rrrrrrrkkkkk.....t......t.....#
+VAL #....t.....................rrr................t...t........krr.k.t.......t................o...t..................sWWWWWWWs...kkkkk....rrr.........................rHHdHHHHHrt............t......#
+VAL #..........................rrr...........t...t..tt.....o...krr.k...t..........................tt.tt...........t..sWWWWWWWs............rrrrrrrrrrrrrrr......tt.....rHiiiiibHr.......t............#
+VAL #..........................rrr............t..tt............rrr..........t...................t.t.................sWWWWWWWs.............rrrrHHdHHHHHHHr......t......rHciiiibHr....................#
+VAL #..........................rrr..................t..........kkkkk.t.t...................t...t....t.............sWWWWWWWWWs.............rrrrHiiiiiiibHr..........tt.rHiiiiiiHrt...t..t............#
+VAL #..........................rrr...........t...t......t..o...rrr.....t..............t.......tt..t..t............sWWWWWWWWWs.............rrrrHciiiiiibHrt............rHiiiiiiHr.........t..........#
+VAL #.........t................rrr............t..t...t.........rrro.....................t.t.t.o.to..........o....sWWWWWWWWWso.............rrrrHiiiiiiiiHrrrrrrrrrrr...rHiiiHiiHr.tt.................#
+VAL #..........t..t............rrr..........ot....t............rrr.....t...........................t.t..........sWWWWWWWWWs...............rrrrdiiiiiiiiHrrHHdHHHHHr...rHiiiHicHr........t...........#
+VAL #........t................orrrooo.............t............rrr..t...t...................t.....ttt........o..sWWWWWWWWWs...............rrrrHiiiiHiiiHrrHiiiHibHr...rHiiiHiiHr....................#
+VAL #..........................rrr......ooooooo..t.............rrrt..tt.....t..........t......o......t.........sWWWWWWWWWs........t.......rrrrHiiiiHiicHrrHciiHibHr...rHHHHHdHHr....................#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr~~~~~~~~~~~rrrrrrrrrrrrrrrrrrrrHiiiiHiiiHrrHiiiHiiHrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr~~~~~~~~~~~rrrrrrrrrrrrrrrrrrrrrHHHHHHHdHHrrHiiiiiiHrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrkkkkkrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr~~~~~~~~~~~rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrHiiiiicHrrrrrrrrrrrrrrrrrrkkkkkrrrrrrrrrrr#
+VAL #........ot..............rrrrrrrrrr..rJJdJJJJJrkkkkk.......rrr.....t.....t............................otsWWWWWWWWWWWs..........t...t..rrkkkkk....o...rHiiiiiiHr.......rrr.............o.........#
+VAL #...........k...k..t.....rJJdJJJJJro.rJiiiHibJr............rrr....ttt............................tt....sWWWWWWWWWWWs.....t............rrr............rHHHHHdHHr...t...rrr.......k...k.....t..o..#
+VAL #.....o.....k...k........rJiiiiibJr..rJciiHibJrk...k.......rrrt....t..................................sWWWWWWWWWWWs.........ttt.tt..t.rrk...k....t...rrrrrrrrrr.......rrr.......k...k....o.to...#
+VAL #..o.o...o..k...k.t......rJciiiibJr..rJiiiHiiJrk...k.......rrr..t....t...t..................o.........sWWWWWWWWWWWs......t............rrk...k......o..t......t....t...rrr.......k...k...t.....o.#
+VAL #........................rJiiiiiiJr..rJiiiiiiJrk...k.......rrrt....t.................o..o...o........sWWWWWWWWWWWs.......t....tt......rrk...k..............t..t..t....rrr.............o..o......#
+VAL #.t.........kkkkk........rJiiiHiiJrt.rJiiiiiiJr............rrr............t................o.........sWWWWWWWWWWWs.......t.....ttt....rrr.....t.....t.t..t.........t..rrr.......kkkkk.......t...#
+VAL #......t.....t..t........rJiiiHicJroorJiiiiicJrkkkkk.......rrr...........................oot........sWWWWWWWWWWWs....t.t.....tooooooo.rrkkkkk..t...t......t....t......rrr............t..t.......#
+VAL #.................t......rJiiiHiiJr.trJiiiiiiJr............rrr..t.....................o.............sWWWWWWWWWWWs....tt..t....t..tt.o.rrroooooot.t..t..t.......t......rrr..t................t...#
+VAL #t....t.......t.t.....t..rJJJJJdJJr..rJJJJJdJJr............rrr............t.........o..............sWWWWWWWWWWWs.......t..............rrr.o.......ooooooo.............rrr.....t.................#
+VAL #........................rrrrrrrrrr..rrrrrrrrrrt.....t.....rrrtt........t...t........o..t..........sWWWWWWWWWWkkkkk...................rrr........t...t......oooooo....rrr.....tt.....t....tt....#
+VAL #t...............t.....t..trrr........oo.........t.t.t.....rrr...t.....t....t.....................sWWWWWWWWWWWs...........t.t.ffftffforrroffffftffffffffffffffffffofffrrrfffffffftffffffffffffff#
+VAL #.t......t.t...............rrr........o.................t..rrr.t................................tsWWWWWWWWWWWsk...k...........fffffoffrrrfftfffffffffffffftfffffffffffrrrfftffffffffffftffffffff#
+VAL #..........................rrr.tt......t.....t.......t.t...rrr....t..ttt.........................sWWWWWWWWWWWsk...k...........ftffffftrrrftfffffffffffffftffffffffffffrrrfffffffffffffffffffffff#
+VAL #..........................rrr..t........t..............t..rrr..t.t.......................t..tt.sWWWWWWWWWWWs.k...k...........ffffffffrrrfftffffftffffftffffffffffffffrrrftfffffffffttffffffffff#
+VAL #..........................rrr..t.ot...................t...rrr...........kkkkk..................sWWWWWWWWWWWs.................ffffffofrrrfoffffftfffffffffffffffffffffrrrfffffffffffffffffffffff#
+VAL #..........................rrrrrrrrrrrrr.........t..t..rrrrrrrrrrrr............tt..............sWWWWWWWWWWWs..kkkkk...........ffffffffrrrfffftfftffofffffffffftfffffffrrrfffffffffffffffffffffff#
+VAL #..........................rrrrJJdJJJJJr..rrrrrrrrrr...rJJdJJJJJJJrt.t.o.k...k.................sWWWWWWWWWWWs..................ffffffffrrrofffffffoffffffffffffffffffforrrfffffftfffffftfffffffff#
+VAL #..........................rrrrJiiiHibJr..rJJdJJJJJr...rJiiiiHiibJr..oo..k...k................sWWWWWWWWWWWs.................t.fffffftfrrrofffffffftooftfftffffffffffofrrrffofffffffftfffffffffff#
+VAL #..........................rrrrJciiHibJr..rJiiiiibJro..rJciiiHiibJr......k...k..........t.....sWWWWWWWWWs.t...................fffffftfrrrtfffffffffffftfffftffffffffffrrrfffffffffffffffffffffff#
+VAL #............o.............rrrrJiiiHiiJr..rJciiiibJr...rJiiiiHiiiJr....t...............t...t..sWWWWWWWWWs.....t...............ffffffffrrrffffftfoofofffoffottfffffffffrrrfffffffffffffffffffffff#
+VAL #.......o.......o....t....trrrrJiiiiiiJr..rJiiiiiiJr...rdiiiiiiiiJr......kkkkk............t...sWWWWWWWWWst....t...............fffftoofrrrfffffffftoffffffffffffffftftfrrrffffttfffffftffffffffff#
+VAL #...............o....t.....rrrrJiiiiiiJr..rJiiiHiiJr...rJiiiiiiiiJr.....o................t....sWWWWWWWWWs.....................fftffoffrrrofffffofffftfffoofoofffffffffrrrfofffffffffffffffffffff#
+VAL #..........o...............rrrrJiiiiicJr..rJiiiHicJr...rJiiiiiiicJr...........................sWWWWWWWWWs...t.................fftfffffrrrtfffffffffofffffofffffoffffffrrrofffofffffftfffffffffff#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrJiiiiiiJrrrrJiiiHiiJrrrrrJiiiiiiiiJrrrrrrrrrrrrrrrrrrrrrrrrrrrr===========rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrJJJJJdJJrrrrJJJJJdJJrrrrrJJJJJJJdJJrrrrrrrrrrrrrrrrrrrrrrrrrrrr===========rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr===========rrrrrrrrrrrrrrrrrrJJdJJJJJJJrrrrrrrrrrrrrrrJJdJJJJJrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #.............o..o.........rrr.....................kkkkk...rrr...t...t.........................sWWWWWWWWWs..t.............rJiiiiiiibJrrrrkkkkk.ffforJiiiiibJrfftfoffffrrrffffffofffffffffffoffff#
+VAL #.......o..o...............rrr.......o......o............otrrr......t...........................sWWWWWWWs.t.....t.........rJciiiiiibJrrrrfffff.foforJciiiibJrfffffffffrrrofffffffffffoffoffoofff#
+VAL #......o.................t.rrr..........o..........k...k...rrr...t..............................sWWWWWWWs.................rJiiiiiiiiJrrrrkfffk.ffffrJiiiiiiJrfffffffffrrrtffffffffffffffffofffff#
+VAL #..........................rrr.....................k...k...rrrt................t.t..............sWWWWWWWst................rdiiiiHiiiJrrrrkfffkfffffrJiiiHiiJrffoffftffrrrffffftffffffffffoffofff#
+VAL #..........................rrr..........o..t.....t.k...k...rrr....t.............................sWWWWWWWs.................rJiiiiHiicJrrrrkfffkfffforJiiiHicJrfftffffftrrrfffffffttfftfofffffffff#
+VAL #.......................t..rrr...........t.................rrr...rrrrrrrrrrrr...................sWWWWWWWs.................rJiiiiHiiiJrrrrffffffffffrJiiiHiiJrffofffftfrrrtttffffffofffffffffffff#
+VAL #.......................t..rrr......t....tt.t......kkkkkrrrrrrr..rHHdHHHHHHHr...................sWWWWWWWs.................rJJJJJJJdJJrrrrkkkkkfffffrJJJJJdJJrfftffffftrrrfffffffffffoffoffffffff#
+VAL #.........................trrr....t.....tt.o...t.....rHHdHHHHHr..rHiiiiiiibHr..t................sWWWWWWWs..............t..rrrrrrrrrrrrrrrffffffffffrrrrrrrrrrfffffftffrrrffffffffffffftoofffffof#
+VAL #...................t...t..rrr........t.oo...........rHiiiHibHr..rHciiiiiibHrtrrrrrrrrrr.........sWWWWWWWs.t..............t...ffffffffrrrfffffffoffofoffftffffffffffffrrrffffffffftfffffffffffff#
+VAL #..........................rrr...t.....t..tt......o..rHciiHibHr..rHiiiiiiiiHr.rHHdHHHHHr.........sWWWWWWWs.............tt.....ffffffffrrrffffffffoffffffffffffffffffffrrrffffffoofffofffffffffff#
+VAL #....o.....................rrr...........t..t........rHiiiHiiHr..rdiiiiiiiiHr.rHiiiHibHr.........sWWWWWWWWWs...............t..ffffffffrrrffffffffffoffffffffffffffffffrrrffffffffffftfffffffffff#
+VAL #.........o.o..............rrr.....t.................rHiiiiiiHr..rHiiiiHiiiHr.rHciiHibHr.........sWWWWWWWWWs..................ffofffffrrrffffffffffoffffrrrrrrrrrrffffrrrfffffffffofffotffffffff#
+VAL #......o...............t...rrr..........t....t.......rHiiiiicHr..rHiiiiHiicHr.rHiiiHiiHr..........sWWWWWWWWWs..............t..ffffffffrrrfffffffffffffffrJJdJJJJJrffffrrrffffffoofffffffffffffff#
+VAL #..........................rrr........t..............rHiiiiiiHr..rHiiiiHiiiHr.rHiiiiiiHr...........sWWWWWWWWWs.............t..frrrrrrrrrrrrfffoffffffoffrJiiiHibJrffffrrr.kkkkkffffffffffffftfff#
+VAL #...........t.t............rrr............t..........rHHHHHdHHrttrHHHHHHHdHHr.rHiiiiicHr...........sWWWWWWWWWs................frJJdJJJJJJJrfffffffffffffrJciiHibJrffffrrrffffff.ofoffftftfffffff#
+VAL #..........t...............rrr.......................rrrrrrrrrr..rrrrrrrrrrrrtrHiiiiiiHrt...........sWWWWWWWWWs...............frJiiiiHiibJrfffffffffffffrJiiiHiiJrffffrrr.kfffkfofffffffftffffff#
+VAL #........to....kkkkk.......rrr..tt......t..................rrr...t......t.t...rHHHHHdHHrt............sWWWWWWWWWs..............frJciiiHiibJrfffffofffffffrJiiiiiiJrffffrrrfkff.kfofffffffffffffff#
+VAL #.....t...to...............rrr..t..........................rrr................rrrrrrrrrr.............sWWWWWWWWWs...........o..orJiiiiHiiiJrrrrrrrrrrrfffrJiiiiiiJrffffrrrfkfffkfffffffftffffffff#
+VAL #......t...o...k...k.......rrr.t.........................t.rrr..........t....t......t.................sWWWWWWWWWs.............frdiiiiiiiiJrrJJdJJJJJrfffrJiiiiicJrffffrrrffffffffofffffftfffffff#
+VAL #.......o......k...k.......rrr..t...t..................o.t.rrro........t...............t.............sWWWWWWWWWWWs.........t..frJiiiiiiiiJrrJiiiiibJrfffrJiiiiiiJrffffrrrfkkkkkfffffffffftffffff#
+VAL #......o.oo....k...k.......rrr....t.....t..................rrr..tt......t.t...........................sWWWWWWWWWWWs...........frJiiiiiiicJrrJciiiibJrfffrJJJJJdJJrffofrrrfoffoffffffffffffffffff#
+VAL #...t................t.....rrr.....t..................rrrrrrrrrr..t............rrrrrrrrrr..............sWWWWWWWWWWWs..........frJiiiiiiiiJrrJiiiiiiJrfffrrrrrrrrrrffffrrrfofffffffffffffffffffff#
+VAL #.......t.t....kkkkk.......rrr...........ooo..........rHHdHHHHHr.orrrrrrrrrrrr.rHHdHHHHHr..............sWWWWWWWWWWWs..........frJJJJJJJdJJrrJiiiHiiJrfffffffffffffffffrrrfffffffffffffffffffffff#
+VAL #....t.....................rrr.......t............oo..rHiiiiibHr.trHHdHHHHHHHr.rHiiiiibHr...............sWWWWWWWWWWWs.........frrrrrrrrrrrrrJiiiHicJrffftfffffftffffffrrrfffffffffffffffffffffff#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrHciiiibHrrrrHiiiiHiibHrrrHciiiibHrrrrrrrrrrrrrrrrr=============rrrrrrrrrrrrrrrrrrrrrrJiiiHiiJrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrHiiiiiiHrrrrHciiiHiibHrrrHiiiiiiHrrrrrrrrrrrrrrrrr=============rrrrrrrrrrrrrrrrrrrrrrJJJJJdJJrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrkkkkkrrrrrrrrrrrrrrHiiiiiiHrrrrHiiiiHiiiHrrrHiiiiiiHrrrrrrrrrrrrrrrrr=============rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrkkkkkrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr#
+VAL #..........................rrr...................o....rHiiiHiiHr..rdiiiiiiiiHr.rHiiiHiiHr..........t.....sWWWWWWWWWWWs........ffftffffrrrffffffffffffff.ffffffffffffffrrrfffffffffffffffofofffff#
+VAL #.......o.o.t....t.........rrr....t.k...k.........o...rHiiiHicHr..rHiiiiiiicHr.rHiiiHicHr...............sWWWWWWWWWWWs.........ftftffffrrrfffffffffffffffkfffkffffffftfrrrfffffffffffffffffffffff#
+VAL #...................t......rrr.t..t.k...k.o...........rHiiiHiiHr..rHiiiiiiiiHr.rHiiiHiiHr...............sWWWWWWWWWWWs.........ffffffffrrrfffffffffffffffkfffkfffffftffrrrtftffftffffffffofffffff#
+VAL #.............t............rrrt...t.k...k..........o.orHHHHHdHHr..rHHHHHHHdHHr.rHHHHHdHHr...t......t....sWWWWWWWWWWWs.........fffffftfrrrfffffffffffffffkfffk.ffffffftrrrffffffffofffffffoffffof#
+VAL #.......................t..rrrt..t....................rrrrrrrrrr..rrrrrrrrrrrr.rrrrrrrrrr.....t.t......sWWWWWWWWWWWs..........fttttfffrrroooooofffffftfffff.ffffftffffrrrffffffffffffffffoffffof#
+VAL #.....o...o..t.............rrr..tt..kkkkk...............o..rrr...................................t.....sWWWWWWWWWWWs.......t..tffftfffrrrfffffftfoooooo.kkkkkftfffffffrrrfffffffffffffffffffffof#
+VAL #........o.................rrr....t.t..tt..................rrr......................................t..sWWWWWWWWWWWso.........ffffffffrrrfffffftftttftffffffooooooffffrrrffffftffffffffftffffffo#
+VAL #.......oo.................rrr.............................rrr........................................sWWWWWWWWWWWs..o........ffffffffrrrfffffoffftffffffffffffftfffffrrrffffftoffffffffffftffof#
+VAL #.....tt...................rrr......t.....t................rrr.....o...........................t......sWWWWWWWWWWWs........t..ffffffffrrrtfffffffffffffffffffftfffffftrrrtoofoffoffffffffffftfff#
+VAL #..........................rrr...t.......t...........o.....rrr....o.o.................................sWWWWWWWWWWWs...........ffffffffrrrffffffftfttfoffffffffffffffffrrrfffffffffffffffffftfttf#
+VAL #....t.....................rrr..t........t............o....rrr........o......................t........sWWWWWWWWWs.............fffttfffrrrtffftoftfffffffffffffffffffffrrrofffffffffffffffffffoff#
+VAL #....t.....................rrr.t...........................rrr..........o.........................t...sWWWWWWWWWs...o.........ffffffffrrrfffftffffffffffffffffffffffffrrrfffffffffffffffffffofff#
+VAL #.....t....................rrr.............................rrr.....o.o................................sWWWWWWWWWs....o........ffffffffrrrfffttffffffffffffffffffffffffrrrfffffffffffffffffftffff#
+VAL #################################################################################################################################################################################################
+START 56 93 43
+START 136 93 43
+START 49 129 80
+START 138 129 75
+START 44 52 96
+START 142 56 86
+START 21 110 89
+START 171 110 89
+START 66 64 62
+START 117 67 50
+START 13 38 141
+START 172 41 131
+START 53 155 102
+START 139 155 102
+START 17 171 154
+START 172 168 148
+START 66 10 116
+START 122 12 112
+START 12 68 112
+START 180 68 112
+START 14 128 114
+START 178 128 114
+START 34 8 150
+START 154 12 142
+START 75 143 68
+START 112 138 66
+START 38 181 143
+START 154 181 143
+START 61 114 53
+START 127 111 46
+START 30 65 97
+START 162 65 97
+HOME 13 10 10 8
+HOME 25 13 8 9
+HOME 38 15 8 8
+HOME 14 25 10 9
+HOME 26 30 8 8
+HOME 39 28 8 9
+HOME 52 27 8 8
+HOME 64 26 8 9
+HOME 77 29 10 8
+HOME 57 42 8 9
+HOME 69 43 8 8
+HOME 82 42 10 9
+HOME 131 10 8 8
+HOME 136 25 8 9
+HOME 148 29 10 8
+HOME 161 23 8 9
+HOME 152 51 8 9
+HOME 165 53 8 8
+HOME 141 63 10 9
+HOME 166 66 8 9
+HOME 16 73 8 8
+HOME 28 72 8 9
+HOME 41 75 10 8
+HOME 12 88 8 9
+HOME 24 89 8 8
+HOME 37 88 10 9
+HOME 71 84 10 9
+HOME 84 87 8 8
+HOME 60 100 8 9
+HOME 72 101 10 8
+HOME 85 100 8 9
+HOME 137 101 10 8
+HOME 149 103 8 9
+HOME 138 116 10 9
+HOME 150 120 8 8
+HOME 163 114 8 9
+HOME 26 127 8 8
+HOME 38 126 8 9
+HOME 31 142 8 9
+HOME 43 143 8 8
+HOME 56 142 10 9
+HOME 54 159 8 8
+HOME 66 158 10 9
+HOME 79 161 8 8
+HOME 55 174 8 9
+HOME 67 175 10 8
+HOME 80 174 8 9
+HOME 123 151 10 8
+HOME 148 151 8 8
+HOME 128 166 10 9
+HOME 140 170 8 8
+HOME 153 164 8 9
+SURVEY 52 houses 121 doors

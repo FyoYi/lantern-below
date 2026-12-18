@@ -1,6 +1,6 @@
 # 灯下遗迹 · 五张预设地图
 
-**[雾汀河谷 · 193 × 193 野外地图](delta/README.md)**　[聚落与过河路线](delta/routes.png) · [屋外](delta/outside.png) · [室内](delta/inside.png) · [木桥](delta/bridge.png) · [浅滩](delta/ford.png)
+**[雾汀河谷 · 255 × 255 野外地图](delta/README.md)**　[聚落与过河路线](delta/routes.png) · [屋外](delta/outside.png) · [室内](delta/inside.png) · [木桥](delta/bridge.png) · [浅滩](delta/ford.png)
 
 **新增 4v4 地图 [蚀月坞](moon/README.md)**　[无标注全图](moon/clean.png) · [开局分线](moon/routes.png) · [回防绕行](moon/rotate.png) · [正式全景](moon/panorama.png)。下方三图的历史测量保留原口径。
 
@@ -16,7 +16,7 @@ LAN 和公网共用房间面板。房主点「预设 >」轮换，点「随机�
 | [三灯庭](menu-1.png) | [53 × 53](Court.svg) | [主庭](world-1.png) · [出生侧](gate-1.png) | 4–12 人。中街负责抢点，南北廊争侧点。柱列中间留两段横切口，避开对手守住的正面，再从侧廊夹击。双人可一人顶低墙，一人绕后。|
 | [断星桥](menu-2.png) | [57 × 57](Bridge.svg) | [桥心](world-2.png) · [出生侧](gate-2.png) | 6–16 人。桥面视线长，木掩体会被打掉。用桥墩截断追枪，从南北回折巷钻进桥身中段缺口。远程玩家要兼顾侧口和中路。|
 | [蚀月坞](moon/menu.png) | [49 × 49](moon/routes.png) | [西庭](moon/west.png) · [月牙堤](moon/quay.png) | 推荐 8 人团竞四排。北堤争长线，南巷绕侧门，中庭截转点。|
-| [雾汀河谷](delta/menu.png) | [193 × 193](delta/routes.png) | [松塔寨](delta/village.png) · [入户](delta/inside.png) | 8–32 参战席，联机仍限 8 真人。木桥和浅滩分散过河，借田埂、林带和屋舍转移。|
+| [雾汀河谷](delta/menu.png) | [255 × 255](delta/routes.png) | [松塔寨](delta/village.png) · [入户](delta/inside.png) | 8–32 参战席，联机仍限 8 真人。木桥和浅滩分散过河，借田埂、林带和屋舍转移。|
 | [回到随机](menu-3.png) | 原生成器 | [离屏局部](world-3.png) · [出生侧](gate-3.png) | 继续按种子和人数生成。|
 
 俯视图从 Rust 实际格子导出。彩色折线是路径示例，标号覆盖全部候选出生点，实战按参战人数取前 N 个，观战不占点。棕色木墙可破坏，浅色低墙能被跳射越过，灰蓝高墙隔断视线。地图使用原游戏材质。实景图取中央 480 × 270 世界范围，三倍离屏绘制，关闭观察者雾遮挡，没有叠画路线或模拟交战。

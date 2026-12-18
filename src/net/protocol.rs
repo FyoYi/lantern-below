@@ -207,10 +207,10 @@ pub fn kill_cause_from_u8(tag: u8, sub: u8) -> KillCause {
 
 /// RLE-encode `Board` cells into compact `(count, cell_u8)` pairs (typically ~150-350 bytes!).
 // v13 optional atlas extension. A zero run cannot denote a legacy layout.
-const ATLAS: [(u16,u8);2] = [(0, 193), (1, 254)];
+const ATLAS: [(u16,u8);2] = [(0, 255), (2, 253)];
 pub fn encode_board_rle(board: &Board) -> (u8, Vec<(u16, u8)>) {
     let side = board.side() as u8;
-    if side==193 && board==&crate::editor::delta::map().board {return (side,ATLAS.to_vec());}
+    if side==255 && board==&crate::editor::delta::map().board {return (side,ATLAS.to_vec());}
     let mut out: Vec<(u16, u8)> = Vec::new();
     for y in 0..i32::from(side) {
         for x in 0..i32::from(side) {
@@ -237,8 +237,8 @@ pub fn encode_board_rle(board: &Board) -> (u8, Vec<(u16, u8)>) {
 }
 
 pub fn decode_board_rle(side: u8, rle: &[(u16, u8)]) -> Board {
-    if side==193 && rle==ATLAS{return crate::editor::delta::map().board;}
-    let mut board = Board::blank_with_side(usize::from(side).clamp(14, 193));
+    if side==255 && rle==ATLAS{return crate::editor::delta::map().board;}
+    let mut board = Board::blank_with_side(usize::from(side).clamp(14, 255));
     let s = board.side() as i32;
     let mut idx = 0i32;
     for &(count, v) in rle {
@@ -561,6 +561,7 @@ pub enum ClientPacket {
     Input(NetInput),
     PrepAction(NetPrepAction),
     ValleyV1,
+    ValleyV2,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1038,6 +1039,7 @@ pub enum ServerPacket {
     MatchStart(MatchInit),
     Snapshot(WorldSnapshot),
     ReturnedToLobby(LobbySnapshot),
+    ValleyV2,
 }
 
 pub fn sanitize_nickname(raw: &str) -> String {
@@ -1086,10 +1088,10 @@ pub struct CustomMap {
 }
 impl CustomMap {
     pub fn decode(&self) -> Option<(Board, Vec<IVec2>)> {
-        if !((14..=80).contains(&self.side)||self.side==193 && self.cells==ATLAS)
+        if !((14..=80).contains(&self.side)||self.side==255 && self.cells==ATLAS)
             || !(2..=MAX_SLOTS).contains(&self.spawns.len())
-            || self.side!=193 && self.cells.iter().any(|&(n, v)| n == 0 || v > 6)
-            || self.side!=193 && self.cells.iter().map(|r| usize::from(r.0)).sum::<usize>()
+            || self.side!=255 && self.cells.iter().any(|&(n, v)| n == 0 || v > 6)
+            || self.side!=255 && self.cells.iter().map(|r| usize::from(r.0)).sum::<usize>()
                 != usize::from(self.side).pow(2)
         {
             return None;
