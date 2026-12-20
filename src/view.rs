@@ -6375,7 +6375,11 @@ fn match_result(
 
         for (x, hdr) in [
             (240., tr("Member", "成员")),
-            (338., tr("Weapon", "武器")),
+            (338., if sel.members.iter().all(|&slot| b.stats[slot].environment.is_some()) {
+                tr("Cause", "死因")
+            } else {
+                tr("Weapon", "武器")
+            }),
             (380., if dm { tr("K/D", "击杀/阵亡") } else { tr("KOs", "击败") }),
             (418., tr("DMG", "伤害")),
         ] {
