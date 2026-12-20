@@ -109,6 +109,7 @@ impl SoundKind {
 /// Raw acoustic event emitted by a fighter, enemy, or world object.
 #[derive(Clone, Copy, Debug)]
 pub struct SoundEvent {
+    pub door:u8,
     pub source: Option<usize>,
     pub pos: Vec2,
     pub kind: SoundKind,
@@ -119,6 +120,7 @@ pub struct SoundEvent {
 impl SoundEvent {
     pub fn new(source: Option<usize>, pos: Vec2, kind: SoundKind) -> Self {
         Self {
+            door:0,
             source,
             pos,
             kind,
@@ -133,6 +135,7 @@ impl SoundEvent {
         loudness: f32,
     ) -> Self {
         Self {
+            door:0,
             source,
             pos,
             kind,

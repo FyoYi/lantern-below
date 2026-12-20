@@ -341,16 +341,56 @@ fn survival_click_targets() {
     assert!(super::respawn_confirm_hit(b, vec2(100., 220.)));
 }
 
+// Share the same cardinal path search as live patrols. Rebuild only on edits or board changes.
+fn route_lines(
+    b: &Battle,
+    k: usize,
+    post: &crate::editor::combat::guards::Post,
+    origin: Vec2,
+    extent: f32,
+    c: Color,
+) {
+    use crate::editor::combat::guards::Post;
+    type Cached = (u64, Post, Vec<IVec2>);
+    thread_local! {static CACHE:std::cell::RefCell<[Option<Cached>;16]>=std::cell::RefCell::new(std::array::from_fn(|_|None));}
+    CACHE.with_borrow_mut(|cache| {
+        let version = b.board_version as u64;
+        let Some(slot) = cache.get_mut(k) else { return };
+        if slot
+            .as_ref()
+            .is_none_or(|(v, p, _)| *v != version || p != post)
+        {
+            *slot = Some((version, post.clone(), post.preview(&b.board)));
+        }
+        for pair in slot.as_ref().unwrap().2.windows(2) {
+            let [p, q] = [pair[0], pair[1]].map(|t| origin + center(t) * extent / b.board.size());
+            draw_line(p.x, p.y, q.x, q.y, 1.3, c);
+        }
+    });
+}
+
 fn draw_posts(b: &Battle) {
     let r = b.survival.as_ref().unwrap();
     for (j, line) in [
-        "左键选择 / 移动圆心   N 新增",
-        "右键追加航点   L 闭合/往返",
-        "Shift 左键调航点   Z 撤销",
-        "滚轮改半径   Delete 删除",
-        "R 重抽   X 清空   D 默认",
-        "F5 保存预设    F9 读取",
-        "G 返回出生选择",
+        "空白拖圈 · 拖圆心或边缘调整",
+        "右键添航点 · 拖点移动 · L 闭合",
+        "Ins 插点 · U 删点 · Z 撤销",
+        "+ / - 人数 · Delete 删除 · X 清空",
+        "F2 命名 F5 存 F8 选 F9 读",
+        &format!(
+            "{} {}",
+            if r.naming {
+                "输入后回车"
+            } else {
+                "预设"
+            },
+            if r.preset.is_empty() {
+                "默认"
+            } else {
+                &r.preset
+            }
+        ),
+        &r.notice,
     ]
     .iter()
     .enumerate()
@@ -358,7 +398,11 @@ fn draw_posts(b: &Battle) {
         label_shadow(line, 22., 128. + j as f32 * 14., 0.72, IVORY);
     }
     label_shadow(
-        &format!("卫兵  {}/16", r.posts.len()),
+        &format!(
+            "卫兵 {}/16   选中 {} 人",
+            crate::editor::combat::guards::total(&r.posts),
+            r.edit.and_then(|i| r.posts.get(i)).map_or(0, |p| p.count)
+        ),
         22.,
         222.,
         0.86,
@@ -387,21 +431,7 @@ fn draw_posts(b: &Battle) {
         ));
         draw_circle_lines(start.x, start.y, radius, 1.9, ink);
         draw_circle_lines(start.x, start.y, radius, 0.95, c);
-        for i in 0..post.points.len() {
-            let p = at(i);
-            if i > 0 || (post.cycle && route) {
-                let q = at(if i == 0 { post.points.len() - 1 } else { i - 1 });
-                if p != q {
-                    draw_line(p.x, p.y, q.x, q.y, 2.8, ink);
-                    draw_line(p.x, p.y, q.x, q.y, 1.35, c);
-                    let steps = (p.distance(q) / 3.).ceil() as usize;
-                    for j in 1..steps {
-                        let t = p.lerp(q, j as f32 / steps as f32);
-                        used.push(Rect::new(t.x - 1.5, t.y - 1.5, 3., 3.));
-                    }
-                }
-            }
-        }
+        route_lines(b, k, post, ORIGIN, SIDE, c);
         for i in 0..post.points.len() {
             let p = at(i);
             draw_circle(p.x, p.y, 3., ink);
@@ -471,6 +501,103 @@ pub fn toggle_editor(b: &mut Battle) -> bool {
     true
 }
 pub fn edit(b: &mut Battle, p: Vec2) -> bool {
+    use crate::editor::combat::guards::{self, Post};
+    if let Some(r) = b
+        .survival
+        .as_mut()
+        .filter(|r| r.editable && b.prep_timer > 0.)
+        && let Some(mut k) = r.edit
+    {
+        if is_key_pressed(KeyCode::F2) {
+            r.naming = true;
+            r.preset.clear();
+            while get_char_pressed().is_some() {}
+            return true;
+        }
+        if r.naming {
+            while let Some(c) = get_char_pressed() {
+                if c.is_alphanumeric() && r.preset.chars().count() < 14 {
+                    r.preset.push(c);
+                }
+            }
+            if is_key_pressed(KeyCode::Backspace) {
+                r.preset.pop();
+            }
+            if is_key_pressed(KeyCode::Enter) {
+                r.naming = false;
+            }
+            return true;
+        }
+        let t = ((p - ORIGIN) * b.board.side() as f32 / SIDE)
+            .floor()
+            .as_ivec2();
+        if !is_mouse_button_down(MouseButton::Left) {
+            r.drag = None;
+        }
+        if b.board.in_bounds(t)
+            && (is_mouse_button_down(MouseButton::Left)
+                || is_key_pressed(KeyCode::Insert)
+                || is_key_pressed(KeyCode::U))
+        {
+            let old = r.posts.clone();
+            if is_mouse_button_pressed(MouseButton::Left) {
+                let hit = r
+                    .posts
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(j, q)| {
+                        (0..q.points.len()).map(move |i| (j, i, (q.tile(i) - t).length_squared()))
+                    })
+                    .min_by_key(|x| x.2);
+                if let Some((j, i, 0..=4)) = hit {
+                    k = j;
+                    r.drag = Some(i);
+                } else if r.posts.get(k).is_some_and(|q| {
+                    ((q.tile(0) - t).as_vec2().length() - q.radius as f32).abs() < 3.
+                }) {
+                    r.drag = Some(99);
+                } else if guards::total(&r.posts) < 16 {
+                    k = r.posts.len();
+                    r.posts.push(Post {
+                        count: 1,
+                        points: vec![[t.x as u16, t.y as u16]],
+                        radius: 3,
+                        cycle: false,
+                    });
+                    r.drag = Some(99);
+                } else {
+                    r.notice = "已达 16 人上限".into();
+                }
+            }
+            if let Some(q) = r.posts.get_mut(k) {
+                let near = (0..q.points.len())
+                    .min_by_key(|&i| (q.tile(i) - t).length_squared())
+                    .unwrap();
+                if is_key_pressed(KeyCode::U) && q.points.len() > 1 {
+                    q.points.remove(near);
+                } else if is_key_pressed(KeyCode::Insert) {
+                    q.points.insert(near + 1, [t.x as u16, t.y as u16]);
+                } else if let Some(i) = r.drag {
+                    if i == 99 {
+                        q.radius = (q.tile(0) - t).as_vec2().length().round().clamp(3., 18.) as u8;
+                    } else if !is_mouse_button_pressed(MouseButton::Left) && i < q.points.len() {
+                        q.points[i] = [t.x as u16, t.y as u16];
+                    }
+                }
+            }
+            if old != r.posts {
+                if r.posts.iter().all(|q| q.valid(&b.board)) {
+                    r.revision += 1;
+                    r.notice.clear();
+                } else {
+                    r.posts = old;
+                    r.notice = "不可达或航点超限".into();
+                }
+            }
+            r.edit = Some(k.min(r.posts.len().saturating_sub(1)));
+            return true;
+        }
+    }
     edit_frame(
         b,
         p,
@@ -507,24 +634,73 @@ fn edit_frame(
     }
     let Some(mut k) = r.edit else { return false };
     let old = r.posts.clone();
+    if pressed(KeyCode::F8) {
+        let dir = std::env::var_os("APPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let mut names = vec![String::new()];
+        if let Ok(files) = std::fs::read_dir(dir) {
+            for e in files.flatten() {
+                let f = e.file_name();
+                if let Some(n) = f
+                    .to_str()
+                    .and_then(|v| v.strip_prefix("lantern-guards-"))
+                    .and_then(|v| v.strip_suffix(".json"))
+                    && n.chars().all(char::is_alphanumeric)
+                    && n.chars().count() <= 14
+                {
+                    names.push(n.to_owned());
+                }
+            }
+        }
+        names.sort();
+        r.preset = names
+            .iter()
+            .find(|n| *n > &r.preset)
+            .cloned()
+            .unwrap_or_default();
+        r.notice = "F9 载入所选预设".into();
+    }
+    let name = r.preset.clone();
     let file = || {
         preset.map(std::path::Path::to_owned).unwrap_or_else(|| {
             std::env::var_os("APPDATA")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(std::env::temp_dir)
-                .join("lantern-guards.json")
+                .join(if name.is_empty() {
+                    "lantern-guards.json".into()
+                } else {
+                    format!("lantern-guards-{name}.json")
+                })
         })
     };
     if pressed(KeyCode::F5)
         && let Ok(data) = serde_json::to_vec(&r.posts)
     {
-        let _ = std::fs::write(file(), data);
+        r.notice = if std::fs::write(file(), data).is_ok() {
+            "已保存"
+        } else {
+            "保存失败"
+        }
+        .into();
     }
-    if pressed(KeyCode::F9)
-        && let Ok(data) = std::fs::read(file())
-        && let Ok(posts) = serde_json::from_slice::<Vec<Post>>(&data)
-    {
-        r.posts = posts;
+    if pressed(KeyCode::F9) {
+        if let Ok(data) = std::fs::read(file())
+            && let Ok(posts) = serde_json::from_slice::<Vec<Post>>(&data)
+        {
+            r.posts = posts;
+            r.notice = "已读取".into();
+        } else {
+            r.notice = "未找到有效预设".into();
+        }
+    }
+    if let Some(post) = r.posts.get_mut(k) {
+        if pressed(KeyCode::Equal) || pressed(KeyCode::KpAdd) {
+            post.count += 1;
+        }
+        if pressed(KeyCode::Minus) || pressed(KeyCode::KpSubtract) {
+            post.count = post.count.saturating_sub(1).max(1);
+        }
     }
     if pressed(KeyCode::X) {
         r.posts.clear();
@@ -551,6 +727,7 @@ fn edit_frame(
         if pressed(KeyCode::N) && r.posts.len() < 16 {
             k = r.posts.len();
             r.posts.push(Post {
+                count: 1,
                 points: vec![pt],
                 radius: 10,
                 cycle: false,
@@ -602,9 +779,13 @@ fn edit_frame(
         .clamp(3, 18) as u8;
     }
     if old != r.posts {
-        if r.posts.len() <= 16 && r.posts.iter().all(|p| p.valid(&b.board)) {
+        if guards::total(&r.posts) <= 16
+            && r.posts.len() <= 16
+            && r.posts.iter().all(|p| p.valid(&b.board))
+        {
             r.revision += 1;
         } else {
+            r.notice = "不可达或超过部署上限".into();
             r.posts = old;
         }
     }
@@ -681,11 +862,13 @@ pub(crate) fn exercise_editor(
     key(b, L);
     let expected = vec![
         Post {
+            count: 1,
             points: vec![[21, 12]],
             radius: 9,
             cycle: false,
         },
         Post {
+            count: 1,
             points: vec![[38, 12], [45, 12], [43, 17]],
             radius: 10,
             cycle: true,
@@ -753,21 +936,15 @@ pub(super) fn routes(b: &Battle, origin: Vec2, extent: f32, live: bool) {
         return;
     };
     let project = |p| origin + p * (extent / b.board.size());
-    for post in &r.posts {
+    for (k, post) in r.posts.iter().enumerate() {
         let at = |i| project(center(post.tile(i)));
         let p = at(0);
         let c = if post.points.len() > 1 { AQUA } else { CORAL };
         let radius = post.radius as f32 * extent / b.board.side() as f32;
         for (width, col) in [(2., INK), (1., c)] {
             draw_circle_lines(p.x, p.y, radius, width, col);
-            for j in 1..post.points.len() + usize::from(post.cycle) {
-                let a = at(j - 1);
-                let z = at(j % post.points.len());
-                if a != z {
-                    draw_line(a.x, a.y, z.x, z.y, width, col);
-                }
-            }
         }
+        route_lines(b, k, post, origin, extent, c);
         draw_circle(p.x, p.y, 2.6, INK);
         draw_circle(p.x, p.y, 1.7, if live { c } else { IVORY });
     }

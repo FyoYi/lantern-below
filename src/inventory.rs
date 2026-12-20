@@ -71,22 +71,56 @@ impl BackpackKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Medicine {
+    Bandage,
+    Kit,
+    Drink,
+}
+impl Medicine {
+    pub const ALL: [Self; 3] = [Self::Bandage, Self::Kit, Self::Drink];
+    pub fn name(self) -> &'static str {
+        ["绷带", "急救包", "能量饮料"][self as usize]
+    }
+    pub fn effect(self) -> String {
+        let b = crate::balance::combat_balance();
+        match self {
+            Self::Bandage => format!("+{} HP", b.bandage_hp),
+            Self::Kit => "补至70%".into(),
+            Self::Drink => format!("+{}/秒 ×{}秒", b.drink_rate, b.drink_duration),
+        }
+    }
+}
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Treatment {
+    pub using: Option<(u32, Medicine, u16, u16)>,
+    pub boost: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum InvItemKind {
+    Med(Medicine, u8),
     Weapon {
         kind: WeaponKind,
         ammo: Option<u8>,
         attachments: WeaponAttachments,
     },
-    Throwable { kind: GrenadeKind, count: u8 },
+    Throwable {
+        kind: GrenadeKind,
+        count: u8,
+    },
     Armor(ArmorState),
     Backpack(BackpackKind),
-    Ammo { caliber: AmmoCaliber, count: u16 },
+    Ammo {
+        caliber: AmmoCaliber,
+        count: u16,
+    },
     Attachment(AttachmentKind),
 }
 
 impl InvItemKind {
     pub fn unit_weight(self) -> u16 {
         match self {
+            Self::Med(_, n) => u16::from(n) * 5,
             Self::Throwable { .. } => THROWABLE_UNIT_WEIGHT,
             Self::Armor(vest) => match vest.level {
                 ArmorLevel::None => 0,
@@ -98,9 +132,7 @@ impl InvItemKind {
             Self::Ammo { caliber, count } => caliber.stack_weight(count),
             Self::Attachment(att) => att.weight(),
             Self::Weapon {
-                kind,
-                attachments,
-                ..
+                kind, attachments, ..
             } => {
                 let base = match kind {
                     WeaponKind::Dagger | WeaponKind::Pistol => 25,
@@ -157,7 +189,11 @@ impl InvItemKind {
                 attachments,
             } => Some(SlotEntry::weapon_with(kind, ammo, attachments)),
             Self::Throwable { kind, count } => Some(SlotEntry::throwable(kind, count)),
-            Self::Armor(_) | Self::Backpack(_) | Self::Ammo { .. } | Self::Attachment(_) => None,
+            Self::Med(..)
+            | Self::Armor(_)
+            | Self::Backpack(_)
+            | Self::Ammo { .. }
+            | Self::Attachment(_) => None,
         }
     }
 
@@ -167,6 +203,7 @@ impl InvItemKind {
             DropItem::Armor(vest) => Self::Armor(vest),
             DropItem::Backpack(kind) => Self::Backpack(kind),
             DropItem::Ammo { caliber, count } => Self::Ammo { caliber, count },
+            DropItem::Med(m, n) => Self::Med(m, n),
             DropItem::Attachment(att) => Self::Attachment(att),
         }
     }
@@ -176,10 +213,13 @@ impl InvItemKind {
             Self::Armor(vest) => DropItem::Armor(vest),
             Self::Backpack(kind) => DropItem::Backpack(kind),
             Self::Ammo { caliber, count } => DropItem::Ammo { caliber, count },
+            Self::Med(m, n) => DropItem::Med(m, n),
             Self::Attachment(att) => DropItem::Attachment(att),
-            other => {
-                DropItem::Slot(other.to_slot_entry().expect("weapon/throwable maps to SlotEntry"))
-            }
+            other => DropItem::Slot(
+                other
+                    .to_slot_entry()
+                    .expect("weapon/throwable maps to SlotEntry"),
+            ),
         }
     }
 }
@@ -190,9 +230,10 @@ pub struct BagEntry {
     pub kind: InvItemKind,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[derive(PartialEq)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct PlayerInventory {
+    #[serde(default)]
+    pub treatment: Treatment,
     #[serde(default)]
     pub survival: bool,
     pub backpack: Option<BackpackKind>,
@@ -211,6 +252,7 @@ impl PlayerInventory {
         Self {
             backpack: None,
             items: Vec::new(),
+            treatment: Default::default(),
             survival: false,
             next_id: 1,
         }
@@ -218,6 +260,7 @@ impl PlayerInventory {
 
     pub fn clear(&mut self) {
         self.backpack = None;
+        self.treatment = Default::default();
         self.items.clear();
     }
 
@@ -270,13 +313,38 @@ impl PlayerInventory {
     /// Adds an item into the flat list (stacking throwables cleanly while respecting remaining capacity).
     /// Returns any remainder that did not fit.
     pub fn add_item(&mut self, item: InvItemKind) -> Option<InvItemKind> {
+        if let InvItemKind::Med(m, n) = item {
+            let mut left = n;
+            let mut room = (self.remaining_capacity() / 5).min(n.into()) as u8;
+            for e in &mut self.items {
+                if let InvItemKind::Med(k, c) = &mut e.kind
+                    && *k == m
+                {
+                    let take = room.min(10u8.saturating_sub(*c));
+                    *c += take;
+                    left -= take;
+                    room -= take;
+                }
+            }
+            while room > 0 {
+                let take = room.min(10);
+                self.items.push(BagEntry {
+                    id: self.next_id,
+                    kind: InvItemKind::Med(m, take),
+                });
+                self.next_id += 1;
+                room -= take;
+                left -= take;
+            }
+            return (left > 0).then_some(InvItemKind::Med(m, left));
+        }
         if let InvItemKind::Throwable { kind, count } = item {
             let mut left = count;
             if left == 0 {
                 return None;
             }
-            let max_units = (self.remaining_capacity() / THROWABLE_UNIT_WEIGHT)
-                .min(u16::from(left)) as u8;
+            let max_units =
+                (self.remaining_capacity() / THROWABLE_UNIT_WEIGHT).min(u16::from(left)) as u8;
             if max_units == 0 {
                 return Some(item);
             }
@@ -376,6 +444,7 @@ impl PlayerInventory {
     }
 
     pub(crate) fn take_death_loot(&mut self) -> Vec<DropItem> {
+        self.treatment = Default::default();
         self.items
             .drain(..)
             .map(|e| e.kind.to_drop_item())
@@ -432,7 +501,10 @@ impl PlayerInventory {
     }
 
     /// Equips a backpack model and spills tail items if the new capacity cannot hold everything.
-    pub fn equip_backpack(&mut self, kind: BackpackKind) -> (Option<BackpackKind>, Vec<InvItemKind>) {
+    pub fn equip_backpack(
+        &mut self,
+        kind: BackpackKind,
+    ) -> (Option<BackpackKind>, Vec<InvItemKind>) {
         let prev = self.backpack.replace(kind);
         let spilled = self.trim_to_capacity();
         (prev, spilled)
@@ -484,9 +556,15 @@ mod tests {
         // Equipping Lv1 (200), Lv2 (250), Lv3 (300) expands capacity cleanly.
         assert_eq!(inv.equip_backpack(BackpackKind::Lv1), (None, Vec::new()));
         assert_eq!(inv.max_capacity(), 200);
-        assert_eq!(inv.equip_backpack(BackpackKind::Lv2), (Some(BackpackKind::Lv1), Vec::new()));
+        assert_eq!(
+            inv.equip_backpack(BackpackKind::Lv2),
+            (Some(BackpackKind::Lv1), Vec::new())
+        );
         assert_eq!(inv.max_capacity(), 250);
-        assert_eq!(inv.equip_backpack(BackpackKind::Lv3), (Some(BackpackKind::Lv2), Vec::new()));
+        assert_eq!(
+            inv.equip_backpack(BackpackKind::Lv3),
+            (Some(BackpackKind::Lv2), Vec::new())
+        );
         assert_eq!(inv.max_capacity(), 300);
 
         let rifle = InvItemKind::Weapon {
@@ -597,8 +675,109 @@ fn frost_magnum_bag_split_and_recover() {
     let bytes = bincode::serialize(&bag).unwrap();
     let mut remote: PlayerInventory = bincode::deserialize(&bytes).unwrap();
     for item in remote.take_death_loot() {
-        assert!(matches!(item, DropItem::Ammo { caliber: AmmoCaliber::Magnum, count: 1..=12 }));
+        assert!(matches!(
+            item,
+            DropItem::Ammo {
+                caliber: AmmoCaliber::Magnum,
+                count: 1..=12
+            }
+        ));
     }
     assert_eq!(remote.ammo_count(caliber), 0);
     assert!(remote.take_death_loot().is_empty());
+}
+
+impl PlayerInventory {
+    pub fn start_med(&mut self, id: u32, m: Medicine, hp: f32) -> bool {
+        let t = &mut self.treatment;
+        if t.using.is_some() {
+            t.using = None;
+            return false;
+        }
+        let b = crate::balance::combat_balance();
+        if hp <= 0.
+            || hp >= b.max_hp
+            || m == Medicine::Kit && hp >= b.max_hp * 0.7
+            || m == Medicine::Drink && t.boost > 0
+        {
+            return false;
+        }
+        let ticks = ([b.bandage_time, b.kit_time, b.drink_time][m as usize] * 60.).round() as u16;
+        t.using = Some((id, m, ticks, ticks));
+        true
+    }
+    // Fixed 60 Hz simulation. No reservation is removed from the bag until completion.
+    pub fn tick_med(&mut self, hp: &mut f32, interrupt: bool) {
+        if *hp <= 0. {
+            self.treatment = Default::default();
+            return;
+        }
+        if self.treatment == Treatment::default() {
+            return;
+        }
+        let b = crate::balance::combat_balance();
+        let t = &mut self.treatment;
+        if t.boost > 0 {
+            t.boost -= 1;
+            if t.boost % 60 == 0 {
+                *hp = (*hp + b.drink_rate).min(b.max_hp);
+            }
+        }
+        let Some((id, m, left, total)) = t.using.take() else {
+            return;
+        };
+        if interrupt || *hp >= b.max_hp || m == Medicine::Kit && *hp >= b.max_hp * 0.7 {
+            return;
+        }
+        let Some(i) = self
+            .items
+            .iter()
+            .position(|e| e.id == id && matches!(e.kind,InvItemKind::Med(k,1..) if k==m))
+        else {
+            return;
+        };
+        if left > 1 {
+            t.using = Some((id, m, left - 1, total));
+            return;
+        }
+        if let InvItemKind::Med(_, n) = &mut self.items[i].kind {
+            *n -= 1;
+            if *n == 0 {
+                self.items.remove(i);
+            }
+        }
+        match m {
+            Medicine::Bandage => *hp = (*hp + b.bandage_hp).min(b.max_hp),
+            Medicine::Kit => *hp = b.max_hp * 0.7,
+            Medicine::Drink => t.boost = (b.drink_duration * 60.) as u16,
+        }
+    }
+}
+
+#[test]
+fn valley_medical_limits() {
+    use Medicine::*;
+    let mut inv = PlayerInventory::new();
+    for m in [Kit, Bandage, Drink] {
+        assert_eq!(inv.add_item(InvItemKind::Med(m, 2)), None);
+    }
+    let mut hp = 70.;
+    assert!(!inv.start_med(1, Kit, hp));
+    assert!(!inv.start_med(2, Bandage, 100.));
+    assert!(inv.start_med(3, Drink, hp));
+    for _ in 0..240 {
+        inv.tick_med(&mut hp, false);
+    }
+    assert!(!inv.start_med(3, Drink, hp));
+    assert!(inv.start_med(2, Bandage, hp));
+    inv.tick_med(&mut hp, true);
+    assert!(inv.treatment.using.is_none());
+    for _ in 0..1900 {
+        inv.tick_med(&mut hp, false);
+    }
+    assert_eq!(hp, 100.);
+    assert_eq!(inv.used_capacity(), 25);
+    assert!(inv.start_med(1, Kit, 30.));
+    inv.tick_med(&mut hp, false);
+    assert_eq!(inv.used_capacity(), 25);
 }

@@ -1,0 +1,21 @@
+Lantern Below / Valley v22 - field and action effects
+Source collection: Luanti Minetest Game, https://github.com/luanti-org/minetest_game/tree/master/mods/
+File mapping: local .wav -> same basename .ogg in default/sounds or doors/sounds.
+Source notices: https://github.com/luanti-org/minetest_game/blob/master/mods/default/README.md
+https://github.com/luanti-org/minetest_game/blob/master/mods/doors/README.md
+All clips trimmed, mixed down, band-limited, levelled, faded and resampled for Lantern Below.
+The following modifications retain their respective licenses. No endorsement implied.
+
+CC BY-SA 3.0 https://creativecommons.org/licenses/by-sa/3.0/
+Mito551 - default_grass_footstep.1-3 and default_wood_footstep.1-2 (grass, wood).
+
+CC BY 3.0 https://creativecommons.org/licenses/by/3.0/
+Erdie - default_hard_footstep.1-3 (stone) https://freesound.org/people/Erdie/sounds/41579/
+AGFX - default_water_footstep.1-3 (wading) https://freesound.org/people/AGFX/packs/1253/
+CGEffex, modified by BlockMen - doors_door_open (wood door open).
+bennstir - doors_door_close (wood door close).
+cmusounddesign - default_break_glass.1 (window) https://freesound.org/people/cmusounddesign/sounds/71947/
+HerbertBoland, adapted by sofar - default_tool_breaks.1 (breaking objects) https://freesound.org/people/HerbertBoland/sounds/33206/
+
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+blukotek - default_dig_snappy (pickup, medicine) https://freesound.org/people/blukotek/sounds/251660/

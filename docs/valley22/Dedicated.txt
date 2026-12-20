@@ -1,0 +1,29 @@
+running 1 test
+
+guest edit denied, host plan accepted, testing oversized replacement
+
+dedicated=Some(43852) seed=7930574393520555435 point=6 seat=0 cover=IVec2(165, 125)
+
+before turn [(0, 5296.0, 4016.0, 128), (1, 5168.0, 4016.0, 64), (16, 1368.397, 400.0, 0), (17, 1314.4982, 400.0, 0)]
+
+v22 late spectator + follow, reveal tick 140, hidden again after 120 ticks
+
+water reached
+
+hidden
+
+deep water enemy omitted and restored, oxygen=0.94999933
+
+v22 viewer=0 drowning: one environmental death, no killer, winner=Some(1)
+
+v22 viewer=1 drowning: one environmental death, no killer, winner=Some(1)
+
+rematch cleared plan, inventory, effects and marks
+
+round two medicine Med(Kit, 1) pickup/full HP/drop with duplicate packets
+
+test net::lan::browser::tests::grass_loopback ... ok
+
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 403 filtered out; finished in 28.15s

@@ -1,0 +1,175 @@
+running 32 tests
+
+test audio::valley_audio_baseline ... ok
+
+test authority::valley_private_warning_and_furniture_snapshot ... ok
+
+test balance::tests::combat_balance_json_roundtrip_and_field_accessors ... ok
+
+test editor::combat::guards::tests::guard_break_contact_and_inventory ... first guard round 240
+
+warning [1, 2, 3, 4], disengaged outside route, returned to waypoint, magazine 30->29, dropped [Some(29)] + 60
+
+ok
+
+test editor::combat::guards::tests::patrol_live_fire ... killed at tick 439
+
+ok
+
+test editor::combat::guards::tests::storm_neutral ... ok
+
+test editor::combat::guards::tests::threshold_search_and_loot ... heard step, opened IVec2(31, 43), entered, closed behind patrol
+
+return crossing reopened and closed threshold
+
+ok
+
+test editor::combat::guards::tests::valley_guard_house_routes ... ok
+
+test editor::combat::guards::tests::valley_guard_pair ... ok
+
+test editor::combat::guards::tests::watch_memory_and_reset ... ok
+
+test editor::combat::survival::tests::drowning_resolution ... server=false storm=false hp=12 lethal=Drowning tag=5 deaths=1 kills=0
+
+server=false storm=true hp=30 lethal=Drowning tag=5 deaths=1 kills=0
+
+server=false storm=true hp=24 lethal=Storm tag=4 deaths=1 kills=0
+
+server=true storm=false hp=12 lethal=Drowning tag=5 deaths=1 kills=0
+
+server=true storm=true hp=30 lethal=Drowning tag=5 deaths=1 kills=0
+
+server=true storm=true hp=24 lethal=Storm tag=4 deaths=1 kills=0
+
+ok
+
+test editor::combat::survival::tests::survival_conflicts_and_finish ... timeout, contention, armor bypass, reentry, no regen, simultaneous draw, single whole gun drop passed
+
+ok
+
+test editor::combat::survival::tests::survival_geometry ... 128 rounds, 7168 homes, 43520 items, nested circles and reachable focus
+
+ok
+
+test editor::combat::survival::tests::survival_humans ... walk 29 ticks to IVec2(114, 318)
+
+walk 13 ticks to IVec2(113, 318)
+
+server=false ammo after firing=Some((27, 30)) drops=338
+
+reloaded without pack Some((30, 30))
+
+walk 29 ticks to IVec2(114, 318)
+
+walk 13 ticks to IVec2(113, 318)
+
+server=true ammo after firing=Some((27, 30)) drops=338
+
+reloaded without pack Some((30, 30))
+
+ok
+
+test editor::combat::survival::tests::survival_same_sector_and_door ... ok
+
+test editor::combat::survival::tests::survival_shotgun_pane ... shotgun server=false x=16 broken [(24, 0.4333335)]
+
+shotgun server=true x=16 broken [(24, 0.4333335)]
+
+shotgun server=false x=17 broken [(24, 0.4166668)]
+
+shotgun server=true x=17 broken [(24, 0.4166668)]
+
+ok
+
+test editor::combat::survival::tests::survival_window_authority_hit ... frame 2 from Vec2(871.875, 1486.875) to Vec2(894.328, 1485.3744) height 10
+
+jump=false target=100
+
+frame 2 from Vec2(871.875, 1486.8445) to Vec2(893.8605, 1483.2717) height 13.969444
+
+frame 3 from Vec2(893.8605, 1483.2717) to Vec2(916.89166, 1479.529) height 13.969444
+
+frame 4 from Vec2(916.89166, 1479.529) to Vec2(933.6162, 1476.8113) height 13.969444
+
+jump=true target=85
+
+ok
+
+test editor::combat::survival::tests::swim_and_dive ... ok
+
+test editor::combat::survival::tests::valley_concealment_human_seats ... cover IVec2(57, 127) blind hit 100 -> 70
+
+cover IVec2(219, 81) blind hit 100 -> 70
+
+ok
+
+test editor::combat::survival::tests::valley_concealment_solo ... ok
+
+test editor::combat::survival::tests::valley_furniture_bullets ... ok
+
+test editor::combat::survival::tests::valley_medical_authority ... ok
+
+test inventory::valley_medical_limits ... ok
+
+test menu::config::tests::caps_and_custom_map_keys ... ok
+
+test net::directory::tests::server_rooms_rejects_short_invalid_and_excess_queries ... ok
+
+test net::directory::tests::server_rooms_snapshot_retry_and_reordering ... ok
+
+test net::lan::browser::tests::grass_loopback ... [room J9X6] created by Host (127.0.0.1:58483)
+
+[room J9X6] Guest2 (127.0.0.1:58484) joined slot 1
+
+[room J9X6] match started (2 humans + 0 bots, seed=7625714745111914780)
+
+guest edit denied, host plan accepted, testing oversized replacement
+
+dedicated=None seed=7625714745111914780 point=7 seat=0 cover=IVec2(165, 125)
+
+[room J9X6] Guest3 (127.0.0.1:58485) joined slot 2
+
+before turn [(0, 5296.0, 4016.0, 128), (1, 5168.0, 4016.0, 64), (16, 1369.497, 400.0, 0), (17, 1315.5981, 400.0, 0)]
+
+v22 late spectator + follow, reveal tick 142, hidden again after 120 ticks
+
+water reached
+
+hidden
+
+deep water enemy omitted and restored, oxygen=0.94999933
+
+[room J9X6] match finished, winner team=Some(1)
+
+v22 viewer=0 drowning: one environmental death, no killer, winner=Some(1)
+
+v22 viewer=1 drowning: one environmental death, no killer, winner=Some(1)
+
+[room J9X6] returned to lobby
+
+[room J9X6] match started (3 humans + 0 bots, seed=1718190804381344322)
+
+rematch cleared plan, inventory, effects and marks
+
+round two medicine Med(Bandage, 3) pickup/full HP/drop with duplicate packets
+
+ok
+
+test net::lan::browser::tests::lan_validation ... ok
+
+test online::room_page::tests::server_rooms_menu_layout_and_pinned_selection ... ok
+
+test online::room_page::tests::server_rooms_menu_switch_and_exit ... ok
+
+test view::atlas::valley_map_toggle ... ok
+
+test view::survival::guard_editor_input ... editor keys, buttons, wheel, preset, ready: seed=137 revision=22 deployed=[Post { count: 1, points: [[21, 12]], radius: 9, cycle: false }, Post { count: 1, points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: true }]
+
+editor keys, buttons, wheel, preset, ready: seed=137 revision=23 deployed=[]
+
+ok
+
+
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 372 filtered out; finished in 44.92s

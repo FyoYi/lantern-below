@@ -897,7 +897,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
                     s.kind,
                     crate::sound_print::SoundKind::Crate | crate::sound_print::SoundKind::Explosion
                 )
-                && !(b.board.water(s.pos)
+                && !((b.survival.is_some() || b.board.water(s.pos))
                     && matches!(
                         s.kind,
                         crate::sound_print::SoundKind::WalkStep
@@ -915,6 +915,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
                 (s.pos / 32.).floor() * 32. + Vec2::splat(16.)
             } else { s.pos };
             NetSoundEvent {
+                door:s.door,
                 source: s.source.filter(|&id| fighter_visible_to_team(b, ls, id, fog_of_war))
                     .map_or(255, |id| id as u8),
                 kind: sound_kind_to_u8(s.kind),
@@ -1742,7 +1743,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 && room.host_addr==src
                                 && let Some(rm)=room.running.as_mut()
                                 && !rm.ended && rm.match_id==match_id && rm.battle.prep_timer>0.
-                                && rm.battle.survival.as_ref().is_some_and(|r|revision>r.revision) && posts.len()<=16
+                                && rm.battle.survival.as_ref().is_some_and(|r|revision>r.revision) && posts.len()<=16 && crate::editor::combat::guards::total(&posts)<=16
                                 && posts.iter().all(|p|p.valid(&rm.battle.board)) {
                                 if rm.battle.survival.as_ref().unwrap().revision==0 {rm.battle.prep_timer=rm.battle.prep_timer.max(120.);}
                                 let r=rm.battle.survival.as_mut().unwrap();

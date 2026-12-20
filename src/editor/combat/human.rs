@@ -110,9 +110,10 @@ impl HumanSeat {
             dt,
             controls,
         );
+        if attack.is_some(){p.inventory.treatment.using=None;}
         f.diving=p.diving;
         f.oxygen=p.oxygen;
-        f.cover.sample(p, controls, attack.is_some());
+        f.cover.sample(p, controls, matches!(attack,Some(Attack::FireCarbine(_) | Attack::FireShotgun(_) | Attack::FireCrossbow(_))));
         let _muzzle = crate::gun_settings::spread_scope(seed, slot, launch, true);
         self.rounds.clear();
         self.blocked = None;

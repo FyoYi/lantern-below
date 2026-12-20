@@ -165,7 +165,7 @@ impl BindAction {
             Self::Reload => language.text("RELOAD", "换弹"),
             Self::Interact => language.text("INTERACT / LOOT", "互动 / 拾取"),
             Self::FireMode => language.text("FIRE MODE", "切换射击模式"),
-            Self::Map => language.text("TACTICAL MAP", "查看地图"),
+            Self::Map => language.text("TOGGLE MAP", "开关地图"),
             Self::Slot1 => language.text("PRIMARY 1", "主武器 1"),
             Self::Slot2 => language.text("PRIMARY 2", "主武器 2"),
             Self::Slot3 => language.text("SIDEARM", "副武器 / 冷兵器"),
@@ -478,6 +478,7 @@ impl AppSettings {
             self.language.text("en", "zh-CN"),
             self.camera_rotation,
         );
+        out.push_str("map_toggle_v22=1\n");
         for action in BindAction::ALL {
             out.push_str(&format!(
                 "{} = {}\n",
@@ -551,6 +552,11 @@ impl AppSettings {
                     }
                 }
             }
+        }
+        if settings.keybinds.get(BindAction::Map)==InputBind::Key(KeyCode::M)
+            && !settings.keybinds.0.contains(&InputBind::Key(KeyCode::CapsLock))
+            && !text.contains("map_toggle_v22=") {
+            settings.keybinds.set_with_swap(BindAction::Map,InputBind::Key(KeyCode::CapsLock));
         }
         settings
     }
@@ -701,6 +707,7 @@ mod tests {
             s.keybinds.get(BindAction::Map),
             InputBind::Key(KeyCode::CapsLock)
         );
+        assert_eq!(AppSettings::decode_from_str("bind_map = M").keybinds.get(BindAction::Map),InputBind::Key(KeyCode::CapsLock));
         for k in [KeyCode::M, KeyCode::K, KeyCode::CapsLock] {
             s.keybinds.set_with_swap(BindAction::Map, InputBind::Key(k));
             assert_eq!(

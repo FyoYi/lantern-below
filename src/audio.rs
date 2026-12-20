@@ -36,8 +36,8 @@ impl SoundBank {
 }
 
 pub struct GameAudio {
-    alarms: Vec<Sound>,
-    warning_stages: [u8;16],
+    step_index:[[usize;4];32],
+    foley_seed:u32,
     spatial: Vec<Sound>,
     water_gate: WaterGate,
     pub volume: u8,
@@ -157,17 +157,31 @@ impl GameAudio {
             &door,
             &splash,
             &glass,
+            &include_bytes!("../assets/valley22/default_grass_footstep.1.wav")[..],
+            &include_bytes!("../assets/valley22/default_grass_footstep.2.wav")[..],
+            &include_bytes!("../assets/valley22/default_grass_footstep.3.wav")[..],
+            &include_bytes!("../assets/valley22/default_hard_footstep.1.wav")[..],
+            &include_bytes!("../assets/valley22/default_hard_footstep.2.wav")[..],
+            &include_bytes!("../assets/valley22/default_hard_footstep.3.wav")[..],
+            &include_bytes!("../assets/valley22/default_water_footstep.1.wav")[..],
+            &include_bytes!("../assets/valley22/default_water_footstep.2.wav")[..],
+            &include_bytes!("../assets/valley22/default_water_footstep.3.wav")[..],
+            &include_bytes!("../assets/valley22/default_wood_footstep.1.wav")[..],
+            &include_bytes!("../assets/valley22/default_wood_footstep.2.wav")[..],
+            &include_bytes!("../assets/valley22/doors_door_open.wav")[..],
+            &include_bytes!("../assets/valley22/doors_door_close.wav")[..],
+            &include_bytes!("../assets/valley22/default_break_glass.1.wav")[..],
+            &include_bytes!("../assets/valley22/default_tool_breaks.1.wav")[..],
+            &include_bytes!("../assets/valley22/default_dig_snappy.wav")[..],
+
         ] {
             for i in -4..=4 {
                 spatial.push(load(&pan_wav(src, i as f32 / 4.)).await);
             }
         }
-        let mut alarms=Vec::new();
-        for stage in 1..=3 {
-            alarms.push(load(&alarm_wav(stage)).await);
-        }
         Self {
-            alarms,warning_stages:[0;16],
+            step_index:[[0;4];32],
+            foley_seed:0x1381bc43,
             spatial,
             water_gate: WaterGate::default(),
             volume,
@@ -280,21 +294,6 @@ impl GameAudio {
         }
     }
 
-    pub fn patrol_alarm(&mut self, game:&crate::game::Game) {
-        let mut stages=[0;16];
-        let mut play=0;
-        if let Some(b)=&game.battle {
-            for (i,_,pct) in b.local_warnings(){
-                let stage=match pct {0..=33=>1,34..=66=>2,_=>3};
-                if let Some(v)=stages.get_mut(i as usize) {
-                    *v=stage;
-                    if stage>self.warning_stages[i as usize]{play=play.max(stage);}
-                }
-            }
-        }
-        self.warning_stages=stages;
-        if play>0 {emit(&self.alarms[play as usize-1],self.effective_gain());}
-    }
     pub fn effective_gain(&self) -> f32 {
         if self.muted {
             0.0
@@ -609,6 +608,7 @@ async fn load(bytes: &[u8]) -> Sound {
         .expect("embedded game audio")
 }
 
+#[cfg(test)]
 fn alarm_wav(stage:usize)->Vec<u8> {
             let samples:Vec<_>=(0..stage*6100).map(|i| {
                 let t=(i%6100) as f32/44100.;
@@ -1273,6 +1273,9 @@ impl WaterGate {
 }
 
 impl GameAudio {
+    pub fn item(&self) {
+        emit(&self.spatial[24*9+4],self.effective_gain()*0.49);
+    }
     pub fn glass(
         &self,
         board: &crate::editor::board::Board,
@@ -1286,7 +1289,7 @@ impl GameAudio {
             let pan = view.screen_direction(p - eye).normalize_or_zero().x;
             let channel = (4. + 4. * pan).round() as usize;
             emit(
-                &self.spatial[8 * 9 + channel],
+                &self.spatial[if board.side()==384 {22 * 9 + channel}else{8 * 9 + channel}],
                 self.effective_gain() * (1. - d / event.loudness) * 0.58,
             );
         }
@@ -1314,6 +1317,21 @@ impl GameAudio {
     ) {
         use crate::sound_print::SoundKind::*;
         let i = match e.kind {
+            WalkStep | RunStep if board.side()==384 => {
+                let t=crate::editor::board::cell(e.pos);
+                let surface=if board.water(e.pos){2}else{match crate::editor::delta::material(384,t.x,t.y){
+                    b'='|b'i'|b'A'|b'B'|b'b'|b'c'|b'd'|b'l'=>3,
+                    b'P'|b'S'|b'r'|b'p'|b's'|b'o'|b'k'=>1,
+                    _=>0,
+                }};
+                let index=&mut self.step_index[e.source.unwrap_or(0).min(31)][surface];
+                // Audio variation must never consume the simulation RNG.
+                self.foley_seed=self.foley_seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let n=[3,3,3,2][surface];
+                *index=(*index+1+(self.foley_seed>>16) as usize%(n-1))%n;
+                9+surface*3+*index
+            },
+            Crate if board.side()==384=>match e.door {1=>20,2=>21,_=>23},
             WalkStep | RunStep if board.water(e.pos) => 7,
             Explosion => 5,
             Crate => 6,
@@ -1325,14 +1343,18 @@ impl GameAudio {
             _ => return,
         };
         if e.loudness > dist {
-            if i == 7 && !self.water_gate.allow(e.source, std::time::Instant::now()) {
+            if (i == 7 || (15..=17).contains(&i)) && !self.water_gate.allow(e.source, std::time::Instant::now()) {
                 return;
             }
             let pan = view.screen_direction(apparent - eye).normalize_or_zero().x;
             let channel = (4. + 4. * pan).round() as usize;
             emit(
                 &self.spatial[i * 9 + channel],
-                self.effective_gain() * (1. - dist / e.loudness) * 0.65,
+                self.effective_gain() * (1. - dist / e.loudness) * match (i,e.kind) {
+                    (9..=19,kind)=> (if kind==WalkStep {0.43}else{0.65})*(0.94+(self.foley_seed&255) as f32*0.00047),
+                    (2,_) if board.side()==384=>0.36,
+                    _=>0.65,
+                },
             );
         }
     }
@@ -1429,4 +1451,17 @@ fn survival_water_mix() {
         }
     }
     assert!(peaks[1] < peaks[0] * 0.65);
+}
+
+#[test]
+fn valley_audio_baseline(){
+    if let Ok(dir)=std::env::var("VALLEY_WAV") {
+        let (door,water)=valley_foley();
+        let mut mix=vec![];
+        for s in [STEP_WALK_1,STEP_RUN_1,LAND,&water,&door,&glass_wav()]{
+            mix.extend(decode_wav_mono(s));
+            mix.extend([0.;8820]);
+        }
+        std::fs::write(format!("{dir}/before.wav"),encode_mono_wav(&mix)).unwrap();
+    }
 }

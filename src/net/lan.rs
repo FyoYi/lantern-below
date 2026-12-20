@@ -492,8 +492,19 @@ mod browser {
                 guest.poll();
                 host.pending_match_start.is_some() && guest.pending_match_start.is_some()
             });
-            let init = host.pending_match_start.as_ref().unwrap();
+            let init = host.pending_match_start.as_ref().unwrap().clone();
             let match_id = init.match_id;
+            let plan=crate::editor::combat::guards::Post{points:vec![[38,12],[45,12],[43,17]],radius:10,cycle:true,count:2};
+            guest.send(&ClientPacket::GuardPlan{match_id,revision:20,posts:vec![]});
+            host.send(&ClientPacket::GuardPlan{match_id,revision:1,posts:vec![plan.clone()]});
+            wait(||{
+                host.poll();guest.poll();
+                host.latest_snapshot.as_ref().and_then(|s|s.guard_plan.as_ref()).is_some_and(|(rev,p)|*rev==1 && p==&[plan.clone()])
+            });
+            assert!(guest.latest_snapshot.as_ref().unwrap().guard_plan.is_none());
+            let mut invalid=plan.clone();invalid.count=17;
+            host.send(&ClientPacket::GuardPlan{match_id,revision:2,posts:vec![invalid]});
+            println!("guest edit denied, host plan accepted, testing oversized replacement");
             let board = &delta::map().board;
             // Find the shortest unobstructed walk from a shared deployment
             // to cover within the other seat's line of sight.
@@ -598,6 +609,8 @@ mod browser {
                 }
                 hidden(&cs[0]) && target(&cs[1]).is_none()
             });
+            assert_eq!(snap(&cs[0]).guard_positions.len(),2);
+            assert!(snap(&cs[1]).guard_positions.is_empty());
             let mut watch = connect();
             watch.join_as(code, "Watch".into(), 2, true);
             wait(|| {
@@ -607,6 +620,7 @@ mod browser {
                 watch.poll();
                 watch.latest_snapshot.is_some() && hidden(&watch)
             });
+            assert!(snap(&watch).guard_positions.is_empty() && snap(&watch).guard_plan.is_none());
             watch.send(&ClientPacket::Observe {
                 match_id,
                 seq: 1,
@@ -629,6 +643,10 @@ mod browser {
                 aim_x: -1.,
                 ..Default::default()
             });
+            let turned = snap(&cs[0]).tick;
+            wait(|| {for c in &mut cs {c.poll();} watch.poll();snap(&cs[0]).tick>turned+10});
+            assert!(hidden(&cs[0]) && target(&cs[1]).is_none() && hidden(&watch));
+            cs[0].send_input(NetInput { aim_x:-1.,move_x:100,..Default::default() });
             wait(|| {
                 for c in &mut cs {
                     c.poll();
@@ -637,6 +655,7 @@ mod browser {
                 !hidden(&cs[0]) && target(&cs[1]).is_some() && !hidden(&watch)
             });
             let tick = snap(&cs[0]).tick;
+            cs[0].send_input(NetInput{aim_x:-1.,..Default::default()});
             wait(|| {
                 for c in &mut cs {
                     c.poll();
@@ -699,6 +718,74 @@ mod browser {
                 assert_eq!(c.new_events.iter().filter(|ev|matches!(ev.kind, NetEventKind::Kill{killer:255,victim,cause_tag:5,..} if victim==id)).count(),1);
                 println!("v{PROTOCOL_VERSION} viewer={} drowning: one environmental death, no killer, winner={:?}",s.local_slot,s.winner_team);
             }
+            cs[0].host_return_lobby();
+            wait(||{
+                for c in &mut cs{c.poll();}
+                watch.poll();
+                cs.iter().all(|c|c.pending_return_lobby) && watch.pending_return_lobby
+            });
+            cs[1].update_player(1,Some(1),true);
+            wait(||{
+                for c in &mut cs{c.poll();}
+                cs[0].lobby.as_ref().unwrap().slots.iter().all(|s|s.ready || s.spectator)
+            });
+            cs[0].host_start_match();
+            wait(||{
+                for c in &mut cs{c.poll();}watch.poll();
+                cs.iter().all(|c|c.latest_snapshot.as_ref().is_some_and(|s|s.match_id!=match_id && s.prep_timer>0.))
+            });
+            for c in &cs {
+                let s=snap(c);
+                assert!(s.inventory.items.is_empty() && s.inventory.treatment==Default::default());
+                assert!(s.waypoints.is_empty() && s.guard_positions.is_empty());
+            }
+            assert_eq!(snap(&cs[0]).guard_plan.unwrap().0,0);
+            println!("rematch cleared plan, inventory, effects and marks");
+            use crate::inventory_action::{InventoryAction as Action,PendingOrigin as Origin};
+            let new_id=snap(&cs[0]).match_id;
+            let sites=&cs[0].pending_match_start.as_ref().unwrap().spawn_points;
+            let point=sites.iter().position(|&(x,y)|delta::map().homes.iter().any(|&(a,b,w,h)|
+                (a+1..a+w-1).contains(&(x as i32)) && (b+1..b+h-1).contains(&(y as i32)))).unwrap();
+            cs[0].send(&ClientPacket::GuardPlan{match_id:new_id,revision:1,posts:vec![]});
+            for (j,c) in cs.iter().enumerate(){
+                c.send(&ClientPacket::Deploy{match_id:new_id,seq:1,point:((point+j)%sites.len()) as u8,ready:true});
+            }
+            wait(||{for c in &mut cs {c.poll();}snap(&cs[0]).prep_timer<=0.});
+            let me=target(&cs[0]).unwrap();
+            let from=vec2(me.x,me.y);
+            let med=snap(&cs[0]).drops.into_iter().filter(|d|d.kind_tag==6)
+                .min_by_key(|d|from.distance_squared(vec2(d.x,d.y)) as i32).unwrap();
+            let goal=vec2(med.x,med.y);
+            let dist=board.distances(cell(goal));
+            let mut tile=cell(from);
+            while tile!=cell(goal) {
+                tile=[IVec2::X,-IVec2::X,IVec2::Y,-IVec2::Y].map(|d|tile+d).into_iter().find(|&p|dist[index(p)]<dist[index(tile)]).unwrap();
+                wait(||{
+                    for c in &mut cs {c.poll();}
+                    let f=target(&cs[0]).unwrap();
+                    let delta=center(tile)-vec2(f.x,f.y);
+                    let axis=delta.clamp_length_max(12.)/12.;
+                    cs[0].send_input(NetInput{move_x:(axis.x*100.)as i8,move_y:(axis.y*100.)as i8,aim_x:1.,..Default::default()});
+                    delta.length()<4.
+                });
+            }
+            cs[0].send_input(NetInput{aim_x:1.,..Default::default()});
+            let mut command=|seq,action|{
+                let p=ClientPacket::InventoryAction{match_id:new_id,seq,action};
+                cs[0].send(&p);cs[0].send(&p);
+                wait(||{for c in &mut cs {c.poll();}snap(&cs[0]).inventory_ack>=seq});
+                snap(&cs[0])
+            };
+            let picked=command(1,Action::Quick(Origin::Vicinity(crate::game::VicinityRef::SkirmishDrop(med.id))));
+            assert_eq!(picked.inventory.items.len(),1);
+            let item=picked.inventory.items[0];
+            assert_eq!(item.kind.to_drop_item(),med.to_item());
+            let full=command(2,Action::Quick(Origin::BagItem(item.id)));
+            assert_eq!(full.inventory,picked.inventory);
+            let dropped=command(3,Action::Drag(Origin::BagItem(item.id),[40.,40.]));
+            assert!(dropped.inventory.items.is_empty());
+            assert!(dropped.drops.iter().any(|d|d.to_item()==med.to_item()));
+            println!("round two medicine {:?} pickup/full HP/drop with duplicate packets",med.to_item());
             for c in &mut cs {
                 c.leave_room();
             }

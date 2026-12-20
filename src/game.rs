@@ -2088,7 +2088,8 @@ impl Game {
                 {
                     f.diving = self.player.diving;
                     f.oxygen = self.player.oxygen;
-                    f.cover.sample(&self.player, combat_controls, attack.is_some());
+                    f.cover.sample(&self.player, combat_controls, matches!(attack,Some(Attack::FireCarbine(_) | Attack::FireShotgun(_) | Attack::FireCrossbow(_))));
+                    if attack.is_some(){self.player.inventory.treatment.using=None;}
                     f.inventory.clone_from(&self.player.inventory);
                 }
                 self.player.save_active_ammo();
@@ -2117,6 +2118,15 @@ impl Game {
                 allow_ai_think,
             );
             b.advance_cover(dt);
+            if b.survival.is_some() && dt>0. {
+                for f in b.fighters[..crate::editor::combat::guards::FIRST].iter_mut().flatten() {
+                    let interrupt=f.previous.distance_squared(f.pos)>0.01 || f.lift()>0.;
+                    f.inventory.tick_med(&mut f.hp,interrupt);
+                    if !dedicated && f.slot.role==crate::editor::Role::Human && f.hp>0. {
+                        self.player.inventory.clone_from(&f.inventory);
+                    }
+                }
+            }
             if !dedicated
                 && b.survival.is_some()
                 && self.player.health == 0
@@ -3691,12 +3701,12 @@ impl Game {
         // The slot already owns this item. Recovery only makes it usable again,
         // even when another slot is selected or the backpack has no room.
         if self.player.loadout.thrown && b.recover_personal_throw().is_some() {
-            b.reveal_inventory_owner();
+
             self.player.loadout.thrown = false;
             return;
         }
         if let Some((at, picked_opt, opened_crate)) = b.take_nearest_human_interact() {
-            b.reveal_inventory_owner();
+
             if let Some(picked) = picked_opt {
                 match picked {
                     crate::editor::combat::DropItem::Slot(entry)
@@ -3744,7 +3754,7 @@ impl Game {
                         }
                     }
                 }
-            } else if opened_crate {
+            } else if opened_crate && b.survival.is_none() {
                 self.sounds.push(SoundCue::SpearPickup);
             }
         }
@@ -4474,7 +4484,7 @@ impl Game {
             | InvItemKind::Throwable { .. }
             | InvItemKind::Backpack(_)
             | InvItemKind::Ammo { .. }
-            | InvItemKind::Attachment(_) => {}
+            | InvItemKind::Med(..) | InvItemKind::Attachment(_) => {}
         }
         if let VicinityRef::SkirmishDrop(_) = vref {
             if let Some(rem) = self.player.inventory.add_item(item) {
@@ -4491,6 +4501,11 @@ impl Game {
     }
 
     pub fn inv_quick_move_container(&mut self, item_id: u32) -> bool {
+        if let Some(InvItemKind::Med(m,_))=self.player.inventory.items.iter().find(|e|e.id==item_id).map(|e|e.kind) {
+            let Some(b)=self.battle.as_ref().filter(|b|b.survival.is_some() && b.prep_timer<=0.) else{return false};
+            let Some(f)=b.inventory_owner().and_then(|i|b.fighters[i].as_ref()) else{return false};
+            return self.player.inventory.start_med(item_id,m,f.hp);
+        }
         let Some(entry) = self.player.inventory.take_item(item_id) else {
             return false;
         };
@@ -4547,7 +4562,7 @@ impl Game {
                     true
                 }
             },
-            InvItemKind::Ammo { .. } => {
+            InvItemKind::Med(..) | InvItemKind::Ammo { .. } => {
                 self.inv_store_or_drop(entry.kind);
                 false
             }

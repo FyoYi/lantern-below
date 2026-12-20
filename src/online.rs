@@ -177,6 +177,7 @@ struct OnlineMatchState {
     local_prev_hp: f32,
     aim_dir: Vec2,
     input_accum: f32,
+    atlas:view::atlas::MapInput,
     ui_holds_trigger: bool,
     observe_seq: u32,
     observe_target: Option<u8>,
@@ -351,6 +352,7 @@ impl OnlineMatchState {
             local_prev_hp: max_hp(),
             aim_dir: Vec2::X,
             input_accum: 0.0,
+            atlas:Default::default(),
             ui_holds_trigger: false,
             observe_seq: 0,
             observe_target: None,
@@ -730,7 +732,7 @@ impl OnlineMatchState {
             for se in &snap.sound_events {
                 let kind = sound_kind_from_u8(se.kind);
                 let src = (se.source != 255).then(|| usize::from(se.source));
-                let raw = SoundEvent::with_loudness(src, vec2(se.x, se.y), kind, se.loudness);
+                let mut raw = SoundEvent::with_loudness(src, vec2(se.x, se.y), kind, se.loudness);raw.door=se.door;
                 if let Some((apparent_pos, eff_dist)) =
                     propagate_sound_on_board(&b.board, listener_pos, raw)
                     && let Some(intensity) = SoundKind::intensity_for_loudness(se.loudness, eff_dist)
@@ -823,6 +825,9 @@ impl OnlineMatchState {
             // Keep the selected replica until the server has processed that input.
             // Only the returned slot and phase decide acceptance.
             let selecting = self.predicted.selection > snap.ack_input_seq;
+            let prev=&self.game.player.inventory;
+            if prev.survival && lf.hp>0. && (prev.used_capacity()<snap.inventory.used_capacity() ||
+                prev.treatment.using.is_some() && snap.inventory.treatment.using.is_none() && prev.used_capacity()>snap.inventory.used_capacity()) {audio.item();}
             self.game.player.inventory = snap.inventory.clone();
             if !selecting {
                 let mut loadout = Loadout::empty();
@@ -927,6 +932,9 @@ impl OnlineMatchState {
                 NetEventKind::TileDestroyed { x, y } => {
                     if let Some(b) = self.game.battle.as_mut() {
                         let tile = ivec2(i32::from(x), i32::from(y));
+                        if b.survival.is_some() {
+                            audio.exercise(&b.board,listener,SoundEvent::new(None,crate::editor::board::center(tile),SoundKind::Crate),self.camera);
+                        }
                         b.board.set_cell(tile, CellKind::Floor);
                         if tile.x >= 0 && tile.y >= 0 && (tile.x as usize) < SIDE && (tile.y as usize) < SIDE {
                             b.obstacle_hp[tile.y as usize * SIDE + tile.x as usize] = 0;
@@ -1065,6 +1073,7 @@ impl OnlineMatchState {
                         continue;
                     }
                     let event = cue.decode(weapon);
+                    if slot==ls && self.init.config.survival && matches!(event,WeaponCue::Action(SoundCue::SpearPickup)){continue;}
                     if matches!(event, WeaponCue::Gun(CarbineSound::MagazineRelease))
                         && let Some(f) = self.fighters[slot as usize].as_ref()
                     {
@@ -2543,12 +2552,10 @@ impl OnlineController {
         {
             ms.inventory.toggle(&mut ms.game);
         }
-        let show_map = settings.keybinds.is_down(BindAction::Map)
-            && !ms.inventory.open
-            && !ms.pause_open
-            && !needs_respawn_ui
-            && !match_ended;
-
+        let (show_map,pointer)=ms.atlas.update(!ms.inventory.open && !ms.pause_open && !needs_respawn_ui && !match_ended,
+            settings.keybinds.is_pressed(BindAction::Map),
+            settings.keybinds.is_down(BindAction::Attack) || settings.keybinds.is_down(BindAction::Aim),pointer);
+        if show_map {show_mouse(true);}
         let waypoint = view::atlas::input(&mut ms.game, show_map, pointer, ls_idx);
         // Advance visual FX inside shadow Game & Battle (100% single-player parity)
         ms.game.time += dt;
@@ -2579,7 +2586,7 @@ impl OnlineController {
             && !ms.pause_open
             && !ms.inventory.open
             && !match_ended
-            && !show_map;
+            && !show_map && !ms.atlas.blocked;
         let input = if controlling {
             crate::client_app::combat_input(&settings.keybinds, false)
         } else {
@@ -2709,7 +2716,7 @@ impl OnlineController {
                 &mut ms.camera,
                 &ms.game,
                 cam_focus,
-                is_alive,
+                is_alive && !show_map,
                 pointer,
                 dt,
             );
@@ -3077,6 +3084,7 @@ impl OnlineController {
             if let Some(c) = self.client.as_mut() {
                 c.send_input(NetInput {
                     waypoint,
+                    aim_x:ms.aim_dir.x,aim_y:ms.aim_dir.y,
                     flags: crate::net::protocol::INPUT_BLOCKED,
                     switch_slot: 255,
                     ..Default::default()
@@ -3233,7 +3241,6 @@ impl OnlineController {
         let bolts = ms.game.crossbow_bolts.len();
         let throws = ms.game.training_throws.len();
         ms.flights.draw_frame(&mut ms.game, dt, ms.init.local_slot);
-        audio.patrol_alarm(&ms.game);
         view::draw_match(
             canvas_camera,
             base_zoom,

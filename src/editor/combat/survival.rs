@@ -101,6 +101,10 @@ fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>)
 pub struct Round {
     pub posts:Vec<guards::Post>,
     pub edit:Option<usize>,
+    pub drag:Option<usize>,
+    pub preset:String,
+    pub naming:bool,
+    pub notice:String,
     pub revision:u32,
     pub editable:bool,
     pub preview: bool,
@@ -203,7 +207,7 @@ impl Battle {
             }
         }
         self.survival = Some(Round {
-            posts:guards::defaults(&self.board,seed), edit:None,revision:0,editable:true,preview:true,debug_routes:false,warnings:vec![],guard_positions:vec![],seed,
+            posts:guards::defaults(&self.board,seed), edit:None,drag:None,preset:String::new(),naming:false,notice:String::new(),revision:0,editable:true,preview:true,debug_routes:false,warnings:vec![],guard_positions:vec![],seed,
             online_alive: None,
             rich,
             players,
@@ -263,6 +267,8 @@ impl Battle {
                     bonus.push((center(floor.swap_remove(r.next() % floor.len())), item));
                 }
             }
+            let med=crate::inventory::Medicine::ALL[((seed as usize).wrapping_add(x as usize*7+y as usize))%3];
+
             for (n, item) in items.into_iter().enumerate() {
                 let p = match n {
                     0 => a,
@@ -271,6 +277,7 @@ impl Battle {
                 };
                 self.push_ground_drop(center(p), item);
             }
+            bonus.push((center(*floor.last().unwrap()),DropItem::Med(med,if med==crate::inventory::Medicine::Bandage {3}else{1})));
         }
         for (p, d) in bonus {
             self.push_ground_drop(p, d);
@@ -288,7 +295,9 @@ impl Battle {
                 continue;
             };
             if i>=guards::FIRST && f.slot.role.is_bot(){
-                if let Some(post)=self.survival.as_ref().unwrap().posts.get(i-guards::FIRST){
+                if let Some(post)=guards::roster(&self.survival.as_ref().unwrap().posts).nth(i-guards::FIRST){
+                    let rank=guards::roster(&self.survival.as_ref().unwrap().posts).take(i-guards::FIRST).filter(|q|std::ptr::eq(*q,post)).count();
+                    f.patrol.depart=rank as f32 * 0.8;
                     f.pos=center(post.tile(0));f.previous=f.pos;f.hp=max_hp();
                     f.camera_offset=initial_camera_offset(f.pos,self.board.size());
                 }
@@ -368,7 +377,7 @@ impl Battle {
         }
         round.pulse -= 1.;
         let z = round.zone(self.time);
-        for i in 0..MAX_SLOTS {
+        for i in 0..guards::FIRST {
             if self.fighters[i].as_ref().is_some_and(|f| {
                 f.hp > 0. && (z.radius <= 0. || f.pos.distance(z.center) > z.radius)
             }) {
@@ -416,6 +425,49 @@ mod tests {
         g
     }
     #[test]
+    fn valley_medical_authority() {
+        use crate::{inventory::{Medicine::*,InvItemKind},inventory_action::{InventoryAction,PendingOrigin}};
+        for online in [false,true] {
+            let mut g=game(137,online);
+            let b=g.battle.as_mut().unwrap();
+            b.survival.as_mut().unwrap().posts.clear();
+            assert_eq!(b.drops.iter().filter(|d|matches!(d.item,DropItem::Med(..))).count(),56);
+            for i in 0..=usize::from(online) {
+                b.set_slot_spawn_choice(i,SpawnChoice::Point(i));
+                b.request_slot_respawn(i);
+            }
+            step(&mut g,Default::default());
+            let b=g.battle.as_mut().unwrap();
+            let f=b.fighters[0].as_mut().unwrap();
+            f.hp=20.;
+            let at=f.pos;
+            for m in [Bandage,Bandage,Kit,Drink] {
+                g.battle.as_mut().unwrap().push_ground_drop(at,DropItem::Med(m,1));
+                if online {g.slot_inventory(0,None)}else{g.pick_up_skirmish_item();}
+            }
+            step(&mut g,Default::default());
+            let use_one=|g:&mut Game,m| {
+                let f=g.battle.as_ref().unwrap().fighters[0].as_ref().unwrap();
+                let id=f.inventory.items.iter().find(|e| matches!(e.kind,InvItemKind::Med(k,_) if k==m)).unwrap().id;
+                let a=InventoryAction::Quick(PendingOrigin::BagItem(id));
+                if online {g.slot_inventory(0,Some(a))}else{a.apply(g)}
+            };
+            let advance=|g:&mut Game,n|for _ in 0..n {step(g,Default::default());};
+            let hp=|g:&Game|g.battle.as_ref().unwrap().fighters[0].as_ref().unwrap().hp;
+            use_one(&mut g,Bandage);advance(&mut g,30);use_one(&mut g,Bandage);advance(&mut g,180);
+            assert_eq!(hp(&g),20.);
+            use_one(&mut g,Bandage);advance(&mut g,180);assert_eq!(hp(&g),32.);
+            use_one(&mut g,Kit);advance(&mut g,359);assert_eq!(hp(&g),32.);
+            advance(&mut g,1);assert_eq!(hp(&g),70.);
+            use_one(&mut g,Drink);advance(&mut g,240);assert_eq!(hp(&g),70.);
+            advance(&mut g,60);assert_eq!(hp(&g),71.);
+            let f=g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap();
+            assert_eq!(f.inventory.take_death_loot(),vec![DropItem::Med(Bandage,1)]);
+            assert_eq!(f.inventory.treatment.boost,0);
+            assert!(f.inventory.take_death_loot().is_empty());
+        }
+    }
+    #[test]
     fn valley_concealment_solo() {
         let mut g = game(53, false);
         let b = g.battle.as_mut().unwrap();
@@ -424,7 +476,7 @@ mod tests {
         step(&mut g, Default::default());
         g.player.pos = center(ivec2(57, 127));
         let hidden = |g: &Game| g.battle.as_ref().unwrap().human().unwrap().concealed();
-        for w in [WeaponKind::Dagger, WeaponKind::Carbine] {
+        for w in [WeaponKind::Carbine] {
             g.player.loadout = Loadout::single_weapon(w);
             g.player.equip_fresh(w);
             for _ in 0..180 {
@@ -449,6 +501,13 @@ mod tests {
             }
             assert!(hidden(&g));
         }
+        for _ in 0..240 {
+            step(&mut g,Controls{charge:true,..Default::default()});
+            assert!(!hidden(&g));
+        }
+        for _ in 0..119 {step(&mut g,Default::default());assert!(!hidden(&g));}
+        for _ in 0..80 {step(&mut g,Default::default());}
+        assert!(hidden(&g));
         let b = g.battle.as_mut().unwrap();
         b.push_ground_drop(
             g.player.pos,
@@ -458,7 +517,7 @@ mod tests {
             },
         );
         g.pick_up_skirmish_item();
-        assert!(!hidden(&g));
+        assert!(hidden(&g));
         for _ in 0..121 {
             step(&mut g, Default::default());
         }
@@ -472,15 +531,15 @@ mod tests {
             },
         );
         assert!(g.player.carbine.reload_progress().is_some());
-        assert!(!hidden(&g));
+        assert!(hidden(&g));
         while g.player.carbine.reload_progress().is_some() {
             step(&mut g, Default::default());
-            assert!(!hidden(&g));
+            assert!(hidden(&g));
         }
         for _ in 0..119 {
             step(&mut g, Default::default());
         }
-        assert!(!hidden(&g));
+        assert!(hidden(&g));
         step(&mut g, Default::default());
         assert!(hidden(&g));
         use crate::inventory::InvItemKind;
@@ -504,7 +563,7 @@ mod tests {
             g.player.loadout.active_attachments().get(att.slot()),
             Some(att)
         );
-        assert!(!hidden(&g));
+        assert!(hidden(&g));
         for _ in 0..121 {
             step(&mut g, Default::default());
         }
@@ -518,7 +577,7 @@ mod tests {
         )
         .apply(&mut g);
         assert_eq!(g.player.loadout.active_attachments().get(att.slot()), None);
-        assert!(!hidden(&g));
+        assert!(hidden(&g));
         for _ in 0..121 {
             step(&mut g, Default::default());
         }
@@ -532,7 +591,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(!hidden(&g));
+        assert!(hidden(&g));
         for _ in 0..200 {
             step(&mut g, Default::default());
         }
@@ -545,7 +604,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            assert!(!hidden(&g));
+            assert!(hidden(&g));
         }
         step(
             &mut g,
@@ -555,7 +614,7 @@ mod tests {
             },
         );
         assert!(g.player.loadout.slots[grenade::SLOT_THROWABLE].is_none());
-        assert!(!hidden(&g));
+        assert!(hidden(&g));
         g.player.pos = center(ivec2(26, 46));
         step(&mut g, Default::default());
         assert!(!hidden(&g));
@@ -625,15 +684,15 @@ mod tests {
             for _ in 0..70 {
                 tick(&mut g, Vec2::Y, Vec2::ZERO, false);
                 tick(&mut g, Vec2::X, Vec2::ZERO, false);
-                assert!(!hidden(&g));
+                assert!(hidden(&g));
             }
             let b = g.battle.as_mut().unwrap();
-            assert!(sees(b, 0, 1, true));
+            assert!(!sees(b, 0, 1, true));
             b.board.set_cell(t, CellKind::StoneHigh);
             assert!(!sees(b, 0, 1, true));
             b.board.set_cell(t, CellKind::Floor);
             idle(&mut g, 119);
-            assert!(!hidden(&g));
+            assert!(hidden(&g));
             tick(&mut g, Vec2::X, Vec2::X, false);
             idle(&mut g, 119);
             assert!(!hidden(&g));
@@ -1072,7 +1131,7 @@ mod tests {
         for seed in 0..128 {
             let g = game(seed, false);
             let b = g.battle.as_ref().unwrap();
-            assert_eq!(b.drops.len(), 56 * 5 + 4);
+            assert_eq!(b.drops.len(), 56 * 6 + 4);
             for (&(x, y, w, h), group) in delta::map().homes.iter().zip(b.drops.chunks_exact(5)) {
                 for d in group {
                     let p = cell(d.pos);
@@ -1104,7 +1163,7 @@ mod tests {
                 old = z;
             }
         }
-        println!("128 rounds, 7168 homes, 36352 items, nested circles and reachable focus");
+        println!("128 rounds, 7168 homes, 43520 items, nested circles and reachable focus");
     }
     fn step(g: &mut Game, input: Controls) {
         g.update_step(SIM_STEP, input, false, false);
@@ -1238,7 +1297,7 @@ mod tests {
                 f.ammo(),
                 b.drops.len()
             );
-            assert_eq!(b.drops.len(), 282);
+            assert_eq!(b.drops.len(), 338);
             assert!(
                 b.launches[0] > 0
                     || !server && g.player.carbine.rounds() < g.player.carbine.settings.capacity()
@@ -1333,7 +1392,7 @@ mod tests {
         }
         let b = g.battle.as_ref().unwrap();
         assert!(g.phase == Phase::Won && b.time >= END && b.time < END + 0.1);
-        assert!(b.crates.is_empty() && b.zones.is_empty() && b.drops.len() == 284);
+        assert!(b.crates.is_empty() && b.zones.is_empty() && b.drops.len() == 340);
         println!(
             "solo survived {} s, all {} floor items persisted",
             b.time,
@@ -1367,7 +1426,7 @@ mod tests {
             g.slot_inventory(i, Some(action));
         }
         let b = g.battle.as_mut().unwrap();
-        assert_eq!(b.drops.len(), 283);
+        assert_eq!(b.drops.len(), 339);
         assert_eq!(
             b.fighters
                 .iter()

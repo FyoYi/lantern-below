@@ -1,0 +1,46 @@
+cargo check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.10s
+cargo check --no-default-features --features server
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.18s
+cargo build --release --bin lantern-below + review examples
+    Finished `release` profile [optimized] target(s) in 37.83s
+cargo build --release --no-default-features --features server --bin lantern-server
+    Finished `release` profile [optimized] target(s) in 24.31s
+lantern-server SHA256 841a04c89af9c696e442b986295a9d1bca3938e42319f36ee54bba4380e69282
+lantern-below SHA256 9a48be342a52dfeccea839bc8c97b04b0f529160fdf06fb0b3ae7971c14faffc
+Embedded CREDITS.txt 2862bbd018116fe1216c1d58bc1cf530e9aeda5c605eee9df6c4130502147eb2
+Embedded default_break_glass.1.wav 7adf1dfc8627ccb47d3dded008cb4edf8827bf614157dda3e1874d1d6ad8798e
+Embedded default_dig_snappy.wav f8bf51420db3a0ab0c523cd89d0216315c1ee12638a2286f0a237061be3bb70d
+Embedded default_grass_footstep.1.wav fd32e82202c48a1de79402023177804dd1e02fa7b41a51557e4f90d558703073
+Embedded default_grass_footstep.2.wav 4b571950b2fe325453cd394e82a98b74b525d0631b239d37c4e1adfb52876147
+Embedded default_grass_footstep.3.wav f4bdf11527f79fe0fc8c4ebf2135d003af1dd7d084142332a270cd76563a567c
+Embedded default_hard_footstep.1.wav 82d272364baef41e361c8acfaf8be58e49caba8e7df10ace2a4df12aa11cebba
+Embedded default_hard_footstep.2.wav b2fe0e4ef9afa2459323049cb9d4b2021830e6ac0b8459b399f5f75078c0533a
+Embedded default_hard_footstep.3.wav 920924c7c335559218d306d53e69b299e05a131ab5b4278100bb2ae9e5316c52
+Embedded default_tool_breaks.1.wav ece2fce96e53defaaf4a8ca850d548f700be18517934717e7f746d51f904df8e
+Embedded default_water_footstep.1.wav ba8b67a65336dc829237ee756e4a840d248dd06317829bd73302b4b64a8006aa
+Embedded default_water_footstep.2.wav ec9c0fa73737c72e8664e40e1e844c787c0e4bad24da41d18a174e1093d33714
+Embedded default_water_footstep.3.wav 4b8b82b53187b58ba305ac41abbcfd7c9fcd5fbb736d5d35d28e8a032fa51bcd
+Embedded default_wood_footstep.1.wav 222bd9fa07763d6b38b900fa0ef1b57dddcb7e90c32106755c05bc83d727b575
+Embedded default_wood_footstep.2.wav c0fba108534e3f4028507e607ea9a8e51a0ca3d287af8c37f3f92e4edd8b8cd1
+Embedded doors_door_close.wav 87cf82ab66a8d1a2b8f39b5c28588898d8fe291de8f41b36ad016d00b2d540be
+Embedded doors_door_open.wav 5aee5da09b1b17742acb82c2b9cf73516e5231443b2bab246398cc17ca08f4b7
+
+Warning: Spear::busy is unused after removing melee animation from concealment.
+running 6 tests
+
+test balance::tests::combat_balance_json_roundtrip_and_field_accessors ... ok
+
+test editor::combat::guards::tests::valley_guard_pair ... ok
+
+test editor::combat::survival::tests::valley_medical_authority ... ok
+
+test inventory::valley_medical_limits ... ok
+
+test menu::config::tests::caps_and_custom_map_keys ... ok
+
+test view::atlas::valley_map_toggle ... ok
+
+
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 398 filtered out; finished in 1.15s

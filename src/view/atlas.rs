@@ -43,6 +43,15 @@ pub fn bounds(r: Rect) -> Rect {
     LENS.get().bounds(r)
 }
 pub fn input(g: &mut Game, open: bool, p: Vec2, i: usize) -> Option<[f32; 2]> {
+    #[cfg(all(windows, not(test)))]
+    let open = open && window_active();
+    active_input(g, open, p, i)
+}
+pub fn active_input(g: &mut Game, open: bool, p: Vec2, i: usize) -> Option<[f32; 2]> {
+    if open {
+        set_cursor_grab(false);
+        show_mouse(true);
+    }
     let r = if g.drill().is_some() { TRAIN } else { FIELD };
     let b = g.battle.as_mut()?;
     if open
@@ -136,4 +145,87 @@ fn survival_zoom_anchor() {
     assert_eq!(l.bounds(FIELD).center(), p);
     l.change(FIELD, p, -20., Vec2::ZERO);
     assert_eq!(l.bounds(FIELD), FIELD);
+}
+
+#[derive(Default)]
+pub struct MapInput {
+    open: bool,
+    aim: Option<Vec2>,
+    last: Option<Vec2>,
+    pub blocked: bool,
+}
+impl MapInput {
+    pub fn close(&mut self) {
+        self.open = false;
+        self.blocked = true;
+    }
+    pub fn focus_lost(&mut self) {
+        self.last = None;
+        self.blocked = true;
+    }
+
+    pub fn update(&mut self, enabled: bool, toggle: bool, held: bool, raw: Vec2) -> (bool, Vec2) {
+        #[cfg(all(windows, not(test)))]
+        if !window_active() {
+            self.focus_lost();
+            return (self.open, self.aim.unwrap_or(raw));
+        }
+        self.active_update(enabled, toggle, held, raw)
+    }
+    pub fn active_update(
+        &mut self,
+        enabled: bool,
+        toggle: bool,
+        held: bool,
+        raw: Vec2,
+    ) -> (bool, Vec2) {
+        let was = self.open;
+        self.open = enabled && (was ^ toggle);
+        self.blocked = (self.blocked || was || self.open) && held;
+        let last = self.last.replace(raw).unwrap_or(raw);
+        let aim = self.aim.get_or_insert(last);
+        if !enabled {
+            *aim = raw;
+        } else if !was && !self.open {
+            *aim = (*aim + (raw - last)).clamp(Vec2::ZERO, vec2(479.99, 269.99));
+        }
+        (self.open, if self.open || !enabled { raw } else { *aim })
+    }
+}
+#[test]
+fn valley_map_toggle() {
+    let mut m = MapInput::default();
+    let a = vec2(100., 150.);
+    let b = vec2(350., 183.);
+    m.update(true, false, false, a);
+    assert!(m.update(true, true, false, a).0);
+    assert_eq!(m.update(true, false, true, b), (true, b));
+    assert_eq!(m.update(true, true, true, b), (false, a));
+    assert!(m.blocked);
+    assert_eq!(
+        m.update(true, false, false, b + Vec2::Y),
+        (false, a + Vec2::Y)
+    );
+    assert!(!m.blocked);
+    assert!(m.update(true, true, false, b).0);
+    m.focus_lost();
+    assert!(m.blocked);
+    assert_eq!(m.update(true, true, true, Vec2::ZERO), (false, a + Vec2::Y));
+    assert!(m.blocked);
+    m.close();
+    assert!(!m.update(false, false, false, b).0);
+}
+
+#[cfg(all(windows, not(test)))]
+fn window_active() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+    }
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+    }
+    pid == std::process::id()
 }

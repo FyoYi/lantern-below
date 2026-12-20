@@ -1356,6 +1356,7 @@ fn draw_ground_drop(
         DropItem::Armor(vest) => gear.draw_armor(vest.level, p, vec2(12.0, 12.0), WHITE),
         DropItem::Backpack(kind) => gear.draw_backpack(kind, p, vec2(12.0, 12.0), WHITE),
         DropItem::Ammo { caliber, .. } => gear.draw_ammo(caliber, p, vec2(11.0, 11.0), WHITE),
+        DropItem::Med(m,_)=>crate::inventory_ui::medical_icon(p,m),
         DropItem::Attachment(kind) => gear.draw_attachment(kind, p, vec2(11.0, 11.0), WHITE),
     }
     if dr.ttl == f32::MAX {
@@ -1431,17 +1432,11 @@ fn draw_rival(
         )
     };
     let wet = game.battle.as_ref().is_some_and(|b| b.board.deep(f.pos));
-    if (1..=3).contains(&f.patrol.alert) {
-        survival::warning(feet-Vec2::Y*62.,f.patrol.percent,time);
-    } else if f.patrol.alert>0 {
-        let c=if f.patrol.alert>=4 {CORAL} else {GOLD};
-        for j in 0..f.patrol.alert {draw_rectangle(feet.x-7.+4.*j as f32,feet.y-53.,3.,4.,c);}
-    }
     let tint=if !is_enemy && !f.diving && f.concealed() {
         label_shadow("已隐蔽",feet.x-13.,feet.y-58.,0.65,AQUA);
         ghost_tint()
     } else if f.diving {color_u8!(104,204,222,105)}else{tint};
-    if is_enemy && !wet {
+    if is_enemy && !wet && !game.battle.as_ref().is_some_and(|b|b.survival.is_some()) {
         hero.draw_outline_skin(
             skin,
             &f.animation,
@@ -1489,6 +1484,7 @@ fn draw_rival(
     if f.burn.is_burning() {
         draw_burning_fx(f.pos - Vec2::Y * lift, time);
     }
+    if is_enemy && game.battle.as_ref().is_some_and(|b|b.survival.is_some()) {return;}
     let y = f.pos.y - lift - 36.;
     rect(f.pos.x - 9., y, 18., 3., INK);
     rect(
@@ -1924,6 +1920,15 @@ pub fn draw_ui(
                     label_shadow("已隐蔽",225.,181.,0.84,AQUA);
                 }
                 survival::warning_hud(b,world_view,game.time);
+                let treatment=&game.player.inventory.treatment;
+                if let Some((_,m,left,total))=treatment.using {
+                    let p=1.-left as f32/total.max(1) as f32;
+                    label_shadow(&format!("{}  {:.1}s",m.name(),left as f32/60.),207.,151.,0.8,IVORY);
+                    draw_rectangle(200.,162.,80.,3.,INK);
+                    draw_rectangle(200.,162.,80.*p,3.,AQUA);
+                }else if treatment.boost>0 {
+                    label_shadow(&format!("恢复中 {}s",treatment.boost.div_ceil(60)),208.,162.,0.7,AQUA);
+                }
             }
             if !game.has_live_player()
                 && !matches!(game.phase, Phase::Won | Phase::Lost)
@@ -2024,7 +2029,7 @@ pub fn draw_ui(
                     && game.has_live_player()
                 {
                     outlined_label(
-                        &format!("{map_key_label} 地图  ·  入屋搜集装备"),
+                        &format!("{map_key_label} 开关地图  ·  入屋搜集装备"),
                         score_x,
                         kb_bottom + 3.,
                         0.62,
@@ -3491,6 +3496,7 @@ fn draw_tactical_map_layer(
             continue;
         };
         let is_ally = viewer_team.is_some_and(|vt| b.team_of(i) == vt && b.has_multi_member_teams());
+        if b.survival.is_some() && Some(i)!=observer && !is_ally {continue;}
         if observer.is_some_and(|v| b.hidden_from(v, i)) { continue; }
         let visible = Some(i) == observer
             || (reveal_teammates && is_ally)

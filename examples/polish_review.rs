@@ -38,14 +38,14 @@ async fn main() {
     let mut g = Game::with_tuning(Map::Skirmish(s), p.tuning, p.targets, p.weapons.clone());
 
     for name in [
-        "deploy", "editor", "house", "yard", "damaged", "broken", "river", "forest", "map",
-        "standing", "hidden", "warning", "orange", "red", "dive",
+        "deploy", "editor", "house", "yard", "damaged", "broken", "river", "forest", "map", "bag",
+        "healing", "standing", "hidden", "warning", "orange", "red", "dive",
     ] {
         set_camera(&camera);
         clear_background(color_u8!(14, 23, 31, 255));
         let at = match name {
             "standing" | "hidden" => ivec2(164, 125),
-            "warning" | "orange" | "red" => ivec2(166, 125),
+            "warning" | "orange" | "red" => ivec2(165, 125),
             "damaged" | "broken" | "yard" => ivec2(34, 52),
             "house" => ivec2(34, 46),
             "dive" => ivec2(253, 46),
@@ -109,9 +109,9 @@ async fn main() {
 
             if name == "warning" {
                 g.dev_overlay.disable_player_fog = false;
-                b.survival.as_mut().unwrap().posts[0].points = vec![[173, 125]];
+                b.survival.as_mut().unwrap().posts[0].points = vec![[169, 125]];
                 let guard = b.fighters[16].as_mut().unwrap();
-                guard.pos = center(ivec2(173, 125));
+                guard.pos = center(ivec2(169, 125));
                 guard.facing = -Vec2::X;
                 guard.patrol = Default::default();
             }
@@ -122,12 +122,38 @@ async fn main() {
                 "red" => 98,
                 _ => 4,
             } {
-                g.update(1. / 60., Default::default());
+                g.update(
+                    1. / 60.,
+                    game::Controls {
+                        charge: matches!(name, "warning" | "orange" | "red"),
+                        ..Default::default()
+                    },
+                );
             }
             let battle = g.battle.as_ref().unwrap();
             assert_eq!(battle.human().unwrap().concealed(), name == "hidden");
             if matches!(name, "warning" | "orange" | "red") {
-                assert!(!battle.local_warnings().is_empty());
+                assert!(
+                    !battle.local_warnings().is_empty(),
+                    "{name} pos {:?} guard {:?} alert {}",
+                    g.player.pos,
+                    battle.fighters[16].as_ref().unwrap().pos,
+                    battle.fighters[16].as_ref().unwrap().patrol.alert
+                );
+            }
+        }
+        if name == "bag" {
+            use inventory::{InvItemKind, Medicine};
+            for m in Medicine::ALL {
+                g.player.inventory.add_item(InvItemKind::Med(m, 3));
+            }
+            g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().hp = 35.;
+        }
+        if name == "healing" {
+            let id = g.player.inventory.items[1].id;
+            assert!(g.inv_quick_move_container(id));
+            for _ in 0..150 {
+                g.update(1. / 60., Default::default());
             }
         }
         if name == "dive" {
@@ -170,6 +196,11 @@ async fn main() {
             &mut cache,
             Default::default(),
         );
+        if name == "bag" {
+            let mut bag = inventory_ui::InventoryUi::default();
+            bag.open = true;
+            bag.update_and_draw(&mut g, &weapons, &gear, settings.language, Vec2::ZERO, true);
+        }
         set_default_camera();
         next_frame().await;
         rt.texture

@@ -9,11 +9,63 @@ use std::collections::{HashMap, VecDeque};
 pub const FIRST: usize = 16;
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Post {
+    #[serde(default = "one")]
+    pub count: u8,
     pub points: Vec<[u16; 2]>,
     pub radius: u8,
     pub cycle: bool,
 }
+fn one() -> u8 {
+    1
+}
+pub fn total(posts: &[Post]) -> usize {
+    posts.iter().map(|p| p.count as usize).sum()
+}
+pub fn roster(posts: &[Post]) -> impl Iterator<Item = &Post> {
+    posts
+        .iter()
+        .flat_map(|p| std::iter::repeat_n(p, p.count as usize))
+}
 impl Post {
+    pub fn itinerary(&self, b: &Board) -> Vec<IVec2> {
+        let start = self.tile(0);
+        if self.points.len() > 1 {
+            let mut points: Vec<_> = (0..self.points.len()).map(|i| self.tile(i)).collect();
+            if self.cycle {
+                points.push(start);
+            }
+            return points;
+        }
+        let mut v = vec![start];
+        for d in [IVec2::X, IVec2::Y, -IVec2::X, -IVec2::Y] {
+            let t = start + d * (self.radius as i32 * 3 / 4);
+            if let Some([x, y]) = snap(b, t) {
+                let t = ivec2(x.into(), y.into());
+                if self.allows(center(t)) && !v.contains(&t) && !path(b, self, start, t).is_empty()
+                {
+                    v.push(t);
+                }
+            }
+        }
+        if v.len() == 1
+            && let Some(t) = [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y]
+                .into_iter()
+                .map(|d| start + d)
+                .find(|&p| walkable(b, p))
+        {
+            v.push(t);
+        }
+        v.push(start);
+        v
+    }
+    pub fn preview(&self, b: &Board) -> Vec<IVec2> {
+        let mut v = vec![self.tile(0)];
+        for pair in self.itinerary(b).windows(2) {
+            v.extend(path(b, self, pair[0], pair[1]).into_iter().rev());
+        }
+        v
+    }
+
     pub fn tile(&self, i: usize) -> IVec2 {
         let [x, y] = self.points[i];
         ivec2(x.into(), y.into())
@@ -35,9 +87,14 @@ impl Post {
     }
     pub fn valid(&self, b: &Board) -> bool {
         let n = self.points.len();
-        (1..=8).contains(&n)
+        (1..=16).contains(&self.count)
+            && (1..=16).contains(&n)
             && (3..=18).contains(&self.radius)
             && (0..n).all(|i| walkable(b, self.tile(i)) && !b.wall(self.tile(i)))
+            && (n > 1
+                || [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y]
+                    .into_iter()
+                    .any(|d| walkable(b, self.tile(0) + d)))
             && (1..n + usize::from(self.cycle)).all(|i| {
                 let a = self.tile(i - 1);
                 let z = self.tile(i % n);
@@ -66,6 +123,7 @@ pub fn defaults(board: &Board, seed: u64) -> Vec<Post> {
     for (x, y, _) in delta::TOWNS {
         if let Some(p) = snap(board, ivec2(x + roll(), y + roll())) {
             posts.push(Post {
+                count: 1,
                 points: vec![p],
                 radius: 14,
                 cycle: false,
@@ -86,6 +144,7 @@ pub fn defaults(board: &Board, seed: u64) -> Vec<Post> {
             .filter_map(|p| snap(board, p))
             .collect();
         let post = Post {
+            count: 1,
             points,
             radius: 7,
             cycle: false,
@@ -132,6 +191,8 @@ pub struct Patrol {
     progress: [f32; MAX_SLOTS],
     memory: [f32; MAX_SLOTS],
     search: Option<(Vec2, f32)>,
+    pub(super) stops: Vec<IVec2>,
+    pub(super) depart: f32,
     next: usize,
     reverse: bool,
     route: Vec<IVec2>,
@@ -232,7 +293,7 @@ impl Battle {
         };
         let smoke = self.grenades.smoke_occluders();
         let mut doors = Vec::new();
-        for (k, post) in round.posts.iter().enumerate() {
+        for (k, post) in roster(&round.posts).enumerate() {
             let i = FIRST + k;
             let Some(f) = self.fighters[i].as_ref().filter(|f| f.alive()) else {
                 continue;
@@ -256,12 +317,7 @@ impl Battle {
                 .min_by_key(|t| pos.distance_squared(t.1) as i32);
             let f = self.fighters[i].as_mut().unwrap();
             let g = &mut f.patrol;
-            let old = g.alert;
             g.observe(target.map(|t| t.0), dt);
-            if g.alert > old && g.alert < 4 {
-                self.cues
-                    .push((i, WeaponCue::Action(SoundCue::ModeSelector)));
-            }
             let cmd = &mut out[i];
             cmd.reload = low;
             if let Some((j, p, v)) = target {
@@ -327,6 +383,10 @@ impl Battle {
                 }
             }
             let here = cell(pos);
+            if g.depart > 0. {
+                g.depart -= dt;
+                continue;
+            }
             let n = post.points.len();
             let goal = if let Some((p, _)) = g.search {
                 cell(p)
@@ -345,15 +405,13 @@ impl Battle {
                 }
                 post.tile(g.next)
             } else {
-                if g.route.is_empty() && g.retry <= 0. {
-                    g.next += 1;
-                    let dir = Vec2::from_angle((g.next * 17 + k * 3) as f32 * 2.39996);
-                    let t = post.tile(0) + (dir * post.radius as f32 * 0.72).as_ivec2();
-                    g.goal = None;
-                    snap(&self.board, t).map_or(post.tile(0), |[x, y]| ivec2(x.into(), y.into()))
-                } else {
-                    g.goal.unwrap_or(post.tile(0))
+                if g.stops.is_empty() {
+                    g.stops = post.itinerary(&self.board);
                 }
+                if center(g.stops[g.next]).distance(pos) < 5. {
+                    g.next = (g.next + 1) % g.stops.len();
+                }
+                g.stops[g.next]
             };
             g.retry -= dt;
             if g.goal != Some(goal) || g.retry <= 0. && g.route.is_empty() {
@@ -400,6 +458,7 @@ mod tests {
         for &(x, y, w, h) in &valley.homes {
             let goal = ivec2(x + w / 2, y + h / 2);
             let post = Post {
+                count: 1,
                 points: vec![[goal.x as u16, goal.y as u16]],
                 radius: 18,
                 cycle: false,
@@ -454,6 +513,7 @@ mod tests {
         let mut g = Game::for_map(survival::solo());
         let b = g.battle.as_mut().unwrap();
         b.survival.as_mut().unwrap().posts = vec![Post {
+            count: 1,
             points: vec![[300, 300]],
             radius: 8,
             cycle: false,
@@ -514,6 +574,7 @@ mod tests {
         let mut game = Game::for_map(survival::solo());
         let b = game.battle.as_mut().unwrap();
         let post = Post {
+            count: 1,
             points: vec![[38, 12], [45, 12]],
             radius: 5,
             cycle: false,
@@ -585,6 +646,7 @@ mod tests {
         let mut g = Game::for_map(survival::solo());
         let b = g.battle.as_mut().unwrap();
         let post = Post {
+            count: 1,
             points: vec![[31, 41], [31, 46]],
             radius: 5,
             cycle: false,
@@ -656,6 +718,52 @@ mod tests {
         );
     }
     #[test]
+    fn valley_guard_pair() {
+        let mut g = Game::for_map(survival::solo());
+        let b = g.battle.as_mut().unwrap();
+        let mut post: Post = serde_json::from_str(
+            r#"{"points":[[38,12],[45,12],[43,17]],"radius":10,"cycle":true}"#,
+        )
+        .unwrap();
+        assert_eq!(post.count, 1);
+        post.count = 2;
+        assert!(post.valid(&b.board));
+        let route = post.preview(&b.board);
+        assert!(
+            route
+                .windows(2)
+                .all(|p| (p[0] - p[1]).length_squared() == 1)
+        );
+        b.survival.as_mut().unwrap().posts = vec![post];
+        b.deploy_survival(21.);
+        assert_eq!(b.patrol_positions().len(), 2);
+        for src in [
+            DamageSource::Bullet,
+            DamageSource::Throwable,
+            DamageSource::Melee,
+        ] {
+            assert_eq!(
+                b.score_hit_with_cause(FIRST, FIRST + 1, 10000, Vec2::X, src, None, false),
+                0
+            );
+        }
+        for _ in 0..240 {
+            b.update_step(Some((center(ivec2(230, 290)), 0., Vec2::X)), 1. / 60., true);
+            for i in FIRST..FIRST + 2 {
+                let f = b.fighters[i].as_ref().unwrap();
+                assert!(f.patrol.target.is_none() && f.hp == max_hp());
+            }
+        }
+        assert!(
+            b.fighters[FIRST]
+                .as_ref()
+                .unwrap()
+                .pos
+                .distance(center(route[0]))
+                > 5.
+        );
+    }
+    #[test]
     fn storm_neutral() {
         let mut g = Game::for_map(survival::solo());
         let b = g.battle.as_mut().unwrap();
@@ -665,7 +773,8 @@ mod tests {
         for _ in 0..8 {
             b.storm_damage(1.);
         }
-        assert!(b.fighters.iter().flatten().all(|f| !f.alive()));
+        assert!(b.fighters[..FIRST].iter().flatten().all(|f| !f.alive()));
+        assert!(b.fighters[FIRST..].iter().flatten().any(|f| f.alive()));
         assert!(b.winner().is_none() && b.is_finished());
     }
 }

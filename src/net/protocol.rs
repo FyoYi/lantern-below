@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 21;
+pub const PROTOCOL_VERSION: u16 = 22;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -809,7 +809,7 @@ pub struct NetDrop {
     pub y: f32,
     pub age: f32,
     pub ttl: f32,
-    pub kind_tag: u8, // 0=Weapon, 1=Throwable, 2=Armor, 3=Backpack, 4=Ammo, 5=Attachment
+    pub kind_tag: u8, // 0=Weapon, 1=Throwable, 2=Armor, 3=Backpack, 4=Ammo, 5=Attachment, 6=Medicine
     pub a: u8,
     pub b: u16,
 }
@@ -824,6 +824,7 @@ impl NetDrop {
             DropItem::Armor(st) => (2, armor_to_u8(st.level), st.durability_units.min(u32::from(u16::MAX)) as u16),
             DropItem::Backpack(bp) => (3, bp.index() as u8, 0),
             DropItem::Ammo { caliber, count } => (4, caliber.index() as u8, count),
+            DropItem::Med(m,n)=>(6,m as u8,n.into()),
             DropItem::Attachment(att) => (5, att.index() as u8, 0),
         };
         Self {
@@ -870,6 +871,7 @@ impl NetDrop {
                     .unwrap_or(AmmoCaliber::Mm556),
                 count: self.b.max(1),
             },
+            6=>DropItem::Med(crate::inventory::Medicine::ALL[self.a.min(2) as usize],self.b.clamp(1,10) as u8),
             _ => DropItem::Attachment(
                 AttachmentKind::ALL
                     .get(usize::from(self.a))
@@ -889,6 +891,7 @@ pub struct NetDamagedTile {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetSoundEvent {
+    pub door:u8,
     pub source: u8, // 255 = None
     pub kind: u8,
     pub x: f32,

@@ -355,6 +355,7 @@ impl InventoryUi {
             0.9,
             GOLD,
         );
+        if game.player.inventory.survival {label("右键药品使用 · 再按取消",150.,3.,0.75,WHITE);}
         self.draw_vicinity_panel(game, (weapons, gear), language, pointer, vicinity, drop_target);
         self.draw_bag_panel(game, (weapons, gear), language, pointer, drop_target);
         self.draw_right_panels(game, (weapons, gear), language, pointer, drop_target);
@@ -1156,6 +1157,7 @@ fn draw_inv_item_visual(
         InvItemKind::Ammo { caliber, .. } => {
             gear.draw_ammo(caliber, center, bounds, WHITE);
         }
+        InvItemKind::Med(m,_)=>medical_icon(center,m),
         InvItemKind::Attachment(att) => {
             gear.draw_attachment(att, center, bounds, WHITE);
         }
@@ -1313,6 +1315,7 @@ fn describe_item_compact(game: &Game, language: Language, item: InvItemKind) -> 
         InvItemKind::Ammo { caliber, count } => {
             (caliber.short_name(language), format!("x{count}"))
         }
+        InvItemKind::Med(m,n)=>(m.name(),format!("×{n} {}",m.effect())),
         InvItemKind::Attachment(att) => (
             att.short_name(language),
             att.slot().short_label(language).to_string(),
@@ -1362,6 +1365,7 @@ fn describe_item(game: &Game, language: Language, item: InvItemKind) -> (&str, S
         InvItemKind::Ammo { caliber, count } => {
             (caliber.name(language), format!("x{count}  {wt_lbl} {wt}"))
         }
+        InvItemKind::Med(m,n)=>(m.name(),format!("×{n} {}",m.effect())),
         InvItemKind::Attachment(att) => (
             att.name(language),
             format!("{}  {wt_lbl} {wt}", att.stat_hint(language)),
@@ -1402,4 +1406,14 @@ mod online_input_tests {
         assert!(matches!(pending.release_online(vec2(40., 60.)),
             Some(InventoryAction::Drag(PendingOrigin::CombatSlot(3), [40., 60.]))));
     }
+}
+
+pub fn medical_icon(p:Vec2,m:crate::inventory::Medicine){
+    let c=[WHITE,RED,SKYBLUE][m as usize];
+    let w=if m==crate::inventory::Medicine::Drink {6.} else {10.};
+    draw_rectangle(p.x-w/2.-1.,p.y-5.,w+2.,10.,BLACK);
+    draw_rectangle(p.x-w/2.,p.y-4.,w,8.,c);
+    let ink=if c==WHITE {RED}else{WHITE};
+    draw_rectangle(p.x-1.,p.y-3.,2.,6.,ink);
+    draw_rectangle(p.x-3.,p.y-1.,6.,2.,ink);
 }

@@ -1112,6 +1112,7 @@ pub struct KillEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropItem {
+    Med(crate::inventory::Medicine,u8),
     Slot(SlotEntry),
     Armor(ArmorState),
     Backpack(BackpackKind),
@@ -1618,7 +1619,7 @@ impl Battle {
     }
 
     pub fn same_team(&self, a: usize, b: usize) -> bool {
-        a == b || (self.rules.play_mode != PlayMode::Legacy && self.team_of(a) == self.team_of(b))
+        a == b || (self.survival.is_some() && a>=guards::FIRST && b>=guards::FIRST) || (self.rules.play_mode != PlayMode::Legacy && self.team_of(a) == self.team_of(b))
     }
 
     pub fn has_multi_member_teams(&self) -> bool {
@@ -2367,7 +2368,6 @@ impl Battle {
     pub fn cycle_slot_fire_mode(&mut self, slot: usize) {
         if let Some(f) = self.fighters.get_mut(slot).and_then(|s| s.as_mut()) {
             if f.hp > 0. && f.loadout.active_weapon().is_some() && f.cycle_fire_mode() {
-                f.cover.reveal();
                 f.fire_modes[f.slot.weapon as usize] = f.fire_mode();
                 self.cues
                     .push((slot, WeaponCue::Action(SoundCue::ModeSelector)));
@@ -2391,7 +2391,6 @@ impl Battle {
             grenade::SLOT_PRIMARY_1
         };
         if let Some(spare) = f.loadout.slots[spare_slot].take() {
-            f.cover.reveal();
             let origin = f.pos;
             let drop_pos = f.pos + f.facing.normalize_or_zero() * 18.0;
             self.push_popped_drop(origin, drop_pos, DropItem::Slot(spare));
@@ -3006,7 +3005,9 @@ impl Battle {
                 },
             );
             self.board_version = self.board_version.wrapping_add(1);
-            self.notify_sound_event(SoundEvent::new(Some(human_slot), f_pos, SoundKind::Crate));
+            let mut sound=SoundEvent::new(Some(human_slot), f_pos, SoundKind::Crate);
+            sound.door=if close {2}else{1};
+            self.notify_sound_event(sound);
         true
     }
     pub fn interact_door(&self, pos: Vec2) -> Option<IVec2> {
@@ -3452,7 +3453,7 @@ impl Battle {
                             DropItem::Ammo { caliber: AmmoCaliber::Magnum, .. } => !is_human,
                             DropItem::Backpack(_)
                             | DropItem::Ammo { .. }
-                            | DropItem::Attachment(_) => false,
+                            | DropItem::Med(..) | DropItem::Attachment(_) => false,
                         }
                 })
                 .min_by(|(_, a), (_, b)| {
@@ -3536,7 +3537,7 @@ impl Battle {
                 }
                 Some(incoming)
             }
-            DropItem::Backpack(_) | DropItem::Ammo { .. } | DropItem::Attachment(_) => None,
+            DropItem::Backpack(_) | DropItem::Ammo { .. } | DropItem::Med(..) | DropItem::Attachment(_) => None,
         }
     }
 
@@ -3545,7 +3546,7 @@ impl Battle {
         self.inventory_slot = slot.filter(|&i| i < MAX_SLOTS);
     }
 
-    fn inventory_owner(&self) -> Option<usize> {
+    pub(crate) fn inventory_owner(&self) -> Option<usize> {
         self.inventory_slot.or_else(|| {
             self.fighters
                 .iter()
@@ -4414,6 +4415,7 @@ impl Battle {
         apply_window: bool,
     ) -> u32 {
         let bal = crate::balance::combat_balance();
+        if self.survival.is_some() && owner >= guards::FIRST && target >= guards::FIRST { return 0; }
         let units = if owner != target && self.same_team(owner, target) {
             let pct = match source {
                 DamageSource::Throwable => bal.friendly_throw,
@@ -4478,6 +4480,7 @@ impl Battle {
                 }
             }
             if dealt > 0 {
+                f.inventory.treatment.using=None;
                 f.hp = (health - dealt) as f32 / f32::from(HEALTH_UNITS_PER_POINT);
             }
             if let Some(d) = &mut self.facility {
@@ -5875,7 +5878,7 @@ impl Battle {
                 drop_action_count += 1;
             }
             if is_server_human {
-                if input.throw_grenade.is_some() { f.cover.reveal(); }
+
                 let target = if self.board.deep(f.pos) {
                     if f.loadout.slot(grenade::SLOT_SIDEARM).is_none() && f.loadout.active != grenade::SLOT_SIDEARM {
                         if let Some(n)=f.arm.rounds(){f.loadout.set_active_ammo(n);}
@@ -8576,6 +8579,7 @@ mod tests {
                         assert_eq!(caliber, AmmoCaliber::Mm556);
                         assert!((20..=40).contains(&count));
                     }
+                    DropItem::Med(..)=>unreachable!(),
                     DropItem::Attachment(a) => assert!(AttachmentKind::ALL.contains(&a)),
                     _ => panic!("unexpected drop type from merged airdrop"),
                 }

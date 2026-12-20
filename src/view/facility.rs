@@ -283,7 +283,7 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView) {
             );
         }
         if d.room != 0 {
-            center_label("按住地图键设置  ·  点击区域直达", 248., 0.72, IVORY);
+            center_label("按地图键设置  ·  点击区域直达", 248., 0.72, IVORY);
         }
         return;
     }
@@ -368,6 +368,7 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
                 DropItem::Armor(a) => a.level.short_label(),
                 DropItem::Backpack(_) => "背包",
                 DropItem::Ammo { caliber, .. } => caliber.short_name(language),
+                DropItem::Med(m,_)=>m.name(),
                 DropItem::Attachment(a) => a.short_name(language),
             };
             rect(p.x - 22., p.y - 11., 44., 23., color_u8!(22, 40, 52, 185));

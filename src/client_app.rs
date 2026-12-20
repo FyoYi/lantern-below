@@ -80,6 +80,7 @@ struct PlaySession {
     mouse_aim: bool,
     last_pointer_target: Option<Vec2>,
     atk_was_down: bool,
+    atlas:view::atlas::MapInput,
     ui_holds_trigger: bool,
     map_used: bool,
     inventory_ui: inventory_ui::InventoryUi,
@@ -115,6 +116,7 @@ impl PlaySession {
             last_pointer_target: None,
             atk_was_down,
             ui_holds_trigger,
+            atlas:Default::default(),
             map_used: false,
             inventory_ui: inventory_ui::InventoryUi::default(),
             ping_wheel: view::PingWheelUi::default(),
@@ -238,6 +240,12 @@ pub async fn run_client() {
     #[cfg(target_os = "windows")]
     macroquad::miniquad::window::set_ime_enabled(false);
 
+    // Single-file builds also carry the recording credits alongside the local settings.
+    let folder=crate::localization::settings_dir();
+    let credits=folder.join("Valley-v22-audio-credits.txt");
+    if !credits.exists() && std::fs::create_dir_all(&folder).is_ok() {
+        let _=std::fs::write(credits,include_bytes!("../assets/valley22/CREDITS.txt"));
+    }
     let mut settings = AppSettings::load();
     let mut stats = CareerStats::load();
     let mut stats_dirty = false;
@@ -1048,7 +1056,7 @@ pub async fn run_client() {
         if !paused
             && !was_menu_open
             && (restart_match
-                || is_key_pressed(KeyCode::F5)
+                || is_key_pressed(KeyCode::F5) && !session.game.battle.as_ref().is_some_and(|b|b.survival.as_ref().is_some_and(|r|r.edit.is_some()))
                 || (finished && is_key_pressed(KeyCode::Enter)))
         {
             restart_match = true;
@@ -1074,14 +1082,11 @@ pub async fn run_client() {
         }
 
         let inv_open = session.inventory_ui.open;
-        if !settings.keybinds.is_down(BindAction::Map) {
-            session.map_used = false;
-        }
-        let mut show_map = !session.map_used
-            && !paused
-            && !was_menu_open
-            && !inv_open
-            && settings.keybinds.is_down(BindAction::Map);
+        let (mut show_map,pointer)=session.atlas.update(!paused && !was_menu_open && !inv_open && !finished && !session.game.battle.as_ref().is_some_and(|b|b.is_prep_phase()),
+            settings.keybinds.is_pressed(BindAction::Map),
+            settings.keybinds.is_down(BindAction::Attack) || settings.keybinds.is_down(BindAction::Aim),pointer);
+        session.map_used=session.atlas.blocked && !show_map;
+        if show_map {show_mouse(true);session.ping_wheel.open=false;session.ping_wheel.holding=false;}
         let seat = match session.game.map {
             Map::Skirmish(s) => s.human().unwrap_or(0),
             _ => 0,
@@ -1186,7 +1191,7 @@ pub async fn run_client() {
                     &mut session.camera,
                     &session.game,
                     session.game.camera_subject(),
-                    session.game.has_live_player(),
+                    session.game.has_live_player() && !show_map,
                     pointer,
                     dt,
                 );
@@ -1235,6 +1240,7 @@ pub async fn run_client() {
                 if !nav && i == 3 && session.game.drill().unwrap().room == 1 {
                     gun_menu.open_targets(targets);
                 } else if view::facility::activate(&mut session.game, nav, i, &mut show_map) {
+                    session.atlas.close();
                     session.map_used = true;
                     session.camera =
                         MapView::follow(session.game.map, session.game.camera_subject());
@@ -1261,7 +1267,7 @@ pub async fn run_client() {
         let trigger_captured = session.ui_holds_trigger;
         if !raw_atk_down {
             session.ui_holds_trigger = false;
-        } else if paused || was_menu_open || restart_match || inv_open || training_map_input {
+        } else if paused || was_menu_open || restart_match || inv_open || training_map_input || show_map || session.map_used {
             session.ui_holds_trigger = true;
         }
         let wheel_blocks_input = session.ping_wheel.open;
@@ -1605,6 +1611,7 @@ pub async fn run_client() {
                     ..combat_input(&settings.keybinds, inv_open)
                 }
             };
+            let mut using=session.game.player.inventory.treatment.using;
             let mut panes = session
                 .game
                 .battle
@@ -1622,7 +1629,7 @@ pub async fn run_client() {
                                     crate::sound_print::SoundKind::Crate
                                         | crate::sound_print::SoundKind::Explosion
                                 )
-                                || b.board.water(event.pos)
+                                || (b.survival.is_some() || b.board.water(event.pos))
                                     && matches!(
                                         event.kind,
                                         crate::sound_print::SoundKind::WalkStep
@@ -1640,6 +1647,14 @@ pub async fn run_client() {
                         game_audio.glass(&b.board, listener, pos, world_view);
                     }
                     panes = b.shattered.len();
+                    if b.survival.is_some() {
+                        for &tile in &b.destroyed_tiles {
+                            let at=crate::editor::board::center(tile);
+                            game_audio.exercise(&b.board,listener,crate::sound_print::SoundEvent::new(None,at,crate::sound_print::SoundKind::Crate),world_view);
+                        }
+                        if let Some((_,_,1,_))=using && game.player.inventory.treatment.using.is_none() {game_audio.item();}
+                        using=game.player.inventory.treatment.using;
+                    }
                     for &(id, cue) in &b.cues {
                         let f = b.fighters[id].as_ref().unwrap();
                         if !matches!(
@@ -1690,12 +1705,16 @@ pub async fn run_client() {
                         }
                         _ => {}
                     }
+                    if matches!(cue,SoundCue::SpearPickup) && game.battle.as_ref().is_some_and(|b|b.survival.is_some()){
+                        if !game.battle.as_ref().unwrap().sound_events.iter().any(|s|s.door!=0 && s.source==Some(0)){game_audio.item();}
+                        continue;
+                    }
                     if !(game.battle.is_some() && matches!(cue, SoundCue::FragExplode { .. })
                         || matches!(cue, SoundCue::Footstep { .. })
                             && game
                                 .battle
                                 .as_ref()
-                                .is_some_and(|b| b.board.water(listener)))
+                                .is_some_and(|b| b.survival.is_some() || b.board.water(listener)))
                     {
                         game_audio.play_cue(cue, listener, game.time);
                     }
@@ -1723,7 +1742,7 @@ pub async fn run_client() {
         let cursor = (session.game.has_live_player()
             && playing
             && !inv_open
-            && !training_map_input
+            && !training_map_input && !show_map
             && !session.ping_wheel.open
             && (mouse_in_arena || firearm_pointer))
             .then_some(pointer);
@@ -1731,7 +1750,6 @@ pub async fn run_client() {
 
         session.game.dev_overlay = gun_menu.overlay_options();
         session.game.with_render_pose(|render| {
-            game_audio.patrol_alarm(render);
             view::draw_match(
                 &mut canvas_camera,
                 base_zoom,

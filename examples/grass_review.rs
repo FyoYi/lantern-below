@@ -40,7 +40,7 @@ async fn main() {
         b.request_slot_respawn(i);
     }
     g.update_step(1. / 60., Default::default(), false, false);
-    for (prefix, tile) in [("", ivec2(92, 31)), ("tall-", ivec2(158, 30))] {
+    for (prefix, tile) in [("", ivec2(56, 127)), ("tall-", ivec2(218, 81))] {
         let b = g.battle.as_mut().unwrap();
         let pos = center(tile);
         for i in 0..2 {
@@ -74,10 +74,7 @@ async fn main() {
             }
             g.refresh_fog();
             let b = g.battle.as_ref().unwrap();
-            assert_eq!(
-                b.hidden_from(0, 1),
-                matches!(name, "enemy-hidden" | "enemy-120")
-            );
+            assert_eq!(b.hidden_from(0, 1), !team);
             set_camera(&camera);
             clear_background(color_u8!(14, 23, 31, 255));
             {
