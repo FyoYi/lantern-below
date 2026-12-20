@@ -1,5 +1,4 @@
-﻿ 
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 31.76s
+Finished `test` profile [unoptimized + debuginfo] target(s) in 31.76s
      Running unittests src\lib.rs (target\debug\build\lantern-below/9dca0bacfd496f34\out\lantern_below-9dca0bacfd496f34
 .exe)
 
@@ -10,4 +9,3 @@ h=8.25 signed error=0.0000026226044
 test game::sight_projection_matrix ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 379 filtered out; finished in 0.01s
-
