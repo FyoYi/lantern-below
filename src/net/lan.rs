@@ -672,6 +672,32 @@ mod browser {
                 target(&cs[0]).unwrap().oxygen>low && target(&cs[1]).is_some_and(|f|!f.diving)
             });
             println!("deep water enemy omitted and restored, oxygen={low}");
+            let start = Instant::now();
+            loop {
+                for c in &mut cs { c.poll(); }
+                watch.poll();
+                cs[0].send_input(NetInput{aim_x:1.,flags:INPUT_DIVE,..Default::default()});
+                let current = snap(&cs[0]);
+                if cs.iter().all(|c| snap(c).match_ended) {break;}
+                assert!(start.elapsed()<Duration::from_secs(23), "drowning timeout");
+                if target(&cs[0]).is_some_and(|f|f.diving && f.hp>0.) && !current.match_ended
+                    && snap(&cs[1]).tick>=current.tick && start.elapsed()>Duration::from_secs(1)
+                    && !snap(&cs[1]).match_ended {
+                    assert!(target(&cs[1]).is_none());
+                }
+                thread::sleep(Duration::from_millis(7));
+            }
+            for c in &cs {
+                let s=snap(c);
+                let victim=s.stats.iter().find(|st|st.slot==id).unwrap();
+                assert_eq!(victim.deaths,1);
+                assert_eq!(victim.environment.map(|(tag,_)|kill_cause_from_u8(tag,0)),Some(crate::editor::combat::KillCause::Drowning));
+                assert!(s.stats.iter().all(|st|st.eliminations==0));
+                assert_eq!(s.alive_count,1);
+                assert_eq!(s.winner_team,Some(1));
+                assert_eq!(c.new_events.iter().filter(|ev|matches!(ev.kind, NetEventKind::Kill{killer:255,victim,cause_tag:5,..} if victim==id)).count(),1);
+                println!("v{PROTOCOL_VERSION} viewer={} drowning: one environmental death, no killer, winner={:?}",s.local_slot,s.winner_team);
+            }
             for c in &mut cs {
                 c.leave_room();
             }

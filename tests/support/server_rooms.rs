@@ -204,7 +204,7 @@ fn server_rooms_timeout_and_foreign_replies() {
     });
     let (n, _) = sock.recv_from(&mut bytes).unwrap();
     assert_eq!(n, 1024);
-    let mut reply = b"LRP7".to_vec();
+    let mut reply = b"LRP8".to_vec();
     reply.extend_from_slice(&bytes[4..12]);
     reply.extend_from_slice(&1u64.to_le_bytes());
     reply.extend_from_slice(&[0; 16]);

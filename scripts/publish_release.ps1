@@ -39,7 +39,7 @@ try {
  $name="lantern-below-$Version-$Build.exe"
  $exe=Join-Path $out $name
  Copy-Item -LiteralPath 'target\release\lantern-below.exe' -Destination $exe
- $data=[ordered]@{version=$Version;build=$Build;protocol_version=19;notes=$Notes;download_url="$Origin/$name";sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()}
+ $data=[ordered]@{version=$Version;build=$Build;protocol_version=20;notes=$Notes;download_url="$Origin/$name";sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()}
  [IO.File]::WriteAllText($manifest,($data | ConvertTo-Json -Compress),$utf8)
  & $tool sign $Key $manifest
  if ($LASTEXITCODE) {throw 'Signing failed'}

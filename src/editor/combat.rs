@@ -1084,6 +1084,7 @@ pub struct MatchStats {
     pub eliminations: u16,
     pub deaths: u16,
     pub eliminated_by: Option<(usize, f32)>,
+    pub environment: Option<(KillCause, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1093,6 +1094,12 @@ pub enum KillCause {
     Incendiary,
     Melee,
     Storm,
+    Drowning,
+}
+impl KillCause {
+    pub fn environmental(self) -> bool {
+        matches!(self, Self::Storm | Self::Drowning)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1930,12 +1937,12 @@ impl Battle {
                 let time_a = if alive_a {
                     f32::INFINITY
                 } else {
-                    sa.eliminated_by.map_or(0.0, |(_, t)| t)
+                    sa.eliminated_by.map(|(_, t)| t).or_else(|| sa.environment.map(|(_, t)| t)).unwrap_or(0.)
                 };
                 let time_b = if alive_b {
                     f32::INFINITY
                 } else {
-                    sb.eliminated_by.map_or(0.0, |(_, t)| t)
+                    sb.eliminated_by.map(|(_, t)| t).or_else(|| sb.environment.map(|(_, t)| t)).unwrap_or(0.)
                 };
                 alive_b
                     .cmp(&alive_a)
@@ -4452,7 +4459,7 @@ impl Battle {
                     d.last_vest = f.armor.level;
                 }
             }
-            let (hp_units, absorbed) = if explicit_cause == Some(KillCause::Storm) {
+            let (hp_units, absorbed) = if explicit_cause.is_some_and(KillCause::environmental) {
                 (effective_units, 0)
             } else {
                 f.armor.absorb(effective_units, source)
@@ -4565,7 +4572,9 @@ impl Battle {
                 }
                 self.streak[target] = 0;
                 self.stats[target].deaths = self.stats[target].deaths.saturating_add(1);
-                self.stats[target].eliminated_by = Some((owner, self.time));
+                let environment = explicit_cause.filter(|c| c.environmental());
+                self.stats[target].environment = environment.map(|cause| (cause, self.time));
+                self.stats[target].eliminated_by = environment.is_none().then_some((owner, self.time));
                 let killer_weapon = self.fighters[owner]
                     .as_ref()
                     .and_then(|f| f.loadout.active_weapon().or(Some(f.slot.weapon)))
@@ -4582,7 +4591,7 @@ impl Battle {
                     cause,
                     time: self.time,
                 });
-                if self.kill_feed.len() > 8 {
+                if self.kill_feed.len() > MAX_SLOTS {
                     self.kill_feed.remove(0);
                 }
                 for (id, slot) in self.fighters.iter_mut().enumerate() {
@@ -4769,16 +4778,7 @@ impl Battle {
                 return;
             }
             self.storm_damage(dt);
-            for i in 0..MAX_SLOTS {
-                let Some(f)=self.fighters[i].as_mut() else {continue};
-                if !f.alive() || !f.diving || f.oxygen>0. { f.drown=0.; continue; }
-                f.drown += dt;
-                if f.drown>=0.5 {
-                    f.drown-=0.5;
-                    self.cues.push((i,WeaponCue::Action(SoundCue::PlayerHurt)));
-                    self.score_hit_with_cause(i,i,12*u32::from(HEALTH_UNITS_PER_POINT),Vec2::ZERO,DamageSource::Bullet,Some(KillCause::Storm),false);
-                }
-            }
+            self.drowning_damage(dt);
         }
         if self.prep_timer > 0.0 && !self.step_prep_phase(dt) {
             return;

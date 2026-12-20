@@ -51,6 +51,7 @@ async fn main() {
         "jump",
         "dive",
         "bench",
+        "drowned",
     ] {
         set_camera(&camera);
         clear_background(color_u8!(14, 23, 31, 255));
@@ -88,7 +89,7 @@ async fn main() {
                 "snow" => ivec2(49, 44),
                 "patrol" | "threshold" => ivec2(31, 43),
                 "watch" => ivec2(31, 45),
-                "dive" => ivec2(247, 46),
+                "dive" | "drowned" => ivec2(247, 46),
                 "bench" => ivec2(33, 47),
                 "editor" => ivec2(33, 47),
                 "jump" => ivec2(220, 84),
@@ -151,8 +152,8 @@ async fn main() {
                     );
                 }
             }
-            if name == "dive" {
-                for _ in 0..360 {
+            if name == "dive" || name == "drowned" {
+                for _ in 0..if name == "dive" { 360 } else { 1100 } {
                     g.update(
                         1. / 60.,
                         game::Controls {
@@ -161,6 +162,12 @@ async fn main() {
                         },
                     );
                 }
+            }
+            if name == "drowned" {
+                assert_eq!(
+                    g.battle.as_ref().unwrap().stats[0].environment.unwrap().0,
+                    editor::combat::KillCause::Drowning
+                );
             }
             if matches!(name, "patrol" | "threshold") {
                 let b = g.battle.as_mut().unwrap();

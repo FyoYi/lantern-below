@@ -1,9 +1,10 @@
 import os,ctypes as c,subprocess as sp,sys,time,glob
 from ctypes import wintypes as w
+import tempfile
 for var, sub in [('APPDATA','isolated'), ('LOCALAPPDATA','local')]:
  path=os.path.abspath(os.path.join('target',sub))
  os.makedirs(path,exist_ok=True)
- os.environ[var]=path
+ os.environ[var]=tempfile.mkdtemp(prefix='input-',dir=path) if len(sys.argv)>2 and 'guard_input' in sys.argv[2] else path
 os.environ['RUST_MIN_STACK']='67108864'
 k=c.WinDLL('kernel32',use_last_error=True)
 ps=c.WinDLL('psapi')

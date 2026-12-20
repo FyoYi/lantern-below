@@ -3718,6 +3718,14 @@ fn draw_ping_icon(sig: TeamSignal, center: Vec2, scale: f32, col: Color, alpha: 
     pass(Vec2::ZERO, fg);
 }
 
+fn environment_label(cause: KillCause, lang: Language) -> Option<&'static str> {
+    match cause {
+        KillCause::Storm => Some(lang.text("Storm", "圈伤")),
+        KillCause::Drowning => Some(lang.text("Drowned", "溺水")),
+        _ => None,
+    }
+}
+
 fn draw_kill_cause_icon(
     cause: KillCause,
     weapons: &WeaponSprites,
@@ -3726,6 +3734,15 @@ fn draw_kill_cause_icon(
 ) {
     let outline = Color { a: alpha, ..INK };
     match cause {
+        KillCause::Drowning => {
+            let water = Color { a: alpha, ..AQUA };
+            for y in [-1., 2.] {
+                for x in [-4., 0.] {
+                    draw_rectangle(center.x+x, center.y+y, 2., 1., water);
+                    draw_rectangle(center.x+x+2., center.y+y-1., 2., 1., water);
+                }
+            }
+        }
         KillCause::Storm => draw_circle_lines(center.x, center.y, 3., 1., CORAL),
         KillCause::Weapon(w) => {
             weapons.draw_silhouette_box(
@@ -4094,7 +4111,7 @@ fn draw_kill_feed(b: &Battle, map: Map, weapons: &WeaponSprites, language: Langu
             continue;
         }
         let opacity = ((4.5 - age) / 0.85).clamp(0.0, 1.0);
-        let killer_str = name(ev.killer);
+        let killer_str = environment_label(ev.cause, language).map(str::to_owned).unwrap_or_else(|| name(ev.killer));
         let victim_str = name(ev.victim);
         let kw = width(&killer_str, text_scale);
         let vw = width(&victim_str, text_scale);
@@ -4109,7 +4126,7 @@ fn draw_kill_feed(b: &Battle, map: Map, weapons: &WeaponSprites, language: Langu
 
         let kc = Color {
             a: opacity,
-            ..fighter_accent(b, ev.killer)
+            ..if ev.cause.environmental() { AQUA } else { fighter_accent(b, ev.killer) }
         };
         let vc = Color {
             a: opacity,
@@ -4483,7 +4500,7 @@ fn result_team_row_rect(vis_idx: usize) -> Rect {
     Rect::new(26., 65. + vis_idx as f32 * 18.5, 200., 17.0)
 }
 
-pub(crate) mod survival;
+pub mod survival;
 const RESPAWN_CONFIRM_BTN: Rect = Rect::new(150.0, 218.0, 180.0, 24.0);
 const DEPLOY_CONFIRM_BTN: Rect = Rect::new(14.0, 232.0, 236.0, 24.0);
 const SPAWN_MAP_ORIGIN: Vec2 = Vec2::new(268.0, 42.0);
@@ -5931,6 +5948,7 @@ fn ranked_teams(b: &crate::editor::combat::Battle) -> Vec<TeamSummary> {
         let Some(f) = slot.as_ref() else {
             continue;
         };
+        if b.survival.is_some() && i >= crate::editor::combat::guards::FIRST { continue; }
         let t = b.team_of(i);
         let st = b.stats[i];
         let entry = if let Some(existing) = teams.iter_mut().find(|g| g.team == t) {
@@ -6244,7 +6262,10 @@ fn match_result(
                 tr("P", "人")
             )
         } else if let Some(&solo) = t.members.first() {
-            format!("T{} {}", t.team + 1, fighter_display_name(b, solo, lang))
+            let reason = b.stats[solo].environment.and_then(|(cause,_)| environment_label(cause, lang));
+            let mut name = format!("T{} {}", t.team + 1, fighter_display_name(b, solo, lang));
+            if let Some(label) = reason { name.push_str(&format!(" · {label}")); }
+            name
         } else {
             format!("{} {}", tr("Team", "阵营"), t.team + 1)
         };
@@ -6406,7 +6427,10 @@ fn match_result(
                 m_scale,
                 if local_rank == 0 { GOLD } else { IVORY },
             );
-            if b.survival.is_none() || f.loadout.active_weapon().is_some() {
+            if let Some((cause,_)) = b.stats[slot_idx].environment
+                && let Some(label) = environment_label(cause, lang) {
+                label_shadow(label, 333., ry + 2., 0.65, AQUA);
+            } else if b.survival.is_none() || f.loadout.active_weapon().is_some() {
                 weapons.draw_silhouette(f.slot.weapon, vec2(349., ry + 4.5), IVORY);
             }
             let st = b.stats[slot_idx];

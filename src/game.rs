@@ -2261,7 +2261,7 @@ impl Game {
                     && attacker != i
                     && !b.same_team(attacker, i)
                 {
-                    if f.hp <= 0.0 {
+                    if f.hp <= 0.0 && b.stats[i].eliminated_by.is_some_and(|(killer,_)| killer == attacker) {
                         self.sounds.push(SoundCue::EnemyDeath { pos: f.pos });
                         self.sounds.push(SoundCue::KillConfirm);
                         skirmish_kill_feedback = Some((

@@ -334,6 +334,28 @@ impl Battle {
             false,
         );
     }
+    // Storm resolves first. Only a living diver can take the second pulse.
+    pub(super) fn drowning_damage(&mut self, dt: f32) {
+        for i in 0..guards::FIRST {
+            let Some(f) = self.fighters[i].as_mut() else { continue };
+            let surfaced = self.server_authoritative && !self.human_inputs[i].is_some_and(|input| input.dive);
+            if !f.alive() || !f.diving || f.oxygen > 0. || surfaced {
+                f.drown = 0.;
+                continue;
+            }
+            f.drown += dt;
+            if f.drown + 0.00001 >= 0.5 {
+                f.drown = (f.drown - 0.5).max(0.);
+                let damage = self.score_hit_with_cause(
+                    i, i, 12 * u32::from(HEALTH_UNITS_PER_POINT), Vec2::ZERO,
+                    DamageSource::Bullet, Some(KillCause::Drowning), false,
+                );
+                if damage > 0 {
+                    self.impacts.push((i, i, damage));
+                }
+            }
+        }
+    }
     pub(super) fn storm_damage(&mut self, dt: f32) {
         let round = self.survival.as_mut().unwrap();
         round.pulse += dt;
@@ -859,6 +881,55 @@ mod tests {
     }
 
     #[test]
+    fn drowning_resolution() {
+        use crate::net::protocol::{kill_cause_to_u8,kill_cause_from_u8};
+        for server in [false,true] {
+            for (pulse,hp,cause) in [
+                (false,12.,KillCause::Drowning),
+                (true,30.,KillCause::Drowning),
+                (true,24.,KillCause::Storm),
+            ] {
+                let mut g=game(123,server);
+                let b=g.battle.as_mut().unwrap();
+                b.survival.as_mut().unwrap().posts.clear();
+                b.deploy_survival(21.);
+                let pos=center(ivec2(247,46));
+                if server {
+                    b.set_slot_input(0,BotInput{dive:true,..Default::default()});
+                    // A previous attacker must not inherit the subsequent water death.
+                    b.score_hit(1,0,100,Vec2::X,DamageSource::Bullet);
+                }
+                b.time=END-18.;
+                let round=b.survival.as_mut().unwrap();
+                round.pulse=if pulse {1.-SIM_STEP} else {0.};
+                round.focus=center(ivec2(32,32));
+                if let Some(f)=b.fighters[1].as_mut() {f.pos=round.focus;}
+                let f=b.fighters[0].as_mut().unwrap();
+                f.pos=pos;
+                f.diving=true;
+                f.oxygen=0.;
+                f.drown=0.5-SIM_STEP;
+                f.hp=hp;
+                f.armor=ArmorState::from_level(ArmorLevel::Lv3);
+                let vest=f.armor.durability_units;
+                b.update_step(None,SIM_STEP,true);
+                assert_eq!(b.kill_feed.len(),1);
+                assert_eq!(b.kill_feed[0].cause,cause);
+                assert_eq!(b.stats[0].environment.unwrap().0,cause);
+                assert!(b.stats[0].eliminated_by.is_none());
+                assert_eq!(b.stats[0].deaths,1);
+                assert!(b.stats.iter().all(|st|st.eliminations==0));
+                assert_eq!(b.winner(),server.then_some(1));
+                assert!(b.is_finished());
+                assert!(b.drops.iter().any(|d|d.death.is_some()&&matches!(d.item,DropItem::Armor(a) if a.durability_units==vest)));
+                let (tag,sub)=kill_cause_to_u8(cause);
+                assert_eq!(kill_cause_from_u8(tag,sub),cause);
+                println!("server={server} storm={pulse} hp={hp} lethal={cause:?} tag={tag} deaths=1 kills=0");
+            }
+        }
+    }
+
+    #[test]
     fn swim_and_dive() {
         use crate::authority::fighter_visible_to_team;
         for server in [false,true] {
@@ -902,8 +973,12 @@ mod tests {
             let f=b.fighters[0].as_ref().unwrap();
             assert!(f.diving&&f.oxygen==0.&&f.hp<max_hp()&&f.active_item().is_none());
             assert!(!fighter_visible_to_team(b,1,0,false));
+            let hp=f.hp;
+            g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().drown=0.499;
             advance(&mut g,false,false);
             let f=g.battle.as_ref().unwrap().fighters[0].as_ref().unwrap();
+            assert_eq!(f.hp,hp);
+            assert_eq!(f.drown,0.);
             assert!(!f.diving&&f.oxygen>0.&&f.active_item().is_some());
         }
     }

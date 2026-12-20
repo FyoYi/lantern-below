@@ -599,6 +599,7 @@ impl OnlineMatchState {
                 if idx < MAX_SLOTS {
                     b.stats[idx].eliminations = st.eliminations;
                     b.stats[idx].deaths = st.deaths;
+                    b.stats[idx].environment = st.environment.map(|(tag,t)| (kill_cause_from_u8(tag, 0), t));
                     b.stats[idx].damage = st.damage;
                 }
             }
@@ -933,7 +934,7 @@ impl OnlineMatchState {
                             b.kill_feed.remove(0);
                         }
                     }
-                    if killer == ls && victim != ls {
+                    if killer != u8::MAX && killer == ls && victim != ls {
                         self.local_kills = self.local_kills.saturating_add(1);
                         let cue = self.game.confirm_hit(Some((
                             KillVictim::Fighter(usize::from(victim)), self.local_kills,
@@ -3392,7 +3393,12 @@ impl OnlineController {
                 c.send_prep_action(act);
             }
         }
-        if is_prep
+        // Queue a quick ready click until the authority has acknowledged the
+        // latest plan, including a deliberate clear with an empty vector.
+        let pending_plan = ms.game.battle.as_ref().and_then(|b| b.survival.as_ref())
+            .is_some_and(|r| r.editable && snap_opt.as_ref().and_then(|s|s.guard_plan.as_ref())
+                .is_some_and(|(ack,_)| *ack < r.revision));
+        if is_prep && !pending_plan
             && let Some(c) = &self.client
             && let Some(packet) = ms.deploy.packet(now, ms.init.match_id)
         {

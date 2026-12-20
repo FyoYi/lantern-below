@@ -109,6 +109,7 @@ impl RunningMatch {
         // Decide at event time. Retransmitting after someone rounds a corner must
         // not reveal the previously hidden muzzle position.
         let source = match kind {
+            NetEventKind::Damage { attacker, target, .. } if attacker == target => Some(usize::from(target)),
             NetEventKind::Shot { slot, .. } | NetEventKind::Mechanical { slot, .. }
             | NetEventKind::GrenadeThrow { slot, .. } => Some(usize::from(slot)),
             _ => None,
@@ -928,6 +929,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         if b.fighters[i].is_some() {
             let st = b.stats[i];
             stats.push(NetSlotStats {
+                environment: st.environment.map(|(cause, t)| (kill_cause_to_u8(cause).0, t)),
                 slot: i as u8,
                 eliminations: st.eliminations,
                 deaths: st.deaths,
@@ -2012,7 +2014,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         for ke in new_kills {
                             let (tag, sub) = kill_cause_to_u8(ke.cause);
                             rm.push_event(NetEventKind::Kill {
-                                killer: ke.killer as u8,
+                                killer: if ke.cause.environmental() { u8::MAX } else { ke.killer as u8 },
                                 victim: ke.victim as u8,
                                 cause_tag: tag,
                                 cause_sub: sub,

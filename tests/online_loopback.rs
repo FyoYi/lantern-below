@@ -645,7 +645,7 @@ fn udp_recover_lost_start_and_ignore_reordered_snapshots() {
             let packet = &buf[..len];
             if from == server {
                 // Directory pages are outside the gameplay envelope.
-                if packet.starts_with(b"LRP7") || packet.starts_with(b"LBC9") {
+                if packet.starts_with(b"LRP8") || packet.starts_with(b"LBC9") {
                     queued.push((Instant::now() + Duration::from_millis(85), packet.to_vec()));
                     continue;
                 }

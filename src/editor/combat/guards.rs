@@ -427,6 +427,75 @@ mod tests {
     }
 
     #[test]
+    fn guard_break_contact_and_inventory() {
+        let mut game = Game::for_map(survival::solo());
+        let b = game.battle.as_mut().unwrap();
+        let post = Post {
+            points: vec![[38, 12], [45, 12]],
+            radius: 5,
+            cycle: false,
+        };
+        b.survival.as_mut().unwrap().posts = vec![post.clone()];
+        b.deploy_survival(21.);
+        let at = center(ivec2(41, 12));
+        b.fighters[0].as_mut().unwrap().pos = at;
+        b.fighters[FIRST].as_mut().unwrap().facing = Vec2::X;
+        let initial = b.fighters[FIRST].as_ref().unwrap().arm.rounds().unwrap();
+        let mut alerts = Vec::new();
+        for _ in 0..240 {
+            b.update_step(Some((at, 0., Vec2::X)), 1. / 60., true);
+            let guard = b.fighters[FIRST].as_ref().unwrap();
+            if alerts.last() != Some(&guard.patrol.alert) {
+                alerts.push(guard.patrol.alert);
+            }
+            if guard.arm.rounds().unwrap() < initial {
+                break;
+            }
+        }
+        assert_eq!(alerts, [1, 2, 3, 4]);
+        let rounds = b.fighters[FIRST].as_ref().unwrap().arm.rounds().unwrap();
+        assert!(rounds < initial);
+        let mut resumed = false;
+        for i in 0..700 {
+            b.update_step(Some((center(ivec2(54, 12)), 0., Vec2::X)), 1. / 60., true);
+            let guard = b.fighters[FIRST].as_ref().unwrap();
+            assert!(post.allows(guard.pos));
+            assert_eq!(guard.patrol.alert, 0);
+            if i > 260 && guard.pos.distance(center(post.tile(1))) < 7. {
+                resumed = true;
+            }
+        }
+        let guard = b.fighters[FIRST].as_ref().unwrap();
+        assert!(resumed && guard.patrol.search.is_none() && guard.patrol.progress[0] == 0.);
+        let reserve = guard
+            .inventory
+            .ammo_count(AmmoCaliber::for_weapon(WeaponKind::Carbine).unwrap());
+        assert_eq!(guard.arm.rounds(), Some(rounds));
+        assert_eq!(reserve, 60);
+        b.player_hit(FIRST, 1000000, DamageSource::Bullet);
+        let mut magazines = vec![];
+        let mut loose = 0;
+        for d in b.drops.iter().filter(|d| d.death.is_some()) {
+            match d.item {
+                DropItem::Slot(s) if s.item == SlotItem::Weapon(WeaponKind::Carbine) => {
+                    magazines.push(s.ammo)
+                }
+                DropItem::Ammo { caliber, count }
+                    if Some(caliber) == AmmoCaliber::for_weapon(WeaponKind::Carbine) =>
+                {
+                    loose += count
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(magazines, [Some(rounds)]);
+        assert_eq!(loose, reserve);
+        println!(
+            "warning {alerts:?}, disengaged outside route, returned to waypoint, magazine {initial}->{rounds}, dropped {magazines:?} + {loose}"
+        );
+    }
+
+    #[test]
     fn threshold_search_and_loot() {
         let mut g = Game::for_map(survival::solo());
         let b = g.battle.as_mut().unwrap();
@@ -469,6 +538,18 @@ mod tests {
             }
         }
         assert!(opened && entered && b.board.wall(t));
+        println!("heard step, opened {t:?}, entered, closed behind patrol");
+        let version = b.board_version;
+        for _ in 0..400 {
+            b.update_step(Some((far, 0., -Vec2::X)), 1. / 60., true);
+            if b.board_version >= version + 2 && b.board.wall(t) {
+                break;
+            }
+        }
+        assert!(b.board_version >= version + 2 && b.board.wall(t));
+        println!("return crossing reopened and closed threshold");
+        b.fighters[FIRST].as_mut().unwrap().pos = inside + Vec2::X * 32.;
+        b.fighters[FIRST].as_mut().unwrap().facing = -Vec2::X;
         let human = b.fighters[0].as_mut().unwrap();
         human.pos = inside;
         human.diving = true;

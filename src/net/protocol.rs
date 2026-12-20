@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 19;
+pub const PROTOCOL_VERSION: u16 = 20;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -191,6 +191,7 @@ pub fn kill_cause_to_u8(c: KillCause) -> (u8, u8) {
     match c {
         KillCause::Weapon(w) => (0, weapon_to_u8(w)),
         KillCause::Storm => (4, 0),
+        KillCause::Drowning => (5, 0),
         KillCause::Frag => (1, 0),
         KillCause::Incendiary => (2, 0),
         KillCause::Melee => (3, 0),
@@ -200,6 +201,7 @@ pub fn kill_cause_to_u8(c: KillCause) -> (u8, u8) {
 pub fn kill_cause_from_u8(tag: u8, sub: u8) -> KillCause {
     match tag {
         4 => KillCause::Storm,
+        5 => KillCause::Drowning,
         1 => KillCause::Frag,
         2 => KillCause::Incendiary,
         3 => KillCause::Melee,
@@ -698,6 +700,7 @@ pub struct NetCrate {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetSlotStats {
+    pub environment: Option<(u8, f32)>,
     pub slot: u8,
     pub eliminations: u16,
     pub deaths: u16,

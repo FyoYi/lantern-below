@@ -741,12 +741,13 @@ mod tests {
                     last = init.seed;
                     assert_eq!(init.spawn_points.len(), 20);
                     assert_eq!(init.board_side,384);
-                    let plan=ClientPacket::GuardPlan{match_id,revision:1,posts:vec![]};
+                    let (revision,posts)=crate::view::survival::exercise_editor(last,round==1);
+                    let plan=ClientPacket::GuardPlan{match_id,revision,posts:posts.clone()};
                     cs[1].send(&plan);
                     until(cs,|c|c[0].latest_snapshot.as_ref().is_some_and(|s|s.tick>5));
                     assert!(cs[0].latest_snapshot.as_ref().unwrap().guard_plan.as_ref().is_some_and(|(v,p)|*v==0&&!p.is_empty()));
                     cs[0].send(&plan);
-                    until(cs,|c|c.iter().all(|peer|peer.latest_snapshot.as_ref().is_some_and(|s|s.guard_plan.as_ref().is_some_and(|(v,p)|*v==1&&p.is_empty()))));
+                    until(cs,|c|c.iter().all(|peer|peer.latest_snapshot.as_ref().is_some_and(|s|s.guard_plan.as_ref().is_some_and(|(v,p)|*v==revision&&p==&posts))));
                     for peer in cs.iter() {
                         let snap = peer.latest_snapshot.as_ref().unwrap();
                         assert_eq!(snap.shut.len(), crate::editor::delta::doors().len());
@@ -878,7 +879,15 @@ mod tests {
                             snap.local_loadout.iter().all(Option::is_none)
                                 && snap.inventory.backpack.is_none()
                         );
-                        for f in &snap.fighters {
+                        if snap.local_slot == cs[2].latest_snapshot.as_ref().unwrap().local_slot {
+                            let guards:Vec<_>=snap.fighters.iter().filter(|f|f.slot>=16).collect();
+                            assert_eq!(guards.len(), posts.len());
+                            for (g,post) in guards.iter().zip(&posts) {
+                                assert!(vec2(g.x,g.y).distance(center(post.tile(0)))<12.);
+                            }
+                            println!("LAN={lan} spectator sees {} deployed guards after ready",guards.len());
+                        }
+                        for f in snap.fighters.iter().filter(|f| f.slot<16) {
                             let (x, y) = init.spawn_points[picks[f.slot as usize]];
                             assert_eq!(vec2(f.x, f.y), center(ivec2(x.into(), y.into())));
                             assert!(f.held.is_none());
@@ -1208,8 +1217,9 @@ mod tests {
                         let (pane, goal) = delta::panes()
                             .iter()
                             .flat_map(|&p| {
-                                [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].map(move |v| (p, p + v))
+                                [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].map(move |v| (p, p + v * 2))
                             })
+                            .filter(|&(p,q)| !b.board.wall((p+q)/2) && from[index(q)]!=u16::MAX)
                             .min_by_key(|&(_, q)| from[index(q)])
                             .unwrap();
                         let dist = b.board.distances(goal);
@@ -1245,10 +1255,22 @@ mod tests {
                                 done
                             });
                         }
-                        let aim = (pane - goal).as_vec2();
+                        let aim = (pane - goal).as_vec2().normalize();
+                        // Turn and settle before firing. A single close-range shot from one
+                        // tile away can start beyond the sill with a long muzzle.
+                        let target = center(pane) - Vec2::Y * crate::weapon::GRIP_HEIGHT;
                         for _ in 0..20 {
                             cs[0].send_input(NetInput {
-                                flags: INPUT_PRESSED | INPUT_HELD,
+                                flags: INPUT_POINTER, aim_x:aim.x, aim_y:aim.y,
+                                throw_tx:target.x, throw_ty:target.y, ..Default::default()
+                            });
+                            for c in cs.iter_mut() { c.poll(); }
+                            thread::sleep(Duration::from_millis(20));
+                        }
+                        for _ in 0..20 {
+                            cs[0].send_input(NetInput {
+                                flags: INPUT_PRESSED | INPUT_HELD | INPUT_POINTER,
+                                throw_tx:target.x, throw_ty:target.y,
                                 aim_x: aim.x,
                                 aim_y: aim.y,
                                 switch_slot: 255,
@@ -1273,7 +1295,7 @@ mod tests {
                         );
                         let id = b.board.pane_id(pane).unwrap() as u16;
                         let synced = |p: &NetClient| p.latest_snapshot.as_ref().is_some_and(|s|
-                            s.shattered.len() == 1 && s.shattered[0].0 == id);
+                            s.shattered.iter().any(|&(pane,_)|pane==id));
                         until(cs, |c| c.iter().all(synced));
                         let mut late = NetClient::connect(addr).unwrap();
                         late.join_as(code.clone(), "late".into(), 0, true);

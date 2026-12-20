@@ -286,7 +286,8 @@ fn draw_posts(b: &Battle) {
     let r = b.survival.as_ref().unwrap();
     for (j, line) in [
         "左键选择 / 移动圆心   N 新增",
-        "右键追加航点   Z 撤销   L 闭合",
+        "右键追加航点   L 闭合/往返",
+        "Shift 左键调航点   Z 撤销",
         "滚轮改半径   Delete 删除",
         "R 重抽   X 清空   D 默认",
         "F5 保存预设    F9 读取",
@@ -295,7 +296,7 @@ fn draw_posts(b: &Battle) {
     .iter()
     .enumerate()
     {
-        label_shadow(line, 22., 111. + j as f32 * 17., 0.72, IVORY);
+        label_shadow(line, 22., 111. + j as f32 * 15., 0.72, IVORY);
     }
     label_shadow(
         &format!("卫兵  {}/16", r.posts.len()),
@@ -332,7 +333,27 @@ fn draw_posts(b: &Battle) {
         }
     }
 }
-pub(crate) fn edit(b: &mut Battle, p: Vec2) -> bool {
+pub fn edit(b: &mut Battle, p: Vec2) -> bool {
+    edit_frame(
+        b,
+        p,
+        is_key_pressed,
+        is_mouse_button_pressed,
+        is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift),
+        mouse_wheel().1,
+        None,
+    )
+}
+
+fn edit_frame(
+    b: &mut Battle,
+    p: Vec2,
+    pressed: impl Fn(KeyCode) -> bool,
+    clicked: impl Fn(MouseButton) -> bool,
+    adjust: bool,
+    wheel: f32,
+    preset: Option<&std::path::Path>,
+) -> bool {
     use crate::editor::combat::guards::{self, Post};
     let Some(r) = b.survival.as_mut() else {
         return false;
@@ -340,7 +361,7 @@ pub(crate) fn edit(b: &mut Battle, p: Vec2) -> bool {
     if !r.editable || b.prep_timer <= 0. {
         return false;
     }
-    if is_key_pressed(KeyCode::G) {
+    if pressed(KeyCode::G) {
         if r.edit.take().is_none() {
             r.edit = Some(0);
             r.revision += 1;
@@ -350,35 +371,39 @@ pub(crate) fn edit(b: &mut Battle, p: Vec2) -> bool {
     }
     let Some(mut k) = r.edit else { return false };
     let old = r.posts.clone();
-    let file = std::env::var_os("APPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("lantern-guards.json");
-    if is_key_pressed(KeyCode::F5)
+    let file = || {
+        preset.map(std::path::Path::to_owned).unwrap_or_else(|| {
+            std::env::var_os("APPDATA")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir)
+                .join("lantern-guards.json")
+        })
+    };
+    if pressed(KeyCode::F5)
         && let Ok(data) = serde_json::to_vec(&r.posts)
     {
-        let _ = std::fs::write(&file, data);
+        let _ = std::fs::write(file(), data);
     }
-    if is_key_pressed(KeyCode::F9)
-        && let Ok(data) = std::fs::read(&file)
+    if pressed(KeyCode::F9)
+        && let Ok(data) = std::fs::read(file())
         && let Ok(posts) = serde_json::from_slice::<Vec<Post>>(&data)
     {
         r.posts = posts;
     }
-    if is_key_pressed(KeyCode::X) {
+    if pressed(KeyCode::X) {
         r.posts.clear();
     }
-    if is_key_pressed(KeyCode::R) || is_key_pressed(KeyCode::D) {
+    if pressed(KeyCode::R) || pressed(KeyCode::D) {
         r.posts = guards::defaults(
             &b.board,
-            if is_key_pressed(KeyCode::D) {
+            if pressed(KeyCode::D) {
                 r.seed
             } else {
                 crate::editor::combat::survival::seed()
             },
         );
     }
-    if is_key_pressed(KeyCode::Delete) && k < r.posts.len() {
+    if pressed(KeyCode::Delete) && k < r.posts.len() {
         r.posts.remove(k);
     }
     let t = ((p - ORIGIN) * b.board.side() as f32 / SIDE)
@@ -387,18 +412,28 @@ pub(crate) fn edit(b: &mut Battle, p: Vec2) -> bool {
     if b.board.in_bounds(t)
         && let Some(pt) = guards::snap(&b.board, t)
     {
-        if is_key_pressed(KeyCode::N) && r.posts.len() < 16 {
+        if pressed(KeyCode::N) && r.posts.len() < 16 {
             k = r.posts.len();
             r.posts.push(Post {
                 points: vec![pt],
                 radius: 10,
                 cycle: false,
             });
-        } else if is_mouse_button_pressed(MouseButton::Left) {
+        } else if clicked(MouseButton::Left) && adjust {
+            if let Some(post) = r.posts.get_mut(k)
+                && let Some(i) =
+                    (1..post.points.len()).min_by_key(|&i| (post.tile(i) - t).length_squared())
+            {
+                post.points[i] = pt;
+            }
+        } else if clicked(MouseButton::Left) {
             if let Some(i) = r
                 .posts
                 .iter()
-                .position(|s| !s.points.is_empty() && (s.tile(0) - t).length_squared() < 49)
+                .enumerate()
+                .filter(|(_, s)| !s.points.is_empty() && (s.tile(0) - t).length_squared() < 49)
+                .min_by_key(|(_, s)| (s.tile(0) - t).length_squared())
+                .map(|(i, _)| i)
             {
                 k = i;
             } else if let Some(post) = r.posts.get_mut(k)
@@ -406,20 +441,20 @@ pub(crate) fn edit(b: &mut Battle, p: Vec2) -> bool {
             {
                 post.points[0] = pt;
             }
-        } else if is_mouse_button_pressed(MouseButton::Right)
+        } else if clicked(MouseButton::Right)
             && let Some(post) = r.posts.get_mut(k)
         {
             post.points.push(pt);
         }
     }
     if let Some(post) = r.posts.get_mut(k) {
-        if is_key_pressed(KeyCode::Z) && post.points.len() > 1 {
+        if pressed(KeyCode::Z) && post.points.len() > 1 {
             post.points.pop();
         }
-        if is_key_pressed(KeyCode::L) {
+        if pressed(KeyCode::L) {
             post.cycle = !post.cycle;
         }
-        let wheel = mouse_wheel().1;
+
         post.radius = (post.radius as i32
             + if wheel > 0. {
                 1
@@ -439,4 +474,124 @@ pub(crate) fn edit(b: &mut Battle, p: Vec2) -> bool {
     }
     r.edit = Some(k.min(r.posts.len().saturating_sub(1)));
     true
+}
+
+#[cfg(test)]
+pub(crate) fn exercise_editor(
+    seed: u64,
+    empty: bool,
+) -> (u32, Vec<crate::editor::combat::guards::Post>) {
+    use crate::editor::combat::guards::{FIRST, Post};
+    use KeyCode::*;
+    let Map::Skirmish(mut setup) = crate::editor::combat::survival::solo() else {
+        unreachable!()
+    };
+    setup.seed = seed;
+    let mut game = Game::for_map(Map::Skirmish(setup));
+    let b = game.battle.as_mut().unwrap();
+    let path = std::env::temp_dir().join(format!(
+        "lantern-{}-{}.json",
+        std::process::id(),
+        crate::editor::combat::survival::seed()
+    ));
+    let defaults = b.survival.as_ref().unwrap().posts.clone();
+    let frame = |b: &mut Battle,
+                 key: Option<KeyCode>,
+                 button: Option<MouseButton>,
+                 shift: bool,
+                 wheel: f32,
+                 x: i32,
+                 y: i32| {
+        let p = ORIGIN + center(ivec2(x, y)) * SIDE / b.board.size();
+        edit_frame(
+            b,
+            p,
+            |k| Some(k) == key,
+            |m| Some(m) == button,
+            shift,
+            wheel,
+            Some(&path),
+        )
+    };
+    let key = |b: &mut Battle, k| assert!(frame(b, Some(k), None, false, 0., 12, 12));
+    b.survival.as_mut().unwrap().editable = false;
+    assert!(!frame(b, Some(G), None, false, 0., 12, 12));
+    b.survival.as_mut().unwrap().editable = true;
+    key(b, G);
+    assert_eq!(b.prep_timer, 120.);
+    key(b, R);
+    assert_ne!(b.survival.as_ref().unwrap().posts, defaults);
+    key(b, D);
+    assert_eq!(b.survival.as_ref().unwrap().posts, defaults);
+    key(b, X);
+    key(b, N);
+    frame(b, None, Some(MouseButton::Left), false, 0., 21, 12);
+    frame(b, None, None, false, 1., 21, 12);
+    frame(b, None, None, false, -1., 21, 12);
+    frame(b, None, None, false, -1., 21, 12);
+    frame(b, Some(N), None, false, 0., 38, 12);
+    frame(b, Some(N), None, false, 0., 50, 12);
+    key(b, Delete);
+    frame(b, None, Some(MouseButton::Left), false, 0., 38, 12);
+    for (x, y) in [(43, 12), (43, 17), (44, 18)] {
+        frame(b, None, Some(MouseButton::Right), false, 0., x, y);
+    }
+    key(b, Z);
+    frame(b, None, Some(MouseButton::Left), true, 0., 45, 12);
+    key(b, L);
+    assert!(b.survival.as_ref().unwrap().posts[1].cycle);
+    key(b, L);
+    assert!(!b.survival.as_ref().unwrap().posts[1].cycle);
+    key(b, L);
+    let expected = vec![
+        Post {
+            points: vec![[21, 12]],
+            radius: 9,
+            cycle: false,
+        },
+        Post {
+            points: vec![[38, 12], [45, 12], [43, 17]],
+            radius: 10,
+            cycle: true,
+        },
+    ];
+    assert_eq!(b.survival.as_ref().unwrap().posts, expected);
+    key(b, F5);
+    key(b, X);
+    assert!(b.survival.as_ref().unwrap().posts.is_empty());
+    key(b, F9);
+    assert_eq!(b.survival.as_ref().unwrap().posts, expected);
+    std::fs::remove_file(&path).unwrap();
+    if empty {
+        key(b, X);
+    }
+    key(b, G);
+    let r = b.survival.as_ref().unwrap();
+    assert_eq!(r.edit, None);
+    let (revision, posts) = (r.revision, r.posts.clone());
+    assert!(b.set_human_spawn_choice(SpawnChoice::Point(1)));
+    assert!(b.request_human_respawn());
+    b.update_step(None, 1. / 60., true);
+    assert_eq!(b.prep_timer, 0.);
+    assert!(!frame(b, Some(G), None, false, 0., 12, 12));
+    let live: Vec<_> = b.fighters[FIRST..]
+        .iter()
+        .flatten()
+        .filter(|f| f.alive())
+        .collect();
+    assert_eq!(live.len(), posts.len());
+    for (f, p) in live.iter().zip(&posts) {
+        assert_eq!(f.pos, center(p.tile(0)));
+    }
+    println!(
+        "editor keys, buttons, wheel, preset, ready: seed={seed} revision={revision} deployed={posts:?}"
+    );
+    (revision, posts)
+}
+
+#[test]
+fn guard_editor_input() {
+    for clear in [false, true] {
+        exercise_editor(137, clear);
+    }
 }
