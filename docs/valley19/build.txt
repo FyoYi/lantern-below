@@ -1,0 +1,16 @@
+cargo check --bin lantern-below
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.04s
+cargo check --no-default-features --features server --bin lantern-server
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.95s
+cargo build --release --bin lantern-below --example life_review --example sight_review
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `release` profile [optimized] target(s) in 37.01s
+cargo build --release --no-default-features --features server --bin lantern-server
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `release` profile [optimized] target(s) in 21.71s
+cargo test --release --lib --no-run
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `release` profile [optimized] target(s) in 43.76s
+  Executable unittests src\lib.rs (target\release\build\lantern-below/152ff55fea9f9a78\out\lantern_below-152ff55fea9f9a78.exe)
