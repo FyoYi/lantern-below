@@ -1,0 +1,23 @@
+﻿   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 24s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/9dca0bacfd496f34\out\lantern_below-9dca0bacfd496f34
+.exe)
+
+running 1 test
+h=0 signed error=3.125
+h=8.25 signed error=3.125
+208 rays, worst=17.625
+
+thread 'game::sight_projection_matrix' (18936) panicked at src\game.rs:7560:5:
+assertion failed: worst < 0.003
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test game::sight_projection_matrix ... FAILED
+
+failures:
+
+failures:
+    game::sight_projection_matrix
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 379 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--lib`

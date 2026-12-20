@@ -179,6 +179,7 @@ pub enum EquippedSlotRef {
 pub struct Player {
     pub pos: Vec2,
     pub aim: Vec2,
+    sight_range: f32,
     pub facing_left: bool,
     pub height: f32,
     pub health: u8,
@@ -275,6 +276,7 @@ impl Player {
         Self {
             pos: entry,
             aim: -Vec2::Y,
+            sight_range: 0.,
             facing_left: false,
             height: 0.0,
             health: MAX_HEALTH,
@@ -586,6 +588,19 @@ impl Player {
         )
     }
 
+    // Preserve turn limits and rotate the sampled spread around the converged ray.
+    // A pointer behind the barrel must never reverse the shot.
+    fn sight_direction(&self, muzzle: Vec2, baseline: Vec2) -> Vec2 {
+        let target = self.render_grip_origin() + Vec2::Y * (GRIP_HEIGHT + self.height)
+            + self.aim * self.sight_range;
+        let delta = target - muzzle;
+        if self.sight_range <= POINTER_DEAD_ZONE || delta.dot(self.aim) < 2. {
+            return baseline;
+        }
+        let axis = delta.normalize();
+        axis * self.aim.dot(baseline) + axis.perp() * self.aim.perp_dot(baseline)
+    }
+
     pub(crate) fn shell_pattern(
         &self,
         baseline: Vec2,
@@ -599,7 +614,7 @@ impl Player {
         });
 
         for _ in 0..settings[Field::Pellets] as usize {
-            let direction = settings.muzzle_direction_scaled(baseline, self.shotgun.spread_mult);
+            let direction = settings.muzzle_direction_scaled(self.sight_direction(spread_origin, baseline), self.shotgun.spread_mult);
             let visible_after = if point_blank_t.is_some() {
                 (muzzle_on_floor - spread_origin).dot(direction).max(0.0)
             } else {
@@ -655,7 +670,7 @@ impl Player {
         let direction = player
             .carbine
             .settings
-            .muzzle_direction_scaled(baseline, player.carbine.spread_mult);
+            .muzzle_direction_scaled(player.sight_direction(muzzle_on_floor, baseline), player.carbine.spread_mult);
         let barrel_distance = (muzzle_on_floor - player.pos).dot(direction).max(0.0);
         (
             shot,
@@ -706,6 +721,7 @@ impl Player {
     }
 
     pub(crate) fn track_pointer(&mut self, target: Vec2, dt: f32, turn_scale: f32) {
+        self.sight_range = target.distance(self.render_grip_origin());
         self.turn_to(
             target - self.render_grip_origin(),
             POINTER_DEAD_ZONE,
@@ -715,6 +731,7 @@ impl Player {
     }
 
     fn aim_input(&mut self, controls: Controls, dt: f32, turn_scale: f32) {
+        self.sight_range = 0.;
         match controls.aim_at {
             Some(AimTarget::Screen(pointer, view)) => {
                 self.track_pointer(view.world_at(pointer), dt, turn_scale)
@@ -6898,8 +6915,8 @@ mod tests {
         };
         let align_shooter = |g: &mut Game| {
             zero_spread(&mut g.player.carbine);
-            // Offset +4 px in Y so the Carbine's elevated horizontal muzzle line aligns with bot center.
-            g.player.pos = center(ivec2(5, 10)) + Vec2::Y * 4.0;
+            g.player.pos = center(ivec2(5, 10));
+            g.player.track_pointer(g.player.render_grip_origin() + Vec2::X * 96., 1., 1.);
             g.player.aim = Vec2::X;
         };
         let low_setup = make_setup(cover_board(CellKind::StoneLow));
@@ -7520,3 +7537,42 @@ fn projectile_clearance(
 #[cfg(test)]
 #[path = "play_trace.rs"]
 mod play_trace;
+
+#[cfg(all(test, feature="client"))]
+#[test]
+fn sight_projection_matrix() {
+    let mut g = Game::new();
+    let map=g.live_map();
+    let p=&mut g.player;
+    let mut worst=0f32;
+    let mut count=0;
+    for kind in [WeaponKind::Carbine,WeaponKind::Crossbow,WeaponKind::Shotgun].into_iter().chain(crate::weapon::FIREARMS.iter().map(|a|a.kind)) {
+        p.equip(kind);
+        p.carbine.spread_mult=0.;
+        p.shotgun.spread_mult=0.;
+        p.crossbow.spread_mult=0.;
+        for i in 0..8 {
+            for h in [0.,8.25] {
+                p.height=h;
+                let d=Vec2::from_angle(i as f32*std::f32::consts::FRAC_PI_4);
+                let cursor=p.render_grip_origin()+d*180.;
+                p.aim=d;
+                p.track_pointer(cursor,1.,1.);
+                let mut check=|origin:Vec2,dir:Vec2|{
+                    let delta=cursor+Vec2::Y*(GRIP_HEIGHT+h)-origin;
+                    let error=dir.normalize().perp_dot(delta);
+                    if kind==WeaponKind::Carbine && i==0 {println!("h={h} signed error={error}");}
+                    worst=worst.max(error.abs());
+                    count+=1;
+                };
+                match kind {
+                    WeaponKind::Shotgun=>{let (_,m,..)=p.shell_origin(map);p.shell_pattern(p.aim,m,None,|o,v,_|check(o,v));}
+                    WeaponKind::Crossbow=>{let pos=p.pos;p.launch_bolts(map,p.aim,|b|check(b.pos,b.vel));p.pos=pos;}
+                    _=>{let (_,o,v,_)=p.launch_round(p.aim);check(o,v);}
+                }
+            }
+        }
+    }
+    println!("{count} rays, worst={worst}");
+    assert!(worst<0.003);
+}
