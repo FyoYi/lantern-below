@@ -126,6 +126,9 @@ fn path(b: &Board, post: &Post, start: IVec2, goal: IVec2) -> Vec<IVec2> {
 #[derive(Default)]
 pub struct Patrol {
     pub alert: u8,
+    pub target: Option<usize>,
+    pub percent: u8,
+    cooldown: f32,
     progress: [f32; MAX_SLOTS],
     memory: [f32; MAX_SLOTS],
     search: Option<(Vec2, f32)>,
@@ -138,7 +141,7 @@ pub struct Patrol {
 }
 impl Patrol {
     pub(super) fn provoke(&mut self, i: usize) {
-        self.progress[i] = 2.4;
+        self.progress[i] = 4.;
         self.memory[i] = 6.;
     }
     pub(super) fn hear(&mut self, event: SoundEvent, pos: Vec2) {
@@ -158,14 +161,17 @@ impl Patrol {
     }
     fn observe(&mut self, target: Option<usize>, dt: f32) {
         self.alert = 0;
+        self.target = target;
+        self.cooldown = (self.cooldown - dt).max(0.);
         for i in 0..FIRST {
             if target == Some(i) {
-                self.progress[i] = (self.progress[i] + dt).min(2.4);
+                self.progress[i] = (self.progress[i] + dt).min(4.);
+                self.percent = (self.progress[i] * 25.) as u8;
                 self.memory[i] = 4.;
-                self.alert = if self.progress[i] >= 2.4 {
+                self.alert = if self.progress[i] >= 4. {
                     4
                 } else {
-                    1 + (self.progress[i] / 0.8) as u8
+                    1 + (self.progress[i] * 0.75) as u8
                 };
             } else if self.memory[i] > 0. {
                 self.memory[i] -= dt
@@ -176,6 +182,49 @@ impl Patrol {
     }
 }
 impl Battle {
+    pub fn guard_warnings(&self, slot: usize) -> Vec<(u8, u8, u8)> {
+        let Some(me) = self
+            .fighters
+            .get(slot)
+            .and_then(Option::as_ref)
+            .filter(|f| f.alive())
+        else {
+            return vec![];
+        };
+        self.fighters[FIRST..]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                let f = f.as_ref()?;
+                let g = &f.patrol;
+                if !f.alive() || g.target != Some(slot) || !(1..=3).contains(&g.alert) {
+                    return None;
+                }
+                let bearing =
+                    ((f.pos - me.pos).to_angle() * 16. / std::f32::consts::TAU).round() as i32;
+                Some((i as u8, bearing.rem_euclid(16) as u8, g.percent))
+            })
+            .collect()
+    }
+    pub fn local_warnings(&self) -> Vec<(u8, u8, u8)> {
+        let Some(r) = &self.survival else {
+            return vec![];
+        };
+        if r.online_alive.is_some() {
+            r.warnings.clone()
+        } else {
+            self.guard_warnings(0)
+        }
+    }
+    pub fn patrol_positions(&self) -> Vec<[f32; 2]> {
+        self.fighters[FIRST..]
+            .iter()
+            .flatten()
+            .filter(|f| f.alive())
+            .map(|f| f.pos.to_array())
+            .collect()
+    }
+
     pub(super) fn patrol_inputs(&mut self, dt: f32) -> [BotInput; MAX_SLOTS] {
         let mut out = [BotInput::default(); MAX_SLOTS];
         let Some(round) = &self.survival else {
@@ -220,9 +269,12 @@ impl Battle {
                 let delta = p - pos;
                 cmd.aim = (delta + v * (delta.length() / 1100.)).normalize_or_zero();
                 cmd.ads = true;
-                cmd.held = g.alert == 4;
-                cmd.pressed = cmd.held;
+                cmd.held = g.alert == 4 && g.cooldown <= 0.;
                 if cmd.held {
+                    g.cooldown = 0.29;
+                }
+                cmd.pressed = cmd.held;
+                if g.alert == 4 {
                     let side = if ((self.time * 1.6) as usize + j + k) % 2 == 0 {
                         1.
                     } else {
@@ -343,6 +395,37 @@ mod tests {
     use super::*;
     use crate::game::Game;
     #[test]
+    fn valley_guard_house_routes() {
+        let valley = delta::map();
+        for &(x, y, w, h) in &valley.homes {
+            let goal = ivec2(x + w / 2, y + h / 2);
+            let post = Post {
+                points: vec![[goal.x as u16, goal.y as u16]],
+                radius: 18,
+                cycle: false,
+            };
+            for &door in delta::doors()
+                .iter()
+                .filter(|d| (x..x + w).contains(&d.x) && (y..y + h).contains(&d.y))
+            {
+                let outward = if door.x == x {
+                    -IVec2::X
+                } else if door.x == x + w - 1 {
+                    IVec2::X
+                } else if door.y == y {
+                    -IVec2::Y
+                } else {
+                    IVec2::Y
+                };
+                let route = path(&valley.board, &post, door + outward, goal);
+                assert!(
+                    !route.is_empty() && route.contains(&door),
+                    "guard door {door:?}"
+                );
+            }
+        }
+    }
+    #[test]
     fn watch_memory_and_reset() {
         let mut g = Patrol::default();
         for _ in 0..90 {
@@ -354,11 +437,11 @@ mod tests {
             g.observe(None, 1. / 60.);
         }
         assert_eq!(g.progress[0], before);
-        for _ in 0..60 {
+        for _ in 0..155 {
             g.observe(Some(0), 1. / 60.);
         }
         assert_eq!(g.alert, 4);
-        for _ in 0..600 {
+        for _ in 0..800 {
             g.observe(None, 1. / 60.);
         }
         assert_eq!(g.progress[0], 0.);
@@ -410,7 +493,7 @@ mod tests {
         assert_eq!(b.fighters[FIRST].as_ref().unwrap().patrol.alert, 0);
         for tick in 0..900 {
             b.update_step(Some((pos, 0., -Vec2::X)), 1. / 60., true);
-            if tick == 110 {
+            if tick == 230 {
                 assert_eq!(b.human().unwrap().hp, max_hp());
                 assert_eq!(b.fighters[FIRST].as_ref().unwrap().patrol.alert, 3);
             }
@@ -442,13 +525,15 @@ mod tests {
         b.fighters[FIRST].as_mut().unwrap().facing = Vec2::X;
         let initial = b.fighters[FIRST].as_ref().unwrap().arm.rounds().unwrap();
         let mut alerts = Vec::new();
-        for _ in 0..240 {
+        for frame in 0..310 {
             b.update_step(Some((at, 0., Vec2::X)), 1. / 60., true);
             let guard = b.fighters[FIRST].as_ref().unwrap();
             if alerts.last() != Some(&guard.patrol.alert) {
                 alerts.push(guard.patrol.alert);
             }
             if guard.arm.rounds().unwrap() < initial {
+                assert!((239..=255).contains(&frame), "first round {frame}");
+                println!("first guard round {frame}");
                 break;
             }
         }
@@ -456,7 +541,7 @@ mod tests {
         let rounds = b.fighters[FIRST].as_ref().unwrap().arm.rounds().unwrap();
         assert!(rounds < initial);
         let mut resumed = false;
-        for i in 0..700 {
+        for i in 0..800 {
             b.update_step(Some((center(ivec2(54, 12)), 0., Vec2::X)), 1. / 60., true);
             let guard = b.fighters[FIRST].as_ref().unwrap();
             assert!(post.allows(guard.pos));

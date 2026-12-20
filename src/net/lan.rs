@@ -652,8 +652,9 @@ mod browser {
             wait(||{
                 for c in &mut cs {c.poll();}
                 let f=target(&cs[0]).unwrap();
-                cs[0].send_input(NetInput{move_x:100,aim_x:1.,flags:INPUT_RUN,..Default::default()});
-                cs[1].send_input(NetInput{move_x:100,aim_x:1.,flags:INPUT_RUN,..Default::default()});
+                // Follow the reed bank east, then turn north off the new coastal shelf.
+                let north=f.x>=center(ivec2(177,125)).x;
+                for c in &mut cs {c.send_input(NetInput{move_x:if north{0}else{100},move_y:if north{-100}else{0},aim_x:1.,flags:INPUT_RUN,..Default::default()});}
                 board.deep(vec2(f.x,f.y))
             });
             println!("water reached");

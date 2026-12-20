@@ -170,6 +170,9 @@ fn terrain(a: u8) -> super::board::CellKind {
     match a {
         b'#' | b'D' => Boundary,
         b'W' => Floor,
+        b'A' | b'Q' => StoneHigh,
+        b'B' => WoodHigh,
+        b'V' | b'C' | b'F' | b'E' | b'L' => WoodLow,
         b'd' | b't' | b'k' | b'H' | b'J' => StoneHigh,
         b'G' | b'o' => StoneLow,
         b'c' | b'b' | b'l' => WoodLow,
@@ -371,6 +374,16 @@ fn ruins_delta() {
                 }
             }
         }
+        for u in x+1..x+w-1 {
+            for v in y+1..y+h-1 {
+                let t=ivec2(u,v);
+                assert!(b.wall(t)||seen.contains(&t),"isolated interior {t:?}");
+            }
+        }
+        for &p in panes().iter().filter(|p|(x..x+w).contains(&p.x)&&(y..y+h).contains(&p.y)) {
+            let d=if p.y==y {IVec2::Y} else if p.y==y+h-1 {-IVec2::Y} else if p.x==x {IVec2::X} else {-IVec2::X};
+            assert!(seen.contains(&(p+d)) && !b.wall(p-d),"window {p:?}");
+        }
         for p in entries {
             assert!(seen.contains(&p));
             let d = if p.y == y {
@@ -425,7 +438,7 @@ fn ruins_delta() {
     );
     for i in x - w..=x + w {
         let p = center(ivec2(i, 4));
-        assert!(b.material_is(ivec2(i,4), b'W') && !b.blocked(p, RADIUS));
+        assert!(b.water(p) && !b.blocked(p, RADIUS));
         assert!(
             b.blocked_projectile(p, 1., 10.).is_none() && b.blocked_throwable(p, 1., 10.).is_none()
         );
@@ -464,4 +477,25 @@ pub(super) fn legacy_board() -> Board {
         }
     }
     board
+}
+
+#[test]
+fn valley_coast_and_density(){
+    let v=map();
+    let count=|keys:&[u8]|v.art.iter().filter(|b|keys.contains(b)).count();
+    assert_eq!(count(b"="),711);
+    assert_eq!(v.homes.len(),56);
+    for y in 1..383 {
+        for x in 1..383 {
+            if !matches!(art(x,y),b'W'|b'~'){continue}
+            let shore=(-2..=2).any(|dx|(-2..=2).any(|dy|dx*dx+dy*dy<=5 &&
+                (0..384).contains(&(x+dx)) && (0..384).contains(&(y+dy)) &&
+                !b"W~=D#".contains(&art(x+dx,y+dy))));
+            assert_eq!(art(x,y)==b'~',shore,"water {x},{y}");
+        }
+    }
+    assert!(count(b"t")*255*255>5133*N*N);
+    assert!(count(b"okl")*255*255>(1944+390+342)*N*N);
+    assert!(count(b"fm")*255*255>(3349+1857)*N*N);
+    println!("trees={} cover={} grass={} shallow={} deep={} furniture={} doors={} windows={}",count(b"t"),count(b"okl"),count(b"fm"),count(b"~"),count(b"W"),count(b"bcABQCVFEL"),doors().len(),panes().len());
 }

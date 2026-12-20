@@ -1,0 +1,16 @@
+Windows Job process memory limit 1073741824
+
+running 1 test
+dedicated=Some(45719) seed=3895308906529069079 point=15 seat=0 cover=IVec2(165, 125)
+before turn [(0, 5296.0, 4016.0, 128), (1, 5168.0, 4016.0, 0), (16, 1632.6593, 1809.2926, 64), (17, 4513.043, 1584.0067, 64), (18, 9392.106, 1250.9933, 64), (19, 10650.551, 3856.0, 0), (20, 2074.5999, 5328.0, 0), (21, 4848.094, 5695.0464, 64), (22, 9410.84, 7470.477, 64), (23, 2115.0789, 8463.991, 64), (24, 4368.0, 10437.449, 0), (25, 9873.206, 10526.477, 64), (26, 3199.04, 3695.9077, 0), (27, 5631.0464, 6767.906, 0), (28, 9039.894, 8605.005, 0), (29, 3519.2244, 8911.911, 0), (30, 10556.809, 2960.001, 0), (31, 3546.6123, 2000.0, 0)]
+v21 late spectator + follow, reveal tick 130, hidden again after 120 ticks
+water reached
+hidden
+deep water enemy omitted and restored, oxygen=0.94999933
+v21 viewer=0 drowning: one environmental death, no killer, winner=Some(1)
+v21 viewer=1 drowning: one environmental death, no killer, winner=Some(1)
+test net::lan::browser::tests::grass_loopback ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 398 filtered out; finished in 24.57s
+
+peak_working_set_bytes 37769216 peak_pagefile_bytes 31678464

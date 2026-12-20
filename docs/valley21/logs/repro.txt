@@ -1,0 +1,36 @@
+running 3 tests
+test sound_print::survival_materials_and_energy ... FAILED
+test menu::valley_thumbnail ... FAILED
+test editor::combat::facility::training_facility::range_long ... FAILED
+
+failures:
+
+---- sound_print::survival_materials_and_energy stdout ----
+
+thread 'sound_print::survival_materials_and_energy' (2632) panicked at src\sound_print.rs:774:5:
+assertion `left == right` failed
+  left: 0.0
+ right: 80.0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- menu::valley_thumbnail stdout ----
+
+thread 'menu::valley_thumbnail' (14024) panicked at src\editor\delta.rs:156:96:
+index out of bounds: the len is 65025 but the index is 65025
+
+---- editor::combat::facility::training_facility::range_long stdout ----
+range Rifle mark=48 travel=36.062 raw=9500 hp=9500 hits=1
+range Rifle mark=480 travel=526.974 raw=0 hp=0 hits=0
+
+thread 'editor::combat::facility::training_facility::range_long' (22320) panicked at src\editor\combat\facility.rs:1209:21:
+assertion failed: (shot.distance - f32::from(n)).abs() < 14.
+
+
+failures:
+    editor::combat::facility::training_facility::range_long
+    menu::valley_thumbnail
+    sound_print::survival_materials_and_energy
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 389 filtered out; finished in 0.41s
+
+error: test failed, to rerun pass `--lib`

@@ -1,0 +1,26 @@
+timer=120 edit=Some(0)
+G Vec2(230.0, 21.0) rev=1 posts=16 Some(Post { points: [[144, 56]], radius: 14, cycle: false })
+R Vec2(230.0, 21.0) rev=2 posts=16 Some(Post { points: [[140, 51]], radius: 14, cycle: false })
+D Vec2(230.0, 21.0) rev=3 posts=16 Some(Post { points: [[144, 56]], radius: 14, cycle: false })
+X Vec2(230.0, 21.0) rev=4 posts=0 None
+N Vec2(230.0, 21.0) rev=5 posts=1 None
+left Vec2(235.66667, 21.0) rev=6 posts=1 None
+wheel Vec2(235.66667, 21.0) rev=7 posts=1 None
+N Vec2(246.33333, 21.0) rev=8 posts=2 Some(Post { points: [[38, 12]], radius: 10, cycle: false })
+N Vec2(254.0, 21.0) rev=9 posts=3 Some(Post { points: [[38, 12]], radius: 10, cycle: false })
+del Vec2(254.0, 21.0) rev=10 posts=2 Some(Post { points: [[38, 12]], radius: 10, cycle: false })
+left Vec2(246.33333, 21.0) rev=10 posts=2 Some(Post { points: [[38, 12]], radius: 10, cycle: false })
+right Vec2(249.66667, 21.0) rev=11 posts=2 Some(Post { points: [[38, 12], [43, 12]], radius: 10, cycle: false })
+right Vec2(249.66667, 24.0) rev=12 posts=2 Some(Post { points: [[38, 12], [43, 12], [43, 17]], radius: 10, cycle: false })
+right Vec2(250.33333, 24.666666) rev=13 posts=2 Some(Post { points: [[38, 12], [43, 12], [43, 17], [43, 18]], radius: 10, cycle: false })
+Z Vec2(250.33333, 24.666666) rev=14 posts=2 Some(Post { points: [[38, 12], [43, 12], [43, 17]], radius: 10, cycle: false })
+shift-left Vec2(251.0, 21.0) rev=15 posts=2 Some(Post { points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: false })
+L Vec2(251.0, 21.0) rev=16 posts=2 Some(Post { points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: true })
+L Vec2(251.0, 21.0) rev=17 posts=2 Some(Post { points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: false })
+L Vec2(251.0, 21.0) rev=18 posts=2 Some(Post { points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: true })
+F5 Vec2(230.0, 21.0) rev=18 posts=2 Some(Post { points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: true })
+X Vec2(230.0, 21.0) rev=19 posts=0 None
+F9 Vec2(230.0, 21.0) rev=20 posts=2 Some(Post { points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: true })
+timer=120 edit=None
+G Vec2(230.0, 21.0) rev=20 posts=2 Some(Post { points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: true })
+PASS private desktop input and preset round trip

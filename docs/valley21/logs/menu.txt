@@ -1,0 +1,15 @@
+peak_working_set_bytes 453775360 peak_pagefile_bytes 362704896
+render exit 0
+
+main Vec2(0.0, 0.0) Some(MainMenu)
+solo Vec2(240.0, 70.0) Some(Solo)
+kiln Vec2(70.0, 123.0) Some(Solo)
+training Vec2(70.0, 180.0) Some(Solo)
+delta Vec2(70.0, 68.0) Some(Solo)
+start Vec2(370.0, 232.0) None
+edit Vec2(86.0, 112.0) None
+back Vec2(86.0, 112.0) None
+pause Vec2(0.0, 0.0) Some(Pause(PauseContext { online: false, is_skirmish: false }))
+leave Vec2(240.0, 177.0) Some(Pause(PauseContext { online: false, is_skirmish: false }))
+confirm Vec2(175.0, 173.0) Some(MainMenu)
+returned Vec2(0.0, 0.0) Some(MainMenu)

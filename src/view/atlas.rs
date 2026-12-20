@@ -45,6 +45,16 @@ pub fn bounds(r: Rect) -> Rect {
 pub fn input(g: &mut Game, open: bool, p: Vec2, i: usize) -> Option<[f32; 2]> {
     let r = if g.drill().is_some() { TRAIN } else { FIELD };
     let b = g.battle.as_mut()?;
+    if open
+        && survival::DEBUG.contains(p)
+        && is_mouse_button_pressed(MouseButton::Left)
+        && let Some(round) = b
+            .survival
+            .as_mut()
+            .filter(|r| r.editable && b.prep_timer <= 0.)
+    {
+        round.debug_routes = !round.debug_routes;
+    }
     let m = b.marks.get_mut(i)?;
     let mut l = LENS.get();
     if open && r.contains(p) {

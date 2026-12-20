@@ -305,6 +305,9 @@ impl OnlineMatchState {
         if let Some(b) = game.battle.as_mut() {
             b.enable_server_authoritative();
             if let (Some(round), Some([a, c, focus])) = (&mut b.survival, init.survival_geometry) {
+                // A network client must wait for the host-only plan before drawing routes.
+                round.editable = false;
+                round.posts.clear();
                 round.rich = [a, c].map(Vec2::from_array);
                 round.focus = Vec2::from_array(focus);
                 // The client only displays the authority's nearby drops.
@@ -547,6 +550,8 @@ impl OnlineMatchState {
 
         // Sync snapshot into shadow Game + Battle
 
+        let elapsed=(snap.time-self.game.time).clamp(0.,0.25);
+        self.game.advance_sparks(elapsed);
         self.game.time = snap.time;
         if snap.match_ended {
             self.game.phase = if snap.winner_team == Some(my_team) {
@@ -582,6 +587,9 @@ impl OnlineMatchState {
             b.prep_timer = snap.prep_timer;
             if let Some(round) = &mut b.survival {
                 round.online_alive = Some(snap.alive_count);
+                round.warnings.clone_from(&snap.warnings);
+                round.guard_positions.clone_from(&snap.guard_positions);
+                round.editable = snap.guard_plan.is_some() || !snap.guard_positions.is_empty();
                 if let Some((rev,posts))=&snap.guard_plan && *rev>=round.revision {
                     round.posts.clone_from(posts);
                     round.revision=*rev;
@@ -660,6 +668,16 @@ impl OnlineMatchState {
                 let tx = i32::from(dtile.x);
                 let ty = i32::from(dtile.y);
                 if tx >= 0 && ty >= 0 && (tx as usize) < SIDE && (ty as usize) < SIDE {
+                    let tile=ivec2(tx,ty);
+                    let pos=crate::editor::board::center(tile);
+                    if b.survival.is_some() && b.obstacle_hp(tile)>dtile.hp && self.local_pred_pos.distance(pos)<320. {
+                        crate::game::burst(&mut self.game.sparks,pos,crate::game::SparkKind::Dust,if dtile.hp==0 {14}else{5});
+                        audio.play_cue(SoundCue::BulletWallHit{pos},self.local_pred_pos,now_clock);
+                    }
+                    if dtile.hp==0 && b.board.cell_kind(tile).destructible(){
+                        b.board.set_cell(tile,CellKind::Floor);
+                        b.board_version=b.board_version.wrapping_add(1);
+                    }
                     b.obstacle_hp[ty as usize * SIDE + tx as usize] = dtile.hp;
                 }
             }
@@ -3099,7 +3117,7 @@ impl OnlineController {
                         &ms.tuning,
                         &ms.profiles,
                     );
-                    bf.patrol.alert=nf.alert; bf.diving=nf.diving; bf.oxygen=nf.oxygen;
+                    bf.patrol.percent=nf.alert_percent; bf.patrol.alert=nf.alert; bf.diving=nf.diving; bf.oxygen=nf.oxygen;
                     bf.sync_remote_arm(&nf);
                     bf.remote_pose = Some(crate::weapon::HeldPose {
                         offset: vec2(nf.pose[0], nf.pose[1]),
@@ -3215,6 +3233,7 @@ impl OnlineController {
         let bolts = ms.game.crossbow_bolts.len();
         let throws = ms.game.training_throws.len();
         ms.flights.draw_frame(&mut ms.game, dt, ms.init.local_slot);
+        audio.patrol_alarm(&ms.game);
         view::draw_match(
             canvas_camera,
             base_zoom,

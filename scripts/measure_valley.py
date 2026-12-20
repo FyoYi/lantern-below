@@ -1,4 +1,4 @@
-import os,ctypes as c,subprocess as sp,sys,time,glob
+import os,ctypes as c,subprocess as sp,sys,time
 from ctypes import wintypes as w
 import tempfile
 for var, sub in [('APPDATA','isolated'), ('LOCALAPPDATA','local')]:
@@ -30,7 +30,7 @@ if sys.argv[1]=='server':
   print('Windows Job process memory limit',1<<30,flush=True)
   time.sleep(.35)
   assert p.poll() is None
-  test=max(glob.glob('target/release/build/lantern-below/*/out/lantern_below-*.exe'),key=os.path.getmtime)
+  test=os.path.abspath(sys.argv[2]);assert os.path.isfile(test) and os.path.basename(test).startswith('lantern_below-')
   r=sp.run([test,'grass_loopback','--nocapture'],env=env,timeout=50)
   metrics(int(p._handle))
   sys.exit(r.returncode)

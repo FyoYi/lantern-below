@@ -1176,6 +1176,8 @@ mod training_facility {
                         pointer,
                         DT,
                     );
+                    // Project the actual plate at its marked distance for muzzle convergence.
+                    let pointer = view.pixel_aligned().screen_at(datum() - Vec2::Y * crate::weapon::GRIP_HEIGHT);
                     let fire = frame == 110;
                     if fire {
                         assert!(g.player.carbine.aim.ready());

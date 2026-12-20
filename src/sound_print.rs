@@ -767,7 +767,11 @@ fn survival_materials_and_energy() {
         delta,
     };
     let mut b = delta::map().board;
-    let t = ivec2(20, 28);
+    let t = *delta::doors().iter().find(|&&t| !b.wall(t-IVec2::Y) && !b.wall(t+IVec2::Y)).unwrap();
+    let site = |key| {
+        let i = delta::map().art.iter().position(|&a| a == key).unwrap();
+        ivec2((i % delta::N) as i32, (i / delta::N) as i32)
+    };
     let a = center(t - IVec2::Y);
     let z = center(t + IVec2::Y);
     let event = SoundEvent::new(None, z, SoundKind::Gunshot);
@@ -782,10 +786,10 @@ fn survival_materials_and_energy() {
         StoneLow, StoneHigh, StoneLow, StoneHigh, WoodHigh, StoneHigh, Boundary,
     ] {
         let t = match losses.len() {
-            2 => ivec2(14, 28),
-            3 => ivec2(22, 28),
-            4 => ivec2(20, 28),
-            _ => ivec2(8, 8),
+            2 => site(b't'),
+            3 => site(b'G'),
+            4 => t,
+            _ => site(b'i'),
         };
         b.set_cell(t, k);
         losses.push(transmission(&b, center(t - IVec2::X), center(t)));

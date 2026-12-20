@@ -749,7 +749,7 @@ mod tests {
                     let before=cs.iter().map(|p|p.latest_snapshot.as_ref().unwrap().prep_timer).collect::<Vec<_>>();
                     assert!(before.iter().all(|&t|t>0.&&t<=20.));
                     cs[0].send(&plan);
-                    until(cs,|c|c.iter().all(|peer|peer.latest_snapshot.as_ref().is_some_and(|s|s.guard_plan.as_ref().is_some_and(|(v,p)|*v==revision&&p==&posts))));
+                    until(cs,|c|c.iter().enumerate().all(|(i,peer)|peer.latest_snapshot.as_ref().is_some_and(|s|s.prep_timer>117. && if i==0 {s.guard_plan.as_ref().is_some_and(|(v,p)|*v==revision&&p==&posts)} else {s.guard_plan.is_none() && s.guard_positions.is_empty()})));
                     for peer in cs.iter() {
                         let snap = peer.latest_snapshot.as_ref().unwrap();
                         println!("timer before {before:?} slot={} after {}",snap.local_slot,snap.prep_timer);
@@ -1215,10 +1215,15 @@ mod tests {
                                 .as_ref()
                                 .is_some_and(|s| s.local_ammo > 0)
                         });
-                        // Move to a clear firing position adjacent to the nearest reachable pane.
+                        // Shoot both a real furnishing and a pane from a reachable firing lane.
+                        let furnishings=delta::map().art.iter().enumerate()
+                            .filter(|(_,key)| b"bcB".contains(key))
+                            .map(|(i,_)|ivec2((i%delta::N) as i32,(i/delta::N) as i32))
+                            .collect::<Vec<_>>();
                         let mut tile = cell(ammo.pos);
+                        for (wood,targets) in [(true,furnishings.as_slice()),(false,delta::panes())] {
                         let from = b.board.distances(tile);
-                        let (pane, goal) = delta::panes()
+                        let (pane, goal) = targets
                             .iter()
                             .flat_map(|&p| {
                                 [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].map(move |v| (p, p + v * 2))
@@ -1259,6 +1264,7 @@ mod tests {
                                 done
                             });
                         }
+                        let start_shots=cs[0].latest_snapshot.as_ref().unwrap().local_shots;
                         let aim = (pane - goal).as_vec2().normalize();
                         // Turn and settle before firing. A single close-range shot from one
                         // tile away can start beyond the sill with a long muzzle.
@@ -1284,12 +1290,12 @@ mod tests {
                             for c in cs.iter_mut() {
                                 c.poll();
                             }
-                            if cs[0].latest_snapshot.as_ref().unwrap().local_shots > 0 {
+                            if cs[0].latest_snapshot.as_ref().unwrap().local_shots > start_shots {
                                 break;
                             }
                         }
                         let snap = cs[0].latest_snapshot.as_ref().unwrap();
-                        assert!(snap.local_shots > 0);
+                        assert!(snap.local_shots > start_shots);
                         println!(
                             "UDP walked to {tile:?}, took {} once, fired {} shots, ammo {}, payload {}",
                             gun.id,
@@ -1297,6 +1303,17 @@ mod tests {
                             snap.local_ammo,
                             encode_packet(snap).unwrap().len()
                         );
+                        if wood {
+                            let synced=|p:&NetClient|p.latest_snapshot.as_ref().is_some_and(|s|
+                                s.damaged_tiles.iter().any(|d|d.x==pane.x as i16 && d.y==pane.y as i16 && d.hp==0));
+                            until(cs,|c|c.iter().all(synced));
+                            let mut late=NetClient::connect(addr).unwrap();
+                            late.join_as(code.clone(),"late-wood".into(),0,true);
+                            until(std::slice::from_mut(&mut late),|c|synced(&c[0]));
+                            println!("LAN={lan} furniture {pane:?} destroyed, synced both players, observer and late spectator");
+                            late.leave_room();
+                            continue
+                        }
                         let id = b.board.pane_id(pane).unwrap() as u16;
                         let synced = |p: &NetClient| p.latest_snapshot.as_ref().is_some_and(|s|
                             s.shattered.iter().any(|&(pane,_)|pane==id));
@@ -1309,6 +1326,7 @@ mod tests {
                             "LAN={lan} pane {pane:?} synced to both players, observer and late spectator"
                         );
                         late.leave_room();
+                        }
                         cs[0].host_return_lobby();
                         until(cs, |c| c.iter().all(|p| p.pending_return_lobby));
                     }

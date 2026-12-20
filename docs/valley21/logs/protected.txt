@@ -1,0 +1,16 @@
+running 7 tests
+test editor::board::tests::valley_legacy_coordinates ... ok
+test game::sight_projection_matrix ... h=0 signed error=-0.00000667572
+h=0 signed error=-0.00000667572
+h=0 signed error=0.0000052452087
+h=0 signed error=0.0000052452087
+h=8.25 signed error=0.0000026226044
+520 rays, worst=0.000015258789
+ok
+test hub::schema_export_modes ... ok
+test pixel_text::tests::cjk_font_params_single_atlas_bucket_and_exact_logical_size ... ok
+test profile::schema_safety ... ok
+test update::tests::version_and_rollback ... ok
+test view::atlas::survival_zoom_anchor ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 392 filtered out; finished in 0.32s

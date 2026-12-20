@@ -1731,6 +1731,7 @@ pub async fn run_client() {
 
         session.game.dev_overlay = gun_menu.overlay_options();
         session.game.with_render_pose(|render| {
+            game_audio.patrol_alarm(render);
             view::draw_match(
                 &mut canvas_camera,
                 base_zoom,

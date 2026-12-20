@@ -619,6 +619,7 @@ pub(crate) fn snapshot_fighter(i: usize, f: &crate::editor::combat::Fighter) -> 
     let pose = f.pose();
     NetFighter {
         alert:f.patrol.alert,
+        alert_percent:f.patrol.percent,
         diving: f.diving,
         oxygen: f.oxygen,
         rounds: f.ammo_and_cap().0 as u8,
@@ -661,7 +662,7 @@ pub(crate) fn snapshot_fighter(i: usize, f: &crate::editor::combat::Fighter) -> 
     }
 }
 
-fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMember) -> WorldSnapshot {
+fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, human: &HumanMember) -> WorldSnapshot {
     let b = &rm.battle;
     let ls = human.slot;
     let fog_of_war = fog_of_war
@@ -860,7 +861,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
     let damaged = |tile: IVec2| {
         let kind = b.board.cell_kind(tile);
         let hp = b.obstacle_hp(tile);
-        (kind.destructible() && hp > 0 && hp < kind.max_hp()).then_some(NetDamagedTile {
+        ((b.survival.is_some() && hp == 0) || (kind.destructible() && hp > 0 && hp < kind.max_hp())).then_some(NetDamagedTile {
             x: tile.x as i16, y: tile.y as i16, hp,
         })
     };
@@ -1001,7 +1002,9 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         },
         observing: followed.map(|(i, _)| i as u8),
         observe_ack: human.observe.0,
-        guard_plan:b.survival.as_ref().filter(|_|b.prep_timer>0.).map(|r|(r.revision,r.posts.clone())),
+        warnings: if b.survival.is_some() && !human.spectator {b.guard_warnings(ls)} else {vec![]},
+        guard_positions: if host && b.survival.is_some() && b.prep_timer<=0. {b.patrol_positions()}else{vec![]},
+        guard_plan:b.survival.as_ref().filter(|_|host && b.prep_timer>0.).map(|r|(r.revision,r.posts.clone())),
         deploy_ack: rm.deploy_seq[ls],
         alive_count: b.survivors() as u8,
         inventory_ack: human.inventory_seq,
@@ -2038,7 +2041,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                 let fog_on = room.config.fog_of_war;
                 if rm.tick.is_multiple_of(SNAPSHOT_EVERY_TICKS) {
                     for h in &room.humans {
-                        let snap = build_snapshot_for_human(fog_on, rm, h);
+                        let snap = build_snapshot_for_human(h.addr == room.host_addr, fog_on, rm, h);
                         send_pkt(&socket, h.addr, &ServerPacket::Snapshot(snap));
                     }
                     rm.recent_sounds.clear();
@@ -2128,4 +2131,46 @@ fn close_lan(socket: &UdpSocket, players: &HashMap<SocketAddr, String>) {
     for addr in players.keys() {
         for _ in 0..3 { send_pkt(socket, *addr, &closed); }
     }
+}
+
+#[test]
+fn valley_private_warning_and_furniture_snapshot() {
+    use crate::editor::{board::center,combat::{guards::FIRST,survival}};
+    let mut world=Box::new(crate::game::Game::for_map(survival::solo()));
+    let b=world.battle.as_mut().unwrap();
+    b.set_human_spawn_choice(crate::editor::combat::SpawnChoice::Point(0));
+    b.request_human_respawn();
+    world.update(1./60.,Default::default());
+    let mut rm=RunningMatch {
+        deploy_seq:[0;MAX_SLOTS],match_id:1,starts:vec![],paths:VecDeque::new(),
+        shot_count:[0;MAX_SLOTS],battle:MatchWorld(world),tick:1,next_event_id:0,
+        event_ring:VecDeque::new(),recent_sounds:vec![],prev_kill_count:0,ended:false
+    };
+    let h=HumanMember{
+        valley_v2:true,spectator:false,addr:"127.0.0.1:1".parse().unwrap(),slot:0,
+        name:String::new(),skin:0,team:0,ready:true,last_seen:Instant::now(),ping_ms:0,
+        observe:(0,None),inventory_seq:0,last_input_seq:0,motion:Default::default(),
+        pending_jump:0,input_time:Instant::now(),last_ack_event_id:0
+    };
+    let t=ivec2(30,51);
+    assert_eq!(rm.battle.damage_obstacle(t,1),(true,false));
+    let damaged=build_snapshot_for_human(false,true,&rm,&h);
+    assert!(damaged.damaged_tiles.iter().any(|d| d.x==30 && d.y==51 && d.hp>0));
+    assert_eq!(rm.battle.damage_obstacle(t,100000),(true,true));
+    let me=rm.battle.fighters[0].as_mut().unwrap();
+    me.pos=center(ivec2(31,45));
+    let guard=rm.battle.fighters[FIRST].as_mut().unwrap();
+    guard.pos=center(ivec2(31,36));
+    guard.patrol.target=Some(0);
+    guard.patrol.alert=3;
+    guard.patrol.percent=85;
+    let packet=ServerPacket::Snapshot(build_snapshot_for_human(false,true,&rm,&h));
+    let bytes=encode_packet(&packet).unwrap();
+    let Some(ServerPacket::Snapshot(s))=decode_packet(&bytes) else{panic!()};
+    assert_eq!(s.warnings,[(0,12,85)]);
+    assert!(!s.fighters.iter().any(|f|usize::from(f.slot)==FIRST));
+    assert!(s.guard_positions.is_empty() && s.guard_plan.is_none());
+    assert!(s.damaged_tiles.iter().any(|d|d.x==30 && d.y==51 && d.hp==0));
+    assert!(!build_snapshot_for_human(true,true,&rm,&h).guard_positions.is_empty());
+    assert!(rm.battle.guard_warnings(1).is_empty());
 }

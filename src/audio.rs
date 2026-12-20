@@ -36,6 +36,8 @@ impl SoundBank {
 }
 
 pub struct GameAudio {
+    alarms: Vec<Sound>,
+    warning_stages: [u8;16],
     spatial: Vec<Sound>,
     water_gate: WaterGate,
     pub volume: u8,
@@ -160,7 +162,12 @@ impl GameAudio {
                 spatial.push(load(&pan_wav(src, i as f32 / 4.)).await);
             }
         }
+        let mut alarms=Vec::new();
+        for stage in 1..=3 {
+            alarms.push(load(&alarm_wav(stage)).await);
+        }
         Self {
+            alarms,warning_stages:[0;16],
             spatial,
             water_gate: WaterGate::default(),
             volume,
@@ -273,6 +280,21 @@ impl GameAudio {
         }
     }
 
+    pub fn patrol_alarm(&mut self, game:&crate::game::Game) {
+        let mut stages=[0;16];
+        let mut play=0;
+        if let Some(b)=&game.battle {
+            for (i,_,pct) in b.local_warnings(){
+                let stage=match pct {0..=33=>1,34..=66=>2,_=>3};
+                if let Some(v)=stages.get_mut(i as usize) {
+                    *v=stage;
+                    if stage>self.warning_stages[i as usize]{play=play.max(stage);}
+                }
+            }
+        }
+        self.warning_stages=stages;
+        if play>0 {emit(&self.alarms[play as usize-1],self.effective_gain());}
+    }
     pub fn effective_gain(&self) -> f32 {
         if self.muted {
             0.0
@@ -585,6 +607,15 @@ async fn load(bytes: &[u8]) -> Sound {
     load_sound_from_bytes(bytes)
         .await
         .expect("embedded game audio")
+}
+
+fn alarm_wav(stage:usize)->Vec<u8> {
+            let samples:Vec<_>=(0..stage*6100).map(|i| {
+                let t=(i%6100) as f32/44100.;
+                (t*std::f32::consts::TAU*(590.+stage as f32*175.+t*950.)).sin()
+                    *(t*180.).min(1.)*(1.-t*9.).max(0.)*0.82
+            }).collect();
+    encode_mono_wav(&samples)
 }
 
 fn encode_mono_wav(samples: &[f32]) -> Vec<u8> {
@@ -1040,6 +1071,18 @@ mod tests {
         ("ui_click.wav", UI_CLICK),
     ];
 
+    #[test]
+    fn valley_alarm_stages(){
+        for n in 1..=3 {
+            let wav=super::alarm_wav(n);
+            assert_valid_pcm_wav("guard",&wav);
+            assert_eq!(wav.len(),44+2*6100*n);
+            for pulse in wav[44..].chunks_exact(12200){
+                let peak=pulse.chunks_exact(2).map(|s|i16::from_le_bytes([s[0],s[1]]).unsigned_abs()).max().unwrap();
+                assert!(peak>20000);
+            }
+        }
+    }
     fn assert_valid_pcm_wav(name: &str, bytes: &[u8]) {
         assert!(bytes.len() > 44, "{name}: file too short");
         assert_eq!(&bytes[0..4], b"RIFF", "{name}: missing RIFF");

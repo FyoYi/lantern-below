@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 20;
+pub const PROTOCOL_VERSION: u16 = 21;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -621,6 +621,7 @@ pub const F_FACING_LEFT: u8 = 1 << 6;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetFighter {
     pub alert:u8,
+    pub alert_percent:u8,
     pub diving: bool,
     pub oxygen: f32,
     pub rounds: u8,
@@ -1008,6 +1009,9 @@ pub struct LocalMotion {
 pub struct WorldSnapshot {
     pub observing: Option<u8>,
     pub observe_ack: u32,
+    // Target-only bearing in 16 sectors. No hidden entity or distance.
+    pub warnings: Vec<(u8,u8,u8)>,
+    pub guard_positions: Vec<[f32;2]>,
     pub guard_plan:Option<(u32,Vec<crate::editor::combat::guards::Post>)>,
     pub deploy_ack: u32,
     pub alive_count: u8,

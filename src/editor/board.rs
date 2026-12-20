@@ -834,16 +834,23 @@ impl Board {
     pub fn blocked(&self, p: Vec2, radius: f32) -> bool {
         self.body_blocked(p, radius, 0.)
     }
+    fn vaultable_furniture(&self,t:IVec2)->bool {
+        self.side()==super::delta::N && self.in_bounds(t) && self.cell_kind(t)==CellKind::WoodLow
+            && b"bcVCFEL".contains(&super::delta::art(t.x,t.y))
+    }
     pub fn sill_landing(&self, pos: Vec2, start: Vec2, radius: f32) -> Option<Vec2> {
         let lo = cell(pos - radius);
         let hi = cell(pos + radius);
         for y in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let t = ivec2(x, y);
-                if !self.broken_pane(t) {
+                if !self.broken_pane(t) && !self.vaultable_furniture(t) {
                     continue;
                 }
-                let axis = if self.wall(t + IVec2::X) {
+                let axis = if self.vaultable_furniture(t) {
+                    let d=(pos-start).abs();
+                    if d.x>d.y {Vec2::X}else{Vec2::Y}
+                } else if self.wall(t + IVec2::X) {
                     Vec2::Y
                 } else {
                     Vec2::X
@@ -863,7 +870,7 @@ impl Board {
     pub fn body_blocked(&self, p: Vec2, radius: f32, height: f32) -> bool {
         let a = cell(p - radius);
         let b = cell(p + radius);
-        (a.y..=b.y).any(|y| (a.x..=b.x).any(|x| self.wall(ivec2(x, y)) && !(height > 0. && self.broken_pane(ivec2(x, y)))))
+        (a.y..=b.y).any(|y| (a.x..=b.x).any(|x| self.wall(ivec2(x, y)) && !(height > 0. && (self.broken_pane(ivec2(x, y)) || self.vaultable_furniture(ivec2(x,y))))))
     }
 
     fn flight_cell(&self, p: IVec2) -> CellKind {

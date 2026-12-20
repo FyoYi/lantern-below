@@ -2,6 +2,14 @@ use super::*;
 use crate::editor::board::center;
 const ORIGIN: Vec2 = Vec2::new(222., 13.);
 pub(super) const SIDE: f32 = 244.;
+const EDIT: Rect = Rect::new(22., 102., 174., 22.);
+const PREVIEW: Rect = Rect::new(22., 129., 174., 20.);
+pub(super) const DEBUG: Rect = Rect::new(28., 174., 176., 22.);
+fn button(r: Rect, title: &str) {
+    draw_vgrad_rect(r, PANEL_TOP, PANEL_BOT);
+    draw_hairline_rect(r, GOLD);
+    label_shadow(title, r.x + 6., r.y + 4., 0.76, GOLD);
+}
 const CONFIRM: Rect = Rect::new(22., 211., 174., 28.);
 pub(super) fn confirm(p: Vec2) -> bool {
     CONFIRM.contains(p)
@@ -38,16 +46,41 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache)
     );
     if round.edit.is_some() {
         cache.draw_terrain(game, b, ORIGIN, SIDE, true);
+        button(EDIT, "[G] 返回落点选择");
         draw_posts(b);
         return;
     }
     if round.editable {
-        label_shadow("[G] 编辑卫兵部署", 23., 101., 0.72, GOLD);
+        button(EDIT, "[G] 编辑卫兵部署与巡逻路线");
+        button(
+            PREVIEW,
+            if round.preview {
+                "[开] 卫兵防区与路线"
+            } else {
+                "[关] 卫兵防区与路线"
+            },
+        );
+        label_shadow(
+            "橙圈 驻守    青线 巡逻    白点 卫兵",
+            23.,
+            155.,
+            0.66,
+            IVORY,
+        );
+    } else {
+        label_shadow("空手出发，进屋搜集装备", 23., 123., 0.75, IVORY);
     }
-    label_shadow("全图盲选，同区错位降落", 23., 114., 0.73, IVORY);
-    label_shadow("全员确认开始，超时自动分配", 23., 129., 0.73, MUTED);
-    label_shadow("空手出发，进屋搜集装备", 23., 150., 0.73, IVORY);
-    label_shadow("留在安全区，活到最后", 23., 165., 0.73, IVORY);
+    label_shadow(
+        if round.online_alive.is_none() {
+            "点击圆点选择落点，确认后出发"
+        } else {
+            "点击落点，确认后等待其他玩家"
+        },
+        23.,
+        171.,
+        0.68,
+        MUTED,
+    );
     let (ready, total) = b.prep_ready_counts();
     label_shadow(
         &format!("已确认  {ready} / {total}       红色为富区"),
@@ -85,6 +118,9 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache)
     label_shadow(&msg, 109. - width(&msg, 0.9) * 0.5, 218., 0.9, AQUA);
     cache.draw_terrain(game, b, ORIGIN, SIDE, true);
 
+    if round.editable && round.preview {
+        routes(b, ORIGIN, SIDE, false);
+    }
     let hover = point(b, p);
     for i in 0..b.spawn_points.len() {
         let at = project(b, i);
@@ -264,6 +300,29 @@ pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2) {
 }
 
 #[test]
+fn valley_guard_buttons() {
+    let mut g = Game::for_map(crate::editor::combat::survival::solo());
+    let b = g.battle.as_mut().unwrap();
+    let click = |b: &mut Battle, button: Rect| {
+        edit_frame(
+            b,
+            button.center(),
+            |_| false,
+            |m| m == MouseButton::Left,
+            false,
+            0.,
+            None,
+        )
+    };
+    assert!(b.survival.as_ref().unwrap().preview && !b.survival.as_ref().unwrap().debug_routes);
+    assert!(click(b, PREVIEW));
+    assert!(!b.survival.as_ref().unwrap().preview);
+    assert!(click(b, EDIT) && b.survival.as_ref().unwrap().edit.is_some());
+    assert!(click(b, EDIT) && b.survival.as_ref().unwrap().edit.is_none());
+    b.survival.as_mut().unwrap().editable = false;
+    assert!(!click(b, EDIT) && !click(b, PREVIEW));
+}
+#[test]
 fn survival_click_targets() {
     let p = crate::profile::Profile::legacy();
     let g = Game::with_tuning(
@@ -296,7 +355,7 @@ fn draw_posts(b: &Battle) {
     .iter()
     .enumerate()
     {
-        label_shadow(line, 22., 111. + j as f32 * 15., 0.72, IVORY);
+        label_shadow(line, 22., 128. + j as f32 * 14., 0.72, IVORY);
     }
     label_shadow(
         &format!("卫兵  {}/16", r.posts.len()),
@@ -439,7 +498,11 @@ fn edit_frame(
     if !r.editable || b.prep_timer <= 0. {
         return false;
     }
-    if pressed(KeyCode::G) {
+    if clicked(MouseButton::Left) && PREVIEW.contains(p) && r.edit.is_none() {
+        r.preview = !r.preview;
+        return true;
+    }
+    if pressed(KeyCode::G) || clicked(MouseButton::Left) && EDIT.contains(p) {
         return toggle_editor(b);
     }
     let Some(mut k) = r.edit else { return false };
@@ -667,4 +730,92 @@ fn guard_editor_input() {
     for clear in [false, true] {
         exercise_editor(137, clear);
     }
+}
+
+pub(super) fn debug_button(b: &Battle) {
+    if let Some(r) = b.survival.as_ref().filter(|r| r.editable) {
+        button(
+            DEBUG,
+            if r.debug_routes {
+                "[开] 卫兵路线 · 白点为当前位置"
+            } else {
+                "[关] 显示卫兵点位与巡逻路线"
+            },
+        );
+    }
+}
+pub(super) fn routes(b: &Battle, origin: Vec2, extent: f32, live: bool) {
+    let Some(r) = b
+        .survival
+        .as_ref()
+        .filter(|r| r.editable && (!live || r.debug_routes))
+    else {
+        return;
+    };
+    let project = |p| origin + p * (extent / b.board.size());
+    for post in &r.posts {
+        let at = |i| project(center(post.tile(i)));
+        let p = at(0);
+        let c = if post.points.len() > 1 { AQUA } else { CORAL };
+        let radius = post.radius as f32 * extent / b.board.side() as f32;
+        for (width, col) in [(2., INK), (1., c)] {
+            draw_circle_lines(p.x, p.y, radius, width, col);
+            for j in 1..post.points.len() + usize::from(post.cycle) {
+                let a = at(j - 1);
+                let z = at(j % post.points.len());
+                if a != z {
+                    draw_line(a.x, a.y, z.x, z.y, width, col);
+                }
+            }
+        }
+        draw_circle(p.x, p.y, 2.6, INK);
+        draw_circle(p.x, p.y, 1.7, if live { c } else { IVORY });
+    }
+    if live {
+        let positions = if r.online_alive.is_some() {
+            r.guard_positions.clone()
+        } else {
+            b.patrol_positions()
+        };
+        for q in positions {
+            let p = project(Vec2::from_array(q));
+            draw_circle(p.x, p.y, 2.8, INK);
+            draw_circle(p.x, p.y, 1.8, WHITE);
+        }
+    }
+}
+
+pub(super) fn warning_hud(b: &Battle, view: MapView, time: f32) {
+    let Some(me) = b.human() else { return };
+    let mut stack = [0; 16];
+    for (_, sector, percent) in b.local_warnings() {
+        let dir = Vec2::from_angle(sector as f32 * std::f32::consts::TAU / 16.);
+        let d = (view.screen_at(me.pos + dir * 100.) - view.screen_at(me.pos)).normalize_or_zero();
+        let lane = &mut stack[sector as usize];
+        let extent = 1. / (d.abs() / vec2(214., 102.)).max_element().max(0.001);
+        let p = vec2(240., 135.) + d * (extent - (*lane as f32 * 23.).min(69.));
+        *lane += 1;
+        warning(p, percent, time);
+        let tip = p + d * 17.;
+        draw_triangle(
+            tip,
+            tip - d * 6. + d.perp() * 4.,
+            tip - d * 6. - d.perp() * 4.,
+            IVORY,
+        );
+    }
+}
+pub(super) fn warning(p: Vec2, percent: u8, time: f32) {
+    let c = match percent {
+        0..=33 => GOLD,
+        34..=66 => color_u8!(255, 135, 32, 255),
+        _ => CORAL,
+    };
+    let pulse = (time * if percent > 66 { 26. } else { 10. }).sin();
+    draw_circle(p.x, p.y, 9. + pulse, INK);
+    draw_circle_lines(p.x, p.y, 9. + pulse, 1.5, c);
+    rect(p.x - 1.5, p.y - 6., 3., 7., c);
+    rect(p.x - 1.5, p.y + 3., 3., 3., c);
+    rect(p.x - 12., p.y + 10., 24., 4., INK);
+    rect(p.x - 11., p.y + 11., 22. * percent as f32 / 100., 2., c);
 }

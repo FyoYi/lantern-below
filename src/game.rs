@@ -2660,12 +2660,7 @@ impl Game {
             }
         }
 
-        for spark in &mut self.sparks {
-            spark.life -= dt;
-            spark.pos += spark.velocity * dt;
-            spark.velocity *= 1.0 - dt * 3.0;
-        }
-        self.sparks.retain(|spark| spark.life > 0.0);
+        self.advance_sparks(dt);
 
         if active {
             let now_in_smoke = self.active_grenades().point_in_smoke(self.player.pos);
@@ -3363,6 +3358,15 @@ impl Game {
         if let Some(pos) = volley.wall_hit {
             self.sounds.push(SoundCue::BulletWallHit { pos });
         }
+    }
+
+    pub(crate) fn advance_sparks(&mut self,dt:f32) {
+        for spark in &mut self.sparks {
+            spark.life -= dt;
+            spark.pos += spark.velocity * dt;
+            spark.velocity *= 1.0 - dt * 3.0;
+        }
+        self.sparks.retain(|spark| spark.life > 0.0);
     }
 
     fn damage_skirmish_obstacle(&mut self, tile: IVec2, damage: u32) {
@@ -4976,7 +4980,7 @@ fn damage_points(
     true
 }
 
-fn burst(sparks: &mut Vec<Spark>, pos: Vec2, kind: SparkKind, count: usize) {
+pub(crate) fn burst(sparks: &mut Vec<Spark>, pos: Vec2, kind: SparkKind, count: usize) {
     for _ in 0..count {
         let angle = rand::gen_range(0.0, std::f32::consts::TAU);
         let speed = rand::gen_range(9.0, 48.0);

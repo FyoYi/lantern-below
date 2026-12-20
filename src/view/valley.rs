@@ -26,13 +26,16 @@ pub fn swatch(side: usize, x: i32, y: i32) -> Color {
         b'H' | b'J' => 0xe29861,
         b'G' => 0x86e2e3,
         b'd' => 0xffbf43,
-        b'i' | b'c' | b'b' => 0x593c34,
+        b'i' | b'A' | b'B' | b'c' | b'b' => 0x593c34,
         b'f' => 0xc69d40,
         _ => 0x45654b,
     })
 }
 pub fn ground(side: usize, p: IVec2) {
-    let a = material(side, p.x, p.y);
+    let a = match material(side,p.x,p.y) {
+        b'V'|b'C'|b'F'|b'L'|b'E'|b'Q' if side==384 => b'p',
+        key=>key,
+    };
     let x = p.x as f32 * 32.;
     let y = p.y as f32 * 32.;
     let mut seed = (p.x * 541 + p.y * 367) as u32;
@@ -73,31 +76,9 @@ pub fn ground(side: usize, p: IVec2) {
             }
             r(rand(15), rand(28), 10., 1., 0x9cdadc);
             if !deep {
-                // Shoals follow the shore, with long clear stretches between gravel fans.
-                let bank = [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].iter().any(|d| {
-                    let q = p + *d;
-                    q.min_element() >= 0
-                        && q.max_element() < side as i32
-                        && !matches!(material(side, q.x, q.y), b'W' | b'~' | b'=')
-                });
-                let patch = ((p.x + 2 * p.y).div_euclid(5) + p.x.div_euclid(4) * 3).rem_euclid(5);
-                if rand(10)
-                    < if bank {
-                        7.
-                    } else if patch == 0 {
-                        5.
-                    } else {
-                        1.
-                    }
-                {
-                    let (u, v) = (rand(11) + 2., rand(10) + 4.);
-                    for _ in 0..(2 + rand(4) as usize) {
-                        let (x, y, w) = (u + rand(12), v + rand(12), rand(5) + 3.);
-                        r(x, y + 2., w, 3., 0x326369);
-                        r(x, y, w, 3., if bank { 0xb5a77b } else { 0x8da794 });
-                        r(x + 1., y, w - 2., 1., 0xdcd1a4);
-                    }
-                }
+                let wave = rand(15);
+                r(wave, 8., 12., 1., 0xa4e6d2);
+                r(wave+9., 9., 6., 1., 0x8fcfc0);
             }
         }
         b'=' => {
@@ -122,7 +103,7 @@ pub fn ground(side: usize, p: IVec2) {
                 r(7., j, 2., 2., 0x272e31);
             }
         }
-        b'i' | b'd' | b'c' | b'b' => {
+        b'i' | b'A' | b'B' | b'd' | b'c' | b'b' => {
             r(0., 0., 32., 32., 0x3c2b28);
             for j in 0..4 {
                 let v = j as f32 * 8.;
@@ -311,52 +292,6 @@ pub fn ground(side: usize, p: IVec2) {
                         3.,
                         if a == b'g' { 0xf1cc64 } else { 0xa6be7a },
                     );
-                }
-            }
-            if side == 384 && a == b'p' && (p.x * 13 + p.y * 7).rem_euclid(11) == 0 {
-                // Small verge decorations are painted below actors and loose items.
-                match (p.x + 3 * p.y).rem_euclid(4) {
-                    0 => {
-                        for u in [2., 28.] {
-                            r(u, 6., 2., 19., 0x443429);
-                            r(u, 5., 2., 3., 0xb2895c);
-                        }
-                        r(2., 8., 28., 1., 0x493425);
-                        for (u, c) in [(5., 0x719898), (14., 0xd5c69c), (21., 0x985240)] {
-                            r(u, 9., 6., 8., c);
-                            r(u - 1., 9., 8., 3., c);
-                            r(u + 1., 9., 1., 7., 0xafac8b);
-                        }
-                    }
-                    1 => {
-                        r(3., 20., 24., 5., 0x463025);
-                        for (u, v) in [(4., 15.), (13., 15.), (8., 8.), (17., 8.)] {
-                            r(u, v, 9., 7., 0x523424);
-                            r(u + 1., v + 1., 7., 5., 0xd09853);
-                            r(u + 3., v + 2., 3., 3., 0x805432);
-                        }
-                    }
-                    2 => {
-                        for u in [7., 23.] {
-                            r(u, 14., 3., 12., 0x4b3027);
-                        }
-                        for v in [7., 12., 18.] {
-                            r(3., v, 26., 5., 0x4c3025);
-                            r(4., v, 24., 3., 0xb37a49);
-                            r(5., v, 22., 1., 0xe4ae6a);
-                        }
-                    }
-                    _ => {
-                        r(2., 19., 25., 6., 0x553b30);
-                        for u in [3., 14.] {
-                            r(u, 12., 10., 9., 0x954832);
-                            r(u - 1., 11., 12., 3., 0xd48450);
-                            r(u + 2., 6., 5., 6., 0x315338);
-                            r(u, 7., 4., 3., 0x6a883b);
-                            r(u + 6., 5., 4., 5., 0x61844c);
-                            r(u + 3., 4., 3., 3., 0xeace75);
-                        }
-                    }
                 }
             }
             if matches!(a, b's' | b'm') && !(side == 384 && p.y > 345 && a == b's') {
@@ -556,7 +491,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 r(13., 13., 6., 8., 0xffdb79);
             }
         }
-        b'b' | b'c' if side == 384 => dressing::furniture(p),
+        b'A' | b'B' | b'Q' | b'C' | b'V' | b'F' | b'E' | b'L' | b'b' | b'c' if side == 384 => dressing::furniture(p),
         b'b' => {
             r(0., 0., 32., 32., 0x392421);
             r(2., 0., 28., 32., 0xa06946);
@@ -568,6 +503,16 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
             } else {
                 r(2., 28., 28., 4., 0x6c4330);
             }
+        }
+        b'l' if side==384 && (p.x+3*p.y).rem_euclid(5)==0 => dressing::field_crate(p),
+        b'o' if side==384 && (p.x+7*p.y).rem_euclid(4)==0 => {
+            // Broken courses retain the same low stone collision footprint.
+            for (u,v,w) in [(0.,18.,16.),(16.,18.,16.),(1.,8.,10.),(11.,8.,20.),(4.,0.,14.)] {
+                r(u,v,w,12.,0x343a37);
+                r(u+1.,v,w-2.,9.,0x68746d);
+                r(u+1.,v,w-2.,3.,0xabb099);
+            }
+            r(4.,7.,8.,3.,0x748949);
         }
         b'l' => {
             r(0., 7., 32., 24., 0x202e27);
@@ -598,6 +543,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
         }
         _ => return false,
     }
+    super::draw_wood_damage(x,y,32.,b.obstacle_hp(p),b.board.cell_kind(p).max_hp());
     true
 }
 

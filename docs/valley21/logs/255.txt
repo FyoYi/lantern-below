@@ -1,0 +1,35 @@
+docs/ruins/delta/chart.py:25: assert len(g)==255 and all(len(r)==255 for r in g)
+docs/ruins/delta/chart.py:26: assert len(d[0])==sum(ground(x,y) for x in range(255) for y in range(255))
+docs/ruins/delta/chart.py:67:  txt(2680,485,'255 × 255 格    /    北 ↑',31)
+docs/ruins/moon/draw.py:136:        x0=x+255*i
+src/editor/board.rs:37:        255 => "255x255",
+src/editor/board.rs:751:        (self.side() >= 255 || (self.side() == 193 && m == b'd'))
+src/editor/board.rs:784:        if self.side() < 255 {
+src/editor/board.rs:878:            CellKind::Void if matches!(self.side(),193|255|384) => CellKind::Floor,
+src/editor/board.rs:1069:        for side in [193, 255, 384] {
+src/editor/board.rs:1079:                assert!(doors.iter().any(|p| p.x > 255 && p.y > 255));
+src/editor/combat/concealment.rs:97:        if !matches!(self.board.side(), 193 | 255 | 384) || dt <= 0. {
+src/editor/delta.rs:87:    cache.get_or_init(|| (0..255).flat_map(|y|(0..255).map(move |x|ivec2(x,y)))
+src/editor/delta.rs:88:        .filter(|p|material(255,p.x,p.y)==key).collect())
+src/editor/delta.rs:91:    if side==255 {legacy_sites(b'G')} else {panes()}
+src/editor/delta.rs:118:        255 => legacy_sites(b'd'),
+src/editor/delta.rs:149:    matches!(side, 193 | 255 | 384) && t.x >= 0 && t.y >= 0 && t.x < side as i32 && t.y < side as i32
+src/editor/delta.rs:154:    if side == 255 {
+src/editor/delta.rs:297:    legacy.side = 255;
+src/editor/delta.rs:497:    assert!(count(b"t")*255*255>5133*N*N);
+src/editor/delta.rs:498:    assert!(count(b"okl")*255*255>(1944+390+342)*N*N);
+src/editor/delta.rs:499:    assert!(count(b"fm")*255*255>(3349+1857)*N*N);
+src/editor/ui.rs:619:                    img.set_pixel(x as u32, y as u32, if matches!(side,193|255|384){crate::view::valley::swatch(side,x as i32,y as i32)}else{c});
+src/net/protocol.rs:652:    pub flash: u8, // 0..255
+src/online.rs:430:            if matches!(b.board.side(), 193 | 255 | 384) {
+src/online.rs:2017:                    let col = if matches!(pb.side(),193|255|384) {crate::view::valley::swatch(pb.side(),tx,ty)}else{match kind {
+src/online.rs:2847:            if switch_slot == 255 && !ms.ping_wheel.open && ms.game.player.scroll_cooldown <= 0. {
+src/view.rs:175:                        } else if matches!(side, 193 | 255 | 384) {
+src/view.rs:890:                    if !(game.battle.as_ref().is_some_and(|b|matches!(b.board.side(),193|255|384)&&valley::wall(b,tile))){barricade(tile, kind, hp, seed, game.time)}
+src/view.rs:1064:                            if !(game.battle.as_ref().is_some_and(|b| matches!(board.side(),193|255|384)&&valley::wall(b,tile))){barricade(tile, kind, hp, setup.seed, game.time);}
+src/view.rs:2317:            if matches!(board_side,193|255|384) {valley::ground(board_side as usize,tile);continue;}
+src/view/valley.rs:201:                } else if side >= 255 {
+src/view/valley.rs:258:            if side >= 255 && (sand || a == b'f') {
+src/view/valley.rs:282:            if side >= 255 && matches!(a, b'g' | b'.' | b'u') && rand(5) == 0. {
+src/view/valley.rs:314:        b't' if side >= 255 && size(p) > 0 => {
+src/view/valley.rs:527:        b'k' if side >= 255 => {

@@ -1201,7 +1201,8 @@ fn draw_player(
             player.profiles.dagger.value(MeleeField::Reach),
         );
     }
-    let tint = if player.diving {color_u8!(104,204,222,105)} else if player.invulnerable > 0.0 && (player.invulnerable * 16.0) as u32 % 2 == 1 {
+    let hidden = game.battle.as_ref().and_then(|b|b.human()).is_some_and(|f|!f.diving && f.concealed());
+    let tint = if hidden { ghost_tint() } else if player.diving {color_u8!(104,204,222,105)} else if player.invulnerable > 0.0 && (player.invulnerable * 16.0) as u32 % 2 == 1 {
         color_u8!(255, 173, 180, 148)
     } else {
         WHITE
@@ -1384,6 +1385,9 @@ fn armor_strip(armor: ArmorState, x: f32, y: f32, span: f32, h: f32) {
     }
 }
 
+fn ghost_tint()->Color { color_u8!(139,255,212,108) }
+#[test]
+fn concealed_body_and_weapon_tint(){assert!((0.35..0.55).contains(&ghost_tint().a));}
 fn draw_rival(
     game: &Game,
     hero: &HeroArt,
@@ -1427,11 +1431,16 @@ fn draw_rival(
         )
     };
     let wet = game.battle.as_ref().is_some_and(|b| b.board.deep(f.pos));
-    if f.patrol.alert>0 {
+    if (1..=3).contains(&f.patrol.alert) {
+        survival::warning(feet-Vec2::Y*62.,f.patrol.percent,time);
+    } else if f.patrol.alert>0 {
         let c=if f.patrol.alert>=4 {CORAL} else {GOLD};
         for j in 0..f.patrol.alert {draw_rectangle(feet.x-7.+4.*j as f32,feet.y-53.,3.,4.,c);}
     }
-    let tint=if f.diving {color_u8!(104,204,222,105)}else{tint};
+    let tint=if !is_enemy && !f.diving && f.concealed() {
+        label_shadow("已隐蔽",feet.x-13.,feet.y-58.,0.65,AQUA);
+        ghost_tint()
+    } else if f.diving {color_u8!(104,204,222,105)}else{tint};
     if is_enemy && !wet {
         hero.draw_outline_skin(
             skin,
@@ -1910,6 +1919,11 @@ pub fn draw_ui(
 
             if matches!(game.phase, Phase::Fighting) && !show_map {
                 draw_kill_feed(b, game.map, weapons, language);
+                if b.human().is_some_and(|f|!f.diving && f.concealed()) {
+                    rect(215.,179.,50.,16.,INK);
+                    label_shadow("已隐蔽",225.,181.,0.84,AQUA);
+                }
+                survival::warning_hud(b,world_view,game.time);
             }
             if !game.has_live_player()
                 && !matches!(game.phase, Phase::Won | Phase::Lost)
@@ -3526,6 +3540,7 @@ fn deployment_map(
     if b.survival.is_some() {
         draw_vgrad_rect(left_panel, PANEL_TOP, PANEL_BOT);
         label_shadow("雾汀河谷   /   生存模式", 28., 34., 1., IVORY);
+        survival::debug_button(b);
         survival::hud(b, game.camera_subject(), vec2(28., 63.));
         label_shadow("青色    当前安全区", 28., 130., 0.85, AQUA);
         label_shadow("金色    下一安全区", 28., 151., 0.85, GOLD);
@@ -3589,6 +3604,7 @@ fn deployment_map(
         free_cam,
         minimap_cache,
     );
+    survival::routes(b,origin,extent,true);
     atlas::clip(None);
     atlas::legend(244., 241.);
     draw_hairline_rect(frame, with_alpha(BORDER_GOLD, 0.72));

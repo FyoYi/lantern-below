@@ -1087,7 +1087,7 @@ fn navigation_editor_settings_restore() {
 fn card(i: usize) -> Rect {
     Rect::new(26., 47. + i as f32 * 55., 138., 49.)
 }
-fn survey(i: usize) -> Texture2D {
+fn survey_image(i: usize) -> Image {
     use crate::editor::{board::CellKind::*, ruins::Ruin};
     let b = match i {
         0 => Ruin::Delta.board(),
@@ -1103,7 +1103,7 @@ fn survey(i: usize) -> Texture2D {
                 x.into(),
                 y.into(),
                 if i == 0 {
-                    crate::view::valley::swatch(255, t.x, t.y)
+                    crate::view::valley::swatch(b.side(), t.x, t.y)
                 } else {
                     match b.cell_kind(t) {
                         Floor => color_u8!(59, 82, 80, 255),
@@ -1116,7 +1116,15 @@ fn survey(i: usize) -> Texture2D {
             );
         }
     }
-    let tex = Texture2D::from_image(&img);
+    img
+}
+#[test]
+fn valley_thumbnail() {
+    let image = survey_image(0);
+    assert_eq!((image.width, image.height), (384,384));
+}
+fn survey(i: usize) -> Texture2D {
+    let tex = Texture2D::from_image(&survey_image(i));
     tex.set_filter(FilterMode::Nearest);
     tex
 }

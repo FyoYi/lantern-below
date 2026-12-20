@@ -1,0 +1,35 @@
+[lantern-server] listening on udp://127.0.0.1:45719 | bots registered: 9
+[room BNSN] created by Host (127.0.0.1:59726)
+[room BNSN] Guest (127.0.0.1:59727) joined slot 1
+[room BNSN] match started (2 humans + 0 bots, seed=3895308906529069079)
+simulation n=60 tick=61 avg_us=695 p95_us=845 max_us=5696
+simulation n=60 tick=121 avg_us=414 p95_us=695 max_us=738
+[room BNSN] Watch (127.0.0.1:59728) joined slot 2
+simulation n=60 tick=181 avg_us=674 p95_us=845 max_us=986
+simulation n=60 tick=241 avg_us=457 p95_us=708 max_us=775
+simulation n=60 tick=301 avg_us=497 p95_us=742 max_us=840
+simulation n=60 tick=361 avg_us=457 p95_us=678 max_us=1093
+simulation n=60 tick=421 avg_us=523 p95_us=734 max_us=902
+simulation n=60 tick=481 avg_us=633 p95_us=780 max_us=1109
+simulation n=60 tick=541 avg_us=390 p95_us=595 max_us=908
+simulation n=60 tick=601 avg_us=496 p95_us=741 max_us=884
+simulation n=60 tick=661 avg_us=420 p95_us=567 max_us=863
+simulation n=60 tick=721 avg_us=207 p95_us=315 max_us=481
+simulation n=60 tick=781 avg_us=290 p95_us=609 max_us=711
+simulation n=60 tick=841 avg_us=360 p95_us=631 max_us=833
+simulation n=60 tick=901 avg_us=449 p95_us=624 max_us=779
+simulation n=60 tick=961 avg_us=577 p95_us=740 max_us=897
+simulation n=60 tick=1021 avg_us=516 p95_us=746 max_us=885
+simulation n=60 tick=1081 avg_us=530 p95_us=770 max_us=857
+simulation n=60 tick=1141 avg_us=597 p95_us=873 max_us=1067
+simulation n=60 tick=1201 avg_us=439 p95_us=687 max_us=806
+simulation n=60 tick=1261 avg_us=549 p95_us=756 max_us=898
+simulation n=60 tick=1321 avg_us=480 p95_us=739 max_us=819
+simulation n=60 tick=1381 avg_us=668 p95_us=822 max_us=1135
+simulation n=60 tick=1441 avg_us=576 p95_us=714 max_us=781
+[room BNSN] match finished, winner team=Some(1)
+[room BNSN] Host (127.0.0.1:59726) left
+[room BNSN] host promoted to Guest
+[room BNSN] Guest (127.0.0.1:59727) left
+[room BNSN] host promoted to Watch
+[room BNSN] Watch (127.0.0.1:59728) left

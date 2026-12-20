@@ -1,0 +1,2 @@
+Compiling lantern-below v0.2.0 (<workspace>)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.48s

@@ -2016,7 +2016,7 @@ impl Battle {
             return (false, false);
         }
         let next = u32::from(hp).saturating_sub(units) as u16;
-        if self.survival.is_some() && next > 0 && hp == self.board.cell_kind(tile).max_hp() {
+        if self.survival.is_some() && hp == self.board.cell_kind(tile).max_hp() {
             self.wounded_obstacles.push(tile);
         }
         self.obstacle_hp[idx] = next;

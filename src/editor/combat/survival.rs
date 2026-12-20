@@ -103,6 +103,10 @@ pub struct Round {
     pub edit:Option<usize>,
     pub revision:u32,
     pub editable:bool,
+    pub preview: bool,
+    pub debug_routes: bool,
+    pub warnings: Vec<(u8,u8,u8)>,
+    pub guard_positions: Vec<[f32;2]>,
     pub seed:u64,
     pub online_alive: Option<u8>,
     pub rich: [Vec2; 2],
@@ -199,7 +203,7 @@ impl Battle {
             }
         }
         self.survival = Some(Round {
-            posts:guards::defaults(&self.board,seed), edit:None,revision:0,editable:true,seed,
+            posts:guards::defaults(&self.board,seed), edit:None,revision:0,editable:true,preview:true,debug_routes:false,warnings:vec![],guard_positions:vec![],seed,
             online_alive: None,
             rich,
             players,
@@ -893,7 +897,7 @@ mod tests {
                 let b=g.battle.as_mut().unwrap();
                 b.survival.as_mut().unwrap().posts.clear();
                 b.deploy_survival(21.);
-                let pos=center(ivec2(247,46));
+                let pos=center(ivec2(253,46));
                 if server {
                     b.set_slot_input(0,BotInput{dive:true,..Default::default()});
                     // A previous attacker must not inherit the subsequent water death.
@@ -930,6 +934,29 @@ mod tests {
     }
 
     #[test]
+    fn valley_furniture_bullets() {
+        let mut g=game(137,true);
+        let b=g.battle.as_mut().unwrap();
+        b.survival.as_mut().unwrap().posts.clear();
+        b.deploy_survival(21.);
+        for (tile,high,wood) in [(ivec2(30,51),false,true),(ivec2(38,46),true,true),(ivec2(29,55),false,true),(ivec2(39,55),true,false)] {
+            let p=center(tile);
+            assert!(b.board.blocked(p,RADIUS));
+            assert_eq!(b.board.body_blocked(p,RADIUS,18.),high);
+            assert_eq!(b.board.blocked_projectile(p,0.,18.).is_some(),high);
+            assert_eq!(b.damage_obstacle(tile,1),(wood,false));
+            b.bullets.push(Projectile{
+                human_launch:None,release_distance:0.,special:None,owner:0,pos:p-Vec2::Y*TILE,
+                dir:Vec2::Y,traveled:0.,visible_after:0.,owner_is_human:false,range:400.,
+                speed:4000.,damage:100.,width:0.,height:10.,settings:None,source:DamageSource::Bullet
+            });
+            b.update_step(None,1./60.,true);
+            assert_eq!(b.board.blocked(p,RADIUS),!wood,"{tile:?}");
+            assert_eq!(b.destroyed_tiles.contains(&tile),wood);
+        }
+    }
+
+    #[test]
     fn swim_and_dive() {
         use crate::authority::fighter_visible_to_team;
         for server in [false,true] {
@@ -937,7 +964,7 @@ mod tests {
             let b=g.battle.as_mut().unwrap();
             b.survival.as_mut().unwrap().posts.clear();
             b.deploy_survival(21.);
-            let deep=center(ivec2(247,46));
+            let deep=center(ivec2(253,46));
             let shallow=center(ivec2(220,84));
             assert!(b.board.water(shallow)&&!b.board.deep(shallow)&&b.board.deep(deep));
             b.fixture_gun(WeaponKind::Carbine,false);
@@ -987,7 +1014,7 @@ mod tests {
         let mut g = game(137, false);
         let map = g.live_map();
         let p = &mut g.player;
-        let wet = center(ivec2(247, 46));
+        let wet = center(ivec2(253, 46));
         let dry = center(ivec2(31, 44));
         p.pos = dry;
         let speed = p.move_intent(map, Vec2::X * 90., 0.1);

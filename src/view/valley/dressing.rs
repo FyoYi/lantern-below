@@ -138,27 +138,6 @@ impl Art {
         }
         self.r(2, 30, 28, 2, SUN)
     }
-    fn blanket(self, c: u32, med: bool) {
-        self.r(0, 0, 30, 32, INK);
-        self.r(2, 1, 26, 30, c);
-        self.r(2, 2, 3, 29, 0x25424d);
-        self.r(24, 2, 3, 29, JADE);
-        for y in [4, 25] {
-            self.r(1, y, 28, 2, if med { LINEN } else { SUN });
-        }
-        if med {
-            self.r(9, 12, 12, 5, LINEN);
-            self.r(13, 8, 4, 13, LINEN)
-        } else {
-            for i in -4i32..=4 {
-                let w = 5 - i.abs();
-                self.r(15 - w, 14 + i * 2, w * 2, 2, SUN)
-            }
-            self.r(13, 12, 4, 6, RED)
-        }
-        self.r(-1, 29, 32, 4, HONEY);
-        self.r(-1, 29, 32, 1, SUN)
-    }
     fn hearth(self) {
         self.r(10, -8, 12, 14, INK);
         self.r(13, -8, 5, 12, 0x6b6156);
@@ -222,8 +201,65 @@ impl Art {
 fn is_bed(x: i32, y: i32, u: i32) -> bool {
     u <= 3 || (u == 4 && (1..4).all(|j| delta::art(x + j, y + 1) != b'b'))
 }
+pub fn field_crate(p: IVec2) {
+    let a = Art(p.x * 32, p.y * 32);
+    a.parcel(32, 29, 0x977146);
+    a.r(6, 3, 17, 4, 0x525b39);
+}
 pub fn furniture(p: IVec2) {
     let a = Art(p.x * 32, p.y * 32);
+    match delta::art(p.x, p.y) {
+        b'B' if p.x % 3 == 0 => {
+            let a = a.at(0, -6);
+            a.wood(32, 38);
+            for x in [3, 17] {
+                a.r(x, 4, 12, 28, OAK);
+                a.r(x + 2, 6, 8, 24, 0x75412f);
+                a.r(if x == 3 { 12 } else { 18 }, 16, 2, 4, SUN);
+            }
+            return;
+        }
+        b'B' => return a.at(0, -5).shelf(p.x % 2 == 0),
+        b'A' => return a.hearth(),
+        b'Q' => return a.at(-5, -5).well(),
+        b'C' => return a.parcel(31, 30, HONEY),
+        b'V' => {
+            a.wood(32, 25);
+            for x in [0, 25] {
+                a.at(x, 18).oval(9, 14, INK)
+            }
+            a.at(4, -6).barrel();
+            return;
+        }
+        b'F' => {
+            for x in [1, 24] {
+                a.at(x, 0).wood(7, 31)
+            }
+            for y in [4, 17] {
+                a.at(0, y).wood(32, 8)
+            }
+            return;
+        }
+        b'E' => {
+            a.at(0, 8).wood(32, 19);
+            for x in [3, 24] {
+                a.r(x, 26, 5, 5, INK)
+            }
+            return;
+        }
+        b'L' => {
+            a.at(0, 7).wood(32, 25);
+            for x in [1, 26] {
+                a.r(x, -8, 5, 24, OAK)
+            }
+            for x in 0..4 {
+                a.r(8 * x, -12, 8, 17, if x % 2 == 0 { RED } else { LINEN })
+            }
+            a.at(10, 9).mug();
+            return;
+        }
+        _ => {}
+    }
     let Some((i, &(x, y, w, _))) = delta::map()
         .homes
         .iter()
@@ -277,28 +313,6 @@ pub fn furniture(p: IVec2) {
     }
 }
 impl Art {
-    fn feast(self) {
-        for (x, y) in [(14, -12), (14, 32), (-12, 10), (42, 10)] {
-            let a = self.at(x, y);
-            a.oval(18, 16, INK);
-            a.at(2, 2).oval(14, 12, HONEY);
-            a.r(5, 4, 8, 8, RED);
-            a.r(4, 6, 10, 2, SUN)
-        }
-        self.oval(48, 36, 0x4b2925);
-        self.at(2, 1).oval(44, 32, 0xbf7343);
-        self.r(15, 1, 18, 32, RED);
-        for x in [17, 29] {
-            self.r(x, 2, 2, 29, SUN)
-        }
-        self.at(13, 8).oval(22, 15, LINEN);
-        self.at(16, 10).oval(16, 11, OAK);
-        for i in 0..3 {
-            self.r(17 + 5 * i, 12 - i, 3, 6, 0xea9b47)
-        }
-        self.at(4, 6).mug();
-        self.at(34, 19).mug()
-    }
     fn rug(self, w: i32, h: i32, c: u32) {
         for i in (0..w).step_by(5) {
             self.r(i, -3, 2, h + 6, 0xb89661)
@@ -311,220 +325,6 @@ impl Art {
             for j in -2i32..=2 {
                 let k = 2 - j.abs();
                 self.r(x - k, h / 2 + j * 2, 2 * k + 2, 2, 0xc89357)
-            }
-        }
-    }
-    fn reading_chart(self) {
-        self.r(0, 2, 61, 42, 0x583827);
-        self.r(1, 1, 59, 39, 0xd0a469);
-        self.r(4, 3, 53, 35, 0xecd099);
-        for j in 0i32..12 {
-            let x = 22 + ((j * 4) % 14 - 7).abs();
-            self.r(x, 3 + j * 3, 6, 3, 0x659296);
-            self.r(x + 4, 4 + j * 3, 2, 1, 0x9fc3af);
-            self.r(8 + j % 3 * 4, 6 + j * 2, 3, 2, 0x999051)
-        }
-        for x in [0, 56] {
-            self.r(x, -2, 6, 46, 0xa57546);
-            self.r(x + 1, -2, 3, 44, LINEN)
-        }
-        for j in 0..6 {
-            self.r(44 - j, 6 + 2 * j, 2 * j + 1, 2, RED);
-            self.r(44, 6 + 2 * j, j + 1, 2, OAK)
-        }
-        for y in [26, 30, 34] {
-            self.r(36, y, 13, 1, OAK)
-        }
-    }
-    fn room(self, b: &Board, i: usize, x: i32, y: i32, w: i32, h: i32) {
-        let right = (w - 1) * 32;
-        let lower = (h - 2) * 32;
-        let dy = (x * 3 + y * 7) % 17;
-        let color = [0x296473, 0x8e4334, 0x575a74, 0x486348][(i / 5 + x as usize) % 4];
-        for u in 1..w - 1 {
-            let tile = ivec2(x + u, y + 1);
-            if delta::art(tile.x, tile.y) != b'b' || !b.wall(tile) {
-                continue;
-            }
-            let a = self.at(u * 32, 64);
-            match i % 5 {
-                0 | 3 if is_bed(x, y, u) => {
-                    a.at(1, -2)
-                        .blanket(if i % 5 == 3 { JADE } else { color }, i % 5 == 3);
-                    if i % 5 == 0 {
-                        a.at(0, 42).rug(49, 25, color);
-                        for x in [9, 20] {
-                            a.r(x, 49, 7, 12, INK);
-                            a.r(x, 49, 7, 7, 0xc9854c);
-                            a.r(x, 51, 7, 2, LINEN)
-                        }
-                    } else {
-                        let rail = a.at(38, -26);
-                        rail.r(0, 0, 4, 76, 0x394f53);
-                        rail.r(0, 0, 2, 76, LINEN);
-                        for j in 0..8 {
-                            rail.r(2, j * 8, 10 + j % 3, 9, SEA);
-                            rail.r(2, j * 8, 8, 6, JADE);
-                            rail.r(3, j * 8, 8, 2, 0xc1e2cc)
-                        }
-                        rail.r(-3, 71, 10, 5, 0x42575a)
-                    }
-                }
-                0 if u == w - 2 => {
-                    for x in 0..3 {
-                        for y in 0..2 {
-                            a.r(-14 + x * 15, y * 12, 14, 11, 0x514343);
-                            a.r(-14 + x * 15, y * 12, 14, 2, 0x917266)
-                        }
-                    }
-                    for j in 0..4 {
-                        a.r(-13 + j * 8, 9 + j % 2 * 4, 3, 2, 0xec8135)
-                    }
-                    a.at(-27, -14).plant(0xffc15d)
-                }
-                1 if u == w - 2 => {
-                    a.at(-34, -25).wood(36, 23);
-                    a.at(-27, -22).page();
-                    a.at(-8, 5).page();
-                    a.at(-22, 14).page()
-                }
-                2 if u < w - 2 => {
-                    a.at(0, -32).wood(32, 29);
-                    for x in [7, 21] {
-                        a.r(x, -13, 5, 8, SEA);
-                        a.r(x + 1, -18, 3, 5, JADE)
-                    }
-                }
-                3 if u == w - 2 => {
-                    a.at(-23, -13).plant(0xf4e187);
-                    a.at(-13, 8).page()
-                }
-                4 if u == 1 => {
-                    a.at(2, 2).parcel(36, 25, 0xba8a5b);
-                    a.at(34, -14).parcel(23, 22, 0x8d844d)
-                }
-                _ => (),
-            }
-        }
-        match i % 5 {
-            0 => {
-                // Hearth light and a fan of braided wool in front of the fire.
-                let fire = self.at(right - 40, 70);
-                for j in 0..6 {
-                    draw_rectangle(
-                        (fire.0 - 55 + j * 8) as f32,
-                        (fire.1 - 23 + j * 2) as f32,
-                        (95 - 8 * j) as f32,
-                        (106 - 12 * j) as f32,
-                        Color::new(1., 0.55, 0.12, 0.045),
-                    )
-                }
-                let wool = self.at(right - 116, 113 + dy);
-                for (j, col) in [0x482d28, 0xb7653b, 0xe3ac63, 0x874132, 0xce8342, 0x893e36]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let d = j as i32 * 4;
-                    wool.at(d, d).oval(86 - 2 * d, 52 - 2 * d, col)
-                }
-                wool.at(34, 19).oval(18, 13, SUN);
-                self.at(right - 74, lower - 66 - dy).rug(70, 34, color);
-                self.at(right - 64, lower - 64 - dy).plant(0xffaa62);
-                self.at(right - 38, lower - 60 - dy).page();
-                self.at(37, lower - 18).plant(0xf3bb75);
-            }
-            1 => {
-                let a = self.at(38, 108 + dy);
-                a.rug(58, 64, color);
-                a.at(6, 10).desk();
-                a.at(31, 30).page();
-                a.at(12, 42).page();
-                let desk = self.at(right - 121, 139 + dy);
-                desk.reading_chart();
-                desk.at(-12, 31).page();
-                let scroll = self.at(right - 54, 146 + dy);
-                for j in 0..4 {
-                    scroll.r(j * 10, 3 * (j % 2), 9, 32, 0xc89962);
-                    scroll.r(j * 10 + 2, 3 * (j % 2), 5, 32, LINEN);
-                    scroll.r(j * 10, 13, 9, 4, RED)
-                }
-                self.at(right - 35, 89 + dy).plant(0xe2be79)
-            }
-            2 => {
-                // The counter cloth runs between the actual bar sections.
-                let bar = self.at(33, 40);
-                bar.wood(95, 22);
-                for x in [37, 46, 56] {
-                    bar.r(x, 3, 7, 13, 0x224b44);
-                    bar.r(x + 2, -3, 3, 7, SEA);
-                    bar.r(x + 1, 8, 5, 4, LINEN);
-                    bar.r(x + 1, -4, 5, 2, SUN)
-                }
-                for j in 0..3 {
-                    let a = self.at(40 + 32 * j, 67);
-                    a.oval(19, 16, INK);
-                    a.at(2, 2).oval(15, 12, RED);
-                    a.r(4, 3, 11, 2, SUN)
-                }
-                self.at(50, 132 + dy).feast();
-                self.at(right - 75, 104 + dy).feast();
-                if h >= 12 {
-                    self.at(right - 92, lower - 95).feast()
-                }
-                self.at(right - 58, 47).barrel();
-                self.at(right - 40, 61).barrel()
-            }
-            3 => {
-                // Fold-out treatment pallet with a linen bolster and privacy track.
-                let cot = self.at(right - 158, 104 + dy);
-                cot.r(0, 0, 74, 38, 0x445e60);
-                cot.r(2, 2, 70, 34, 0xc6cec0);
-                cot.r(5, 4, 47, 30, JADE);
-                cot.r(9, 4, 3, 30, SEA);
-                cot.at(55, 5).oval(14, 28, LINEN);
-                cot.r(23, 17, 16, 5, LINEN);
-                cot.r(29, 11, 5, 16, LINEN);
-                cot.r(-3, -15, 81, 4, 0x364f51);
-                for j in 0..9 {
-                    cot.r(8 * j, -13, 8, 10 + j % 2 * 2, SEA);
-                    cot.r(8 * j, -12, 5, 8, JADE);
-                    cot.r(8 * j, -12, 2, 7, 0xcce0cc)
-                }
-                cot.at(38, 40).page();
-                for y in [96, lower - 42] {
-                    let a = self.at(right - 68, y);
-                    a.r(0, 0, 64, 3, SEA);
-                    a.r(0, 5, 64, 1, SEA);
-                }
-                let a = self.at(right - 54, 115 + dy);
-                a.r(-3, -3, 33, 33, SEA);
-                a.r(0, 0, 27, 27, 0xbbbda2);
-                a.r(10, 3, 7, 21, RED);
-                a.r(3, 10, 21, 7, RED);
-                for u in (2..w - 3).step_by(2) {
-                    self.r(u * 32, lower - 9, 32, 2, SEA)
-                }
-                self.at(38, lower - 43).plant(0xffeee1)
-            }
-            _ => {
-                let a = self.at(right - 68, 80 + dy);
-                a.net();
-                a.at(20, 31).coil();
-                let gear = self.at(36, 135 + dy);
-                gear.coil();
-                gear.at(20, 13).barrel();
-                gear.at(41, 3).barrel();
-                gear.at(2, 26).parcel(24, 22, 0xab824e);
-                gear.at(53, 30).parcel(36, 27, 0x968357);
-                for j in 0..4 {
-                    let a = self.at(45 + j * 5, lower - 85 + j * 5);
-                    a.r(0, 0, 3, 61, 0x543525);
-                    a.r(1, 0, 1, 58, SUN);
-                    a.r(-2, 40, 7, 18, HONEY)
-                }
-                for j in 0..2 {
-                    self.at(right - 46 - j * 26, lower - 30).barrel()
-                }
             }
         }
     }
@@ -575,37 +375,6 @@ impl Art {
         }
         self.r(-2, -13, 46, 3, INK)
     }
-    fn awning(self, c: u32) {
-        self.at(0, 15).wood(83, 29);
-        for j in 0..4 {
-            let a = self.at(4 + j * 19, 22);
-            a.r(0, 0, 17, 15, OAK);
-            for k in 0..5 {
-                a.r(
-                    2 + k % 3 * 5,
-                    2 + k / 3 * 6,
-                    4,
-                    5,
-                    [0xbe4a36, 0xe9b841, 0x87a24b, 0xd9813c][j as usize],
-                );
-                a.r(2 + k % 3 * 5, 2 + k / 3 * 6, 3, 1, LINEN)
-            }
-        }
-        for x in [1, 77] {
-            self.r(x, -4, 5, 43, INK);
-            self.r(x, -4, 2, 43, HONEY)
-        }
-        for j in 0..9 {
-            let x = j * 9;
-            let col = if j % 2 == 0 { c } else { LINEN };
-            self.r(x, -6, 10, 24, INK);
-            self.r(x, -5, 9, 20, col);
-            self.r(x + 1, 14, 7, 3, col);
-            self.r(x, 9, 9, 2, 0xd29862);
-            self.r(x, -4, 9, 2, SUN)
-        }
-        self.at(-6, 11).lantern()
-    }
     fn boat(self) {
         for j in 0..24 {
             let w = (12 - (j - 12i32).abs()).min(7) * 2;
@@ -628,101 +397,41 @@ impl Art {
     }
 }
 pub fn details(b: &Board, first: IVec2, last: IVec2) {
+    for y in first.y.max(0)..=last.y.min(383) {
+        for x in first.x.max(0)..=last.x.min(383) {
+            if b"bclBCVFEL".contains(&delta::art(x, y)) && !b.wall(ivec2(x, y)) {
+                let a = Art(x * 32, y * 32);
+                for (u, v) in [(3, 8), (19, 24), (8, 20), (17, 10)] {
+                    a.r(u, v, 8, 3, OAK);
+                    a.r(u + 1, v, 5, 1, SUN);
+                }
+            }
+        }
+    }
     let visible = |x, y, w, h| x + w >= first.x && y + h >= first.y && x <= last.x && y <= last.y;
     for (i, &(x, y, w, h)) in delta::map().homes.iter().enumerate() {
         if !visible(x - 1, y - 1, w + 4, h + 6) {
             continue;
         }
         let a = Art(x * 32, y * 32);
-        if visible(x, y, w, h) {
-            a.room(b, i, x, y, w, h)
-        }
-        let apron = a.at(7, h * 32 + 14);
-        let clear = |u, v| {
-            matches!(
-                delta::art(x + u, y + h + v),
-                b'p' | b'r' | b'g' | b'.' | b'S'
-            )
-        };
-        if !(0..w).all(|u| (0..3).all(|v| clear(u, v))) {
-            continue;
-        }
-        // Keep a full tile-wide approach in front of each south door.
-        let free = |left: i32, right: i32| {
-            (0..w).all(|u| {
-                delta::art(x + u, y + h - 1) != b'd'
-                    || (u + 1) * 32 <= left + 7
-                    || u * 32 >= right + 7
+        let rug = [SEA, RED, JADE, OAK][i % 4];
+        a.at(w * 16 - 42, h * 16 - 23).rug(84, 46, rug);
+        a.at(w * 16 + 8, h * 16 + 5).page();
+        a.at(38, 68).plant(SUN);
+        if i % 5 == 0
+            && (0..3).all(|u| {
+                (0..3)
+                    .all(|v| matches!(delta::art(x + u, y + h + 2 + v), b'g' | b'.' | b'S' | b'p'))
             })
-        };
-        if i % 5 == 4 {
-            apron.at(6, 15).parcel(34, 25, HONEY);
-            apron.at(44, 23).barrel();
-            if free(w * 32 - 80, w * 32 - 12) {
-                apron.at(w * 32 - 80, 16).net();
-                apron.at(w * 32 - 47, 46).coil()
-            }
-        } else if i % 3 == 0 {
-            let sign = apron.at(108, 18);
-            sign.r(0, -13, 4, 56, INK);
-            sign.r(1, -13, 2, 56, HONEY);
-            sign.r(-4, -14, 27, 4, INK);
-            sign.at(9, -8).lantern();
-            sign.r(-9, 13, 24, 10, OAK);
-            sign.r(-8, 14, 22, 7, SUN);
-            for j in 0..3 {
-                sign.r(j * 3 + 1, 15 + j, 4, 4, RED)
-            }
-            apron.at(4, 0).awning(if i % 2 == 0 { RED } else { SEA });
-            if free(w * 32 - 102, w * 32 - 9) {
-                apron
-                    .at(w * 32 - 96, 9)
-                    .awning(if i % 2 == 0 { SEA } else { RED });
-                apron.at(w * 32 - 166, 43).barrel();
-            } else {
-                apron.at(w * 32 - 59, 12).barrel();
-                apron.at(w * 32 - 34, 22).plant(0xfaac45);
-            }
-            apron.at(89, 18).plant(0xffce60);
-        } else {
-            apron.at(5, 6).garden();
-            apron.at(w * 32 - 75, 27).well();
-            apron.at(w * 32 - 102, 44).plant(0xffbd52);
-            apron.at(99, 26).barrel();
-            if w >= 12 && free(w * 32 - 226, w * 32 - 142) {
-                let line = apron.at(w * 32 - 226, 4);
-                for x in [0, 78] {
-                    line.r(x, 0, 3, 38, INK);
-                    line.r(x, 0, 2, 35, HONEY)
-                }
-                for i in 0..8 {
-                    line.r(i * 10, 4 + (4i32 - (i - 4i32).abs()), 10, 2, INK)
-                }
-                for (j, c) in [SEA, LINEN, RED, JADE].into_iter().enumerate() {
-                    let p = line.at(8 + j as i32 * 17, 7 + (j % 2) as i32);
-                    p.r(0, 0, 16, 7, c);
-                    p.r(3, 0, 10, 16, c);
-                    p.r(5, 2, 2, 13, 0xa1b4a1);
-                    p.r(3, -2, 2, 4, SUN)
-                }
-            }
+        {
+            a.at(0, h * 32 + 64).garden();
         }
     }
     if visible(199, 352, 10, 11) {
         let a = Art(204 * 32, 354 * 32);
         a.at(-111, 15).net();
         a.at(-81, 46).coil();
-        a.at(-37, -3).barrel();
-        a.at(-58, -14).barrel();
-        a.at(-142, -5).parcel(34, 26, HONEY);
-        a.at(-165, -20).parcel(28, 29, 0x948154);
         a.at(73, 89).boat();
         a.at(-43, 129).boat();
-        for (x, y) in [(0, 73), (56, 47)] {
-            let p = a.at(x, y);
-            p.r(0, -39, 5, 55, INK);
-            p.r(0, -39, 2, 55, HONEY);
-            p.at(-4, -33).lantern()
-        }
     }
 }
