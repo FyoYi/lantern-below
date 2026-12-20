@@ -288,6 +288,7 @@ pub struct BotInput {
     pub reload: bool,
     pub run: bool,
     pub jump: bool,
+    pub dive: bool,
     pub melee_throw: bool,
     pub melee_brace: bool,
     pub interact: bool,

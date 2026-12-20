@@ -235,6 +235,8 @@ pub fn can_see_with_smoke(
 }
 
 pub struct FogOfWar {
+    #[cfg(test)]
+    full_scan: bool,
     fog_enabled: bool,
     observer_slot: usize,
     board_side: usize,
@@ -254,6 +256,8 @@ impl FogOfWar {
     pub fn new(fog_enabled: bool) -> Self {
         Self {
             fog_enabled,
+            #[cfg(test)]
+            full_scan: false,
             observer_slot: 0,
             board_side: 20,
             world_size: 20.0 * TILE,
@@ -328,10 +332,9 @@ impl FogOfWar {
         if self.visible_cells.len() != grid * grid {
             self.visible_cells.resize(grid * grid, false);
             self.visual_visible.resize(grid * grid, false);
-            for v in &mut self.visual_explored {
-                v.resize(grid * grid, false);
-            }
         }
+        // Only observers actually used by this client need a high-resolution history.
+        self.visual_explored[slot].resize(grid * grid, false);
         let cell_step = self.world_size / grid as f32;
         let cos_sq = COS_HALF_FOV * COS_HALF_FOV;
         // No sample can be visible beyond the longest ray plus the existing
@@ -345,6 +348,38 @@ impl FogOfWar {
             let hi = ((v + reach) / cell_step).ceil() as usize;
             lo.saturating_sub(1)..hi.saturating_add(1).min(grid)
         };
+        // Skip empty 8x8 blocks on valley maps. At most half a ray spacing
+        // separates a visible sample from its ray. Inflate each step by that
+        // arc length plus half a step, then retain the exact cone test below.
+        const BLOCK: usize = 8;
+        let blocks = grid.div_ceil(BLOCK);
+        let mut active = vec![side <= 80; blocks * blocks];
+        if side > 80 {
+            let stride = BLOCK as f32 * cell_step;
+            for (k, &distance) in ray_dist.iter().enumerate() {
+                let angle = -HALF_FOV + (2.0 * HALF_FOV) * (k as f32 + 0.5) / RAYS as f32;
+                let dir = forward * angle.cos() + right * angle.sin();
+                let length = (distance + 1.5).max(SELF_RADIUS);
+                let n = (length / stride).ceil() as usize;
+                let margin = 0.5 * stride + length * HALF_FOV / RAYS as f32 + 1.;
+                for j in 0..=n {
+                    let p = eye + dir * (length * j as f32 / n as f32);
+                    let range = |v: f32| {
+                        ((v - margin) / stride) as usize
+                            ..(((v + margin) / stride) as usize + 1).min(blocks)
+                    };
+                    for y in range(p.y) {
+                        for x in range(p.x) {
+                            active[y * blocks + x] = true;
+                        }
+                    }
+                }
+            }
+        }
+        #[cfg(test)]
+        if self.full_scan {
+            active.fill(true);
+        }
         let columns = span(eye.x);
         for gy in span(eye.y) {
             let cy = (gy as f32 + 0.5) * cell_step;
@@ -352,6 +387,9 @@ impl FogOfWar {
             let ty = ((cy / TILE).floor() as usize).min(side - 1);
             let row = gy * grid;
             for gx in columns.clone() {
+                if !active[gy / BLOCK * blocks + gx / BLOCK] {
+                    continue;
+                }
                 let cx = (gx as f32 + 0.5) * cell_step;
                 let tx = ((cx / TILE).floor() as usize).min(side - 1);
                 let tile = ivec2(tx as i32, ty as i32);
@@ -374,6 +412,7 @@ impl FogOfWar {
                 if vis {
                     let idx = row + gx;
                     self.visible_cells[idx] = true;
+                    self.visual_explored[slot][idx] = true;
                     if !kind.is_solid() {
                         let t_idx = tile_index(tile);
                         self.visible_tiles[t_idx] = true;
@@ -384,15 +423,6 @@ impl FogOfWar {
         }
 
         self.visual_visible.copy_from_slice(&self.visible_cells);
-        for (&vis, exp) in self
-            .visual_visible
-            .iter()
-            .zip(&mut self.visual_explored[slot])
-        {
-            if vis {
-                *exp = true;
-            }
-        }
 
         // Reveal the full tile footprint and 2.5D top overhang of any visible wall
         // in the visual fog mask without leaking geometric LOS behind the wall.
@@ -793,6 +823,23 @@ mod tests {
 
     fn empty_board() -> Board {
         Board::blank()
+    }
+
+    #[test]
+    fn valley_block_culling_matches_full_mask() {
+        let mut a = FogOfWar::new(true);
+        let mut b = FogOfWar::new(true);
+        b.full_scan = true;
+        let map = &crate::editor::delta::map().board;
+        for (i, t) in crate::editor::delta::points(16).into_iter().enumerate() {
+            let eye = board::center(t);
+            let dir = Vec2::from_angle(i as f32 * 0.43);
+            for fog in [&mut a, &mut b] {
+                fog.update(map, i % 2, eye, dir, i % 2 == 0);
+            }
+            assert!(a.visible_cells == b.visible_cells && a.visual_visible == b.visual_visible);
+            assert!(a.visible_tiles == b.visible_tiles && a.visual_explored == b.visual_explored);
+        }
     }
 
     #[test]

@@ -6,6 +6,9 @@ fn rgb(c: u32) -> Color {
 }
 pub fn swatch(side: usize, x: i32, y: i32) -> Color {
     rgb(match material(side, x, y) {
+        b'D' => 0x112e4a,
+        b'S' => 0xc3d9dd,
+        b'P' => 0x8ea5ac,
         b'W' => 0x146388,
         b'~' => 0x75d5ce,
         b'=' => 0xffcc72,
@@ -37,6 +40,21 @@ pub fn ground(side: usize, p: IVec2) {
     };
     let r = |u: f32, v: f32, w: f32, h: f32, c| draw_rectangle(x + u, y + v, w, h, rgb(c));
     match a {
+        b'D' => {
+            r(0., 0., 32., 32., 0x112f46);
+            for _ in 0..5 {
+                r(rand(20), rand(30), rand(8) + 4., 1., 0x225274);
+            }
+        }
+        b'S' | b'P' => {
+            let path = a == b'P';
+            r(0., 0., 32., 32., if path { 0x8da2ae } else { 0xb7cfd5 });
+            for _ in 0..5 {
+                let (u, v) = (rand(20), rand(27));
+                r(u, v + 2., 12., 2., if path { 0x728998 } else { 0x9cbac8 });
+                r(u + 2., v, 9., 2., if path { 0xa7bbc0 } else { 0xdce6df });
+            }
+        }
         b'W' | b'~' => {
             let deep = a == b'W';
             r(0., 0., 32., 32., if deep { 0x175675 } else { 0x488f91 });
@@ -69,6 +87,14 @@ pub fn ground(side: usize, p: IVec2) {
                 r(u, 0., 2., 32., 0xd99d55);
                 r(u + 3., rand(16), 1., 11., 0x855532);
             }
+            if side == 384 && p.y > 345 && p.y % 3 == 0 {
+                let u = if p.x % 2 == 0 { 0. } else { 22. };
+                r(u, 9., 10., 11., 0x352923);
+                r(u, 6., 10., 9., 0x644033);
+                r(u + 1., 5., 8., 6., 0xd69b61);
+                r(u + 3., 7., 4., 2., 0x93613c);
+                r(u, 12., 10., 2., 0xdfbe81);
+            }
             for j in [0., 27.] {
                 r(0., j, 32., 4., 0x654231);
                 r(0., j, 32., 1., 0xffc466);
@@ -97,6 +123,74 @@ pub fn ground(side: usize, p: IVec2) {
                 r(8., 3., 1., 26., 0xffda73);
                 for u in [11., 17., 23.] {
                     r(u, 24., 3., 3., 0xe5aa5a);
+                }
+            } else if side == 384
+                && let Some((index, &(x, y, w, h))) =
+                    crate::editor::delta::map().homes.iter().enumerate().find(
+                        |(_, (x, y, w, h))| p.x >= *x && p.x < x + w && p.y >= *y && p.y < y + h,
+                    )
+            {
+                let (u, v) = (p.x - x, p.y - y);
+                let theme = index % 5;
+                if theme == 3 {
+                    for i in [0., 16.] {
+                        for j in [0., 16.] {
+                            r(i, j, 16., 16., 0x505d59);
+                            r(
+                                i + 1.,
+                                j + 1.,
+                                15.,
+                                15.,
+                                if i == j { 0x879084 } else { 0x737e78 },
+                            );
+                            r(i + 2., j + 1., 13., 1., 0x9da397);
+                        }
+                    }
+                } else if theme == 4 {
+                    for i in [2., 27.] {
+                        r(i, 0., 3., 32., 0x554238);
+                        for j in [3., 19.] {
+                            r(i, j, 2., 2., 0xb68a59);
+                        }
+                    }
+                    if (u + v) % 4 == 0 {
+                        for _ in 0..8 {
+                            r(rand(24), rand(26), 4., 1., 0xc9a161);
+                        }
+                    }
+                } else if (3..w - 3).contains(&u) && (3..h - 3).contains(&v) {
+                    let (field, trim) = [
+                        (0x354f58, 0x8dada3),
+                        (0x424b38, 0xb69a61),
+                        (0x853e33, 0xd18c53),
+                    ][theme];
+                    r(0., 0., 32., 32., field);
+                    for k in [4., 20.] {
+                        r(k, k + 3., 8., 2., trim);
+                        r(k + 3., k, 2., 8., trim);
+                    }
+                    for k in [1., 5.] {
+                        if u == 3 {
+                            r(k, 0., 2., 32., trim);
+                        }
+                        if u == w - 4 {
+                            r(30. - k, 0., 2., 32., trim);
+                        }
+                        if v == 3 {
+                            r(0., k, 32., 2., trim);
+                        }
+                        if v == h - 4 {
+                            r(0., 30. - k, 32., 2., trim);
+                        }
+                    }
+                }
+                if theme == 1 && v == 2 && u % 4 == 1 {
+                    r(3., 14., 12., 9., 0x463024);
+                    r(4., 12., 12., 9., 0xcbb581);
+                    r(9., 8., 11., 10., 0xe1c997);
+                    for k in [10., 13.] {
+                        r(11., k, 6., 1., 0x896343);
+                    }
                 }
             } else if p.y % 4 == 0 {
                 r(0., 0., 32., 24., 0x5c3930);
@@ -128,7 +222,7 @@ pub fn ground(side: usize, p: IVec2) {
                     0x294a38
                 } else if a == b'm' {
                     0x597142
-                } else if side == 255 {
+                } else if side >= 255 {
                     0x3b5b3a
                 } else if (p.x / 8 + p.y / 6) % 3 == 0 {
                     0x344f39
@@ -179,14 +273,16 @@ pub fn ground(side: usize, p: IVec2) {
                                 r(blade, v - h, 3., 2., tip);
                             }
                         }
-                        if straw { r(u, v - 4., 6., 2., shade); }
+                        if straw {
+                            r(u, v - 4., 6., 2., shade);
+                        }
                     }
                 }
             }
-            if side == 255 && (sand || a == b'f') {
+            if side >= 255 && (sand || a == b'f') {
                 // Fray only the dry margin. Never paint grass over impassable water.
                 for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    if p.x <= 0 || p.y <= 0 || p.x >= 254 || p.y >= 254 {
+                    if p.x <= 0 || p.y <= 0 || p.x >= side as i32 - 1 || p.y >= side as i32 - 1 {
                         continue;
                     }
                     let color = match material(side, p.x + dx, p.y + dy) {
@@ -207,7 +303,7 @@ pub fn ground(side: usize, p: IVec2) {
                     }
                 }
             }
-            if side == 255 && matches!(a, b'g' | b'.' | b'u') && rand(5) == 0. {
+            if side >= 255 && matches!(a, b'g' | b'.' | b'u') && rand(5) == 0. {
                 let u = rand(17) + 2.;
                 let v = rand(17) + 8.;
                 for dx in [0., 5., 9.] {
@@ -222,7 +318,53 @@ pub fn ground(side: usize, p: IVec2) {
                     );
                 }
             }
-            if matches!(a, b's' | b'm') {
+            if side == 384 && a == b'p' && (p.x * 13 + p.y * 7).rem_euclid(11) == 0 {
+                // Small verge decorations are painted below actors and loose items.
+                match (p.x + 3 * p.y).rem_euclid(4) {
+                    0 => {
+                        for u in [2., 28.] {
+                            r(u, 6., 2., 19., 0x443429);
+                            r(u, 5., 2., 3., 0xb2895c);
+                        }
+                        r(2., 8., 28., 1., 0x493425);
+                        for (u, c) in [(5., 0x719898), (14., 0xd5c69c), (21., 0x985240)] {
+                            r(u, 9., 6., 8., c);
+                            r(u - 1., 9., 8., 3., c);
+                            r(u + 1., 9., 1., 7., 0xafac8b);
+                        }
+                    }
+                    1 => {
+                        r(3., 20., 24., 5., 0x463025);
+                        for (u, v) in [(4., 15.), (13., 15.), (8., 8.), (17., 8.)] {
+                            r(u, v, 9., 7., 0x523424);
+                            r(u + 1., v + 1., 7., 5., 0xd09853);
+                            r(u + 3., v + 2., 3., 3., 0x805432);
+                        }
+                    }
+                    2 => {
+                        for u in [7., 23.] {
+                            r(u, 14., 3., 12., 0x4b3027);
+                        }
+                        for v in [7., 12., 18.] {
+                            r(3., v, 26., 5., 0x4c3025);
+                            r(4., v, 24., 3., 0xb37a49);
+                            r(5., v, 22., 1., 0xe4ae6a);
+                        }
+                    }
+                    _ => {
+                        r(2., 19., 25., 6., 0x553b30);
+                        for u in [3., 14.] {
+                            r(u, 12., 10., 9., 0x954832);
+                            r(u - 1., 11., 12., 3., 0xd48450);
+                            r(u + 2., 6., 5., 6., 0x315338);
+                            r(u, 7., 4., 3., 0x6a883b);
+                            r(u + 6., 5., 4., 5., 0x61844c);
+                            r(u + 3., 4., 3., 3., 0xeace75);
+                        }
+                    }
+                }
+            }
+            if matches!(a, b's' | b'm') && !(side == 384 && p.y > 345 && a == b's') {
                 for _ in 0..5 {
                     let u = rand(26);
                     let v = rand(22);
@@ -239,7 +381,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
     let y = p.y as f32 * 32.;
     let r = |u: f32, v: f32, w: f32, h: f32, c| draw_rectangle(x + u, y + v, w, h, rgb(c));
     match material(side, p.x, p.y) {
-        b't' if side == 255 && size(p) > 0 => {
+        b't' if side >= 255 && size(p) > 0 => {
             draw_ellipse(
                 x + 14.,
                 y + 23.,
@@ -282,12 +424,24 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
         b'G' if b.board.broken_pane(p) => {
             r(0., 22., 32., 10., 0x513d39);
             r(0., 22., 32., 3., 0xddad7d);
-            for u in [0., 29.] { r(u, -5., 3., 28., 0x233d43); }
-            for (u, v) in [(4.,18.), (7.,21.), (19.,20.), (26.,17.)] {
-                draw_triangle(vec2(x+u,y+v), vec2(x+u-1.,y+23.), vec2(x+u+3.,y+23.), rgb(0xa6edee));
+            for u in [0., 29.] {
+                r(u, -5., 3., 28., 0x233d43);
             }
-            if let Some(&(_, time)) = b.shattered.iter().rev().find(|&&(i,_)| crate::editor::delta::panes()[i as usize] == p) {
-                let t = (b.time-time)/0.32;
+            for (u, v) in [(4., 18.), (7., 21.), (19., 20.), (26., 17.)] {
+                draw_triangle(
+                    vec2(x + u, y + v),
+                    vec2(x + u - 1., y + 23.),
+                    vec2(x + u + 3., y + 23.),
+                    rgb(0xa6edee),
+                );
+            }
+            if let Some(&(_, time)) = b
+                .shattered
+                .iter()
+                .rev()
+                .find(|&&(i, _)| crate::editor::delta::panes()[i as usize] == p)
+            {
+                let t = (b.time - time) / 0.32;
                 if (0.0..1.).contains(&t) {
                     for i in 0..11 {
                         let dir = Vec2::from_angle(i as f32 * 2.4);
@@ -371,7 +525,13 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 r(u, top, 2., h, 0x302e38);
                 r(u + 2., top, 1., h, 0xb7835c);
             }
-            if !n {
+            if !n && side == 384 && p.y < 74 {
+                r(0., top - 2., 32., 7., 0x849eae);
+                r(0., top - 3., 32., 5., 0xe0eae3);
+                for x in [4., 13., 25.] {
+                    r(x, top, 3., 7., 0xc6dfe5);
+                }
+            } else if !n {
                 r(0., top, 32., 3., 0xe4ae70);
             }
             if !s {
@@ -401,6 +561,71 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 r(13., 13., 6., 8., 0xffdb79);
             }
         }
+        b'b' | b'c' if side == 384 => {
+            let theme = crate::editor::delta::map()
+                .homes
+                .iter()
+                .enumerate()
+                .find(|(_, (a, b, w, h))| p.x >= *a && p.y >= *b && p.x < a + w && p.y < b + h)
+                .map_or(0, |(i, _)| i % 5);
+            let dark = 0x37282a;
+            r(1., 2., 30., 29., dark);
+            r(3., 0., 26., 27., 0x754633);
+            r(4., 0., 24., 24., 0xac7952);
+            r(5., 0., 22., 2., 0xdfaa6c);
+            match theme {
+                0 if material(side, p.x, p.y) == b'b' => {
+                    r(5., 2., 22., 23., 0x295366);
+                    r(6., 3., 20., 9., 0xd7c59a);
+                    r(8., 3., 16., 6., 0xffe7b9);
+                    r(5., 15., 22., 3., 0xdb9957);
+                    r(7., 19., 2., 6., 0x568589);
+                }
+                1 => {
+                    for v in [1., 13.] {
+                        r(5., v, 22., 10., dark);
+                        for (j, col) in [0x864333, 0xbe9757, 0x476756, 0x964c38, 0x496077]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            let x = 6. + j as f32 * 4.;
+                            let y = v + (j % 3) as f32;
+                            r(x, y, 3., v + 10. - y, col);
+                            r(x, y + 2., 3., 1., 0xe3c98a);
+                        }
+                    }
+                }
+                2 => {
+                    r(4., 2., 24., 19., 0xa34837);
+                    for v in [5., 13.] {
+                        r(4., v, 24., 2., 0xe2b477);
+                        r(v + 3., 2., 2., 19., 0xd9935c);
+                    }
+                    for u in [6., 18.] {
+                        r(u, 8., 8., 7., 0xdbcba1);
+                        r(u + 2., 9., 4., 4., 0x81533b);
+                    }
+                }
+                3 => {
+                    r(4., 2., 24., 20., 0x71938a);
+                    r(5., 3., 22., 17., 0xd8d7b4);
+                    r(13., 5., 6., 13., 0xa23e37);
+                    r(9., 9., 14., 5., 0xa23e37);
+                    r(7., 24., 18., 2., 0x462e2a);
+                    r(14., 24., 4., 2., 0xe3ba76);
+                }
+                _ => {
+                    for x in [5., 17.] {
+                        r(x, 3., 10., 18., 0x6b4938);
+                        r(x + 1., 4., 7., 15., 0xca9452);
+                        for y in [6., 15.] {
+                            r(x, y, 10., 2., 0x465050);
+                            r(x + 2., y, 2., 1., 0xc2c3a6);
+                        }
+                    }
+                }
+            }
+        }
         b'b' => {
             r(0., 0., 32., 32., 0x392421);
             r(2., 0., 28., 32., 0xa06946);
@@ -423,7 +648,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 r(28., v + 3., 3., 5., 0x80462f);
             }
         }
-        b'k' if side == 255 => {
+        b'k' if side >= 255 => {
             r(0., 3., 32., 29., 0x242f33);
             r(3., -4., 26., 31., 0x455454);
             r(5., -8., 20., 24., 0x647371);
@@ -502,7 +727,15 @@ pub fn canopy(t: IVec2, people: &[Vec2]) {
                 (-4., 6., if k == 1 { 0x769944 } else { 0x5e925c }),
                 (-6., 3., 0xb1bf61),
             ] {
-                let mut c = rgb(color);
+                let mut c = rgb(if t.y < 74 && offset <= -2. {
+                    match offset as i32 {
+                        -6 => 0xf4f4e4,
+                        -4 => 0xbdd8dc,
+                        _ => 0x7196a0,
+                    }
+                } else {
+                    color
+                });
                 c.a = alpha;
                 draw_rectangle(x.floor(), v + offset, (w / 4.).ceil() + 1., h, c);
             }

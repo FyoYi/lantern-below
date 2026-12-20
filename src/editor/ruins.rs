@@ -51,13 +51,13 @@ impl Ruin {
             Self::Court => 26,
             Self::Bridge => 28,
             Self::Moon => 24,
-            Self::Delta => 127,
+            Self::Delta => 192,
         }
     }
     pub fn identify(b: &Board) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .find(|r| b.side() == (2 * r.mid() + 1) as usize && b == &r.board())
+            .find(|r| b.side() == if *r == Self::Delta { super::delta::N } else { (2 * r.mid() + 1) as usize } && b == &r.board())
     }
     pub fn points(self, n: usize) -> Vec<IVec2> {
         let m = self.mid();
@@ -463,7 +463,7 @@ mod tests {
                 SocketAddr::from(([127, 0, 0, 1], cs[0].socket.local_addr().unwrap().port()));
             let (tx, rx) = std::sync::mpsc::channel();
             let worker = thread::Builder::new()
-                .stack_size(8 << 20)
+                .stack_size(32 << 20)
                 .spawn(move || {
                     if lan {
                         authority::serve(
@@ -740,6 +740,13 @@ mod tests {
                     assert_ne!(init.seed, last);
                     last = init.seed;
                     assert_eq!(init.spawn_points.len(), 20);
+                    assert_eq!(init.board_side,384);
+                    let plan=ClientPacket::GuardPlan{match_id,revision:1,posts:vec![]};
+                    cs[1].send(&plan);
+                    until(cs,|c|c[0].latest_snapshot.as_ref().is_some_and(|s|s.tick>5));
+                    assert!(cs[0].latest_snapshot.as_ref().unwrap().guard_plan.as_ref().is_some_and(|(v,p)|*v==0&&!p.is_empty()));
+                    cs[0].send(&plan);
+                    until(cs,|c|c.iter().all(|peer|peer.latest_snapshot.as_ref().is_some_and(|s|s.guard_plan.as_ref().is_some_and(|(v,p)|*v==1&&p.is_empty()))));
                     for peer in cs.iter() {
                         let snap = peer.latest_snapshot.as_ref().unwrap();
                         assert_eq!(snap.shut.len(), crate::editor::delta::doors().len());
@@ -976,7 +983,7 @@ mod tests {
                                             .as_ref()
                                             .unwrap()
                                             .shut
-                                            .contains(&[door.x as u8, door.y as u8])
+                                            .contains(&[door.x as u16, door.y as u16])
                                             == (seq == 2)
                                     })
                             });
@@ -988,7 +995,7 @@ mod tests {
                                 let mut late = NetClient::connect(addr).unwrap();
                                 late.join_as(code.clone(), "late-door".into(), 0, true);
                                 until(std::slice::from_mut(&mut late), |c| c[0].latest_snapshot.as_ref()
-                                    .is_some_and(|s| !s.shut.contains(&[door.x as u8, door.y as u8])));
+                                    .is_some_and(|s| !s.shut.contains(&[door.x as u16, door.y as u16])));
                                 late.leave_room();
                             }
                         }
@@ -1333,7 +1340,7 @@ mod tests {
                     c[..count].iter().all(|p| {
                         p.lobby.as_ref().is_some_and(|l| {
                             l.custom_map.as_ref().map(|m| m.side)
-                                == ruin.map(|r| r.board().side() as u8)
+                                == ruin.map(|r| r.board().side() as u16)
                         })
                     })
                 });

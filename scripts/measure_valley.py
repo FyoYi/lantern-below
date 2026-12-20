@@ -1,0 +1,56 @@
+import os,ctypes as c,subprocess as sp,sys,time,glob
+from ctypes import wintypes as w
+for var, sub in [('APPDATA','isolated'), ('LOCALAPPDATA','local')]:
+ path=os.path.abspath(os.path.join('target',sub))
+ os.makedirs(path,exist_ok=True)
+ os.environ[var]=path
+os.environ['RUST_MIN_STACK']='67108864'
+k=c.WinDLL('kernel32',use_last_error=True)
+ps=c.WinDLL('psapi')
+u=c.WinDLL('user32')
+k.CreateJobObjectW.restype=w.HANDLE
+u.CreateDesktopW.restype=w.HANDLE
+class Counters(c.Structure):
+ _fields_=[("cb",w.DWORD),("faults",w.DWORD)]+[(f'k{i}',c.c_size_t) for i in range(8)]
+def metrics(handle):
+ data=Counters()
+ assert ps.GetProcessMemoryInfo(w.HANDLE(handle),c.byref(data),c.sizeof(data))
+ print('peak_working_set_bytes',data.k0,'peak_pagefile_bytes',data.k7,flush=True)
+if sys.argv[1]=='server':
+ job=w.HANDLE(k.CreateJobObjectW(None,None))
+ data=c.create_string_buffer(144)
+ c.c_uint32.from_buffer(data,16).value=0x2100
+ c.c_uint64.from_buffer(data,112).value=1<<30
+ assert k.SetInformationJobObject(job,9,data,144),c.get_last_error()
+ env=dict(os.environ,GRASS_DEDICATED_PORT='45719',LANTERN_TICK_METRICS='1')
+ p=sp.Popen(['target/release/lantern-server.exe','--loopback','--port','45719'],stdout=open("target/tick.log","w"),stderr=sp.STDOUT,env=env,creationflags=sp.CREATE_NO_WINDOW)
+ try:
+  assert k.AssignProcessToJobObject(job,w.HANDLE(int(p._handle))),c.get_last_error()
+  print('Windows Job process memory limit',1<<30,flush=True)
+  time.sleep(.35)
+  assert p.poll() is None
+  test=max(glob.glob('target/release/build/lantern-below/*/out/lantern_below*.exe'),key=os.path.getmtime)
+  r=sp.run([test,'grass_loopback','--nocapture'],env=env,timeout=50)
+  metrics(int(p._handle))
+  sys.exit(r.returncode)
+ finally:
+  p.terminate();p.wait()
+else:
+ class Startup(c.Structure):
+  _fields_=[('cb',w.DWORD),('reserved',w.LPWSTR),('desktop',w.LPWSTR),('title',w.LPWSTR),('dwords',w.DWORD*8),('show',w.WORD),('count',w.WORD),('ptr',c.c_void_p),('handles',w.HANDLE*3)]
+ class Proc(c.Structure):
+  _fields_=[('process',w.HANDLE),('thread',w.HANDLE),('pid',w.DWORD),('tid',w.DWORD)]
+ desktop='LanternReview'+str(os.getpid())
+ desk=u.CreateDesktopW(desktop,None,None,0,0x1ff,None)
+ assert desk,c.get_last_error()
+ si=Startup();si.cb=c.sizeof(si);si.desktop=desktop
+ proc=Proc()
+ cmd=c.create_unicode_buffer(sp.list2cmdline(sys.argv[2:]))
+ assert k.CreateProcessW(None,cmd,None,None,False,sp.CREATE_NO_WINDOW,None,None,c.byref(si),c.byref(proc)),c.get_last_error()
+ h=w.HANDLE(proc.process)
+ if k.WaitForSingleObject(h,120000)!=0:k.TerminateProcess(h,100)
+ metrics(proc.process)
+ code=w.DWORD()
+ k.GetExitCodeProcess(h,c.byref(code))
+ print('render exit',code.value)
+ sys.exit(code.value)

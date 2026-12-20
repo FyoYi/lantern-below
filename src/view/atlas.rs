@@ -24,7 +24,7 @@ impl Lens {
     }
     fn change(&mut self, r: Rect, p: Vec2, wheel: f32, shift: Vec2) {
         let old = self.zoom;
-        self.zoom = (old * 1.2f32.powf(wheel)).clamp(1., 4.);
+        self.zoom = (old * 1.2f32.powf(wheel)).clamp(1., 6.);
         self.pan = (p - r.point() - (p - r.point() - self.pan) * self.zoom / old + shift)
             .clamp(Vec2::splat(r.w * (1. - self.zoom)), Vec2::ZERO);
     }
@@ -122,7 +122,7 @@ fn survival_zoom_anchor() {
     let mut l = RESET;
     let p = FIELD.center();
     l.change(FIELD, p, 10., Vec2::ZERO);
-    assert_eq!(l.zoom, 4.);
+    assert_eq!(l.zoom, 6.);
     assert_eq!(l.bounds(FIELD).center(), p);
     l.change(FIELD, p, -20., Vec2::ZERO);
     assert_eq!(l.bounds(FIELD), FIELD);

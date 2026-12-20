@@ -1333,7 +1333,9 @@ pub async fn run_client() {
                         .as_ref()
                         .is_some_and(|b| view::respawn_confirm_hit(b, pointer));
                 let confirm_key = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
-                if confirm_clicked || confirm_key {
+                if session.game.battle.as_mut().is_some_and(|b|view::survival::edit(b,pointer)) {
+                    session.ui_holds_trigger=true;
+                }else if confirm_clicked || confirm_key {
                     if confirm_clicked {
                         session.ui_holds_trigger = true;
                     }
@@ -1506,7 +1508,7 @@ pub async fn run_client() {
                         Some(session.game.player.pos),
                         None,
                     ))
-                } else if is_key_pressed(KeyCode::C) {
+                } else if is_key_pressed(KeyCode::C) && !b.board.deep(session.game.player.pos) {
                     let zone_pos = b
                         .zones
                         .first()
@@ -1986,6 +1988,7 @@ pub(crate) fn combat_input(keys: &KeyBindings, inventory_open: bool) -> Controls
         movement: movement(keys),
         run: keys.is_down(BindAction::Run),
         jump: keys.is_pressed(BindAction::Jump),
+        dive: keys.is_down(BindAction::Dive),
         reload: !inventory_open && keys.is_pressed(BindAction::Reload),
         cycle_fire_mode: !inventory_open && keys.is_pressed(BindAction::FireMode),
         pick_up: !inventory_open && keys.is_pressed(BindAction::Interact),

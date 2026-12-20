@@ -73,7 +73,7 @@ impl Cover {
 
 impl Fighter {
     pub fn concealed(&self) -> bool {
-        self.alive() && self.cover.hidden
+        self.alive() && (self.diving || self.cover.hidden)
     }
 }
 
@@ -94,7 +94,7 @@ impl Battle {
     }
 
     pub(crate) fn advance_cover(&mut self, dt: f32) {
-        if !matches!(self.board.side(), 193 | 255) || dt <= 0. {
+        if !matches!(self.board.side(), 193 | 255 | 384) || dt <= 0. {
             return;
         }
         for f in self.fighters.iter_mut().flatten() {

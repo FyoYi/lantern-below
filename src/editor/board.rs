@@ -33,6 +33,7 @@ pub const fn tier_side(player_count: usize) -> usize {
 
 pub const fn tier_label(side: usize) -> &'static str {
     match side {
+        384 => "384x384",
         255 => "255x255",
         193 => "193x193",
         80 => "XL (80x80)",
@@ -144,7 +145,7 @@ impl CellKind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Board {
-    side: u8,
+    side: u16,
     broken: [u64; 5],
     pub(crate) observation_windows: bool,
     cells: [CellKind; CELLS],
@@ -206,7 +207,7 @@ impl Board {
     }
 
     pub fn blank_with_side(side: usize) -> Self {
-        let clamped = side.clamp(14, SIDE) as u8;
+        let clamped = side.clamp(14, SIDE) as u16;
         Self {
             side: clamped,
             broken: [0; 5],
@@ -747,11 +748,14 @@ impl Board {
     }
 
     pub fn material_is(&self, t: IVec2, m: u8) -> bool {
-        (self.side() == 255 || (self.side() == 193 && m == b'd'))
+        (self.side() >= 255 || (self.side() == 193 && m == b'd'))
             && self.in_bounds(t)
             && super::delta::material(self.side(), t.x, t.y) == m
     }
     pub fn water(&self, pos: Vec2) -> bool {
+        self.deep(pos) || self.material_is(cell(pos), b'~')
+    }
+    pub fn deep(&self, pos: Vec2) -> bool {
         self.material_is(cell(pos), b'W')
     }
     pub fn door_near(&self, pos: Vec2) -> Option<IVec2> {
@@ -777,7 +781,7 @@ impl Board {
         wall: Option<IVec2>,
         hits: &mut Vec<IVec2>,
     ) {
-        if self.side() != super::delta::N {
+        if self.side() < 255 {
             return;
         }
         if let Some(t) = wall
@@ -800,7 +804,7 @@ impl Board {
         if !self.material_is(t, b'G') {
             return None;
         }
-        super::delta::panes()
+        super::delta::house_panes(self.side())
             .binary_search_by_key(&index(t), |&p| index(p))
             .ok()
     }
@@ -864,7 +868,7 @@ impl Board {
 
     fn flight_cell(&self, p: IVec2) -> CellKind {
         match self.cell_kind(p) {
-            CellKind::Void if matches!(self.side(),193|255) => CellKind::Floor,
+            CellKind::Void if matches!(self.side(),193|255|384) => CellKind::Floor,
             k => k,
         }
     }
@@ -911,7 +915,7 @@ impl Board {
         let mut queue = Vec::with_capacity(side * side / 2);
         let start = index(goal);
         dist[start] = 0;
-        queue.push(start as u16);
+        queue.push(start as u32);
         let mut head = 0usize;
         while head < queue.len() {
             let idx = queue[head] as usize;
@@ -923,28 +927,28 @@ impl Board {
                 let q = idx + 1;
                 if self.cells[q] == CellKind::Floor && dist[q] == u16::MAX {
                     dist[q] = next_d;
-                    queue.push(q as u16);
+                    queue.push(q as u32);
                 }
             }
             if x > 0 {
                 let q = idx - 1;
                 if self.cells[q] == CellKind::Floor && dist[q] == u16::MAX {
                     dist[q] = next_d;
-                    queue.push(q as u16);
+                    queue.push(q as u32);
                 }
             }
             if y + 1 < side {
                 let q = idx + SIDE;
                 if self.cells[q] == CellKind::Floor && dist[q] == u16::MAX {
                     dist[q] = next_d;
-                    queue.push(q as u16);
+                    queue.push(q as u32);
                 }
             }
             if y > 0 {
                 let q = idx - SIDE;
                 if self.cells[q] == CellKind::Floor && dist[q] == u16::MAX {
                     dist[q] = next_d;
-                    queue.push(q as u16);
+                    queue.push(q as u32);
                 }
             }
         }
@@ -1052,6 +1056,25 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn valley_legacy_coordinates() {
+        for side in [193, 255, 384] {
+            let mut board = Board::blank_with_side(side);
+            use crate::net::protocol::{encode_board_rle, decode_board_rle};
+            let (n, cells) = encode_board_rle(&board);
+            assert_eq!(decode_board_rle(n, &cells), board);
+            board.reset_house_state();
+            let doors = crate::editor::delta::house_doors(side);
+            assert!(!doors.is_empty());
+            assert!(doors.iter().all(|&p| board.wall(p) && board.material_is(p,b'd')));
+            if side == 384 {
+                assert!(doors.iter().any(|p| p.x > 255 && p.y > 255));
+            }
+            board.set_cell(ivec2(side as i32 - 2, side as i32 - 2), CellKind::StoneHigh);
+            assert_eq!(Board::decode(&board.encode()), Some(board));
+        }
+    }
 
     #[test]
     fn brush_keeps_the_last_passage_and_round_trips_the_edited_board() {

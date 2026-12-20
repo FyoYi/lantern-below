@@ -2,6 +2,7 @@ pub mod facility;
 mod human;
 mod concealment;
 pub mod survival;
+pub mod guards;
 use super::{
     ai::{
         self, BotBrain, BotDropAction, BotInput, BotView, ControlZoneInfo, CrateInfo, DropInfo,
@@ -225,6 +226,28 @@ pub struct MatchConfig {
     pub crate_interval: u16,
     pub crate_count: u8,
     pub crate_pool: u64,
+}
+
+// Inject an airdrop gun only on the loopback test's authority thread after deployment.
+// The production weapon picker and network validation keep their normal restrictions.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_AIRDROP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+impl Battle {
+    pub(crate) fn test_airdrop(&mut self) {
+        if self.prep_timer > 0. || !TEST_AIRDROP.get() {
+            return;
+        }
+        if let Some(f) = self.fighters[0].as_mut().filter(|f| f.alive()) {
+            let w = WeaponKind::Frost;
+            f.slot.weapon = w;
+            f.loadout = Loadout::single_weapon(w);
+            f.arm = Arm::new(w, &self.tuning, &self.profiles);
+            TEST_AIRDROP.set(false);
+        }
+    }
 }
 
 pub fn skirmish_weapons() -> Vec<WeaponKind> {
@@ -622,6 +645,10 @@ impl Arm {
 }
 
 pub struct Fighter {
+    pub patrol: guards::Patrol,
+    pub diving: bool,
+    pub oxygen: f32,
+    drown: f32,
     pub(crate) cover: concealment::Cover,
     loot_owner: u64,
     death_batch: u64,
@@ -729,7 +756,7 @@ impl Fighter {
         self.crossbow = None;
     }
     pub fn active_item(&self) -> Option<SlotItem> {
-        if self.loadout.reserved(self.loadout.active) { return None; }
+        if self.diving || self.loadout.reserved(self.loadout.active) { return None; }
         self.loadout.active_item()
     }
     pub fn alive(&self) -> bool {
@@ -1125,6 +1152,7 @@ pub struct Battle {
     tuning: Tuning,
     pub(crate) profiles: WeaponProfiles,
     pub obstacle_hp: Vec<u16>,
+    pub wounded_obstacles: Vec<IVec2>,
     pub destroyed_tiles: Vec<IVec2>,
     pub stats: [MatchStats; MAX_SLOTS],
     streak: [u16; MAX_SLOTS],
@@ -1342,6 +1370,14 @@ impl Battle {
                 slots[i].tile = spawn_points[idx];
             }
         }
+        if rules.play_mode==PlayMode::Survival && board.side()==super::delta::N {
+            for i in guards::FIRST..MAX_SLOTS {
+                if slots[i].role==Role::Empty {
+                    slots[i]=Slot{tile:ivec2(192,192),weapon:WeaponKind::Carbine,role:Role::Bot(Level::Hard),armor:ArmorLevel::Lv1};
+                    rules.teams[i]=31;
+                }
+            }
+        }
         let fighters = std::array::from_fn(|i| {
             let mut slot = slots[i];
             if slot.role == Role::Empty {
@@ -1407,6 +1443,8 @@ impl Battle {
             };
             static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             Some(Fighter {
+                patrol:Default::default(),
+                diving:false, oxygen:1., drown:0.,
                 cover: Default::default(),
                 loot_owner: NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 death_batch: 0,
@@ -1471,6 +1509,7 @@ impl Battle {
             tuning: *tuning,
             profiles: profiles.clone(),
             obstacle_hp,
+            wounded_obstacles: Vec::new(),
             destroyed_tiles: Vec::new(),
             fighters,
             stats: [MatchStats::default(); MAX_SLOTS],
@@ -1870,7 +1909,7 @@ impl Battle {
     pub fn rankings_into(&self, out: &mut [usize; MAX_SLOTS]) -> usize {
         let mut count = 0usize;
         for (i, slot) in self.fighters.iter().enumerate() {
-            if slot.is_some() {
+            if slot.is_some() && !(self.survival.is_some() && i>=guards::FIRST) {
                 out[count] = i;
                 count += 1;
             }
@@ -1917,6 +1956,7 @@ impl Battle {
     }
 
     pub fn winner(&self) -> Option<usize> {
+        if self.survival.is_some(){return self.fighters[..guards::FIRST].iter().position(|f|f.as_ref().is_some_and(Fighter::alive));}
         if !self.is_deathmatch() {
             return self
                 .fighters
@@ -1969,6 +2009,9 @@ impl Battle {
             return (false, false);
         }
         let next = u32::from(hp).saturating_sub(units) as u16;
+        if self.survival.is_some() && next > 0 && hp == self.board.cell_kind(tile).max_hp() {
+            self.wounded_obstacles.push(tile);
+        }
         self.obstacle_hp[idx] = next;
         if next == 0 {
             self.board.set_cell(tile, CellKind::Floor);
@@ -2164,7 +2207,7 @@ impl Battle {
                     event.loudness,
                 );
                 if let Some(other) = self.fighters[j].as_mut() {
-                    if has_custom {
+                    if self.survival.is_some() && j>=guards::FIRST { other.patrol.hear(routed,pos); } else if has_custom {
                         if let Some(custom) = other.custom_bot.as_mut() {
                             custom.on_sound(level, pos, routed, self.time);
                         }
@@ -2647,7 +2690,7 @@ impl Battle {
         let mut ready = 0usize;
         let mut total = 0usize;
         for (i, slot) in self.fighters.iter().enumerate() {
-            if slot.is_some() {
+            if slot.is_some() && !(self.survival.is_some() && i>=guards::FIRST) {
                 total += 1;
                 if self.prep_ready[i] {
                     ready += 1;
@@ -2661,7 +2704,7 @@ impl Battle {
         self.fighters
             .iter()
             .enumerate()
-            .all(|(i, slot)| slot.is_none() || self.prep_ready[i])
+            .all(|(i, slot)| slot.is_none() || self.prep_ready[i] || (self.survival.is_some() && i>=guards::FIRST))
     }
 
     pub fn is_human_prep_ready(&self) -> bool {
@@ -2933,6 +2976,32 @@ impl Battle {
         })
     }
 
+    fn toggle_threshold(&mut self,human_slot:usize,t:IVec2)->bool {
+        let Some(f)=self.fighters[human_slot].as_ref() else{return false};
+        let f_pos=f.pos;
+        if !self.board.material_is(t,b'd') || center(t).distance(f_pos)>44. {return false;}
+            let close = !self.board.wall(t);
+            if close
+                && self
+                    .fighters
+                    .iter()
+                    .flatten()
+                    .any(|f| f.hp > 0. && (center(t) - f.pos).abs().max_element() <= 16. + crate::arena::PLAYER_RADIUS)
+            {
+                return false;
+            }
+            self.board.set_cell(
+                t,
+                if close {
+                    CellKind::StoneHigh
+                } else {
+                    CellKind::Floor
+                },
+            );
+            self.board_version = self.board_version.wrapping_add(1);
+            self.notify_sound_event(SoundEvent::new(Some(human_slot), f_pos, SoundKind::Crate));
+        true
+    }
     pub fn interact_door(&self, pos: Vec2) -> Option<IVec2> {
         let t = self.board.door_near(pos)?;
         let distance = center(t).distance(pos);
@@ -3575,26 +3644,7 @@ impl Battle {
             .pos;
         let max_sq = INTERACT_RADIUS * INTERACT_RADIUS;
         if let Some(t) = self.interact_door(f_pos) {
-            let close = !self.board.wall(t);
-            if close
-                && self
-                    .fighters
-                    .iter()
-                    .flatten()
-                    .any(|f| f.hp > 0. && (center(t) - f.pos).abs().max_element() <= 16. + crate::arena::PLAYER_RADIUS)
-            {
-                return None;
-            }
-            self.board.set_cell(
-                t,
-                if close {
-                    CellKind::StoneHigh
-                } else {
-                    CellKind::Floor
-                },
-            );
-            self.board_version = self.board_version.wrapping_add(1);
-            self.notify_sound_event(SoundEvent::new(Some(human_slot), f_pos, SoundKind::Crate));
+            if !self.toggle_threshold(human_slot,t){return None;}
             return Some((f_pos, None, true));
         }
         if let Some(crate_idx) = self
@@ -4497,6 +4547,7 @@ impl Battle {
             (dealt, health, f.pos, f.loadout.slots, victim_armor)
         };
         if dealt > 0 {
+            if self.survival.is_some() && target>=guards::FIRST && owner<guards::FIRST && let Some(f)=&mut self.fighters[target]{f.patrol.provoke(owner);}
             if owner != target && !self.same_team(owner, target) {
                 self.stats[owner].damage += dealt;
             }
@@ -4603,7 +4654,7 @@ impl Battle {
         if let Some(n) = self.survival.as_ref().and_then(|r| r.online_alive) {
             return n as usize;
         }
-        self.fighters.iter().flatten().filter(|f| f.hp > 0.).count()
+        self.fighters.iter().flatten().filter(|f| f.hp > 0. && (self.survival.is_none() || f.slot.role==Role::Human)).count()
     }
 
     pub fn human(&self) -> Option<&Fighter> {
@@ -4718,6 +4769,16 @@ impl Battle {
                 return;
             }
             self.storm_damage(dt);
+            for i in 0..MAX_SLOTS {
+                let Some(f)=self.fighters[i].as_mut() else {continue};
+                if !f.alive() || !f.diving || f.oxygen>0. { f.drown=0.; continue; }
+                f.drown += dt;
+                if f.drown>=0.5 {
+                    f.drown-=0.5;
+                    self.cues.push((i,WeaponCue::Action(SoundCue::PlayerHurt)));
+                    self.score_hit_with_cause(i,i,12*u32::from(HEALTH_UNITS_PER_POINT),Vec2::ZERO,DamageSource::Bullet,Some(KillCause::Storm),false);
+                }
+            }
         }
         if self.prep_timer > 0.0 && !self.step_prep_phase(dt) {
             return;
@@ -5281,6 +5342,7 @@ impl Battle {
             None
         };
 
+        let orders=self.patrol_inputs(dt);
         let active_smokes = self.grenades.smoke_occluders();
         let mut threat_buf = [GrenadeThreat {
             pos: Vec2::ZERO,
@@ -5448,7 +5510,7 @@ impl Battle {
             f.stow_left = (f.stow_left - dt).max(0.);
             f.drop_cooldown = (f.drop_cooldown - dt).max(0.0);
 
-            let input = if is_server_human {
+            let input = if self.survival.is_some() && i>=guards::FIRST {orders[i]} else if is_server_human {
                 let raw = self.human_inputs[i].unwrap_or_default();
                 // Keep continuous state (movement, run, aim, ads, held) between packets while
                 // consuming single-tick edge triggers once.
@@ -5458,6 +5520,7 @@ impl Battle {
                     aim: raw.aim,
                     ads: raw.ads,
                     held: raw.held,
+                    dive: raw.dive,
                     ..BotInput::default()
                 });
                 raw
@@ -5813,7 +5876,15 @@ impl Battle {
             }
             if is_server_human {
                 if input.throw_grenade.is_some() { f.cover.reveal(); }
-                if let Some(target) = input.switch_slot.filter(|&s| s < grenade::COMBAT_SLOTS)
+                let target = if self.board.deep(f.pos) {
+                    if f.loadout.slot(grenade::SLOT_SIDEARM).is_none() && f.loadout.active != grenade::SLOT_SIDEARM {
+                        if let Some(n)=f.arm.rounds(){f.loadout.set_active_ammo(n);}
+                        f.loadout.active=grenade::SLOT_SIDEARM;
+                        f.reset_special();
+                    }
+                    Some(grenade::SLOT_SIDEARM)
+                } else {input.switch_slot};
+                if let Some(target) = target.filter(|&s| s < grenade::COMBAT_SLOTS)
                     && target != f.loadout.active
                     && let Some(entry) = f.loadout.slot(target)
                 {
@@ -5875,7 +5946,7 @@ impl Battle {
             let mut throw = input.throw_grenade;
             if is_server_human {
                 throw = None;
-                if self.board.water(f.pos) {
+                if self.board.deep(f.pos) {
                     f.grenade_hand.reset();
                 } else if let Some((kind, _)) = f.loadout.active_throwable()
                     && f.switch_cooldown <= 0.
@@ -6104,8 +6175,9 @@ impl Battle {
                 }
                 let saber = (f.slot.weapon == WeaponKind::Saber).then_some(&mut f.dagger);
                 // Ordinary bots retain virtual reserves. Scarce Magnum comes from actual loot.
-                let magnum = AmmoCaliber::Magnum;
-                let finite = f.slot.weapon == WeaponKind::Frost
+                let guard=self.survival.is_some() && i>=guards::FIRST;
+                let magnum = if guard {AmmoCaliber::for_weapon(f.slot.weapon).unwrap()} else {AmmoCaliber::Magnum};
+                let finite = guard || f.slot.weapon == WeaponKind::Frost
                     && AmmoCaliber::for_weapon(f.slot.weapon) == Some(magnum);
                 if finite && let Arm::Magazine(g) = &mut f.arm {
                     g.set_reserve(Some(f.inventory.ammo_count(magnum)));

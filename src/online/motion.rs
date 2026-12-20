@@ -232,8 +232,9 @@ impl Prediction {
         }
         p.pos = map.move_body(p.pos, -portion, PLAYER_RADIUS, p.height);
         self.correction -= portion;
-        let fraction = if matches!(&map,Map::Skirmish(s) if s.board.water(p.pos)) {
+        let fraction = if matches!(&map,Map::Skirmish(s) if s.board.deep(p.pos)) {
             1. / 3.
+        }else if matches!(&map,Map::Skirmish(s) if s.board.water(p.pos)){0.8
         } else {
             1.
         };
@@ -271,7 +272,7 @@ mod tests {
     fn survival_predicted_sill() {
         use crate::editor::{board::center, combat::survival::solo};
         let mut game = Game::for_map(solo());
-        let t = crate::sim_math::ivec2(18, 30);
+        let t = crate::sim_math::ivec2(28, 46);
         game.battle.as_mut().unwrap().shatter(t, 0.);
         let map = game.live_map();
         for dir in [Vec2::X, -Vec2::X] {

@@ -258,7 +258,7 @@ mod browser {
             };
             let thread = thread::Builder::new()
                 .name("lan".into())
-                .stack_size(8 << 20)
+                .stack_size(32 << 20)
                 .spawn(move || authority::serve(socket, Some(local)))
                 .map_err(|_| "无法启动房间线程")?;
             self.host = Some(Host {
@@ -516,7 +516,7 @@ mod browser {
                     for y in -7..=7 {
                         for x in -7..=7 {
                             let t = start + ivec2(x, y);
-                            if !delta::cover(255, t)
+                            if !delta::cover(delta::N, t)
                                 || (other - t).length_squared() > 100
                                 || (other - t).length_squared() < 2
                             {
@@ -540,6 +540,7 @@ mod browser {
             }
             let (_, k, id, t) = routes
                 .into_iter()
+                .filter(|r|r.2==0 && r.3.y==125 && (164..=165).contains(&r.3.x))
                 .min_by_key(|r| r.0)
                 .expect("open approach");
             println!(
@@ -648,6 +649,29 @@ mod browser {
                 "v{PROTOCOL_VERSION} late spectator + follow, reveal tick {tick}, hidden again after {elapsed} ticks"
             );
             assert!((116..=126).contains(&elapsed));
+            wait(||{
+                for c in &mut cs {c.poll();}
+                let f=target(&cs[0]).unwrap();
+                cs[0].send_input(NetInput{move_x:100,aim_x:1.,flags:INPUT_RUN,..Default::default()});
+                cs[1].send_input(NetInput{move_x:100,aim_x:1.,flags:INPUT_RUN,..Default::default()});
+                board.deep(vec2(f.x,f.y))
+            });
+            println!("water reached");
+            cs[1].send_input(NetInput{aim_x:1.,..Default::default()});
+            wait(||{
+                for c in &mut cs {c.poll();}
+                cs[0].send_input(NetInput{aim_x:1.,flags:INPUT_DIVE|INPUT_HELD|INPUT_JUMP,..Default::default()});
+                let f=target(&cs[0]).unwrap();
+                f.diving && f.oxygen<0.95 && f.lift==0. && f.held.is_none() && target(&cs[1]).is_none()
+            });
+            println!("hidden");
+            let low=target(&cs[0]).unwrap().oxygen;
+            wait(||{
+                for c in &mut cs {c.poll();}
+                cs[0].send_input(NetInput{aim_x:1.,..Default::default()});
+                target(&cs[0]).unwrap().oxygen>low && target(&cs[1]).is_some_and(|f|!f.diving)
+            });
+            println!("deep water enemy omitted and restored, oxygen={low}");
             for c in &mut cs {
                 c.leave_room();
             }

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 18;
+pub const PROTOCOL_VERSION: u16 = 19;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -210,9 +210,9 @@ pub fn kill_cause_from_u8(tag: u8, sub: u8) -> KillCause {
 /// RLE-encode `Board` cells into compact `(count, cell_u8)` pairs (typically ~150-350 bytes!).
 // v13 optional atlas extension. A zero run cannot denote a legacy layout.
 const ATLAS: [(u16,u8);2] = [(0, 255), (2, 253)];
-pub fn encode_board_rle(board: &Board) -> (u8, Vec<(u16, u8)>) {
-    let side = board.side() as u8;
-    if side==255 && board==&crate::editor::delta::map().board {return (side,ATLAS.to_vec());}
+pub fn encode_board_rle(board: &Board) -> (u16, Vec<(u16, u8)>) {
+    let side = board.side() as u16;
+    if side==384 && board==&crate::editor::delta::map().board {return (side,ATLAS.to_vec());}
     let mut out: Vec<(u16, u8)> = Vec::new();
     for y in 0..i32::from(side) {
         for x in 0..i32::from(side) {
@@ -238,9 +238,9 @@ pub fn encode_board_rle(board: &Board) -> (u8, Vec<(u16, u8)>) {
     (side, out)
 }
 
-pub fn decode_board_rle(side: u8, rle: &[(u16, u8)]) -> Board {
-    if side==255 && rle==ATLAS{return crate::editor::delta::map().board;}
-    let mut board = Board::blank_with_side(usize::from(side).clamp(14, 255));
+pub fn decode_board_rle(side: u16, rle: &[(u16, u8)]) -> Board {
+    if side==384 && rle==ATLAS{return crate::editor::delta::map().board;}
+    let mut board = Board::blank_with_side(usize::from(side).clamp(14, 384));
     let s = board.side() as i32;
     let mut idx = 0i32;
     for &(count, v) in rle {
@@ -381,6 +381,7 @@ pub const INPUT_PRESSED: u16 = 1 << 1;
 pub const INPUT_ADS: u16 = 1 << 2;
 pub const INPUT_RELOAD: u16 = 1 << 3;
 pub const INPUT_RUN: u16 = 1 << 4;
+pub const INPUT_DIVE: u16 = 1 << 13;
 pub const INPUT_JUMP: u16 = 1 << 5;
 pub const INPUT_INTERACT: u16 = 1 << 6;
 pub const INPUT_HAS_THROW: u16 = 1 << 7;
@@ -572,6 +573,7 @@ pub enum ClientPacket {
         point: u8,
         ready: bool,
     },
+    GuardPlan {match_id:u64, revision:u32, posts:Vec<crate::editor::combat::guards::Post>},
     PrepAction(NetPrepAction),
     ValleyV1,
     ValleyV2,
@@ -597,7 +599,7 @@ pub struct MatchInit {
     pub room_code: String,
     pub local_slot: u8,
     pub seed: u64,
-    pub board_side: u8,
+    pub board_side: u16,
     pub board_rle: Vec<(u16, u8)>,
     pub config: RoomConfig,
     pub spawn_points: Vec<(i16, i16)>,
@@ -616,6 +618,9 @@ pub const F_FACING_LEFT: u8 = 1 << 6;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetFighter {
+    pub alert:u8,
+    pub diving: bool,
+    pub oxygen: f32,
     pub rounds: u8,
     pub reload: Option<f32>,
     pub bolt: Option<f32>,
@@ -1000,6 +1005,7 @@ pub struct LocalMotion {
 pub struct WorldSnapshot {
     pub observing: Option<u8>,
     pub observe_ack: u32,
+    pub guard_plan:Option<(u32,Vec<crate::editor::combat::guards::Post>)>,
     pub deploy_ack: u32,
     pub alive_count: u8,
     pub match_id: u64,
@@ -1046,7 +1052,7 @@ pub struct WorldSnapshot {
     pub drops: Vec<NetDrop>,
     pub waypoints: Vec<(u8, [f32; 2])>,
     pub shattered: Vec<(u16, f32)>,
-    pub shut: Vec<[u8; 2]>,
+    pub shut: Vec<[u16; 2]>,
     pub damaged_tiles: Vec<NetDamagedTile>,
     pub team_pings: Vec<NetTeamPing>,
     pub sound_events: Vec<NetSoundEvent>,
@@ -1106,16 +1112,16 @@ pub struct Deployment {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CustomMap {
     pub deployment: Option<Deployment>,
-    pub side: u8,
+    pub side: u16,
     pub cells: Vec<(u16, u8)>,
     pub spawns: Vec<(i16, i16)>,
 }
 impl CustomMap {
     pub fn decode(&self) -> Option<(Board, Vec<IVec2>)> {
-        if !((14..=80).contains(&self.side)||self.side==255 && self.cells==ATLAS)
+        if !((14..=80).contains(&self.side)||self.side==384 && self.cells==ATLAS)
             || !(2..=MAX_SLOTS).contains(&self.spawns.len())
-            || self.side!=255 && self.cells.iter().any(|&(n, v)| n == 0 || v > 6)
-            || self.side!=255 && self.cells.iter().map(|r| usize::from(r.0)).sum::<usize>()
+            || self.side!=384 && self.cells.iter().any(|&(n, v)| n == 0 || v > 6)
+            || self.side!=384 && self.cells.iter().map(|r| usize::from(r.0)).sum::<usize>()
                 != usize::from(self.side).pow(2)
         {
             return None;

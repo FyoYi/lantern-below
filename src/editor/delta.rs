@@ -1,19 +1,19 @@
 //! Mistwater valley. Materials are derived from an immutable survey, damage lives on Board.
 use super::board::{Board, CellKind::*, MAX_SLOTS};
 use crate::sim_math::*;
-pub const N: usize = 255;
+pub const N: usize = 384;
 pub const CROSS: [i32; 8] = [23, 56, 89, 128, 150, 176, 209, 237];
 pub const TOWNS: [(i32, i32, &str); 10] = [
-    (32, 38, "松塔寨"),
-    (93, 36, "旧磨坊"),
-    (198, 27, "北港"),
-    (219, 78, "赤瓦镇"),
-    (39, 112, "梯田"),
-    (101, 115, "灯站"),
-    (198, 150, "盐仓"),
-    (46, 176, "石场"),
-    (91, 223, "苇洲"),
-    (211, 221, "南埠"),
+    (49, 58, "松塔寨"),
+    (140, 55, "旧磨坊"),
+    (298, 41, "北港"),
+    (329, 118, "赤瓦镇"),
+    (59, 169, "梯田"),
+    (152, 173, "灯站"),
+    (298, 226, "盐仓"),
+    (70, 265, "石场"),
+    (137, 335, "苇洲"),
+    (317, 332, "南埠"),
 ];
 pub fn channel(y: i32) -> (i32, i32) {
     let (_, l, r) = [
@@ -68,7 +68,7 @@ pub fn points(n: usize) -> Vec<IVec2> {
     ]
     .into_iter()
     .take(n.clamp(2, MAX_SLOTS))
-    .map(|(x, y)| ivec2(x, y))
+    .map(|(x, y)| ivec2(x*3/2+1, y*3/2+1))
     .collect()
 }
 pub struct Valley {
@@ -79,6 +79,16 @@ pub struct Valley {
 pub fn map() -> &'static Valley {
     static V: std::sync::OnceLock<Valley> = std::sync::OnceLock::new();
     V.get_or_init(build)
+}
+fn legacy_sites(key: u8) -> &'static [IVec2] {
+    static WINDOWS: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
+    static DOORS: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
+    let cache = if key == b'd' {&DOORS} else {&WINDOWS};
+    cache.get_or_init(|| (0..255).flat_map(|y|(0..255).map(move |x|ivec2(x,y)))
+        .filter(|p|material(255,p.x,p.y)==key).collect())
+}
+pub fn house_panes(side: usize) -> &'static [IVec2] {
+    if side==255 {legacy_sites(b'G')} else {panes()}
 }
 pub fn panes() -> &'static [IVec2] {
     static PANES: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
@@ -105,6 +115,7 @@ pub fn with_open_doors(mut board: Board) -> Board {
 pub fn house_doors(side: usize) -> &'static [IVec2] {
     match side {
         N => doors(),
+        255 => legacy_sites(b'd'),
         193 => {
             static LEGACY: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
             LEGACY.get_or_init(|| {
@@ -135,12 +146,15 @@ pub fn art(x: i32, y: i32) -> u8 {
 
 // V1 saves carry their complete board. Retain the old material layer separately.
 pub fn cover(side: usize, t: IVec2) -> bool {
-    matches!(side, 193 | 255) && t.x >= 0 && t.y >= 0 && t.x < side as i32 && t.y < side as i32
+    matches!(side, 193 | 255 | 384) && t.x >= 0 && t.y >= 0 && t.x < side as i32 && t.y < side as i32
         && matches!(material(side, t.x, t.y), b'f' | b'm')
 }
 
 pub fn material(side: usize, x: i32, y: i32) -> u8 {
-    if side == 193 {
+    if side == 255 {
+        static OLD: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        OLD.get_or_init(||include_str!("valley255.txt").lines().flat_map(str::bytes).collect())[y as usize*255+x as usize]
+    } else if side == 193 {
         static OLD: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         OLD.get_or_init(|| {
             include_str!("valley193.txt")
@@ -154,7 +168,7 @@ pub fn material(side: usize, x: i32, y: i32) -> u8 {
 }
 fn terrain(a: u8) -> super::board::CellKind {
     match a {
-        b'#' => Boundary,
+        b'#' | b'D' => Boundary,
         b'W' => Floor,
         b'd' | b't' | b'k' | b'H' | b'J' => StoneHigh,
         b'G' | b'o' => StoneLow,
@@ -164,7 +178,7 @@ fn terrain(a: u8) -> super::board::CellKind {
 }
 fn build() -> Valley {
     let mut board = Board::blank_with_side(N);
-    let art: Vec<_> = include_str!("valley255.txt")
+    let art: Vec<_> = include_str!("valley384.txt")
         .lines()
         .flat_map(str::bytes)
         .collect();
@@ -176,62 +190,62 @@ fn build() -> Valley {
         board,
         art,
         homes: vec![
-            (18, 28, 10, 8),
-            (31, 32, 8, 8),
-            (23, 44, 9, 11),
-            (38, 51, 12, 7),
-            (49, 30, 7, 10),
-            (10, 57, 8, 7),
-            (72, 23, 9, 8),
-            (82, 41, 12, 9),
-            (96, 24, 8, 11),
-            (106, 37, 9, 7),
-            (95, 56, 7, 8),
-            (181, 14, 12, 7),
-            (194, 23, 9, 9),
-            (208, 15, 7, 12),
-            (188, 36, 11, 8),
-            (172, 41, 9, 8),
-            (219, 31, 13, 7),
-            (202, 61, 7, 12),
-            (215, 70, 9, 8),
-            (230, 59, 12, 9),
-            (228, 83, 8, 10),
-            (209, 90, 8, 7),
-            (191, 79, 10, 8),
-            (232, 97, 11, 7),
-            (18, 97, 8, 8),
-            (34, 113, 11, 9),
-            (50, 96, 8, 8),
-            (49, 122, 9, 11),
-            (27, 133, 7, 8),
-            (89, 104, 11, 7),
-            (105, 111, 8, 8),
-            (95, 121, 12, 9),
-            (77, 117, 8, 10),
-            (114, 99, 7, 9),
-            (194, 132, 14, 9),
-            (213, 141, 10, 7),
-            (209, 153, 8, 11),
-            (178, 146, 11, 10),
-            (181, 161, 8, 7),
-            (22, 152, 7, 10),
-            (31, 177, 9, 8),
-            (46, 162, 13, 8),
-            (53, 178, 9, 12),
-            (66, 167, 8, 9),
-            (38, 195, 11, 8),
-            (70, 208, 10, 7),
-            (82, 224, 7, 10),
-            (99, 212, 12, 9),
-            (107, 228, 10, 7),
-            (91, 237, 9, 8),
-            (193, 215, 10, 11),
-            (213, 205, 9, 7),
-            (226, 215, 13, 8),
-            (201, 232, 10, 8),
-            (184, 230, 7, 10),
-            (236, 196, 8, 10),
+            (28, 43, 13, 11),
+            (47, 49, 11, 11),
+            (35, 67, 12, 14),
+            (58, 77, 15, 10),
+            (74, 46, 10, 13),
+            (16, 86, 11, 10),
+            (109, 35, 12, 11),
+            (124, 62, 15, 12),
+            (145, 37, 11, 14),
+            (160, 56, 12, 10),
+            (143, 85, 10, 11),
+            (272, 22, 15, 10),
+            (292, 35, 12, 12),
+            (313, 23, 10, 15),
+            (283, 55, 14, 11),
+            (259, 62, 12, 11),
+            (329, 47, 16, 10),
+            (304, 92, 10, 15),
+            (323, 106, 12, 11),
+            (346, 89, 15, 12),
+            (343, 125, 11, 13),
+            (314, 136, 11, 10),
+            (287, 119, 13, 11),
+            (349, 146, 14, 10),
+            (28, 146, 11, 11),
+            (52, 170, 14, 12),
+            (76, 145, 11, 11),
+            (74, 184, 12, 14),
+            (41, 200, 10, 11),
+            (134, 157, 14, 10),
+            (158, 167, 11, 11),
+            (143, 182, 15, 12),
+            (116, 176, 11, 13),
+            (172, 149, 10, 12),
+            (292, 199, 17, 12),
+            (320, 212, 13, 10),
+            (314, 230, 11, 14),
+            (268, 220, 14, 13),
+            (272, 242, 11, 10),
+            (34, 229, 10, 13),
+            (47, 266, 12, 11),
+            (70, 244, 16, 11),
+            (80, 268, 12, 15),
+            (100, 251, 11, 12),
+            (58, 293, 14, 11),
+            (106, 313, 13, 10),
+            (124, 337, 10, 13),
+            (149, 319, 15, 12),
+            (161, 343, 13, 10),
+            (137, 356, 12, 11),
+            (290, 323, 13, 14),
+            (320, 308, 12, 10),
+            (340, 323, 16, 11),
+            (302, 349, 13, 11),
+            (277, 346, 10, 13),
+            (355, 295, 11, 13),
         ],
     }
 }
@@ -265,8 +279,8 @@ fn ruins_delta() {
 
     let b = &with_open_doors(v.board);
     let dist = b.distances(ivec2(127, 127));
-    for y in 1..254 {
-        for x in 1..254 {
+    for y in 1..383 {
+        for x in 1..383 {
             let p = ivec2(x, y);
             if !b.wall(p) {
                 assert_ne!(dist[index(p)], u16::MAX);
@@ -313,8 +327,8 @@ fn ruins_delta() {
         steps
     };
     for (a, c) in [
-        (ivec2(1, 128), ivec2(253, 128)),
-        (ivec2(60, 1), ivec2(60, 253)),
+        (ivec2(3, 193), ivec2(381, 193)),
+        (ivec2(91, 3), ivec2(91, 381)),
     ] {
         let steps = traverse(a, c);
         println!(
@@ -380,7 +394,7 @@ fn ruins_delta() {
             assert_ne!(dist[index(p + d)], u16::MAX);
         }
         let wall = (x+1..x+w-1).map(|u|ivec2(u,y))
-            .find(|p|matches!(material(255,p.x,p.y), b'H'|b'J')).unwrap();
+            .find(|p|matches!(material(N,p.x,p.y), b'H'|b'J')).unwrap();
         assert!(!has_line_of_sight(
             b,
             center(wall - IVec2::Y),
@@ -394,14 +408,15 @@ fn ruins_delta() {
     }
     for y in CROSS {
         let (x, w) = channel(y);
+        let (x,w,y)=(x*3/2+1,w*3/2,y*3/2+1);
         let a = ivec2(x - w - 2, y);
         let c = ivec2(x + w + 2, y);
         walk(a, c);
         walk(c, a);
     }
-    let (x, w) = (144, 9);
-    let a = ivec2(x - w - 1, 2);
-    let c = ivec2(x + w + 1, 2);
+    let (x, w) = (217, 12);
+    let a = ivec2(x - w - 1, 4);
+    let c = ivec2(x + w + 1, 4);
     assert!(has_line_of_sight(b, center(a), center(c), false));
     assert!(
         b.clearance_with_hit(center(a), Vec2::X, center(a).distance(center(c)), 10.)
@@ -409,8 +424,8 @@ fn ruins_delta() {
             .is_none()
     );
     for i in x - w..=x + w {
-        let p = center(ivec2(i, 2));
-        assert!(b.material_is(ivec2(i,2), b'W') && !b.blocked(p, RADIUS));
+        let p = center(ivec2(i, 4));
+        assert!(b.material_is(ivec2(i,4), b'W') && !b.blocked(p, RADIUS));
         assert!(
             b.blocked_projectile(p, 1., 10.).is_none() && b.blocked_throwable(p, 1., 10.).is_none()
         );

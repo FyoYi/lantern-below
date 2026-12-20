@@ -508,8 +508,8 @@ pub fn trace_sound_wave_rays(
             return Vec::new();
         }
         let max_cost = ((loudness / TILE) * 10.0).ceil() as u16 + 20;
-        let mut dist = [u16::MAX; CELLS];
-        let mut parent = [u16::MAX; CELLS];
+        let mut dist = vec![u16::MAX; CELLS];
+        let mut parent = vec![u32::MAX; CELLS];
         let mut heap: BinaryHeap<(Reverse<u16>, i32, i32)> = BinaryHeap::new();
         let src_idx = index(src_tile);
         dist[src_idx] = 0;
@@ -556,7 +556,7 @@ pub fn trace_sound_wave_rays(
                 let nidx = next.y as usize * SIDE + next.x as usize;
                 if next_cost < dist[nidx] {
                     dist[nidx] = next_cost;
-                    parent[nidx] = cur_idx as u16;
+                    parent[nidx] = cur_idx as u32;
                     heap.push((Reverse(next_cost), nx, ny));
                 }
             }
@@ -592,13 +592,13 @@ pub fn trace_sound_wave_rays(
             let (end_idx, eff_dist) = sector;
             let mut chain = Vec::new();
             let mut cur = end_idx;
-            while cur != u16::MAX as usize {
+            while cur != u32::MAX as usize {
                 chain.push(cur);
                 if cur == src_idx {
                     break;
                 }
                 let p = parent[cur];
-                if p == u16::MAX {
+                if p == u32::MAX {
                     break;
                 }
                 cur = p as usize;

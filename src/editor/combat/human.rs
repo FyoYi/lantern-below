@@ -83,6 +83,7 @@ impl HumanSeat {
             movement: input.movement.clamp_length_max(1.),
             run: input.run,
             jump: input.jump,
+            dive: input.dive,
             aim_at: Some(
                 self.pointer
                     .map_or(AimTarget::Direction(p.aim), AimTarget::Pointer),
@@ -109,6 +110,8 @@ impl HumanSeat {
             dt,
             controls,
         );
+        f.diving=p.diving;
+        f.oxygen=p.oxygen;
         f.cover.sample(p, controls, attack.is_some());
         let _muzzle = crate::gun_settings::spread_scope(seed, slot, launch, true);
         self.rounds.clear();

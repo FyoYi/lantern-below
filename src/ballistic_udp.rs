@@ -57,10 +57,21 @@ fn socket() -> UdpSocket {
 #[test]
 fn ballistic_udp() {
     for mode in [0, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8] {
-        run(mode);
+        run(mode, None);
     }
 }
-fn run(mode: u32) {
+#[test]
+fn sight_udp_matrix() {
+    for mode in [0, 9] {
+        for w in WeaponKind::ALL
+            .into_iter()
+            .filter(|w| w.magazine_fed() || matches!(w, WeaponKind::Shotgun | WeaponKind::Crossbow))
+        {
+            run(mode, Some(w));
+        }
+    }
+}
+fn run(mode: u32, zero: Option<WeaponKind>) {
     let hz = match mode {
         7 => 30,
         8 => 120,
@@ -74,11 +85,11 @@ fn run(mode: u32) {
         6 => 2,
         _ => mode,
     };
-    let weapon = match mode {
+    let weapon = zero.unwrap_or(match mode {
         4 => WeaponKind::Crossbow,
         5 => WeaponKind::Shotgun,
         _ => WeaponKind::Carbine,
-    };
+    });
     let server = socket();
     let addr = server.local_addr().unwrap();
     let relay = socket();
@@ -94,8 +105,9 @@ fn run(mode: u32) {
     };
     let (tx, rx) = std::sync::mpsc::channel();
     let worker = thread::Builder::new()
-        .stack_size(8 << 20)
+        .stack_size(32 << 20)
         .spawn(move || {
+            crate::editor::combat::TEST_AIRDROP.set(zero == Some(WeaponKind::Frost));
             if mode == 0 {
                 crate::authority::serve(
                     server,
@@ -138,6 +150,20 @@ fn run(mode: u32) {
             thread::sleep(Duration::from_millis(2));
         }
     };
+    let mut profile = crate::profile::Profile::legacy();
+    if zero.is_some() {
+        profile.combat.spawn_invuln = 0.;
+        let t = &mut profile.tuning;
+        for g in t
+            .catalog
+            .iter_mut()
+            .chain([&mut t.carbine, &mut t.crossbow, &mut t.shotgun])
+        {
+            g.set(Field::Offset, 0.);
+            g.set(Field::MuzzleSpread, 0.);
+        }
+    }
+    let scope = crate::profile::enter(Some(std::sync::Arc::new(profile.clone())));
     clients[0].create_room(
         "A".into(),
         0,
@@ -146,6 +172,7 @@ fn run(mode: u32) {
             ..Default::default()
         },
     );
+    drop(scope);
     wait(&mut clients, |c| c[0].lobby.is_some());
     let code = clients[0].lobby.as_ref().unwrap().code.clone();
     clients[1].join_room(code.clone(), "B".into(), 1);
@@ -159,7 +186,27 @@ fn run(mode: u32) {
     clients[0].send(&ClientPacket::HostSetCustomMap(CustomMap {
         side,
         cells,
-        spawns: vec![(8, 10), (18, 10), (4, 4), (19, 19)],
+        spawns: if zero.is_some() {
+            let offsets = [
+                (5, 0),
+                (-5, 0),
+                (0, 5),
+                (0, -5),
+                (4, 4),
+                (-4, 4),
+                (4, -4),
+                (-4, -4),
+            ];
+            let (dx, dy) = offsets[(weapon_to_u8(weapon) as usize + mode as usize) % 8];
+            vec![
+                (10, 10),
+                ((10i32 + dx) as _, (10i32 + dy) as _),
+                (3, 18),
+                (18, 18),
+            ]
+        } else {
+            vec![(8, 10), (18, 10), (4, 4), (19, 19)]
+        },
         deployment: None,
     }));
     wait(&mut clients, |c| {
@@ -208,8 +255,7 @@ fn run(mode: u32) {
     let aim = (vec2(target.x, target.y) - vec2(f.x, f.y)).normalize();
     let w = weapon_from_u8(f.weapon);
     assert_eq!(w, weapon);
-    let profile = crate::profile::Profile::legacy();
-    if mode == 0 {
+    if mode == 0 && zero.is_none() {
         playback_probe(snap);
     }
     let mut games: Vec<_> = (0..3)
@@ -240,7 +286,17 @@ fn run(mode: u32) {
     let mut last = [0; 3];
     let mut auth = 0;
     let mut observed = std::collections::BTreeSet::new();
-    for frame in 0..3 * hz {
+    let mut errors = [0f32; 2];
+    let mut samples = [0; 2];
+    let point = vec2(target.x, target.y);
+    let mut check = |idx: usize, a: Vec2, b: Vec2| {
+        if a.distance(b) > 2. {
+            let e = (b - a).normalize().perp_dot(point - a).abs();
+            errors[idx] = errors[idx].max(e);
+            samples[idx] += 1;
+        }
+    };
+    for frame in 0..if zero.is_some() { 108 } else { 3 * hz } {
         link.pump(frame, net);
         remote.pump(frame, net);
         let mut heads = [0.; 3];
@@ -284,6 +340,11 @@ fn run(mode: u32) {
             }
             if s.tick > last[i] {
                 if i == 2 {
+                    if zero.is_some() {
+                        for t in s.trails.iter().filter(|t| t.owner == 0 && t.shot == 1) {
+                            check(1, vec2(t.x0, t.y0), vec2(t.x1, t.y1));
+                        }
+                    }
                     auth += s
                         .trails
                         .iter()
@@ -297,7 +358,7 @@ fn run(mode: u32) {
             game.battle.as_mut().unwrap().trails.clear();
             game.crossbow_bolts.clear();
             if i == 0 || (i == 1 && mode == 6) {
-                let down = if i == 1 || mode == 4 {
+                let down = if i == 1 || mode == 4 || zero.is_some() {
                     frame == 30
                 } else {
                     [30, 70, 110].iter().any(|t| frame * 60 == t * hz)
@@ -306,6 +367,14 @@ fn run(mode: u32) {
             }
             probes[i].flights.draw_frame(game, dt, i as u8);
             let trails = &game.battle.as_ref().unwrap().trails;
+            if zero.is_some() && i == 0 && frame == 30 {
+                for t in trails {
+                    check(0, t.from, t.to);
+                }
+                for t in &game.crossbow_bolts {
+                    check(0, t.pos, t.pos + t.vel);
+                }
+            }
             if let Some(x) = trails
                 .last()
                 .map(|t| t.to.x)
@@ -338,6 +407,16 @@ fn run(mode: u32) {
         s.local_shots,
         link.dropped + remote.dropped
     );
+    if zero.is_some() {
+        println!(
+            "sight LAN={} weapon={w:?} aim={aim:?} samples={samples:?} prediction={} authority={}",
+            mode == 0,
+            errors[0],
+            errors[1]
+        );
+        assert!(hits > 0, "zero spread must inflict damage");
+        assert!(samples.iter().all(|n| *n > 0) && errors.iter().all(|e| *e < 0.01));
+    }
     assert_eq!(first[0], hz / 2);
     assert!(first.iter().all(|t| *t < hz * 3));
     assert!(s.local_shots > 0 && s.local_shots <= 3);

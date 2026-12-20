@@ -36,6 +36,14 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache)
         1.05,
         AQUA,
     );
+    if round.edit.is_some() {
+        cache.draw_terrain(game, b, ORIGIN, SIDE, true);
+        draw_posts(b);
+        return;
+    }
+    if round.editable {
+        label_shadow("[G] 编辑卫兵部署", 23., 101., 0.72, GOLD);
+    }
     label_shadow("全图盲选，同区错位降落", 23., 114., 0.73, IVORY);
     label_shadow("全员确认开始，超时自动分配", 23., 129., 0.73, MUTED);
     label_shadow("空手出发，进屋搜集装备", 23., 150., 0.73, IVORY);
@@ -272,4 +280,163 @@ fn survival_click_targets() {
         );
     }
     assert!(super::respawn_confirm_hit(b, vec2(100., 220.)));
+}
+
+fn draw_posts(b: &Battle) {
+    let r = b.survival.as_ref().unwrap();
+    for (j, line) in [
+        "左键选择 / 移动圆心   N 新增",
+        "右键追加航点   Z 撤销   L 闭合",
+        "滚轮改半径   Delete 删除",
+        "R 重抽   X 清空   D 默认",
+        "F5 保存预设    F9 读取",
+        "G 返回出生选择",
+    ]
+    .iter()
+    .enumerate()
+    {
+        label_shadow(line, 22., 111. + j as f32 * 17., 0.72, IVORY);
+    }
+    label_shadow(
+        &format!("卫兵  {}/16", r.posts.len()),
+        22.,
+        222.,
+        0.86,
+        AQUA,
+    );
+    for (k, post) in r.posts.iter().enumerate() {
+        let c = if Some(k) == r.edit {
+            GOLD
+        } else if post.points.len() > 1 {
+            AQUA
+        } else {
+            CORAL
+        };
+        let at = |i| ORIGIN + center(post.tile(i)) * SIDE / b.board.size();
+        let start = at(0);
+        draw_circle_lines(
+            start.x,
+            start.y,
+            post.radius as f32 * SIDE / b.board.side() as f32,
+            0.75,
+            c,
+        );
+        for i in 0..post.points.len() {
+            let p = at(i);
+            if i > 0 || post.cycle {
+                let q = at(if i == 0 { post.points.len() - 1 } else { i - 1 });
+                draw_line(p.x, p.y, q.x, q.y, 1., c);
+            }
+            draw_circle(p.x, p.y, if i == 0 { 2.4 } else { 1.4 }, c);
+            label_shadow(&(i + 1).to_string(), p.x + 2., p.y - 6., 0.55, c);
+        }
+    }
+}
+pub(crate) fn edit(b: &mut Battle, p: Vec2) -> bool {
+    use crate::editor::combat::guards::{self, Post};
+    let Some(r) = b.survival.as_mut() else {
+        return false;
+    };
+    if !r.editable || b.prep_timer <= 0. {
+        return false;
+    }
+    if is_key_pressed(KeyCode::G) {
+        if r.edit.take().is_none() {
+            r.edit = Some(0);
+            r.revision += 1;
+            b.prep_timer = b.prep_timer.max(120.);
+        }
+        return true;
+    }
+    let Some(mut k) = r.edit else { return false };
+    let old = r.posts.clone();
+    let file = std::env::var_os("APPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("lantern-guards.json");
+    if is_key_pressed(KeyCode::F5)
+        && let Ok(data) = serde_json::to_vec(&r.posts)
+    {
+        let _ = std::fs::write(&file, data);
+    }
+    if is_key_pressed(KeyCode::F9)
+        && let Ok(data) = std::fs::read(&file)
+        && let Ok(posts) = serde_json::from_slice::<Vec<Post>>(&data)
+    {
+        r.posts = posts;
+    }
+    if is_key_pressed(KeyCode::X) {
+        r.posts.clear();
+    }
+    if is_key_pressed(KeyCode::R) || is_key_pressed(KeyCode::D) {
+        r.posts = guards::defaults(
+            &b.board,
+            if is_key_pressed(KeyCode::D) {
+                r.seed
+            } else {
+                crate::editor::combat::survival::seed()
+            },
+        );
+    }
+    if is_key_pressed(KeyCode::Delete) && k < r.posts.len() {
+        r.posts.remove(k);
+    }
+    let t = ((p - ORIGIN) * b.board.side() as f32 / SIDE)
+        .floor()
+        .as_ivec2();
+    if b.board.in_bounds(t)
+        && let Some(pt) = guards::snap(&b.board, t)
+    {
+        if is_key_pressed(KeyCode::N) && r.posts.len() < 16 {
+            k = r.posts.len();
+            r.posts.push(Post {
+                points: vec![pt],
+                radius: 10,
+                cycle: false,
+            });
+        } else if is_mouse_button_pressed(MouseButton::Left) {
+            if let Some(i) = r
+                .posts
+                .iter()
+                .position(|s| !s.points.is_empty() && (s.tile(0) - t).length_squared() < 49)
+            {
+                k = i;
+            } else if let Some(post) = r.posts.get_mut(k)
+                && !post.points.is_empty()
+            {
+                post.points[0] = pt;
+            }
+        } else if is_mouse_button_pressed(MouseButton::Right)
+            && let Some(post) = r.posts.get_mut(k)
+        {
+            post.points.push(pt);
+        }
+    }
+    if let Some(post) = r.posts.get_mut(k) {
+        if is_key_pressed(KeyCode::Z) && post.points.len() > 1 {
+            post.points.pop();
+        }
+        if is_key_pressed(KeyCode::L) {
+            post.cycle = !post.cycle;
+        }
+        let wheel = mouse_wheel().1;
+        post.radius = (post.radius as i32
+            + if wheel > 0. {
+                1
+            } else if wheel < 0. {
+                -1
+            } else {
+                0
+            })
+        .clamp(3, 18) as u8;
+    }
+    if old != r.posts {
+        if r.posts.len() <= 16 && r.posts.iter().all(|p| p.valid(&b.board)) {
+            r.revision += 1;
+        } else {
+            r.posts = old;
+        }
+    }
+    r.edit = Some(k.min(r.posts.len().saturating_sub(1)));
+    true
 }

@@ -115,6 +115,7 @@ pub enum BindAction {
     MoveRight,
     Run,
     Jump,
+    Dive,
     Attack,
     Aim,
     Reload,
@@ -129,13 +130,14 @@ pub enum BindAction {
 }
 
 impl BindAction {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::MoveUp,
         Self::MoveDown,
         Self::MoveLeft,
         Self::MoveRight,
         Self::Run,
         Self::Jump,
+        Self::Dive,
         Self::Attack,
         Self::Aim,
         Self::Reload,
@@ -156,6 +158,7 @@ impl BindAction {
             Self::MoveLeft => language.text("MOVE LEFT", "向左移动"),
             Self::MoveRight => language.text("MOVE RIGHT", "向右移动"),
             Self::Run => language.text("SPRINT", "奔跑"),
+            Self::Dive => language.text("HOLD TO DIVE", "按住潜水"),
             Self::Jump => language.text("JUMP", "跳跃"),
             Self::Attack => language.text("FIRE / THROW", "开火 / 投掷"),
             Self::Aim => language.text("AIM / PULL PIN", "瞄准 / 蓄力 / 拔环"),
@@ -179,6 +182,7 @@ impl BindAction {
             Self::MoveRight => "bind_right",
             Self::Run => "bind_run",
             Self::Jump => "bind_jump",
+            Self::Dive => "bind_dive",
             Self::Attack => "bind_attack",
             Self::Aim => "bind_aim",
             Self::Reload => "bind_reload",
@@ -358,6 +362,7 @@ impl Default for KeyBindings {
             InputBind::Key(KeyCode::D),
             InputBind::Key(KeyCode::LeftShift),
             InputBind::Key(KeyCode::Space),
+            InputBind::Key(KeyCode::C),
             InputBind::Mouse(MouseButton::Left),
             InputBind::Mouse(MouseButton::Right),
             InputBind::Key(KeyCode::R),

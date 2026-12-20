@@ -31,7 +31,7 @@ use crate::{
             team_signal_from_u8, team_signal_to_u8, weapon_from_u8, weapon_to_u8,
         },
     },
-    sim_math::{Vec2, ivec2, vec2},
+    sim_math::{IVec2, Vec2, ivec2, vec2},
     sound_cue::SoundCue,
     sound_print::SoundEvent,
     weapon::WeaponKind,
@@ -523,6 +523,7 @@ pub fn net_input_to_seat(ni: NetInput) -> BotInput {
         ads: ni.flags & INPUT_ADS != 0,
         reload: ni.flags & INPUT_RELOAD != 0,
         run: ni.flags & INPUT_RUN != 0,
+        dive: ni.flags & crate::net::protocol::INPUT_DIVE != 0,
         jump: ni.flags & INPUT_JUMP != 0,
         melee_throw: false,
         melee_brace: false,
@@ -616,6 +617,9 @@ pub(crate) fn snapshot_fighter(i: usize, f: &crate::editor::combat::Fighter) -> 
     let vel = f.velocity();
     let pose = f.pose();
     NetFighter {
+        alert:f.patrol.alert,
+        diving: f.diving,
+        oxygen: f.oxygen,
         rounds: f.ammo_and_cap().0 as u8,
         reload: f.reload_phase(),
         bolt: f.gun().and_then(|g| g.bolt_progress()),
@@ -733,6 +737,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         let Some(f) = opt.as_ref() else {
             continue;
         };
+        if i>=crate::editor::combat::guards::FIRST && b.survival.is_some() && !f.alive(){continue;}
         let is_self = i == ls;
         let is_ally = b.same_team(ls, i);
         let visible = human.spectator
@@ -847,29 +852,23 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         .map(|d| NetDrop::from_item(d.id, d.pos.x, d.pos.y, d.age, d.ttl, d.item))
         .collect();
 
-    let mut shut = Vec::new();
-    let mut damaged_tiles = Vec::new();
-    let side = b.board.side() as i32;
-    for y in 0..side {
-        for x in 0..side {
-            let tile = ivec2(x, y);
-            let kind = b.board.cell_kind(tile);
-            if kind == crate::editor::board::CellKind::StoneHigh && b.board.material_is(tile, b'd')
-            {
-                shut.push([x as u8, y as u8]);
-            }
-            if kind.destructible() {
-                let hp = b.obstacle_hp(tile);
-                if hp > 0 && hp < kind.max_hp() {
-                    damaged_tiles.push(NetDamagedTile {
-                        x: x as i16,
-                        y: y as i16,
-                        hp,
-                    });
-                }
-            }
-        }
-    }
+    let side = b.board.side();
+    let shut = crate::editor::delta::house_doors(side).iter()
+        .filter(|&&t| b.board.cell_kind(t) == crate::editor::board::CellKind::StoneHigh)
+        .map(|t| [t.x as u16, t.y as u16]).collect();
+    let damaged = |tile: IVec2| {
+        let kind = b.board.cell_kind(tile);
+        let hp = b.obstacle_hp(tile);
+        (kind.destructible() && hp > 0 && hp < kind.max_hp()).then_some(NetDamagedTile {
+            x: tile.x as i16, y: tile.y as i16, hp,
+        })
+    };
+    let damaged_tiles = if b.survival.is_some() {
+        b.wounded_obstacles.iter().copied().filter_map(damaged).collect()
+    } else {
+        (0..side as i32).flat_map(|y| (0..side as i32).map(move |x| ivec2(x, y)))
+            .filter_map(damaged).collect()
+    };
 
     let viewer_team = b.team_of(ls);
     let team_pings: Vec<NetTeamPing> = b
@@ -1000,6 +999,7 @@ fn build_snapshot_for_human(fog_of_war: bool, rm: &RunningMatch, human: &HumanMe
         },
         observing: followed.map(|(i, _)| i as u8),
         observe_ack: human.observe.0,
+        guard_plan:b.survival.as_ref().filter(|_|b.prep_timer>0.).map(|r|(r.revision,r.posts.clone())),
         deploy_ack: rm.deploy_seq[ls],
         alive_count: b.survivors() as u8,
         inventory_ack: human.inventory_seq,
@@ -1134,6 +1134,8 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
     let mut recv_buf = vec![0u8; MAX_PACKET_BYTES];
     let tick_dur = Duration::from_secs_f32(TICK_DT);
     let mut next_tick = Instant::now();
+    let profile_ticks=std::env::var_os("LANTERN_TICK_METRICS").is_some();
+    let mut samples=Vec::new();
     let mut last_cleanup = Instant::now();
 
     loop {
@@ -1359,7 +1361,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 );
                                 continue;
                             };
-                            if room.custom_map.as_ref().is_some_and(|m|m.side==255) && !valley.get(&src).is_some_and(|t|t.elapsed().as_secs()<15) {
+                            if room.custom_map.as_ref().is_some_and(|m|m.side==384) && !valley.get(&src).is_some_and(|t|t.elapsed().as_secs()<15) {
                                 send_pkt(&socket,src,&ServerPacket::Error("雾汀河谷需要新版客户端，请更新或重试".into()));continue;
                             }
                             if room.running.is_some() && !spectate {
@@ -1459,7 +1461,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 {
                                     continue;
                                 }
-                                if map.side == 255 && room.humans.iter().any(|h| !h.valley_v2) {
+                                if map.side == 384 && room.humans.iter().any(|h| !h.valley_v2) {
                                     send_pkt(
                                         &socket,
                                         src,
@@ -1730,6 +1732,19 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 }
                             }
                         }
+                        ClientPacket::GuardPlan {match_id,revision,posts} => {
+                            if let Some(room)=addr_to_room.get(&src).and_then(|c|rooms.get_mut(c))
+                                && room.host_addr==src
+                                && let Some(rm)=room.running.as_mut()
+                                && !rm.ended && rm.match_id==match_id && rm.battle.prep_timer>0.
+                                && rm.battle.survival.as_ref().is_some_and(|r|revision>r.revision) && posts.len()<=16
+                                && posts.iter().all(|p|p.valid(&rm.battle.board)) {
+                                if rm.battle.survival.as_ref().unwrap().revision==0 {rm.battle.prep_timer=rm.battle.prep_timer.max(120.);}
+                                let r=rm.battle.survival.as_mut().unwrap();
+                                r.revision=revision;
+                                r.posts=posts;
+                            }
+                        }
                         ClientPacket::PrepAction(act) => {
                             if let Some(code) = addr_to_room.get(&src)
                                 && let Some(room) = rooms.get_mut(code)
@@ -1826,9 +1841,20 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                     // Input and inventory actions can emit cues between simulation ticks.
                     let mut cues = std::mem::take(&mut rm.battle.cues);
                     rm.recent_sounds.append(&mut rm.battle.sound_events);
+                    let start=profile_ticks.then(Instant::now);
                     rm.battle
                         .0
                         .advance_frame(TICK_DT, Default::default(), |_| {});
+                    #[cfg(test)]
+                    rm.battle.test_airdrop();
+                    if let Some(start)=start && rm.battle.prep_timer<=0. {
+                        samples.push(start.elapsed().as_micros());
+                        if samples.len()==60 {
+                            samples.sort_unstable();
+                            eprintln!("simulation n=60 tick={} avg_us={} p95_us={} max_us={}",rm.tick,samples.iter().sum::<u128>()/60,samples[56],samples[59]);
+                            samples.clear();
+                        }
+                    }
                     // Retain three snapshots, including flights that ended between broadcasts.
                     rm.paths.retain(|(p, _)| rm.tick.saturating_sub(p.tick) < 6);
                     for mut path in rm.battle.paths.iter().copied() {

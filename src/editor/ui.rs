@@ -616,7 +616,7 @@ impl Editor {
                         CellKind::WoodHigh => color_u8!(122, 82, 50, 255),
                         CellKind::WoodLow => color_u8!(168, 118, 68, 255),
                     };
-                    img.set_pixel(x as u32, y as u32, if matches!(side,193|255){crate::view::valley::swatch(side,x as i32,y as i32)}else{c});
+                    img.set_pixel(x as u32, y as u32, if matches!(side,193|255|384){crate::view::valley::swatch(side,x as i32,y as i32)}else{c});
                 }
             }
             let tex = Texture2D::from_image(&img);

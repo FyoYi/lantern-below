@@ -66,6 +66,7 @@ pub struct Controls {
     pub aim_at: Option<AimTarget>,
     pub run: bool,
     pub jump: bool,
+    pub dive: bool,
     pub attack: bool,
     pub attack_pressed: bool,
     pub attack_released: bool,
@@ -180,6 +181,8 @@ pub struct Player {
     pub pos: Vec2,
     pub aim: Vec2,
     sight_range: f32,
+    pub diving: bool,
+    pub oxygen: f32,
     pub facing_left: bool,
     pub height: f32,
     pub health: u8,
@@ -218,6 +221,11 @@ impl Player {
     /// Pure locomotion shared by the authority and local input replay. Only the
     /// authoritative caller consumes the returned edges as gameplay events.
     pub(crate) fn step_vertical(&mut self, map: Map, jump: bool, dt: f32) -> (bool, bool) {
+        if matches!(&map,Map::Skirmish(s) if s.board.deep(self.pos)) {
+            self.height=0.;
+            self.vertical_speed=0.;
+            return (false,false);
+        }
         let was_airborne = self.height > 0.;
         let jumped = jump && !was_airborne;
         let bal = crate::balance::combat_balance();
@@ -251,8 +259,10 @@ impl Player {
 
     pub(crate) fn move_intent(&mut self, map: Map, velocity: Vec2, dt: f32) -> Vec2 {
         let before = self.pos;
-        let velocity = if matches!(&map,Map::Skirmish(s) if s.board.water(before)) {
+        let velocity = if matches!(&map,Map::Skirmish(s) if s.board.deep(before)) {
             velocity / 3.
+        } else if matches!(&map,Map::Skirmish(s) if s.board.water(before)) {
+            velocity * 0.8
         } else {
             velocity
         };
@@ -277,6 +287,7 @@ impl Player {
             pos: entry,
             aim: -Vec2::Y,
             sight_range: 0.,
+            diving:false, oxygen:1.,
             facing_left: false,
             height: 0.0,
             health: MAX_HEALTH,
@@ -1958,7 +1969,7 @@ impl Game {
             && !self
                 .battle
                 .as_ref()
-                .is_some_and(|b| b.board.water(self.player.pos))
+                .is_some_and(|b| b.board.deep(self.player.pos))
             && !self.player.is_switching()
             && let Some((gkind, _)) = self.player.active_throwable()
         {
@@ -2075,6 +2086,8 @@ impl Game {
                     .flatten()
                     .find(|f| f.slot.role == crate::editor::Role::Human)
                 {
+                    f.diving = self.player.diving;
+                    f.oxygen = self.player.oxygen;
                     f.cover.sample(&self.player, combat_controls, attack.is_some());
                     f.inventory.clone_from(&self.player.inventory);
                 }
@@ -2751,6 +2764,13 @@ impl Game {
     fn update_player(&mut self, dt: f32, controls: Controls) -> Option<Attack> {
         let map = self.live_map();
         let _spread = self.spread_scope(false);
+        if self.battle.as_ref().is_some_and(|b| b.board.deep(self.player.pos))
+            && self.player.loadout.active != SLOT_SIDEARM {
+            self.player.save_active_ammo();
+            self.player.loadout.active = SLOT_SIDEARM;
+            self.player.apply_active_slot(false);
+            self.player.grenade_hand.reset();
+        }
         Self::step_human(
             self.drill().is_some_and(|d| d.ammo),
             map,
@@ -2833,14 +2853,14 @@ impl Game {
         let (speed, running) = player.movement_speed(controls.run, controls.movement);
         let step = player.move_intent(map, controls.movement * speed, dt);
         let mut controls = controls;
-        if matches!(&map,Map::Skirmish(s) if s.board.water(player.pos))
-            && !matches!(
-                player.weapon,
-                Some(
-                    WeaponKind::Pistol | WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear
-                )
-            )
-        {
+        let deep = matches!(&map,Map::Skirmish(s) if s.board.deep(player.pos));
+        player.diving = deep && controls.dive;
+        player.oxygen = (player.oxygen + if player.diving { -dt / 12. } else { dt / 5. }).clamp(0.,1.);
+        if deep {
+            player.height=0.;
+            player.vertical_speed=0.;
+        }
+        if player.diving || (deep && !player.weapon.is_some_and(crate::grenade::is_sidearm_weapon)) {
             controls.attack = false;
             controls.attack_pressed = false;
             controls.charge = false;
@@ -3965,6 +3985,7 @@ impl Game {
     }
 
     pub fn select_combat_slot(&mut self, next_idx: usize) -> bool {
+        if next_idx!=SLOT_SIDEARM && self.battle.as_ref().is_some_and(|b|b.board.deep(self.player.pos)){return false;}
         let next_idx = next_idx.min(COMBAT_SLOTS - 1);
         if next_idx == self.player.loadout.active || self.player.loadout.slot(next_idx).is_none() {
             return false;
@@ -7552,7 +7573,11 @@ fn sight_projection_matrix() {
         p.shotgun.spread_mult=0.;
         p.crossbow.spread_mult=0.;
         for i in 0..8 {
-            for h in [0.,8.25] {
+            for (h,moving,ads) in [(0.,false,false),(0.,true,false),(0.,false,true),(0.,true,true),(8.25,true,false)] {
+                for state in [&mut p.carbine.aim,&mut p.shotgun.aim,&mut p.crossbow.aim]{
+                    state.advance(2.,ads,h>0.,0.1);
+                    state.set_movement(moving,false);
+                }
                 p.height=h;
                 let d=Vec2::from_angle(i as f32*std::f32::consts::FRAC_PI_4);
                 let cursor=p.render_grip_origin()+d*180.;

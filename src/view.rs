@@ -172,7 +172,7 @@ impl MinimapCache {
                             CORAL
                         } else if b.board.broken_pane(ivec2(x, y)) {
                             color_u8!(120, 94, 78, 255)
-                        } else if matches!(side, 193 | 255) {
+                        } else if matches!(side, 193 | 255 | 384) {
                             valley::swatch(side, x, y)
                         } else {
                             color
@@ -295,6 +295,9 @@ fn fighter_display_name(
             4..=7 => format!("巡逻 {}", slot_idx - 3),
             _ => format!("阵列 {}", slot_idx - 7),
         };
+    }
+    if b.survival.is_some() && slot_idx>=crate::editor::combat::guards::FIRST {
+        return format!("卫兵 {:02}",slot_idx-crate::editor::combat::guards::FIRST+1);
     }
     if let Some(name) = b.slot_name(slot_idx) {
         return name.to_owned();
@@ -681,7 +684,7 @@ pub fn draw_world(
         && !game
             .battle
             .as_ref()
-            .is_some_and(|b| b.board.water(player.pos))
+            .is_some_and(|b| b.board.deep(player.pos))
     {
         shadow(player.pos, 12.0 - player.height * 0.1);
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 3.0, INK);
@@ -883,7 +886,7 @@ pub fn draw_world(
                 if let Some(d) = game.drill() {
                     facility::wall(game, d, tile, kind, hp)
                 } else {
-                    if !(game.battle.as_ref().is_some_and(|b|matches!(b.board.side(),193|255)&&valley::wall(b,tile))){barricade(tile, kind, hp, seed, game.time)}
+                    if !(game.battle.as_ref().is_some_and(|b|matches!(b.board.side(),193|255|384)&&valley::wall(b,tile))){barricade(tile, kind, hp, seed, game.time)}
                 }
             }
             Actor::Enemy(enemy) => creature(enemy, game.time),
@@ -1057,7 +1060,7 @@ pub fn draw_world(
                         if let Some(d) = game.drill() {
                             facility::wall(game, d, tile, kind, hp)
                         } else {
-                            if !(game.battle.as_ref().is_some_and(|b| matches!(board.side(),193|255)&&valley::wall(b,tile))){barricade(tile, kind, hp, setup.seed, game.time);}
+                            if !(game.battle.as_ref().is_some_and(|b| matches!(board.side(),193|255|384)&&valley::wall(b,tile))){barricade(tile, kind, hp, setup.seed, game.time);}
                         }
                     }
                 }
@@ -1175,7 +1178,7 @@ fn draw_player(
         && !game
             .battle
             .as_ref()
-            .is_some_and(|b| b.board.water(player.pos))
+            .is_some_and(|b| b.board.deep(player.pos))
     {
         shadow(player.pos, 12.0 - player.height * 0.1);
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 3.0, INK);
@@ -1197,7 +1200,7 @@ fn draw_player(
             player.profiles.dagger.value(MeleeField::Reach),
         );
     }
-    let tint = if player.invulnerable > 0.0 && (player.invulnerable * 16.0) as u32 % 2 == 1 {
+    let tint = if player.diving {color_u8!(104,204,222,105)} else if player.invulnerable > 0.0 && (player.invulnerable * 16.0) as u32 % 2 == 1 {
         color_u8!(255, 173, 180, 148)
     } else {
         WHITE
@@ -1205,7 +1208,7 @@ fn draw_player(
     if game
         .battle
         .as_ref()
-        .is_some_and(|b| b.board.water(player.pos))
+        .is_some_and(|b| b.board.deep(player.pos))
     {
         hero.wade(
             game.player_skin,
@@ -1223,6 +1226,10 @@ fn draw_player(
             player.facing_left,
             tint,
         );
+    }
+    if player.diving {
+        for i in 0..3 {let phase=(game.time*0.8+i as f32/3.).fract();draw_circle_lines(feet.x+4.*(phase*6.).sin(),feet.y-phase*22.,1.+phase,0.6,AQUA);}
+        return;
     }
     let grip_origin = origin + game.player_skin.grip_offset(player.facing_left);
     let draw_drop = if player.is_switching() {
@@ -1418,7 +1425,12 @@ fn draw_rival(
             1.,
         )
     };
-    let wet = game.battle.as_ref().is_some_and(|b| b.board.water(f.pos));
+    let wet = game.battle.as_ref().is_some_and(|b| b.board.deep(f.pos));
+    if f.patrol.alert>0 {
+        let c=if f.patrol.alert>=4 {CORAL} else {GOLD};
+        for j in 0..f.patrol.alert {draw_rectangle(feet.x-7.+4.*j as f32,feet.y-53.,3.,4.,c);}
+    }
+    let tint=if f.diving {color_u8!(104,204,222,105)}else{tint};
     if is_enemy && !wet {
         hero.draw_outline_skin(
             skin,
@@ -1791,8 +1803,14 @@ pub fn draw_ui(
                     GOLD,
                 );
             }
-            if b.board.water(game.player.pos) {
-                label_shadow("涉水  ·  仅限手枪与冷兵器", 179., 195., 0.76, AQUA);
+            if b.board.deep(game.player.pos) || game.player.oxygen < 1. {
+                let o=game.player.oxygen;
+                let c=if o<0.2 { RED } else { AQUA };
+                draw_rectangle(190.,203.,100.,5.,INK);
+                draw_rectangle(191.,204.,98.*o,3.,c);
+                let key=keybinds.get(BindAction::Dive).label(language);
+                let msg=if o<=0. {"溺水！松开上浮".to_string()} else {format!("氧气 {:.0}%  ·  按住 {} 潜水",100.*o,key)};
+                label_shadow(&msg,179.,195.,0.76,c);
             }
         }
         draw_sound_prints(game, world_view);
@@ -2281,7 +2299,7 @@ fn match_floor(
             let tile = ivec2(x, y);
             let kind = board.cell_kind(tile);
             let base = tile.as_vec2() * TILE;
-            if matches!(board_side,193|255) {valley::ground(board_side as usize,tile);continue;}
+            if matches!(board_side,193|255|384) {valley::ground(board_side as usize,tile);continue;}
             if kind == CellKind::Void {
                 rect(base.x, base.y, TILE, TILE, FOG_UNEXPLORED);
                 if board.cell_kind(tile - IVec2::Y) == CellKind::Floor {
@@ -4465,7 +4483,7 @@ fn result_team_row_rect(vis_idx: usize) -> Rect {
     Rect::new(26., 65. + vis_idx as f32 * 18.5, 200., 17.0)
 }
 
-mod survival;
+pub(crate) mod survival;
 const RESPAWN_CONFIRM_BTN: Rect = Rect::new(150.0, 218.0, 180.0, 24.0);
 const DEPLOY_CONFIRM_BTN: Rect = Rect::new(14.0, 232.0, 236.0, 24.0);
 const SPAWN_MAP_ORIGIN: Vec2 = Vec2::new(268.0, 42.0);

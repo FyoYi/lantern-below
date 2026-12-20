@@ -424,9 +424,9 @@ impl OnlineMatchState {
         let ls = self.init.local_slot;
         let ls_idx = usize::from(ls);
         if let Some(b) = self.game.battle.as_mut() {
-            if matches!(b.board.side(), 193 | 255) {
+            if matches!(b.board.side(), 193 | 255 | 384) {
                 for &(id, time) in &snap.shattered {
-                    if let Some(&t) = crate::editor::delta::panes().get(id as usize) {
+                    if let Some(&t) = crate::editor::delta::house_panes(b.board.side()).get(id as usize) {
                         if b.shatter(t, time) && self.heard_initial_world && snap.time - time < 0.35
                         {
                             let eye = if self.init.spectator {
@@ -445,7 +445,7 @@ impl OnlineMatchState {
                 }
                 self.heard_initial_world = true;
                 for &t in crate::editor::delta::house_doors(b.board.side()) {
-                    let close = snap.shut.contains(&[t.x as u8, t.y as u8]);
+                    let close = snap.shut.contains(&[t.x as u16, t.y as u16]);
                     if close != b.board.wall(t) {
                         b.board.set_cell(
                             t,
@@ -582,6 +582,10 @@ impl OnlineMatchState {
             b.prep_timer = snap.prep_timer;
             if let Some(round) = &mut b.survival {
                 round.online_alive = Some(snap.alive_count);
+                if let Some((rev,posts))=&snap.guard_plan && *rev>=round.revision {
+                    round.posts.clone_from(posts);
+                    round.revision=*rev;
+                }
                 b.selected_spawn.fill(None);
                 if snap.deploy_ack >= self.deploy.seq {
                     self.deploy.point = None;
@@ -1991,7 +1995,7 @@ impl OnlineController {
             for ty in 0..pb.side() as i32 {
                 for tx in 0..pb.side() as i32 {
                     let kind = pb.cell_kind(ivec2(tx, ty));
-                    let col = if matches!(pb.side(),193|255) {crate::view::valley::swatch(pb.side(),tx,ty)}else{match kind {
+                    let col = if matches!(pb.side(),193|255|384) {crate::view::valley::swatch(pb.side(),tx,ty)}else{match kind {
                         CellKind::Void => color_u8!(7, 10, 16, 255),
                         CellKind::Floor => {
                             if (tx + ty) % 2 == 0 {
@@ -2705,13 +2709,8 @@ impl OnlineController {
             .game
             .battle
             .as_ref()
-            .is_some_and(|b| b.board.water(ms.local_pred_pos))
-            && !matches!(
-                ms.game.player.weapon,
-                Some(
-                    WeaponKind::Pistol | WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear
-                )
-            );
+            .is_some_and(|b| b.board.deep(ms.local_pred_pos))
+            && (input.dive || !ms.game.player.weapon.is_some_and(crate::grenade::is_sidearm_weapon));
         let raw_fire =
             !restricted && !show_map && settings.keybinds.get(BindAction::Attack).is_down();
         if !raw_fire {
@@ -2808,7 +2807,7 @@ impl OnlineController {
                 } else if is_key_pressed(KeyCode::X) {
                     ping_out = Some((TeamSignal::NeedBackup, ms.local_pred_pos));
                     audio.play_ui_sfx(UiSfx::Click, now);
-                } else if is_key_pressed(KeyCode::C) {
+                } else if is_key_pressed(KeyCode::C) && !input.dive {
                     ping_out = Some((TeamSignal::PushZone, world_pointer));
                     audio.play_ui_sfx(UiSfx::Click, now);
                 }
@@ -2905,6 +2904,7 @@ impl OnlineController {
             if reload { flags |= INPUT_RELOAD; }
             if run { flags |= INPUT_RUN; }
             if jump { flags |= INPUT_JUMP; }
+            if input.dive { flags |= crate::net::protocol::INPUT_DIVE; }
             // Use the sequenced inventory channel. A one-frame F/E press must
             // survive a dropped input or a newer movement packet overtaking it.
             if interact {
@@ -3098,6 +3098,7 @@ impl OnlineController {
                         &ms.tuning,
                         &ms.profiles,
                     );
+                    bf.patrol.alert=nf.alert; bf.diving=nf.diving; bf.oxygen=nf.oxygen;
                     bf.sync_remote_arm(&nf);
                     bf.remote_pose = Some(crate::weapon::HeldPose {
                         offset: vec2(nf.pose[0], nf.pose[1]),
@@ -3138,6 +3139,8 @@ impl OnlineController {
             p.height = ms.local_pred_height;
             p.health = ((lf.hp / max_hp()).clamp(0.0, 1.0) * f32::from(MAX_HEALTH)).ceil() as u8;
             p.armor = snapshot_armor(&lf);
+            p.diving=lf.diving; p.oxygen=lf.oxygen;
+            if lf.held.is_none() {p.weapon=None;}
             // Brief hurt flash only (spawn invuln shield is rendered from `b.human().invuln_timer`!)
             p.invulnerable = ms.local_hurt_flash;
             p.burn.remaining = if lf.flags & F_BURNING != 0 { 0.5 } else { 0.0 };
@@ -3276,7 +3279,17 @@ impl OnlineController {
         if needs_respawn_ui && !ms.pause_open
             && let (Some(b), Some(snap)) = (ms.game.battle.as_mut(), snap_opt.as_ref())
         {
-            if click {
+            let edit = if let Some(r)=&mut b.survival {
+                r.editable=self.client.as_ref().and_then(|c|c.lobby.as_ref()).is_some_and(|l|l.is_host);
+                let active=view::survival::edit(b,pointer);
+                let r=b.survival.as_ref().unwrap();
+                if let Some((ack,_))=&snap.guard_plan && *ack<r.revision && let Some(c)=&self.client && now>=ms.resend_at {
+                    c.send(&crate::net::protocol::ClientPacket::GuardPlan{match_id:ms.init.match_id,revision:r.revision,posts:r.posts.clone()});
+                    ms.resend_at=now+0.15;
+                }
+                active
+            }else{false};
+            if click && !edit {
                 if ms.init.config.survival || ms.init.config.control_point {
                     if view::respawn_confirm_hit(b, pointer) {
                         prep_action_to_send = Some(NetPrepAction::RequestDeploy);
@@ -3316,7 +3329,7 @@ impl OnlineController {
                 snap.local_respawn_timer <= 0.0
             };
             if prep_action_to_send.is_none()
-                && can_deploy
+                && !edit && can_deploy
                 && (is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter))
             {
                 prep_action_to_send = Some(NetPrepAction::RequestDeploy);

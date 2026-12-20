@@ -1,0 +1,505 @@
+//! Survival patrols use ordinary fighter arms, inventory, collision and damage.
+use super::*;
+use crate::editor::{
+    board::{TILE, cell},
+    delta,
+};
+use std::collections::{HashMap, VecDeque};
+
+pub const FIRST: usize = 16;
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Post {
+    pub points: Vec<[u16; 2]>,
+    pub radius: u8,
+    pub cycle: bool,
+}
+impl Post {
+    pub fn tile(&self, i: usize) -> IVec2 {
+        let [x, y] = self.points[i];
+        ivec2(x.into(), y.into())
+    }
+    pub(super) fn allows(&self, p: Vec2) -> bool {
+        let radius = self.radius as f32 * TILE;
+        let n = self.points.len();
+        (0..n).any(|i| {
+            let a = center(self.tile(i));
+            let b = if i + 1 < n || self.cycle {
+                center(self.tile((i + 1) % n))
+            } else {
+                a
+            };
+            let d = b - a;
+            p.distance(a + d * ((p - a).dot(d) / d.length_squared().max(1.)).clamp(0., 1.))
+                <= radius
+        })
+    }
+    pub fn valid(&self, b: &Board) -> bool {
+        let n = self.points.len();
+        (1..=8).contains(&n)
+            && (3..=18).contains(&self.radius)
+            && (0..n).all(|i| walkable(b, self.tile(i)) && !b.wall(self.tile(i)))
+            && (1..n + usize::from(self.cycle)).all(|i| {
+                let a = self.tile(i - 1);
+                let z = self.tile(i % n);
+                (a - z).length_squared() <= 48 * 48 && (a == z || !path(b, self, a, z).is_empty())
+            })
+    }
+}
+fn walkable(b: &Board, t: IVec2) -> bool {
+    b.in_bounds(t) && (!b.wall(t) || b.material_is(t, b'd')) && !b.deep(center(t))
+}
+pub fn snap(b: &Board, t: IVec2) -> Option<[u16; 2]> {
+    (0i32..=8)
+        .flat_map(|r| {
+            (-r..=r).flat_map(move |x| [-(r - x.abs()), r - x.abs()].map(move |y| t + ivec2(x, y)))
+        })
+        .find(|&q| walkable(b, q) && !b.wall(q))
+        .map(|q| [q.x as u16, q.y as u16])
+}
+pub fn defaults(board: &Board, seed: u64) -> Vec<Post> {
+    let mut rng = seed;
+    let mut roll = || {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((rng >> 32) % 11) as i32 - 5
+    };
+    let mut posts = Vec::new();
+    for (x, y, _) in delta::TOWNS {
+        if let Some(p) = snap(board, ivec2(x + roll(), y + roll())) {
+            posts.push(Post {
+                points: vec![p],
+                radius: 14,
+                cycle: false,
+            });
+        }
+    }
+    for (x, y) in [
+        (92, 118),
+        (175, 211),
+        (281, 271),
+        (106, 272),
+        (326, 93),
+        (105, 65),
+    ] {
+        let t = ivec2(x + roll(), y + roll());
+        let points = [t, t + ivec2(13, 4), t + ivec2(21, -6)]
+            .into_iter()
+            .filter_map(|p| snap(board, p))
+            .collect();
+        let post = Post {
+            points,
+            radius: 7,
+            cycle: false,
+        };
+        if post.points.len() > 1 && post.valid(board) {
+            posts.push(post);
+        }
+    }
+    posts
+}
+// Bounded, cached cardinal routes. Door thresholds are traversable edges.
+fn path(b: &Board, post: &Post, start: IVec2, goal: IVec2) -> Vec<IVec2> {
+    let mut parent = HashMap::from([(start, start)]);
+    let mut open = VecDeque::from([start]);
+    while let Some(t) = open.pop_front() {
+        if t == goal {
+            let mut route = vec![];
+            let mut q = t;
+            while q != start {
+                route.push(q);
+                q = parent[&q];
+            }
+            return route;
+        }
+        if parent.len() > 4096 {
+            break;
+        }
+        for d in [IVec2::X, IVec2::Y, -IVec2::X, -IVec2::Y] {
+            let q = t + d;
+            if !parent.contains_key(&q) && walkable(b, q) && post.allows(center(q)) {
+                parent.insert(q, t);
+                open.push_back(q);
+            }
+        }
+    }
+    vec![]
+}
+#[derive(Default)]
+pub struct Patrol {
+    pub alert: u8,
+    progress: [f32; MAX_SLOTS],
+    memory: [f32; MAX_SLOTS],
+    search: Option<(Vec2, f32)>,
+    next: usize,
+    reverse: bool,
+    route: Vec<IVec2>,
+    goal: Option<IVec2>,
+    door: Option<IVec2>,
+    retry: f32,
+}
+impl Patrol {
+    pub(super) fn provoke(&mut self, i: usize) {
+        self.progress[i] = 2.4;
+        self.memory[i] = 6.;
+    }
+    pub(super) fn hear(&mut self, event: SoundEvent, pos: Vec2) {
+        self.search = Some((event.pos, 4.));
+        if let Some(i) = event.source.filter(|&i| i < FIRST)
+            && event.pos.distance(pos) < 140.
+            && matches!(
+                event.kind,
+                SoundKind::Gunshot
+                    | SoundKind::HeavyShot
+                    | SoundKind::Grenade
+                    | SoundKind::Explosion
+            )
+        {
+            self.provoke(i);
+        }
+    }
+    fn observe(&mut self, target: Option<usize>, dt: f32) {
+        self.alert = 0;
+        for i in 0..FIRST {
+            if target == Some(i) {
+                self.progress[i] = (self.progress[i] + dt).min(2.4);
+                self.memory[i] = 4.;
+                self.alert = if self.progress[i] >= 2.4 {
+                    4
+                } else {
+                    1 + (self.progress[i] / 0.8) as u8
+                };
+            } else if self.memory[i] > 0. {
+                self.memory[i] -= dt
+            } else {
+                self.progress[i] = (self.progress[i] - dt * 0.5).max(0.);
+            }
+        }
+    }
+}
+impl Battle {
+    pub(super) fn patrol_inputs(&mut self, dt: f32) -> [BotInput; MAX_SLOTS] {
+        let mut out = [BotInput::default(); MAX_SLOTS];
+        let Some(round) = &self.survival else {
+            return out;
+        };
+        let smoke = self.grenades.smoke_occluders();
+        let mut doors = Vec::new();
+        for (k, post) in round.posts.iter().enumerate() {
+            let i = FIRST + k;
+            let Some(f) = self.fighters[i].as_ref().filter(|f| f.alive()) else {
+                continue;
+            };
+            let pos = f.pos;
+            let low = f.ammo_and_cap().0 < 4;
+            let target = self.fighters[..FIRST]
+                .iter()
+                .enumerate()
+                .filter_map(|(j, v)| {
+                    let v = v.as_ref()?;
+                    let delta = v.pos - pos;
+                    (v.alive()
+                        && !v.concealed()
+                        && delta.length() < 305.
+                        && post.allows(v.pos)
+                        && (delta.length() < 80. || delta.normalize_or_zero().dot(f.facing) > -0.1)
+                        && fog::has_los_with_smoke(&self.board, pos, v.pos, false, &smoke))
+                    .then_some((j, v.pos, v.velocity))
+                })
+                .min_by_key(|t| pos.distance_squared(t.1) as i32);
+            let f = self.fighters[i].as_mut().unwrap();
+            let g = &mut f.patrol;
+            let old = g.alert;
+            g.observe(target.map(|t| t.0), dt);
+            if g.alert > old && g.alert < 4 {
+                self.cues
+                    .push((i, WeaponCue::Action(SoundCue::ModeSelector)));
+            }
+            let cmd = &mut out[i];
+            cmd.reload = low;
+            if let Some((j, p, v)) = target {
+                g.search = Some((p, 4.));
+                let delta = p - pos;
+                cmd.aim = (delta + v * (delta.length() / 1100.)).normalize_or_zero();
+                cmd.ads = true;
+                cmd.held = g.alert == 4;
+                cmd.pressed = cmd.held;
+                if cmd.held {
+                    let side = if ((self.time * 1.6) as usize + j + k) % 2 == 0 {
+                        1.
+                    } else {
+                        -1.
+                    };
+                    cmd.movement = cmd.aim.perp() * side * 0.65
+                        + cmd.aim
+                            * if low || delta.length() < 108. {
+                                -0.65
+                            } else {
+                                0.2
+                            };
+                    if low || f.arm.is_reloading() {
+                        // Retreat towards the nearest reachable sight break during reload.
+                        let mut best = f32::MAX;
+                        for d in [cmd.aim.perp(), -cmd.aim.perp(), -cmd.aim] {
+                            for n in 1..=3 {
+                                let q = pos + d * TILE * n as f32;
+                                if !post.allows(q)
+                                    || self.board.blocked(q, RADIUS)
+                                    || self.board.deep(q)
+                                {
+                                    break;
+                                }
+                                if !fog::has_line_of_sight(&self.board, q, p, false)
+                                    && pos.distance(q) < best
+                                {
+                                    cmd.movement = d;
+                                    best = pos.distance(q);
+                                }
+                            }
+                        }
+                    }
+                    if !post.allows(pos + cmd.movement * 12.)
+                        || self.board.deep(pos + cmd.movement * 12.)
+                    {
+                        cmd.movement = Vec2::ZERO;
+                    }
+                }
+                continue;
+            }
+            if let Some((p, s)) = g.search {
+                g.search = (s > dt && post.allows(p)).then_some((p, s - dt));
+            }
+            if let Some(t) = g.door {
+                let dist = center(t).distance(pos);
+                if dist > 25. && dist < 44. && !self.board.wall(t) && g.route.last() != Some(&t) {
+                    doors.push((i, t, true));
+                    g.door = None;
+                }
+            }
+            let here = cell(pos);
+            let n = post.points.len();
+            let goal = if let Some((p, _)) = g.search {
+                cell(p)
+            } else if n > 1 {
+                if center(post.tile(g.next)).distance(pos) < 5. {
+                    if post.cycle {
+                        g.next = (g.next + 1) % n
+                    } else {
+                        if g.next == 0 {
+                            g.reverse = false
+                        } else if g.next + 1 == n {
+                            g.reverse = true
+                        }
+                        if g.reverse { g.next -= 1 } else { g.next += 1 }
+                    }
+                }
+                post.tile(g.next)
+            } else {
+                if g.route.is_empty() && g.retry <= 0. {
+                    g.next += 1;
+                    let dir = Vec2::from_angle((g.next * 17 + k * 3) as f32 * 2.39996);
+                    let t = post.tile(0) + (dir * post.radius as f32 * 0.72).as_ivec2();
+                    g.goal = None;
+                    snap(&self.board, t).map_or(post.tile(0), |[x, y]| ivec2(x.into(), y.into()))
+                } else {
+                    g.goal.unwrap_or(post.tile(0))
+                }
+            };
+            g.retry -= dt;
+            if g.goal != Some(goal) || g.retry <= 0. && g.route.is_empty() {
+                g.goal = Some(goal);
+                g.route = path(&self.board, post, here, goal);
+                g.retry = 0.6;
+            }
+            if g.route
+                .last()
+                .is_some_and(|&t| center(t).distance(pos) < 3.)
+            {
+                g.route.pop();
+            }
+            if let Some(&t) = g.route.last() {
+                if self.board.material_is(t, b'd')
+                    && self.board.wall(t)
+                    && pos.distance(center(t)) <= 43.
+                {
+                    doors.push((i, t, false));
+                    g.door = Some(t);
+                }
+                cmd.movement = (center(t) - pos).normalize_or_zero();
+                cmd.aim = cmd.movement;
+            } else if let Some((p, _)) = g.search {
+                cmd.aim = (p - pos).normalize_or_zero();
+            }
+        }
+        for (i, t, close) in doors {
+            if self.board.wall(t) != close {
+                self.toggle_threshold(i, t);
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::Game;
+    #[test]
+    fn watch_memory_and_reset() {
+        let mut g = Patrol::default();
+        for _ in 0..90 {
+            g.observe(Some(0), 1. / 60.);
+        }
+        assert_eq!(g.alert, 2);
+        let before = g.progress[0];
+        for _ in 0..180 {
+            g.observe(None, 1. / 60.);
+        }
+        assert_eq!(g.progress[0], before);
+        for _ in 0..60 {
+            g.observe(Some(0), 1. / 60.);
+        }
+        assert_eq!(g.alert, 4);
+        for _ in 0..600 {
+            g.observe(None, 1. / 60.);
+        }
+        assert_eq!(g.progress[0], 0.);
+        g.provoke(1);
+        g.observe(Some(1), 0.01);
+        assert_eq!(g.alert, 4);
+    }
+    #[test]
+    fn patrol_live_fire() {
+        let mut g = Game::for_map(survival::solo());
+        let b = g.battle.as_mut().unwrap();
+        b.survival.as_mut().unwrap().posts = vec![Post {
+            points: vec![[300, 300]],
+            radius: 8,
+            cycle: false,
+        }];
+        for x in 292..309 {
+            for y in 292..309 {
+                b.board.set_cell(ivec2(x, y), CellKind::Floor);
+            }
+        }
+        b.set_human_spawn_choice(SpawnChoice::Point(0));
+        b.request_human_respawn();
+        b.deploy_survival(21.);
+        let pos = center(ivec2(304, 300));
+        b.fighters[FIRST].as_mut().unwrap().facing = Vec2::X;
+        assert_eq!(b.survivors(), 1);
+        let human = b.fighters[0].as_mut().unwrap();
+        human.pos = pos;
+        human.cover.hidden = true;
+        b.patrol_inputs(3.);
+        assert_eq!(b.fighters[FIRST].as_ref().unwrap().patrol.alert, 0);
+        b.fighters[0].as_mut().unwrap().cover.hidden = false;
+        b.board.set_cell(ivec2(302, 300), CellKind::StoneHigh);
+        b.patrol_inputs(3.);
+        assert_eq!(b.fighters[FIRST].as_ref().unwrap().patrol.alert, 0);
+        b.board.set_cell(ivec2(302, 300), CellKind::Floor);
+        b.grenades.smokes.push(crate::grenade::SmokeCloud {
+            pos: center(ivec2(302, 300)),
+            radius: 35.,
+            remaining: 5.,
+            max_duration: 8.,
+        });
+        b.patrol_inputs(3.);
+        assert_eq!(b.fighters[FIRST].as_ref().unwrap().patrol.alert, 0);
+        b.grenades.smokes.clear();
+        b.fighters[0].as_mut().unwrap().pos = center(ivec2(309, 300));
+        b.patrol_inputs(3.);
+        assert_eq!(b.fighters[FIRST].as_ref().unwrap().patrol.alert, 0);
+        for tick in 0..900 {
+            b.update_step(Some((pos, 0., -Vec2::X)), 1. / 60., true);
+            if tick == 110 {
+                assert_eq!(b.human().unwrap().hp, max_hp());
+                assert_eq!(b.fighters[FIRST].as_ref().unwrap().patrol.alert, 3);
+            }
+            if b.survivors() == 0 {
+                println!("killed at tick {tick}");
+                return;
+            }
+        }
+        panic!(
+            "guard failed to kill: hp={}, alert={}",
+            b.human().unwrap().hp,
+            b.fighters[FIRST].as_ref().unwrap().patrol.alert
+        );
+    }
+
+    #[test]
+    fn threshold_search_and_loot() {
+        let mut g = Game::for_map(survival::solo());
+        let b = g.battle.as_mut().unwrap();
+        let post = Post {
+            points: vec![[31, 41], [31, 46]],
+            radius: 5,
+            cycle: false,
+        };
+        assert!(post.valid(&b.board));
+        b.survival.as_mut().unwrap().posts = vec![post.clone()];
+        b.deploy_survival(21.);
+        let t = ivec2(31, 43);
+        let inside = center(ivec2(31, 46));
+        b.notify_sound_event(SoundEvent::new(
+            Some(0),
+            center(ivec2(31, 42)),
+            SoundKind::RunStep,
+        ));
+        assert!(b.fighters[FIRST].as_ref().unwrap().patrol.search.is_some());
+        let far = center(ivec2(45, 45));
+        // A short search expires before the patrol resumes its cross-door route.
+        b.fighters[FIRST]
+            .as_mut()
+            .unwrap()
+            .patrol
+            .search
+            .as_mut()
+            .unwrap()
+            .1 = 0.3;
+        let mut opened = false;
+        let mut entered = false;
+        for _ in 0..400 {
+            b.update_step(Some((far, 0., -Vec2::X)), 1. / 60., true);
+            let f = b.fighters[FIRST].as_ref().unwrap();
+            assert!(post.allows(f.pos) && f.patrol.alert == 0);
+            opened |= !b.board.wall(t);
+            entered |= cell(f.pos).y > 43;
+            if entered && b.board.wall(t) {
+                break;
+            }
+        }
+        assert!(opened && entered && b.board.wall(t));
+        let human = b.fighters[0].as_mut().unwrap();
+        human.pos = inside;
+        human.diving = true;
+        assert!(!b.patrol_inputs(0.1)[FIRST].held);
+        assert_eq!(b.fighters[FIRST].as_ref().unwrap().patrol.alert, 0);
+        b.fighters[0].as_mut().unwrap().diving = false;
+        b.player_hit(FIRST, 100, DamageSource::Bullet);
+        assert!(b.patrol_inputs(0.1)[FIRST].held);
+        b.player_hit(FIRST, 1000000, DamageSource::Bullet);
+        assert!(
+            b.drops
+                .iter()
+                .any(|d| d.death.is_some() && matches!(d.item, DropItem::Slot(_)))
+        );
+        assert!(
+            b.drops
+                .iter()
+                .any(|d| d.death.is_some() && matches!(d.item, DropItem::Ammo { .. }))
+        );
+    }
+    #[test]
+    fn storm_neutral() {
+        let mut g = Game::for_map(survival::solo());
+        let b = g.battle.as_mut().unwrap();
+        b.deploy_survival(21.);
+        assert_eq!(b.survivors(), 1);
+        b.time = survival::END;
+        for _ in 0..8 {
+            b.storm_damage(1.);
+        }
+        assert!(b.fighters.iter().flatten().all(|f| !f.alive()));
+        assert!(b.winner().is_none() && b.is_finished());
+    }
+}
