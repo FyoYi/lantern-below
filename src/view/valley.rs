@@ -1,5 +1,7 @@
 //! One terrain key for the lobby, tactical maps and the world.
+mod dressing;
 use crate::editor::delta::material;
+pub use dressing::details;
 use macroquad::prelude::*;
 fn rgb(c: u32) -> Color {
     Color::from_hex(c)
@@ -71,11 +73,30 @@ pub fn ground(side: usize, p: IVec2) {
             }
             r(rand(15), rand(28), 10., 1., 0x9cdadc);
             if !deep {
-                for j in 0..3 {
-                    let v = 5. + j as f32 * 9.;
-                    let u = rand(18);
-                    r(u, v + 2., 10., 5., 0x326369);
-                    r(u, v, 9., 4., 0xcab88b);
+                // Shoals follow the shore, with long clear stretches between gravel fans.
+                let bank = [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].iter().any(|d| {
+                    let q = p + *d;
+                    q.min_element() >= 0
+                        && q.max_element() < side as i32
+                        && !matches!(material(side, q.x, q.y), b'W' | b'~' | b'=')
+                });
+                let patch = ((p.x + 2 * p.y).div_euclid(5) + p.x.div_euclid(4) * 3).rem_euclid(5);
+                if rand(10)
+                    < if bank {
+                        7.
+                    } else if patch == 0 {
+                        5.
+                    } else {
+                        1.
+                    }
+                {
+                    let (u, v) = (rand(11) + 2., rand(10) + 4.);
+                    for _ in 0..(2 + rand(4) as usize) {
+                        let (x, y, w) = (u + rand(12), v + rand(12), rand(5) + 3.);
+                        r(x, y + 2., w, 3., 0x326369);
+                        r(x, y, w, 3., if bank { 0xb5a77b } else { 0x8da794 });
+                        r(x + 1., y, w - 2., 1., 0xdcd1a4);
+                    }
                 }
             }
         }
@@ -158,39 +179,13 @@ pub fn ground(side: usize, p: IVec2) {
                             r(rand(24), rand(26), 4., 1., 0xc9a161);
                         }
                     }
-                } else if (3..w - 3).contains(&u) && (3..h - 3).contains(&v) {
-                    let (field, trim) = [
-                        (0x354f58, 0x8dada3),
-                        (0x424b38, 0xb69a61),
-                        (0x853e33, 0xd18c53),
-                    ][theme];
-                    r(0., 0., 32., 32., field);
-                    for k in [4., 20.] {
-                        r(k, k + 3., 8., 2., trim);
-                        r(k + 3., k, 2., 8., trim);
+                } else if theme == 1 && (u == 1 || u == w - 2) {
+                    r(0., 0., 32., 32., 0x46372d);
+                    for k in [4., 25.] {
+                        r(k, 0., 2., 32., 0x946742);
                     }
-                    for k in [1., 5.] {
-                        if u == 3 {
-                            r(k, 0., 2., 32., trim);
-                        }
-                        if u == w - 4 {
-                            r(30. - k, 0., 2., 32., trim);
-                        }
-                        if v == 3 {
-                            r(0., k, 32., 2., trim);
-                        }
-                        if v == h - 4 {
-                            r(0., 30. - k, 32., 2., trim);
-                        }
-                    }
-                }
-                if theme == 1 && v == 2 && u % 4 == 1 {
-                    r(3., 14., 12., 9., 0x463024);
-                    r(4., 12., 12., 9., 0xcbb581);
-                    r(9., 8., 11., 10., 0xe1c997);
-                    for k in [10., 13.] {
-                        r(11., k, 6., 1., 0x896343);
-                    }
+                } else if theme == 2 && v >= h - 3 {
+                    r(0., 1., 32., 2., 0x583626);
                 }
             } else if p.y % 4 == 0 {
                 r(0., 0., 32., 24., 0x5c3930);
@@ -561,71 +556,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 r(13., 13., 6., 8., 0xffdb79);
             }
         }
-        b'b' | b'c' if side == 384 => {
-            let theme = crate::editor::delta::map()
-                .homes
-                .iter()
-                .enumerate()
-                .find(|(_, (a, b, w, h))| p.x >= *a && p.y >= *b && p.x < a + w && p.y < b + h)
-                .map_or(0, |(i, _)| i % 5);
-            let dark = 0x37282a;
-            r(1., 2., 30., 29., dark);
-            r(3., 0., 26., 27., 0x754633);
-            r(4., 0., 24., 24., 0xac7952);
-            r(5., 0., 22., 2., 0xdfaa6c);
-            match theme {
-                0 if material(side, p.x, p.y) == b'b' => {
-                    r(5., 2., 22., 23., 0x295366);
-                    r(6., 3., 20., 9., 0xd7c59a);
-                    r(8., 3., 16., 6., 0xffe7b9);
-                    r(5., 15., 22., 3., 0xdb9957);
-                    r(7., 19., 2., 6., 0x568589);
-                }
-                1 => {
-                    for v in [1., 13.] {
-                        r(5., v, 22., 10., dark);
-                        for (j, col) in [0x864333, 0xbe9757, 0x476756, 0x964c38, 0x496077]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            let x = 6. + j as f32 * 4.;
-                            let y = v + (j % 3) as f32;
-                            r(x, y, 3., v + 10. - y, col);
-                            r(x, y + 2., 3., 1., 0xe3c98a);
-                        }
-                    }
-                }
-                2 => {
-                    r(4., 2., 24., 19., 0xa34837);
-                    for v in [5., 13.] {
-                        r(4., v, 24., 2., 0xe2b477);
-                        r(v + 3., 2., 2., 19., 0xd9935c);
-                    }
-                    for u in [6., 18.] {
-                        r(u, 8., 8., 7., 0xdbcba1);
-                        r(u + 2., 9., 4., 4., 0x81533b);
-                    }
-                }
-                3 => {
-                    r(4., 2., 24., 20., 0x71938a);
-                    r(5., 3., 22., 17., 0xd8d7b4);
-                    r(13., 5., 6., 13., 0xa23e37);
-                    r(9., 9., 14., 5., 0xa23e37);
-                    r(7., 24., 18., 2., 0x462e2a);
-                    r(14., 24., 4., 2., 0xe3ba76);
-                }
-                _ => {
-                    for x in [5., 17.] {
-                        r(x, 3., 10., 18., 0x6b4938);
-                        r(x + 1., 4., 7., 15., 0xca9452);
-                        for y in [6., 15.] {
-                            r(x, y, 10., 2., 0x465050);
-                            r(x + 2., y, 2., 1., 0xc2c3a6);
-                        }
-                    }
-                }
-            }
-        }
+        b'b' | b'c' if side == 384 => dressing::furniture(p),
         b'b' => {
             r(0., 0., 32., 32., 0x392421);
             r(2., 0., 28., 32., 0xa06946);

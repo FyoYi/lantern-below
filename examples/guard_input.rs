@@ -123,6 +123,10 @@ async fn main() {
         let pointer = (Vec2::from(mouse_position()) - origin) / scale;
         assert!(lantern_below::view::survival::edit(b, pointer), "{action}");
         let r = b.survival.as_ref().unwrap();
+        if action == "G" {
+            assert_eq!(b.prep_timer, 120.);
+            log.push_str(&format!("timer={} edit={:?}\n", b.prep_timer, r.edit));
+        }
         log.push_str(&format!(
             "{action} {pointer:?} rev={} posts={} {:?}\n",
             r.revision,

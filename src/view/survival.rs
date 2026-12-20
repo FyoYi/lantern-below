@@ -1,7 +1,7 @@
 use super::*;
 use crate::editor::board::center;
 const ORIGIN: Vec2 = Vec2::new(222., 13.);
-const SIDE: f32 = 244.;
+pub(super) const SIDE: f32 = 244.;
 const CONFIRM: Rect = Rect::new(22., 211., 174., 28.);
 pub(super) fn confirm(p: Vec2) -> bool {
     CONFIRM.contains(p)
@@ -305,33 +305,111 @@ fn draw_posts(b: &Battle) {
         0.86,
         AQUA,
     );
+    let ink = Color::from_hex(0x11202a);
+    let mut used = Vec::new();
+    let mut tags = Vec::new();
     for (k, post) in r.posts.iter().enumerate() {
+        let route = post.points.len() > 1;
         let c = if Some(k) == r.edit {
             GOLD
-        } else if post.points.len() > 1 {
+        } else if route {
             AQUA
         } else {
             CORAL
         };
         let at = |i| ORIGIN + center(post.tile(i)) * SIDE / b.board.size();
         let start = at(0);
-        draw_circle_lines(
-            start.x,
-            start.y,
-            post.radius as f32 * SIDE / b.board.side() as f32,
-            0.75,
-            c,
-        );
+        let radius = post.radius as f32 * SIDE / b.board.side() as f32;
+        used.push(Rect::new(
+            start.x - radius,
+            start.y - radius,
+            2. * radius,
+            2. * radius,
+        ));
+        draw_circle_lines(start.x, start.y, radius, 1.9, ink);
+        draw_circle_lines(start.x, start.y, radius, 0.95, c);
         for i in 0..post.points.len() {
             let p = at(i);
-            if i > 0 || post.cycle {
+            if i > 0 || (post.cycle && route) {
                 let q = at(if i == 0 { post.points.len() - 1 } else { i - 1 });
-                draw_line(p.x, p.y, q.x, q.y, 1., c);
+                if p != q {
+                    draw_line(p.x, p.y, q.x, q.y, 2.8, ink);
+                    draw_line(p.x, p.y, q.x, q.y, 1.35, c);
+                    let steps = (p.distance(q) / 3.).ceil() as usize;
+                    for j in 1..steps {
+                        let t = p.lerp(q, j as f32 / steps as f32);
+                        used.push(Rect::new(t.x - 1.5, t.y - 1.5, 3., 3.));
+                    }
+                }
             }
-            draw_circle(p.x, p.y, if i == 0 { 2.4 } else { 1.4 }, c);
-            label_shadow(&(i + 1).to_string(), p.x + 2., p.y - 6., 0.55, c);
+        }
+        for i in 0..post.points.len() {
+            let p = at(i);
+            draw_circle(p.x, p.y, 3., ink);
+            draw_circle(p.x, p.y, if i == 0 { 2.2 } else { 1.55 }, c);
+            used.push(Rect::new(p.x - 3., p.y - 3., 6., 6.));
+            if route {
+                tags.push((p, (i + 1).to_string(), c, 0.72, 7.));
+            }
         }
     }
+    for (x, y, name) in crate::editor::delta::TOWNS {
+        tags.push((
+            ORIGIN + vec2(x as f32, y as f32) * SIDE / 384.,
+            name.into(),
+            IVORY,
+            0.68,
+            17.,
+        ));
+    }
+    // Reserve the actual markers and route strokes first. Only labels move.
+    for (p, text, c, scale, d) in tags {
+        let w = width(&text, scale).ceil() + 4.;
+        let h = crate::pixel_text::height(&text, scale).ceil() + 2.;
+        let mut best = None;
+        'search: for offset in [d, d + 6., d + 12., d + 19., d + 27.] {
+            for x in [0., 0.78, -0.78, 1.5, -1.5] {
+                for y in [-1., 1.] {
+                    let t = Rect::new(
+                        (p.x + x * offset - w / 2.)
+                            .round()
+                            .clamp(ORIGIN.x, ORIGIN.x + SIDE - w),
+                        (p.y + y * offset - h / 2.)
+                            .round()
+                            .clamp(ORIGIN.y, ORIGIN.y + SIDE - h),
+                        w,
+                        h,
+                    );
+                    let count = used.iter().filter(|u| t.overlaps(u)).count();
+                    if best.is_none_or(|(n, _)| count < n) {
+                        best = Some((count, t));
+                    }
+                    if count == 0 {
+                        break 'search;
+                    }
+                }
+            }
+        }
+        let (_, t) = best.unwrap();
+        used.push(t);
+        draw_rectangle(t.x, t.y, t.w, t.h, ink);
+        label(&text, t.x + 2., t.y + 1., scale, c);
+    }
+}
+
+pub fn toggle_editor(b: &mut Battle) -> bool {
+    let Some(r) = b.survival.as_mut() else {
+        return false;
+    };
+    if !r.editable || b.prep_timer <= 0. {
+        return false;
+    }
+    if r.edit.take().is_none() {
+        r.edit = Some(0);
+        r.revision += 1;
+        b.prep_timer = b.prep_timer.max(120.);
+    }
+    true
 }
 pub fn edit(b: &mut Battle, p: Vec2) -> bool {
     edit_frame(
@@ -362,12 +440,7 @@ fn edit_frame(
         return false;
     }
     if pressed(KeyCode::G) {
-        if r.edit.take().is_none() {
-            r.edit = Some(0);
-            r.revision += 1;
-            b.prep_timer = b.prep_timer.max(120.);
-        }
-        return true;
+        return toggle_editor(b);
     }
     let Some(mut k) = r.edit else { return false };
     let old = r.posts.clone();

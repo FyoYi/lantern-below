@@ -746,10 +746,14 @@ mod tests {
                     cs[1].send(&plan);
                     until(cs,|c|c[0].latest_snapshot.as_ref().is_some_and(|s|s.tick>5));
                     assert!(cs[0].latest_snapshot.as_ref().unwrap().guard_plan.as_ref().is_some_and(|(v,p)|*v==0&&!p.is_empty()));
+                    let before=cs.iter().map(|p|p.latest_snapshot.as_ref().unwrap().prep_timer).collect::<Vec<_>>();
+                    assert!(before.iter().all(|&t|t>0.&&t<=20.));
                     cs[0].send(&plan);
                     until(cs,|c|c.iter().all(|peer|peer.latest_snapshot.as_ref().is_some_and(|s|s.guard_plan.as_ref().is_some_and(|(v,p)|*v==revision&&p==&posts))));
                     for peer in cs.iter() {
                         let snap = peer.latest_snapshot.as_ref().unwrap();
+                        println!("timer before {before:?} slot={} after {}",snap.local_slot,snap.prep_timer);
+                        assert!((117.0..=120.).contains(&snap.prep_timer));
                         assert_eq!(snap.shut.len(), crate::editor::delta::doors().len());
                         assert!(snap.shattered.is_empty());
                     }

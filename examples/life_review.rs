@@ -41,6 +41,9 @@ async fn main() {
         "tavern",
         "clinic",
         "warehouse",
+        "yard",
+        "street",
+        "quay",
         "river",
         "snow",
         "bay",
@@ -85,6 +88,9 @@ async fn main() {
                     let (x, y, w, h) = editor::delta::map().homes[k];
                     ivec2(x + w / 2, y + (h / 2).min(3))
                 }
+                "yard" => ivec2(58, 183),
+                "street" => ivec2(328, 118),
+                "quay" => ivec2(205, 355),
                 "bay" => ivec2(204, 357),
                 "snow" => ivec2(49, 44),
                 "patrol" | "threshold" => ivec2(31, 43),
@@ -100,6 +106,7 @@ async fn main() {
             };
             let b = g.battle.as_mut().unwrap();
             if name == "house" {
+                assert!(lantern_below::view::survival::toggle_editor(b));
                 b.set_human_spawn_choice(SpawnChoice::Point(0));
                 b.request_human_respawn();
                 g.update(1. / 60., Default::default());
@@ -112,7 +119,8 @@ async fn main() {
             }
 
             if name == "editor" {
-                b.survival.as_mut().unwrap().edit = Some(0);
+                assert!(lantern_below::view::survival::toggle_editor(b));
+                assert_eq!(b.prep_timer, 120.);
             }
             if name != "deploy" && name != "editor" {
                 g.player.pos = pos;

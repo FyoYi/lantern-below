@@ -202,6 +202,7 @@ impl MinimapCache {
                 let col=if crate::editor::delta::art(x,y)==b'~'{AQUA}else{GOLD};
                 draw_rectangle(origin.x+(x-w-1)as f32*unit,origin.y+y as f32*unit,(w*2+3)as f32*unit,1.5,col);
             }
+            if b.survival.as_ref().is_some_and(|s|s.edit.is_some()) && extent==survival::SIDE {return;}
             for (x,y,name) in crate::editor::delta::TOWNS{
                 let at=origin+vec2(x as f32,y as f32)*unit;
                 if extent>=140. {label_shadow(name,at.x-width(name,0.39)/2.,at.y-2.,0.39,IVORY);}
@@ -2345,6 +2346,7 @@ fn match_floor(
             }
         }
     }
+    if board_side==384 { valley::details(board,first,last); }
     // Online spawn choices are shared, not permanent per-player locations.
     // Draw them on the deployment map only, independent of live fighter visibility.
     if battle.is_some_and(|b| b.server_authoritative) {
