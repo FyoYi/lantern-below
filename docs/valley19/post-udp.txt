@@ -1,0 +1,68 @@
+running 1 test
+test editor::ruins::tests::survival_udp ... [room RXQK] created by A (127.0.0.1:53972)
+[room RXQK] Guest2 (127.0.0.1:53973) joined slot 1
+[room RXQK] Guest3 (127.0.0.1:53974) joined slot 2
+[room RXQK] match started (3 humans + 0 bots, seed=3005203731905280040)
+editor keys, buttons, wheel, preset, ready: seed=3005203731905280040 revision=22 deployed=[Post { points: [[21, 12]], radius: 9, cycle: false }, Post { points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: true }]
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=0 seed=3005203731905280040 viewer=0 bytes=1679 drops=5
+survival LAN=true round=0 seed=3005203731905280040 viewer=1 bytes=1679 drops=5
+LAN=true spectator sees 2 deployed guards after ready
+survival LAN=true round=0 seed=3005203731905280040 viewer=2 bytes=1544 drops=0
+watch viewer=2 target=0 at=Vec2(1264.0, 7507.42) legacy_center_distance=5066.8843 ids=[196, 197, 198, 199, 200] gun=196 bytes=1675
+switch viewer=2 target=1 at=Vec2(8496.0, 2160.0) legacy_center_distance=4626.463 ids=[76, 77, 78, 79, 80] gun=196 bytes=1675
+return viewer=2 target=0 at=Vec2(1264.0, 7507.42) legacy_center_distance=5066.8843 ids=[196, 197, 198, 199, 200] gun=196 bytes=1675
+pickup observer rejected, owner accepted, observer remaining ids=[197, 198, 199, 200]
+UDP walked to IVec2(36, 231), took 196 once, fired 1 shots, ammo 29, payload 1802
+[room RXQK] Guest4 (127.0.0.1:59340) joined slot 3
+LAN=true pane IVec2(36, 229) synced to both players, observer and late spectator
+[room RXQK] Guest4 (127.0.0.1:59340) left
+[room RXQK] returned to lobby
+[room RXQK] match started (3 humans + 0 bots, seed=2773024658605153774)
+editor keys, buttons, wheel, preset, ready: seed=2773024658605153774 revision=23 deployed=[]
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=1 seed=2773024658605153774 viewer=0 bytes=1549 drops=7
+survival LAN=true round=1 seed=2773024658605153774 viewer=1 bytes=1497 drops=5
+LAN=true spectator sees 0 deployed guards after ready
+survival LAN=true round=1 seed=2773024658605153774 viewer=2 bytes=1362 drops=0
+LAN=true door IVec2(106, 317) closed=false verified on all seats
+[room RXQK] Guest4 (127.0.0.1:59345) joined slot 3
+[room RXQK] Guest4 (127.0.0.1:59345) left
+LAN=true door IVec2(106, 317) closed=true verified on all seats
+[room RXQK] Guest2 (127.0.0.1:53973) left
+[room RXQK] match finished, winner team=Some(0)
+[room SUC4] created by A (127.0.0.1:59347)
+[room SUC4] B (127.0.0.1:59348) joined slot 1
+[room SUC4] watch (127.0.0.1:59349) joined slot 2
+[room SUC4] match started (3 humans + 0 bots, seed=4239784664992277499)
+editor keys, buttons, wheel, preset, ready: seed=4239784664992277499 revision=22 deployed=[Post { points: [[21, 12]], radius: 9, cycle: false }, Post { points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: true }]
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=0 seed=4239784664992277499 viewer=0 bytes=1679 drops=5
+survival LAN=false round=0 seed=4239784664992277499 viewer=1 bytes=1679 drops=5
+LAN=false spectator sees 2 deployed guards after ready
+survival LAN=false round=0 seed=4239784664992277499 viewer=2 bytes=1544 drops=0
+watch viewer=2 target=0 at=Vec2(8752.609, 7219.9688) legacy_center_distance=2821.7993 ids=[186, 187, 188, 189, 190] gun=186 bytes=1675
+switch viewer=2 target=1 at=Vec2(5360.0, 11152.0) legacy_center_distance=5068.996 ids=[241, 242, 243, 244, 245] gun=186 bytes=1675
+return viewer=2 target=0 at=Vec2(8752.609, 7219.9688) legacy_center_distance=2821.7993 ids=[186, 187, 188, 189, 190] gun=186 bytes=1675
+pickup observer rejected, owner accepted, observer remaining ids=[187, 188, 189, 190]
+UDP walked to IVec2(273, 222), took 186 once, fired 1 shots, ammo 4, payload 1744
+[room SUC4] late (127.0.0.1:63708) joined slot 3
+LAN=false pane IVec2(273, 220) synced to both players, observer and late spectator
+[room SUC4] late (127.0.0.1:63708) left
+[room SUC4] returned to lobby
+[room SUC4] match started (3 humans + 0 bots, seed=5158525579707428867)
+editor keys, buttons, wheel, preset, ready: seed=5158525579707428867 revision=23 deployed=[]
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=1 seed=5158525579707428867 viewer=0 bytes=1549 drops=7
+survival LAN=false round=1 seed=5158525579707428867 viewer=1 bytes=1549 drops=7
+LAN=false spectator sees 0 deployed guards after ready
+survival LAN=false round=1 seed=5158525579707428867 viewer=2 bytes=1362 drops=0
+LAN=false door IVec2(350, 125) closed=false verified on all seats
+[room SUC4] late-door (127.0.0.1:63709) joined slot 3
+[room SUC4] late-door (127.0.0.1:63709) left
+LAN=false door IVec2(350, 125) closed=true verified on all seats
+[room SUC4] B (127.0.0.1:59348) left
+[room SUC4] match finished, winner team=Some(0)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 390 filtered out; finished in 21.12s

@@ -1,16 +1,33 @@
 [lantern-server] listening on udp://127.0.0.1:45719 | bots registered: 9
-[room SLCF] created by Host (127.0.0.1:62654)
-[room SLCF] Guest (127.0.0.1:62655) joined slot 1
-[room SLCF] match started (2 humans + 0 bots, seed=9224918511796304137)
-simulation n=60 tick=61 avg_us=633 p95_us=821 max_us=1101
-simulation n=60 tick=121 avg_us=345 p95_us=683 max_us=750
-[room SLCF] Watch (127.0.0.1:62656) joined slot 2
-simulation n=60 tick=181 avg_us=404 p95_us=690 max_us=722
-simulation n=60 tick=241 avg_us=573 p95_us=648 max_us=732
-simulation n=60 tick=301 avg_us=418 p95_us=759 max_us=976
-simulation n=60 tick=361 avg_us=411 p95_us=700 max_us=735
-[room SLCF] Host (127.0.0.1:62654) left
-[room SLCF] host promoted to Guest
-[room SLCF] Guest (127.0.0.1:62655) left
-[room SLCF] host promoted to Watch
-[room SLCF] Watch (127.0.0.1:62656) left
+[room 6PL6] created by Host (127.0.0.1:56641)
+[room 6PL6] Guest (127.0.0.1:56642) joined slot 1
+[room 6PL6] match started (2 humans + 0 bots, seed=7254758602355694820)
+simulation n=60 tick=61 avg_us=386 p95_us=617 max_us=1360
+simulation n=60 tick=121 avg_us=452 p95_us=706 max_us=1056
+[room 6PL6] Watch (127.0.0.1:60319) joined slot 2
+simulation n=60 tick=181 avg_us=639 p95_us=800 max_us=910
+simulation n=60 tick=241 avg_us=424 p95_us=696 max_us=912
+simulation n=60 tick=301 avg_us=402 p95_us=693 max_us=730
+simulation n=60 tick=361 avg_us=477 p95_us=789 max_us=941
+simulation n=60 tick=421 avg_us=452 p95_us=686 max_us=802
+simulation n=60 tick=481 avg_us=510 p95_us=778 max_us=850
+simulation n=60 tick=541 avg_us=542 p95_us=798 max_us=1185
+simulation n=60 tick=601 avg_us=428 p95_us=658 max_us=673
+simulation n=60 tick=661 avg_us=563 p95_us=767 max_us=1046
+simulation n=60 tick=721 avg_us=549 p95_us=800 max_us=878
+simulation n=60 tick=781 avg_us=387 p95_us=693 max_us=798
+simulation n=60 tick=841 avg_us=516 p95_us=618 max_us=633
+simulation n=60 tick=901 avg_us=561 p95_us=764 max_us=1231
+simulation n=60 tick=961 avg_us=594 p95_us=775 max_us=981
+simulation n=60 tick=1021 avg_us=430 p95_us=734 max_us=847
+simulation n=60 tick=1081 avg_us=509 p95_us=701 max_us=951
+simulation n=60 tick=1141 avg_us=529 p95_us=752 max_us=1342
+simulation n=60 tick=1201 avg_us=429 p95_us=540 max_us=679
+simulation n=60 tick=1261 avg_us=333 p95_us=542 max_us=583
+simulation n=60 tick=1321 avg_us=467 p95_us=575 max_us=631
+[room 6PL6] match finished, winner team=Some(1)
+[room 6PL6] Host (127.0.0.1:56641) left
+[room 6PL6] host promoted to Guest
+[room 6PL6] Guest (127.0.0.1:56642) left
+[room 6PL6] host promoted to Watch
+[room 6PL6] Watch (127.0.0.1:60319) left

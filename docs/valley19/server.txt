@@ -1,14 +1,16 @@
 Windows Job process memory limit 1073741824
 
 running 1 test
-dedicated=Some(45719) seed=9224918511796304137 point=19 seat=0 cover=IVec2(164, 125)
-before turn [(0, 5264.0, 4016.0, 128), (1, 5136.0, 4016.0, 64), (16, 1585.5326, 1858.8428, 64), (17, 4229.3877, 1808.0, 64), (18, 9647.992, 1345.0548, 0), (19, 10874.551, 3696.0, 0), (20, 1791.3511, 5518.6616, 0), (21, 4943.9995, 5660.8306, 0), (22, 9520.001, 7324.8306, 64), (23, 2277.3877, 8624.0, 64), (24, 4293.3877, 10608.0, 64), (25, 10287.894, 10690.995, 0), (26, 3034.6123, 3856.0, 0), (27, 5596.8306, 6895.9995, 0), (28, 9114.551, 8624.0, 0), (29, 3610.6123, 8688.0, 0), (30, 10746.551, 2832.0, 0), (31, 3578.6123, 2096.0, 0)]
-v19 late spectator + follow, reveal tick 130, hidden again after 120 ticks
+dedicated=Some(45719) seed=7254758602355694820 point=19 seat=0 cover=IVec2(165, 125)
+before turn [(0, 5296.0, 4016.0, 128), (1, 5168.0, 4016.0, 64), (16, 1381.4031, 1936.0, 64), (17, 4229.3877, 1808.0, 64), (18, 9679.999, 1340.8218, 0), (19, 10746.551, 3792.0, 0), (20, 1999.999, 5596.8306, 0), (21, 4975.9995, 5500.8306, 0), (22, 9456.0, 7322.6123, 0), (23, 2181.3877, 8528.0, 64), (24, 4352.954, 10768.097, 64), (25, 10415.894, 10434.995, 0), (26, 2970.6123, 3760.0, 0), (27, 5754.6123, 6896.0, 0), (28, 9018.551, 8720.0, 0), (29, 3706.6123, 8560.0, 0), (30, 10746.551, 2960.0, 0), (31, 3578.6123, 2000.0, 0)]
+v20 late spectator + follow, reveal tick 130, hidden again after 120 ticks
 water reached
 hidden
 deep water enemy omitted and restored, oxygen=0.94999933
+v20 viewer=0 drowning: one environmental death, no killer, winner=Some(1)
+v20 viewer=1 drowning: one environmental death, no killer, winner=Some(1)
 test net::lan::browser::tests::grass_loopback ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 6.67s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 390 filtered out; finished in 22.43s
 
-peak_working_set_bytes 37724160 peak_pagefile_bytes 31690752
+peak_working_set_bytes 37752832 peak_pagefile_bytes 31637504

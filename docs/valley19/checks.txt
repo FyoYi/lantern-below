@@ -1,13 +1,24 @@
 
-running 41 tests
+running 44 tests
 test audio::survival_water_mix ... water step samples at 44100 Hz [8820, 17640, 26460, 35280, 44100, 52920, 61740, 70560, 79380, 88200, 97020, 105840, 114660, 123480, 132300, 141120, 149940, 158760, 167580]
 ok
 test editor::board::tests::valley_legacy_coordinates ... ok
+test editor::combat::guards::tests::guard_break_contact_and_inventory ... warning [1, 2, 3, 4], disengaged outside route, returned to waypoint, magazine 30->29, dropped [Some(29)] + 60
+ok
 test editor::combat::guards::tests::patrol_live_fire ... killed at tick 212
 ok
 test editor::combat::guards::tests::storm_neutral ... ok
-test editor::combat::guards::tests::threshold_search_and_loot ... ok
+test editor::combat::guards::tests::threshold_search_and_loot ... heard step, opened IVec2(31, 43), entered, closed behind patrol
+return crossing reopened and closed threshold
+ok
 test editor::combat::guards::tests::watch_memory_and_reset ... ok
+test editor::combat::survival::tests::drowning_resolution ... server=false storm=false hp=12 lethal=Drowning tag=5 deaths=1 kills=0
+server=false storm=true hp=30 lethal=Drowning tag=5 deaths=1 kills=0
+server=false storm=true hp=24 lethal=Storm tag=4 deaths=1 kills=0
+server=true storm=false hp=12 lethal=Drowning tag=5 deaths=1 kills=0
+server=true storm=true hp=30 lethal=Drowning tag=5 deaths=1 kills=0
+server=true storm=true hp=24 lethal=Storm tag=4 deaths=1 kills=0
+ok
 test editor::combat::survival::tests::survival_conflicts_and_finish ... timeout, contention, armor bypass, reentry, no regen, simultaneous draw, single whole gun drop passed
 ok
 test editor::combat::survival::tests::survival_full_clock ... walk 1267 ticks to IVec2(127, 283)
@@ -528,8 +539,8 @@ HOME 302 349 13 11
 HOME 277 346 10 13
 HOME 355 295 11 13
 SURVEY 56 houses 148 doors
-BENCH Moon packet 1714 fog_us 1337 bfs_us 18
-BENCH Delta packet 163 fog_us 4226 bfs_us 759
+BENCH Moon packet 1714 fog_us 1358 bfs_us 18
+BENCH Delta packet 163 fog_us 4290 bfs_us 776
 ok
 test editor::fog::tests::cone_120_degrees_and_infinite_range ... ok
 test editor::fog::tests::explored_persists_after_turning_away_or_landing ... ok
@@ -556,7 +567,10 @@ test net::protocol::unified_play_jump_retries_are_edges_not_held_inputs ... ok
 test net::protocol::unified_play_motion_requires_matching_wire_versions ... ok
 test online::motion::tests::survival_predicted_sill ... ok
 test view::atlas::survival_zoom_anchor ... ok
+test view::survival::guard_editor_input ... editor keys, buttons, wheel, preset, ready: seed=137 revision=22 deployed=[Post { points: [[21, 12]], radius: 9, cycle: false }, Post { points: [[38, 12], [45, 12], [43, 17]], radius: 10, cycle: true }]
+editor keys, buttons, wheel, preset, ready: seed=137 revision=23 deployed=[]
+ok
 test view::survival::survival_click_targets ... ok
 test view::valley::survival_lamp_and_canopy ... ok
 
-test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 347 filtered out; finished in 6.62s
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 347 filtered out; finished in 6.92s

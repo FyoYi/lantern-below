@@ -30,7 +30,7 @@ if sys.argv[1]=='server':
   print('Windows Job process memory limit',1<<30,flush=True)
   time.sleep(.35)
   assert p.poll() is None
-  test=max(glob.glob('target/release/build/lantern-below/*/out/lantern_below*.exe'),key=os.path.getmtime)
+  test=max(glob.glob('target/release/build/lantern-below/*/out/lantern_below-*.exe'),key=os.path.getmtime)
   r=sp.run([test,'grass_loopback','--nocapture'],env=env,timeout=50)
   metrics(int(p._handle))
   sys.exit(r.returncode)
