@@ -1,0 +1,3 @@
+python scripts/measure_valley.py desktop target/release/examples/guard_input.exe target/artinput.txt
+peak_working_set_bytes 171909120 peak_pagefile_bytes 73486336
+render exit 0

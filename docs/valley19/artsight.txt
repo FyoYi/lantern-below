@@ -1,0 +1,3 @@
+python scripts/measure_valley.py desktop target/release/examples/sight_review.exe target/artSight
+peak_working_set_bytes 469893120 peak_pagefile_bytes 405069824
+render exit 0

@@ -1,0 +1,20 @@
+cargo check --all-targets
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.55s
+cargo check --bin lantern-below
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.03s
+cargo check --no-default-features --features server --bin lantern-server
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.87s
+cargo build --release --example life_review --bin lantern-below --example sight_review --example guard_input
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `release` profile [optimized] target(s) in 41.05s
+cargo build --release --no-default-features --features server --bin lantern-server
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `release` profile [optimized] target(s) in 20.90s
+cargo test --release --lib --no-run
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\aim-guards-valley-life-20261220)
+    Finished `release` profile [optimized] target(s) in 43.52s
+  Executable unittests src\lib.rs (target\release\build\lantern-below/152ff55fea9f9a78\out\lantern_below-152ff55fea9f9a78.exe)

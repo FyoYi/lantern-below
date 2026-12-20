@@ -1,0 +1,3 @@
+python scripts/measure_valley.py desktop target/release/examples/life_review.exe target/artLifeFinal
+peak_working_set_bytes 559714304 peak_pagefile_bytes 493752320
+render exit 0
