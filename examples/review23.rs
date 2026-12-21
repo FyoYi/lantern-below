@@ -120,13 +120,29 @@ async fn main() {
             "character",
             "run",
             "armed",
+            "armed1",
+            "armed2",
+            "armed3",
+            "armed4",
             "multi",
             "modes",
+            "hover-mid",
+            "hover-kiln",
+            "hover-base",
+            "settings-display",
+            "settings-language",
+            "settings-keys",
+            "settings-gameplay",
+            "guide-rules",
+            "pause-guide",
+            "pause-settings",
+            "blade",
             "browser",
             "lan",
             "room",
             "room-motion",
             "drawer",
+            "drawer-end",
             "rules",
             "store",
             "local",
@@ -161,6 +177,11 @@ async fn main() {
             {
                 continue;
             }
+            if std::env::var_os("LANTERN_UI_ONLY").is_some()
+                && matches!(name, "deploy" | "report" | "medical" | "throw")
+            {
+                continue;
+            }
             camera.target = center_camera;
             camera.zoom = z;
             set_camera(&camera);
@@ -179,7 +200,7 @@ async fn main() {
             m.nick = "River".into();
             m.profile_name = "Valley".into();
             match name {
-                "lan" | "browser" | "room" | "room-motion" | "drawer" | "rules" => {
+                "lan" | "browser" | "room" | "room-motion" | "drawer" | "drawer-end" | "rules" => {
                     online::review(name, &p, &hero, &mut audio, t, settings.language)
                 }
                 "store" | "local" => hub::review(&p, name == "local", settings.language),
@@ -208,8 +229,8 @@ async fn main() {
                             m.hp = 100 + 15 * i as u16;
                         }
                         d.member = if hydrogen { 2 } else { 1 };
-                        if matches!(name, "groups" | "members") {
-                            d.list = Some(name == "members");
+                        if name == "groups" {
+                            d.posts[0].points.swap(1, 2);
                         }
                     }
                     if name == "routes" {
@@ -232,7 +253,7 @@ async fn main() {
                         q.count = 3;
                         q.members = vec![Default::default(); 3];
                     }
-                    assert!(guards::valid_plan(&d.posts));
+                    assert_eq!(guards::valid_plan(&d.posts), name != "groups");
                     d.focus();
                     d.draw(Vec2::ZERO, settings.language);
                 }
@@ -338,16 +359,44 @@ async fn main() {
                         _ => 0,
                     };
                     m.character = matches!(name, "character" | "run" | "armed");
+                    if name == "blade" {
+                        m.character = true;
+                        m.weapon = weapon::WeaponKind::Dagger as usize;
+                    }
+                    if name.starts_with("armed") && !hydrogen {
+                        m.character = true;
+                        m.skin = hero::HeroSkin::ALL[name[5..].parse().unwrap_or(0)];
+                    }
                     if m.character {
                         m.stack.push(MenuPage::Character);
                     }
                     m.pose = match name {
                         "run" => 1,
-                        "armed" => 2,
+                        _ if name.starts_with("armed") || name == "blade" => 2,
                         _ => 0,
                     };
                     m.multi = name == "multi";
+                    if name.starts_with("pause-") {
+                        m.stack.replace(MenuPage::Pause(PauseContext {
+                            online: false,
+                            is_skirmish: false,
+                        }));
+                    }
+                    m.settings_state.tab = match name {
+                        "settings-display" => SettingsTab::Display,
+                        "settings-keys" => SettingsTab::Keybinds,
+                        "settings-language" => SettingsTab::Language,
+                        "settings-gameplay" => SettingsTab::Gameplay,
+                        _ => SettingsTab::Audio,
+                    };
+                    if name == "guide-rules" {
+                        m.guide.tab = 1;
+                    }
                     let page = match name {
+                        "guide-rules" | "pause-guide" => MenuPage::Guide,
+                        "pause-settings" => MenuPage::Settings,
+                        _ if name.starts_with("settings-") => MenuPage::Settings,
+                        _ if name.starts_with("hover-") => MenuPage::Solo,
                         "modes" => MenuPage::Solo,
                         "codex" => MenuPage::Codex,
                         "settings" => MenuPage::Settings,
@@ -359,20 +408,41 @@ async fn main() {
                     if page != MenuPage::MainMenu {
                         m.stack.push(page);
                     }
-                    backdrop::stage(&mut m, &hero, &weapons, t, t);
-                    m.draw_and_update(
-                        FrameMenuContext {
-                            dt: 1.,
-                            pointer: Vec2::ZERO,
-                            esc_allowed: true,
-                            weapons: &weapons,
-                            gear: &gear,
-                            tuning: &p.tuning,
-                            profiles: &p.weapons,
-                            stats: Default::default(),
-                        },
-                        &mut settings,
-                    );
+                    let pointer = match name {
+                        "hover-mid" | "hover-kiln" => vec2(73., 104.),
+                        "hover-base" => vec2(73., 141.),
+                        _ => Vec2::ZERO,
+                    };
+                    let steps = if name == "hover-mid" {
+                        2
+                    } else if name.starts_with("hover-") {
+                        3
+                    } else {
+                        1
+                    };
+                    for i in 0..steps {
+                        backdrop::stage(&mut m, &hero, &weapons, if i == 0 { t } else { 0.11 }, t);
+                        m.draw_and_update(
+                            FrameMenuContext {
+                                dt: 1.,
+                                pointer,
+                                esc_allowed: true,
+                                weapons: &weapons,
+                                gear: &gear,
+                                tuning: &p.tuning,
+                                profiles: &p.weapons,
+                                stats: Default::default(),
+                            },
+                            &mut settings,
+                        );
+                    }
+                    if steps > 1 {
+                        assert_eq!(m.selection, 0);
+                        assert_eq!(
+                            m.preview_mode(),
+                            Some(if name == "hover-base" { 2 } else { 1 })
+                        );
+                    }
                 }
             }
             set_default_camera();

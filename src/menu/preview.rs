@@ -236,6 +236,7 @@ impl Frame {
         }
         let art = self.art();
         draw_rectangle(art.x, art.y, art.w, art.h, color_u8!(42, 59, 75, 255));
+        super::widgets::draw_radial_glow(art.center(),art.w*0.42,color_u8!(128,227,213,47),28);
         draw_rectangle_lines(art.x, art.y, art.w, art.h, 1., BORDER_GOLD);
         weapons.box_kit(
             self.weapon,

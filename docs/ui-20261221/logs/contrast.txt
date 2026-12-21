@@ -1,0 +1,8 @@
+valley bar gap peak linear Y 0.01973 text core Y [0.6411 0.8077] min contrast 9.91 scene mean RGB [74.   88.32 93.73] Y p10/50/90 [0.0281 0.0911 0.2011]
+kiln bar gap peak linear Y 0.01808 text core Y [0.6411 0.8077] min contrast 10.15 scene mean RGB [71.42 59.33 57.77] Y p10/50/90 [0.0135 0.0399 0.1197]
+base bar gap peak linear Y 0.01723 text core Y [0.6411 0.8077] min contrast 10.28 scene mean RGB [59.29 71.93 78.35] Y p10/50/90 [0.0124 0.0537 0.159 ]
+modes MAE to valley, kiln, base 0.0 34.893 30.492
+hover-mid MAE to valley, kiln, base 17.706 17.431 23.394
+hover-kiln MAE to valley, kiln, base 34.893 0.0 26.471
+hover-base MAE to valley, kiln, base 30.492 26.471 0.0
+half fade MAE to arithmetic midpoint 1.076

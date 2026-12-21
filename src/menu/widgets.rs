@@ -477,6 +477,7 @@ pub fn rpg_button(
         }
     }
 
+    if hovered&&is_mouse_button_down(MouseButton::Left){draw_rectangle(draw_rect.x,draw_rect.y,draw_rect.w,draw_rect.h,with_alpha(BLACK,0.18));}
     let text_color = if disabled {
         color_u8!(102, 118, 134, 210)
     } else {

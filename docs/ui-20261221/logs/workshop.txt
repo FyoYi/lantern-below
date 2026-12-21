@@ -1,0 +1,11 @@
+cargo test --release --lib workshop_sorting_and_glyph_coverage
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\ui-ux-client-20261221)
+    Finished `release` profile [optimized] target(s) in 44.18s
+     Running unittests src\lib.rs (target\release\build\lantern-below/f83bcfac2941abd5\out\lantern_below-f83bcfac2941abd5.exe)
+
+running 1 test
+test hub::workshop_sorting_and_glyph_coverage ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 408 filtered out; finished in 0.35s
+
+exit 0 seconds 44.89

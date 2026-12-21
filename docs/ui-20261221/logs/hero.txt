@@ -1,0 +1,14 @@
+cargo test --release --lib hero::
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\ui-ux-client-20261221)
+    Finished `release` profile [optimized] target(s) in 2m 20s
+     Running unittests src\lib.rs (target\release\build\lantern-below/f83bcfac2941abd5\out\lantern_below-f83bcfac2941abd5.exe)
+
+running 3 tests
+test hero::tests::ground_contour_grazes_head_and_edges_while_ignoring_empty_corners ... ok
+test hero::hydrogen::artwork_matches_visible_outline_and_preserves_collision_source ... ok
+test hero::tests::custom_skins_hit_core_body_and_ignore_decorative_tails_or_antlers ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 406 filtered out; finished in 0.00s
+
+exit 0 seconds 140.47

@@ -7,18 +7,17 @@ impl OnlineController {
         now: f32,
         audio: &mut GameAudio,lang:Language,
     ) -> OnlineOutcome {
-        if is_mouse_button_pressed(MouseButton::Left)&&Rect::new(110.,20.,80.,18.).contains(pointer){self.leave_all();self.enter(self.selected_skin);return OnlineOutcome::Stay}
+        if is_mouse_button_pressed(MouseButton::Left)&&Rect::new(82.,16.,66.,22.).contains(pointer){self.leave_all();self.enter(self.selected_skin);return OnlineOutcome::Stay}
         let lan = self.lan.as_mut().unwrap();
         let click = is_mouse_button_pressed(MouseButton::Left);
         let esc = is_key_pressed(KeyCode::Escape);
         let skin = skin_to_u8(self.selected_skin);
-        clear_background(color_u8!(10, 14, 22, 255));
-        let panel = Rect::new(14., 12., 452., 246.);
-        draw_soft_shadow(panel, 5., 0.45);
-        draw_vgrad_rect(panel, color_u8!(15, 22, 34, 245), color_u8!(9, 14, 24, 252));
-        draw_hairline_rect(panel, BORDER_GOLD);
-        draw_corner_ticks(panel, 4., GOLD);
-        label_shadow(lang.text("Public >","公网 >"),116.,22.,0.78,AQUA);label_shadow(lang.text("LAN","局域网联机"), 26., 22., 0.88, GOLD);
+        crate::menu::backdrop::landscape(0,now);
+        draw_rectangle(0.,0.,480.,270.,color_u8!(10,17,24,193));
+
+        label_shadow(lang.text("Public","公网服务器"),88.,22.,0.7,IVORY);
+        label_shadow(lang.text("LAN","局域网"),155.,22.,0.7,GOLD);
+        draw_rectangle(151.,35.,44.,1.,GOLD);
         let mut button = |x, y, w, text: &str, style, id| {
             let (hit, sfx) = rpg_button(
                 Rect::new(x, y, w, 18.),
@@ -42,7 +41,7 @@ impl OnlineController {
             }
             return OnlineOutcome::Stay;
         }
-        if button(394., 20., 60., lang.text("Back","返回"), ButtonStyle::Ghost, 9501) || esc {
+        if button(14., 18., 60., lang.text("< Lobby","< 返回大厅"), ButtonStyle::Ghost, 9501) || esc {
             return OnlineOutcome::ExitToMainMenu;
         }
         if button(204., 20., 104., lang.text("Create","创建房间"), ButtonStyle::Hero, 9502) {

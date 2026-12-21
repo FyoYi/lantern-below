@@ -25,7 +25,7 @@ use crate::{
         config::{AppSettings, BindAction},
         widgets::{
             AQUA, BORDER_GOLD, ButtonStyle, CORAL, GOLD, HAIRLINE, IVORY, MUTED, UiHoverTracker,
-            draw_accent_divider, draw_corner_ticks, draw_hairline_rect, draw_soft_shadow,
+            draw_accent_divider, draw_hairline_rect,
             draw_vgrad_rect, rpg_button, with_alpha,
         },
     },
@@ -1329,7 +1329,7 @@ pub struct OnlineController {
     preset: usize,
     match_state: Option<OnlineMatchState>,
     browser_page: RoomPage,
-    pub drawer:bool,seats_open:bool,
+    pub drawer:bool,seats_open:bool,seat_scroll:usize,copied_until:f32,
     pending_code:Option<(String,f32)>,
 }
 
@@ -1421,7 +1421,7 @@ impl OnlineController {
             map_editor: None,
             preset: 0,
             match_state: None,
-            browser_page: RoomPage::default(),drawer:false,seats_open:false,pending_code:None,
+            browser_page: RoomPage::default(),drawer:false,seats_open:false,seat_scroll:0,copied_until:0.,pending_code:None,
         }
     }
 
@@ -1485,7 +1485,7 @@ impl OnlineController {
         let mut lan=crate::net::lan::Lan::new();lan.nickname=sanitize_nickname(&self.nickname_text);self.lan=Some(lan);
     }
 
-    pub fn leave_all(&mut self) {self.pending_code=None;self.drawer=false;self.seats_open=false;
+    pub fn leave_all(&mut self) {self.pending_code=None;self.drawer=false;self.seats_open=false;self.seat_scroll=0;
         if let Some(c) = self.client.as_mut() {
             c.leave_room();
         }
@@ -1736,7 +1736,7 @@ impl OnlineController {
             audio.play_ui_sfx(UiSfx::Cancel, now);
             return OnlineOutcome::ExitToMainMenu;
         }
-        if click && Rect::new(148.,18.,65.,18.).contains(pointer){self.enter_lan(self.selected_skin);return OnlineOutcome::Stay}
+        if click && Rect::new(145.,10.,65.,20.).contains(pointer){self.enter_lan(self.selected_skin);return OnlineOutcome::Stay}
         // Never let a room action target the previous address after editing.
         if self.client.as_ref().is_some_and(|c| c.server_label != self.server_addr_text.trim()) {
             if let Some(mut c) = self.client.take() {
@@ -1746,22 +1746,12 @@ impl OnlineController {
         }
         let busy = self.client.as_ref().is_some_and(NetClient::entering_room);
         let status = self.client.as_ref().map_or(Status::Offline, NetClient::directory_status);
-        clear_background(color_u8!(10, 14, 22, 255));
-        let panel = Rect::new(14.0, 12.0, WIDTH - 28.0, HEIGHT - 24.0);
-        draw_soft_shadow(panel, 5.0, 0.45);
-        draw_vgrad_rect(panel, color_u8!(15, 22, 34, 245), color_u8!(9, 14, 24, 252));
-        draw_hairline_rect(panel, with_alpha(BORDER_GOLD, 0.55));
-        draw_corner_ticks(panel, 4.0, GOLD);
-
-        // Header
-        label_shadow(
-            lang.text("PUBLIC", "公网服务器"),
-            panel.x + 12.0,
-            panel.y + 8.0,
-            0.95,
-            GOLD,
-        );
-        label_shadow("LAN  >",150.,22.,0.8,AQUA);
+        crate::menu::backdrop::landscape(0,now);
+        draw_rectangle(0.,0.,480.,270.,color_u8!(10,17,24,179));
+        let panel=Rect::new(0.,4.,480.,262.);
+        label_shadow(lang.text("Public","公网服务器"),80.,15.,0.72,GOLD);
+        draw_rectangle(76.,29.,61.,1.,GOLD);
+        label_shadow(lang.text("LAN","局域网"),154.,15.,0.72,IVORY);
         let (connected, ping_ms) = self
             .client
             .as_ref()
@@ -1784,10 +1774,10 @@ impl OnlineController {
             status_col,
         );
 
-        let back_r = Rect::new(panel.right() - 58.0, panel.y + 7.0, 48.0, 16.0);
+        let back_r = Rect::new(12., panel.y + 7.0, 56.0, 16.0);
         let (hit_back, sfx) = rpg_button(
             back_r,
-            lang.text("BACK", "返回"),
+            lang.text("< Lobby", "< 返回大厅"),
             ButtonStyle::Ghost,
             false,
             pointer,
@@ -1804,8 +1794,8 @@ impl OnlineController {
         draw_accent_divider(panel.x + 10.0, panel.y + 27.0, panel.w - 20.0, BORDER_GOLD);
 
         // Left column: Profile + Server + Skin + Create/Join
-        let lx = panel.x + 12.0;
-        let lw = 196.0;
+        let lx=302.;let lw=161.;
+        draw_vgrad_rect(Rect::new(294.,37.,177.,219.),color_u8!(24,43,53,227),color_u8!(10,21,31,234));
 
         // Server input
         label(lang.text("Server (UDP)","服务器地址 (UDP)"), lx, panel.y + 33.0, 0.58, MUTED);
@@ -1852,7 +1842,7 @@ impl OnlineController {
             self.selected_skin.label(lang),
             skin_card.x + 56.0,
             skin_card.y + 18.0,
-            0.62,
+            (99./width(self.selected_skin.label(lang),1.)).min(0.62),
             IVORY,
         );
         let prev_s = Rect::new(skin_card.x + 56.0, skin_card.y + 34.0, 26.0, 15.0);
@@ -1922,14 +1912,13 @@ impl OnlineController {
         }
 
         // Right column: Live Room List
-        let rx = lx + lw + 14.0;
-        let rw = panel.right() - rx - 12.0;
+        let rx=10.;let rw=276.;
         let list_box = Rect::new(rx, panel.y + 34.0, rw, panel.h - 46.0);
         draw_vgrad_rect(list_box, color_u8!(12, 18, 29, 235), color_u8!(8, 12, 20, 245));
         draw_hairline_rect(list_box, HAIRLINE);
         label_shadow(lang.text("Rooms","在线房间列表"), list_box.x + 8.0, list_box.y + 6.0, 0.72, IVORY);
-        let ref_r = Rect::new(list_box.right() - 48.0, list_box.y + 4.0, 42.0, 14.0);
-        let (hit_ref, _) = rpg_button(ref_r, lang.text("Refresh","刷新"), ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9007);
+        let ref_r = Rect::new(416.,10.,48.,18.);
+        let (hit_ref, _) = rpg_button(ref_r, lang.text("Refresh","刷新"), ButtonStyle::Primary, false, pointer, click, &mut self.hover, 9007);
         if let Some(c) = self.client.as_mut() {
             if hit_ref {
                 c.request_room_list();
@@ -1965,28 +1954,36 @@ impl OnlineController {
             let count=self.client.as_ref().and_then(|c|c.download.profile.as_ref()).map_or_else(||crate::editor::combat::guards::total(&crate::profile::local()),|p|crate::editor::combat::guards::total(&p.guards));
             room_stage(&lobby,hero,&self.preview_anim,now,ping_ms as u32,count,self.seats_open,lang);
             let mut hit=|r,text:&str,id,style|rpg_button(r,text,style,false,pointer,click,&mut self.hover,id).0;
-            if hit(Rect::new(394.,36.,76.,20.),if self.seats_open{lang.text("Fold","收起席位")}else{lang.text("Seats","展开席位")},9121,ButtonStyle::Primary){self.seats_open=!self.seats_open;}
+            label_shadow(if self.lan.is_some(){lang.text("LAN","局域网")}else{lang.text("Online","公网联机")},95.,12.,0.65,AQUA);
+            if now<self.copied_until{draw_rectangle(187.,37.,112.,18.,color_u8!(14,34,42,242));label_shadow(lang.text("Code copied","已复制房间号"),198.,41.,0.7,AQUA);}
+            let seats=format!("{}  {}/16  {}",lang.text("Seats","席位"),lobby.slots.len(),if self.seats_open{">"}else{"<"});
+            if hit(Rect::new(365.,36.,105.,20.),&seats,9121,ButtonStyle::Primary){self.seats_open=!self.seats_open;}
             if self.seats_open{
                 if is_key_pressed(KeyCode::Escape){self.seats_open=false;return OnlineOutcome::Stay}
                 draw_rectangle(315.,59.,155.,205.,color_u8!(7,15,23,249));
                 draw_hairline_rect(Rect::new(315.,59.,155.,205.),BORDER_GOLD);
-                for slot in 0..16{
-                    let y=62.+slot as f32*12.4;
+                if Rect::new(315.,59.,155.,205.).contains(pointer)&&mouse_wheel().1!=0.{self.seat_scroll=(self.seat_scroll as i32-mouse_wheel().1.signum() as i32).clamp(0,6) as usize;}
+                draw_rectangle(467.,61.+self.seat_scroll as f32*12.,1.,124.,AQUA);
+                for row in 0..10{
+                    let slot=(self.seat_scroll+row)as u8;
+                    let y=62.+row as f32*20.;
                     let s=lobby.slots.iter().find(|s|s.slot==slot);
-                    draw_rectangle(318.,y,149.,11.5,if slot==lobby.your_slot{color_u8!(50,72,79,255)}else{color_u8!(23,34,42,255)});
-                    label(&format!("{:02}",slot+1),321.,y+2.,0.5,GOLD);
+                    draw_rectangle(318.,y,147.,18.,if slot==lobby.your_slot{color_u8!(50,72,79,255)}else{color_u8!(23,34,42,255)});
+                    label(&format!("{:02}",slot+1),321.,y+5.,0.55,GOLD);
                     if let Some(s)=s{
+                        draw_rectangle(318.,y,1.6,18.,team_color(s.team));
+                        hero.stage(skin_from_u8(s.skin),&self.preview_anim,vec2(342.,y+17.),0.5);
                         let name=s.name.chars().take(8).collect::<String>();
-                        label(&name,336.,y+2.,0.49,IVORY);
+                        label(&name,352.,y+5.,(42./width(&name,1.)).min(0.57),IVORY);
                         if !lobby.config.survival{
                             let team=Rect::new(396.,y,19.,11.);
                             label(&format!("T{}",s.team+1),team.x,y+2.,0.5,team_color(s.team));
                             if click&&lobby.is_host&&team.contains(pointer)&&let Some(c)=&self.client{c.send(&crate::net::protocol::ClientPacket::HostTeam{slot,team:(s.team+1)%8});}
                         }
-                        label(if s.is_host{lang.text("Host","房主")}else if s.spectator{lang.text("Watch","观战")}else if s.ready{lang.text("Ready","已准备")}else{lang.text("Wait","等待")},416.,y+2.,0.46,if s.ready{AQUA}else{MUTED});
+                        label(if s.is_host{lang.text("Host","房主")}else if s.spectator{lang.text("Watch","观战")}else if s.ready{lang.text("Ready","已准备")}else{lang.text("Wait","等待")},416.,y+5.,0.56,if s.ready{AQUA}else{MUTED});
                         if lobby.is_host&&!s.is_host{
-                            label("×",455.,y,0.75,CORAL);
-                            if click&&Rect::new(450.,y,16.,12.).contains(pointer)&&let Some(c)=&self.client{c.host_remove_slot(slot);}
+                            label("×",455.,y+3.,0.75,CORAL);
+                            if click&&Rect::new(450.,y,16.,18.).contains(pointer)&&let Some(c)=&self.client{c.host_remove_slot(slot);}
                         }
                     }else if lobby.is_host&&!lobby.config.survival{
                         label("+ AI",336.,y+2.,0.55,AQUA);
@@ -1994,11 +1991,11 @@ impl OnlineController {
                     }else{label("—",336.,y+2.,0.55,MUTED);}
                 }
             }
-            if hit(Rect::new(394.,8.,76.,20.),lang.text("Leave","离开房间"),9122,ButtonStyle::Danger)||is_key_pressed(KeyCode::Escape){
+            if hit(Rect::new(10.,6.,76.,20.),lang.text("Leave","离开房间"),9122,ButtonStyle::Danger)||is_key_pressed(KeyCode::Escape){
                 if let Some(lan)=&mut self.lan{lan.cancel(&mut self.client,"");}else if let Some(c)=&mut self.client{c.leave_room();c.request_room_list();}
                 return OnlineOutcome::Stay
             }
-            if hit(Rect::new(335.,8.,53.,20.),lang.text("Copy","复制"),9123,ButtonStyle::Ghost){macroquad::miniquad::window::clipboard_set(&lobby.code);}
+            if hit(Rect::new(234.,6.,44.,20.),lang.text("Copy","复制"),9123,ButtonStyle::Ghost){macroquad::miniquad::window::clipboard_set(&lobby.code);self.copied_until=now+1.6;}
             if hit(Rect::new(12.,188.,125.,24.),if lobby.config.survival{lang.text("Valley / Rules","雾汀河谷生存 / 规则")}else if lobby.config.control_point{lang.text("Control / Maps","占点 / 选择地图")}else{lang.text("Custom / Maps","自定义 / 选择地图")},9124,ButtonStyle::Primary){self.drawer=true;}
             if hit(Rect::new(12.,217.,125.,34.),if lobby.is_host{lang.text("Start","开始游戏")}else if ready{lang.text("Unready","取消准备")}else{lang.text("Ready","准备")},9125,ButtonStyle::Hero)&& let Some(c)=&self.client{
                 if lobby.is_host{c.host_start_match();}else{c.update_player(skin_to_u8(self.selected_skin),None,!ready);}
@@ -2006,13 +2003,9 @@ impl OnlineController {
             if let Some(e)=self.client.as_ref().and_then(|c|c.last_error.as_ref()){label_shadow(e,150.,240.,0.6,CORAL);}
             return OnlineOutcome::Stay
         }
-        clear_background(color_u8!(10, 14, 22, 255));
+        crate::menu::backdrop::landscape(0,now);
+        draw_rectangle(0.,0.,480.,270.,color_u8!(10,17,24,209));
         let panel = Rect::new(14.0, 12.0, WIDTH - 28.0, HEIGHT - 24.0);
-        draw_soft_shadow(panel, 5.0, 0.45);
-        draw_vgrad_rect(panel, color_u8!(15, 22, 34, 248), color_u8!(9, 14, 24, 252));
-        draw_hairline_rect(panel, with_alpha(BORDER_GOLD, 0.6));
-        draw_corner_ticks(panel, 4.0, GOLD);
-
         // Room header
         if let Some(lan) = &mut self.lan {
             let addr = if lobby.is_host { lan.address() } else { self.client.as_ref().unwrap().server_label.clone() };
@@ -4022,37 +4015,29 @@ fn training_match_armor_snapshot() {
 
 pub fn room_stage(lobby:&crate::net::protocol::LobbySnapshot,hero:&HeroArt,anim:&HeroAnimation,t:f32,ping:u32,count:usize,compact:bool,lang:Language){
  use crate::menu::backdrop::*;
- landscape(if lobby.config.survival{0}else{1},t);
+ landscape(0,t);
  draw_rectangle(0.,0.,480.,32.,color_u8!(9,17,25,223));
- let badge=format!("{}  {}   ·   {} {}",if lobby.is_host{lang.text("Host","房主")}else{lang.text("Sync","同步")},lobby.profile_name.chars().take(10).collect::<String>(),lang.text("Guards","守卫"),count);
- label_shadow(lang.text("SQUAD","集结大厅"),10.,9.,0.94,GOLD);
- draw_rectangle(122.,3.,147.,26.,color_u8!(17,40,47,235));
- label_shadow(&badge,128.,4.,(135./width(&badge,1.)).min(0.63),AQUA);
- label_shadow(&format!("CRC {:08X}    {} ms",lobby.profile_crc,ping),128.,16.,0.56,IVORY);
- label_shadow(&lobby.code,276.,7.,1.28,GOLD);
+ let badge=format!("{}  ·  {} {}",lang.text("Host profile","房主配置"),lang.text("Guards","守卫"),count);
+ label_shadow(&badge,345.,5.,(125./width(&badge,1.)).min(0.65),AQUA);
+ label_shadow(&format!("CRC {:08X}",lobby.profile_crc),345.,17.,0.52,IVORY);
+ draw_rectangle(151.,4.,181.,24.,color_u8!(25,45,53,220));
+ label_shadow(lang.text("Code","房间号"),157.,11.,0.63,IVORY);
+ label_shadow(&lobby.code,188.,9.,0.95,GOLD);
+ label_shadow(&format!("{ping} ms"),284.,11.,0.6,AQUA);
  let mut seats=lobby.slots.iter().filter(|s|!s.spectator).collect::<Vec<_>>();
- if seats.len()>4{
-    let width=if compact{308.}else{389.};
-    let y=if compact{94.}else{103.};
-    draw_rectangle(6.,y-5.,width,12.,color_u8!(73,62,55,255));
-    draw_rectangle(6.,y+6.,width,5.,color_u8!(35,29,31,255));
-    for i in 0..10{draw_rectangle(11.+i as f32*(width-14.)/10.,y+7.,4.,16.,color_u8!(51,41,38,255));}
-    draw_rectangle(6.,y+4.,width,1.,GOLD);
- }
- seats.sort_by_key(|s|(s.slot!=lobby.your_slot,!s.is_host,!s.is_human));
- for (i,s) in seats.iter().enumerate().rev(){
- let (x,y,z)=if compact{
- match i{0=>(190.,216.,2.2),1=>(122.,180.,1.65),2=>(268.,181.,1.65),3=>(47.,174.,1.6),
- _=>(19.+(i-4)as f32*25.,91.,0.77)}
- }else{match i{0=>(252.,213.,2.7),1=>(174.,195.,2.2),2=>(330.,195.,2.2),3=>(411.,189.,2.),_=>(30.+(i-4)as f32*31.,101.,1.1)}};
+ let team=seats.iter().find(|s|s.slot==lobby.your_slot).map(|s|s.team);
+ seats.sort_by_key(|s|(s.slot!=lobby.your_slot,!s.is_host,!s.is_human,Some(s.team)!=team));
+ for (i,s) in seats.iter().take(4).enumerate().rev(){
+ let (x,y,z)=if compact{[(211.,215.,1.85),(151.,188.,1.55),(272.,194.,1.5),(88.,185.,1.4)][i]}
+ else{[(237.,218.,2.2),(164.,195.,1.85),(310.,201.,1.9),(383.,193.,1.65)][i]};
  let z=z*(1.+(t*3.+i as f32*1.37).sin()*0.013);
  let h=y-z*32.-14.;
  actor(hero,skin_from_u8(s.skin),anim,vec2(x,y),z);
- let w=if compact{if i<4{61.}else{24.}}else if i<4{72.}else{30.};
+ let w=if compact{57.}else{67.};
  draw_rectangle(x-w/2.,h,w,12.,color_u8!(9,15,26,223));draw_rectangle(x-w/2.,h,2.,12.,team_color(s.team));
- if s.is_host{for dx in [-4.,0.,4.]{draw_triangle(vec2(x+dx-3.,h-6.),vec2(x+dx+3.,h-6.),vec2(x+dx,h-1.),GOLD);}draw_rectangle(x-6.,h-3.,12.,2.,GOLD);}
+ if s.is_host{for dx in [-4.,0.,4.]{draw_triangle(vec2(x+dx-3.,h-2.),vec2(x+dx+3.,h-2.),vec2(x+dx,h-8.),GOLD);}draw_rectangle(x-6.,h-3.,12.,2.,GOLD);}
  if s.ready{let u=x+w/2.-8.;draw_line(u,h+6.,u+2.,h+9.,1.5,AQUA);draw_line(u+2.,h+9.,u+6.,h+3.,1.5,AQUA);}
- let name=if compact && i>=4{format!("{:02}",s.slot+1)}else{s.name.clone()};
+ let name=s.name.chars().take(9).collect::<String>();
  label_shadow(&name,x-w/2.+4.,h+1.,((w-14.)/width(&name,1.)).min(0.67),if s.ready{AQUA}else{IVORY});
  }
 }
@@ -4067,11 +4052,11 @@ pub fn review(name:&str,p:&crate::profile::Profile,hero:&HeroArt,audio:&mut Game
  if name=="browser"{
  c.review_directory();
  }
- let n=if matches!(name,"drawer"|"rules"){16}else{4};
+ let n=if matches!(name,"drawer"|"drawer-end"|"rules"){16}else{4};
  if name!="browser"{
  c.lobby=Some(LobbySnapshot{profile_name:"Valley".into(),profile_crc:p.crc(),custom_map:Some(crate::editor::ruins::Ruin::Delta.packet()),code:"GBVH".into(),your_slot:0,is_host:true,in_match:false,config:RoomConfig{survival:true,..Default::default()},slots:(0..n).map(|i|LobbySlotInfo{spectator:false,slot:i,is_human:true,is_host:i==0,name:format!("River{:02}",i+1),skin:i%5,team:i%4,bot_preset:0,ping_ms:1,ready:i%3!=2}).collect()});
  }
- o.client=Some(c);o.drawer=name=="rules";o.seats_open=name=="drawer";o.preview_anim.advance(t,false,false,false);
+ o.client=Some(c);o.drawer=name=="rules";o.seats_open=name.starts_with("drawer");if name=="drawer-end"{o.seat_scroll=6;}o.preview_anim.advance(t,false,false,false);
  if name=="browser"{o.draw_browser(Vec2::ZERO,t,lang,hero,audio);}else{o.draw_room_lobby(Vec2::ZERO,t,lang,hero,audio);}
 }
 

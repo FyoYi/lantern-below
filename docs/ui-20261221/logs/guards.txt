@@ -1,0 +1,23 @@
+cargo test --release --lib editor::combat::guards::
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\ui-ux-client-20261221)
+    Finished `release` profile [optimized] target(s) in 1m 22s
+     Running unittests src\lib.rs (target\release\build\lantern-below/f83bcfac2941abd5\out\lantern_below-f83bcfac2941abd5.exe)
+
+running 12 tests
+test editor::combat::guards::tests::watch_memory_and_reset ... ok
+test editor::combat::guards::tests::valley_guard_house_routes ... ok
+test editor::combat::guards::tests::v23_equipment_spending_and_loot ... ok
+test editor::combat::guards::tests::v23_pickup_damage_is_personal ... ok
+test editor::combat::guards::tests::storm_neutral ... ok
+test editor::combat::guards::tests::v23_two_humans_route_spacing_and_live_switch ... ok
+test editor::combat::guards::tests::threshold_search_and_loot ... ok
+test editor::combat::guards::tests::valley_guard_pair ... ok
+test editor::combat::guards::tests::patrol_live_fire ... ok
+test editor::combat::guards::tests::v23_geometry_load_and_contacts ... ok
+test editor::combat::guards::tests::guard_break_contact_and_inventory ... ok
+test editor::combat::guards::tests::v23_cover_radio_consumption_and_disengage ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 397 filtered out; finished in 0.09s
+
+exit 0 seconds 82.7

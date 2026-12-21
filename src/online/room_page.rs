@@ -136,7 +136,7 @@ impl RoomPage {
                 Status::Connecting => lang.text("Connecting...","正在连接服务器…"),
                 Status::Offline => lang.text("Reconnecting...","连接已断开，正在重试"),
                 Status::Loading => lang.text("Searching...","正在查询房间…"),
-                Status::Ready => lang.text("No rooms yet","当前没有房间，可在左侧创建"),
+                Status::Ready => lang.text("No rooms yet","当前没有房间，可在右侧创建"),
                 Status::Timeout => lang.text("Directory unavailable","列表超时，服务器可能不支持房间列表"),
             };
             label(
@@ -178,6 +178,8 @@ impl RoomPage {
                     continue;
                 };
                 let (title, counts, tag) = details(r,lang);
+                draw_rectangle(rect.x,rect.y,1.5,rect.h,if hot{GOLD}else{AQUA});
+                draw_rectangle(rect.right()-53.,rect.y+4.,51.,17.,with_alpha(AQUA,0.09));
                 fit(&title, x + 3., rect.y + 4., rect.w - 65., 0.64, IVORY);
                 fit(&format!("{}ms · {counts}",c.ping_ms), x + 3., rect.y + 15., rect.w - 65., 0.56, MUTED);
                 label(

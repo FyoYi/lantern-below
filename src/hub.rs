@@ -128,6 +128,9 @@ fn text_c(s: &str, x: f32, y: f32, scale: f32, color: Color) {
     label_shadow(s, x, y, scale, color);
 }
 
+fn display_profile<'a>(name:&'a str,lang:crate::localization::Language)->&'a str{
+ match name{"Valley"=>lang.text("Valley","雾汀河谷"),""=>lang.text("Active profile","当前配置"),_=>name}
+}
 fn clip_text(s: &str, max_w: f32, scale: f32) -> String {
     if text_width(s, scale) <= max_w {
         return s.to_owned();
@@ -807,6 +810,7 @@ impl Hub {
         use crate::menu::{nav,MenuPage};
         self.language=lang;
         let enabled=self.password.is_none()&&self.importing.is_none()&&self.official.is_none()&&self.manifest.is_none()&&!self.confirm&&self.confirm_admin_delete.is_none();
+        crate::menu::backdrop::landscape(0,get_time()as f32);
         let change=self.draw(nav::body(p),profile);
         nav::end();
         let hit=nav::header(MenuPage::Workshop,p,lang,enabled&&is_mouse_button_pressed(MouseButton::Left));
@@ -1098,7 +1102,7 @@ impl Hub {
                     }
                 );
                 let author_crc = clip_text(&author_crc, card.w - 56., 0.54);
-                text_c(&author_crc, card.x + 7.0, card.y + 16.0, 0.54, MUTED);
+                text_c(&author_crc, card.x + 7.0, card.y + 16.0, 0.54, AQUA);
                 if entry.crc == profile.crc() {
                     let aw = text_width(self.language.text("Active","当前使用"), 0.50) + 8.0;
                     draw_pill(
@@ -1114,7 +1118,7 @@ impl Hub {
 
                 // Row 3: Quick flavor stats strip
                 let s = &entry.stats;
-                let quick = format!(
+                let quick = if self.language==crate::localization::Language::SimplifiedChinese{format!("生命 {}   防御 {}/{}/{}   步枪 {}   狙击 {}   军刀 {}   移速 {}",fmt_num(s.max_hp),s.armor_dr[0],s.armor_dr[1],s.armor_dr[2],fmt_num(s.carbine_dmg),fmt_num(s.sniper_dmg),fmt_num(s.saber_dmg),fmt_num(s.run_speed))}else{format!(
                     "HP {}   DEF {}/{}/{}   R {}   S {}   K {}   V {}",
                     fmt_num(s.max_hp),
                     s.armor_dr[0],
@@ -1124,7 +1128,7 @@ impl Hub {
                     fmt_num(s.sniper_dmg),
                     fmt_num(s.saber_dmg),
                     fmt_num(s.run_speed),
-                );
+                )};
                 text_c(
                     &clip_text(&quick, card.w - 14.0, 0.52),
                     card.x + 7.0,
@@ -1212,7 +1216,7 @@ impl Hub {
                 110,
                 Rect::new(ix, y_cta, iw, 18.0),
                 self.language.text("Download and use","下载并立即启用"),
-                ButtonStyle::Primary,
+                ButtonStyle::Hero,
                 busy,
             ) {
                 if entry.schema > crate::profile::CURRENT_SCHEMA {
@@ -1411,7 +1415,7 @@ impl Hub {
                 if is_sel { AQUA } else if is_act { with_alpha(GOLD, 0.6) } else { BORDER_DIM },
             );
             text_c(
-                &clip_text(&meta.name, card.w - 58.0, 0.64),
+                &clip_text(display_profile(&meta.name,self.language), card.w - 58.0, 0.64),
                 card.x + 7.0,
                 card.y + 4.0,
                 0.64,
@@ -1453,7 +1457,7 @@ impl Hub {
             .unwrap_or(self.language.text("None","无"));
 
         text_c(
-            &format!("{}  {}",self.language.text("Profile","选中方案"), clip_text(sel_name, iw - 54.0, 0.66)),
+            &format!("{}  {}",self.language.text("Profile","选中方案"), clip_text(display_profile(sel_name,self.language), iw - 54.0, 0.66)),
             ix,
             panel_rect.y + 7.0,
             0.66,
@@ -1700,7 +1704,7 @@ impl Hub {
         text_c(
             &format!(
                 "当前生效: {}",
-                clip_text(&self.store.active().unwrap_or_default(), pw - 48.0, 0.56)
+                clip_text(display_profile(&self.store.active().unwrap_or_default(),self.language), pw - 48.0, 0.56)
             ),
             px,
             prev_rect.y + 24.0,
@@ -1731,7 +1735,7 @@ impl Hub {
     }
 
     fn frame(&mut self, p: Vec2, profile: &Profile) -> Option<Profile> {
-        draw_scrim(0.88);
+        draw_scrim(if crate::menu::nav::full_page(){0.65}else{0.88});
         if let Some(v) = self.pending.take() {
             return Some(v);
         }
@@ -1921,17 +1925,17 @@ impl Hub {
 
         // 5. Main App-Store Workshop Window
         let outer = Rect::new(12., 8., 456., 254.);
-        draw_rpg_panel(outer, 1., None);
+        if !crate::menu::nav::full_page(){draw_rpg_panel(outer, 1., None);}
 
         // Header bar (y = 14..36)
-        text_c(self.language.text("WORKSHOP","灯下配置商店"), 22., 15., 0.82, GOLD);
+
         let cur_pill = format!(
             "{} · {:08X}",
-            clip_text(&self.store.active().unwrap_or_default(), 64., 0.52),
+            clip_text(display_profile(&self.store.active().unwrap_or_default(),self.language), 64., 0.52),
             profile.crc()
         );
         draw_pill(
-            98.,
+            22.,
             17.,
             &cur_pill,
             AQUA,
@@ -1999,7 +2003,7 @@ impl Hub {
                 self.password = Some(String::new());
             }
         }
-        if self.btn_styled(
+        if !crate::menu::nav::full_page()&&self.btn_styled(
             p,
             91,
             Rect::new(427.0, 14.0, 32.0, 18.0),

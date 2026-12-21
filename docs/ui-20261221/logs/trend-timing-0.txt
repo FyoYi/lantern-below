@@ -1,0 +1,1 @@
+500 frames / 8.3023s / 60.22 FPS / median 16.667ms / p95 17.930ms / max 19.381ms

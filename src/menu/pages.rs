@@ -2,8 +2,8 @@ use super::{
     ConfirmAction, MenuCommand,
     config::{AppSettings, BindAction, CareerStats},
     widgets::{
-        AQUA, BORDER_DIM, BORDER_GOLD, CARD_BOT, CARD_TOP, GOLD, HAIRLINE, INK, IVORY, MUTED,
-        PANEL_INNER, SPECULAR, WELL_BG, ButtonStyle, UiHoverTracker, UiInput, draw_hairline_rect,
+        AQUA, BORDER_DIM, BORDER_GOLD, ButtonStyle, CARD_BOT, CARD_TOP, GOLD, HAIRLINE, INK, IVORY,
+        MUTED, PANEL_INNER, SPECULAR, UiHoverTracker, UiInput, WELL_BG, draw_hairline_rect,
         draw_rpg_panel, draw_scrim, draw_vgrad_rect, rpg_button, rpg_scrollbar, rpg_tabs,
         with_alpha,
     },
@@ -42,12 +42,18 @@ impl DeploymentsState {
             open_t,
             ..
         } = ui;
-        draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
-        let panel = draw_rpg_panel(
-            Rect::new(24.0, 18.0, 432.0, 234.0),
-            open_t,
-            Some(language.text("ARENA DEPLOYMENTS", "编辑模式布置存档")),
-        );
+        if !super::nav::full_page() {
+            draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
+        }
+        let panel = if super::nav::full_page() {
+            Rect::new(4., 2., 472., 266.)
+        } else {
+            draw_rpg_panel(
+                Rect::new(24.0, 18.0, 432.0, 234.0),
+                open_t,
+                Some(language.text("ARENA DEPLOYMENTS", "编辑模式布置存档")),
+            )
+        };
         if esc_pressed {
             return (MenuCommand::None, None, Some(UiSfx::Cancel), true);
         }
@@ -142,7 +148,11 @@ impl DeploymentsState {
             let (e_hit, s0) = rpg_button(
                 edit_r,
                 language.text("EDIT", "编辑"),
-                if has_data { ButtonStyle::Normal } else { ButtonStyle::Disabled },
+                if has_data {
+                    ButtonStyle::Normal
+                } else {
+                    ButtonStyle::Disabled
+                },
                 false,
                 pointer,
                 click,
@@ -152,7 +162,11 @@ impl DeploymentsState {
             let (p_hit, s1) = rpg_button(
                 play_r,
                 language.text("PLAY", "开局"),
-                if has_data { ButtonStyle::Primary } else { ButtonStyle::Disabled },
+                if has_data {
+                    ButtonStyle::Primary
+                } else {
+                    ButtonStyle::Disabled
+                },
                 false,
                 pointer,
                 click,
@@ -172,7 +186,11 @@ impl DeploymentsState {
             let (cl_hit, s3) = rpg_button(
                 clear_r,
                 language.text("DEL", "清空"),
-                if has_data { ButtonStyle::Danger } else { ButtonStyle::Disabled },
+                if has_data {
+                    ButtonStyle::Danger
+                } else {
+                    ButtonStyle::Disabled
+                },
                 false,
                 pointer,
                 click,
@@ -216,16 +234,20 @@ impl DeploymentsState {
         }
 
         let back_r = Rect::new(panel.right() - 100.0, panel.bottom() - 32.0, 88.0, 20.0);
-        let (b_hit, sb) = rpg_button(
-            back_r,
-            language.text("BACK", "返回"),
-            ButtonStyle::Normal,
-            false,
-            pointer,
-            click,
-            hover,
-            490,
-        );
+        let (b_hit, sb) = if super::nav::full_page() {
+            (false, None)
+        } else {
+            rpg_button(
+                back_r,
+                language.text("BACK", "返回"),
+                ButtonStyle::Normal,
+                false,
+                pointer,
+                click,
+                hover,
+                490,
+            )
+        };
         sfx = sfx.or(sb);
         if b_hit {
             sfx = Some(UiSfx::Cancel);
@@ -275,12 +297,18 @@ impl CodexState {
             open_t,
             ..
         } = page_ui;
-        draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
-        let panel = draw_rpg_panel(
-            Rect::new(7., 10., 466., 250.),
-            open_t.max(0.7),
-            Some(language.text("WEAPON CODEX", "武器图鉴")),
-        );
+        if !super::nav::full_page() {
+            draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
+        }
+        let panel = if super::nav::full_page() {
+            Rect::new(4., 2., 472., 266.)
+        } else {
+            draw_rpg_panel(
+                Rect::new(7., 10., 466., 250.),
+                open_t.max(0.7),
+                Some(language.text("WEAPON CODEX", "武器图鉴")),
+            )
+        };
         if esc_pressed {
             self.preview.show_overview();
             return (Some(UiSfx::Cancel), true);
@@ -391,24 +419,34 @@ impl CodexState {
         let frame = self.preview.update(self.selected, profiles, detail, ui);
         let rows = frame.rows(tuning, profiles, language, super::codex_stats::live_changes);
         sfx = sfx.or(frame.draw(
-            language, page_ui, ui.pointer, weapons, gear, &rows,
-            profiles.name(self.selected, language), hover,
+            language,
+            page_ui,
+            ui.pointer,
+            weapons,
+            gear,
+            &rows,
+            profiles.name(self.selected, language),
+            hover,
         ));
         if !frame.active {
             self.draw_info(detail, language, weapons, &rows, profiles, frame.kit);
         }
 
         let back_r = Rect::new(panel.right() - 100.0, detail.bottom() + 5., 88.0, 20.0);
-        let (b_hit, sb) = rpg_button(
-            back_r,
-            language.text("BACK", "返回"),
-            ButtonStyle::Normal,
-            false,
-            pointer,
-            click,
-            hover,
-            599,
-        );
+        let (b_hit, sb) = if super::nav::full_page() {
+            (false, None)
+        } else {
+            rpg_button(
+                back_r,
+                language.text("BACK", "返回"),
+                ButtonStyle::Normal,
+                false,
+                pointer,
+                click,
+                hover,
+                599,
+            )
+        };
         sfx = sfx.or(sb);
         if b_hit {
             self.preview.show_overview();
@@ -584,12 +622,18 @@ pub fn draw_and_update_stats(
     esc_pressed: bool,
     hover: &mut UiHoverTracker,
 ) -> (Option<ConfirmAction>, Option<UiSfx>, bool) {
-    draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
-    let panel = draw_rpg_panel(
-        Rect::new(42.0, 22.0, 396.0, 226.0),
-        open_t,
-        Some(language.text("CAREER STATISTICS", "战绩统计")),
-    );
+    if !super::nav::full_page() {
+        draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
+    }
+    let panel = if super::nav::full_page() {
+        Rect::new(4., 2., 472., 266.)
+    } else {
+        draw_rpg_panel(
+            Rect::new(42.0, 22.0, 396.0, 226.0),
+            open_t,
+            Some(language.text("CAREER STATISTICS", "战绩统计")),
+        )
+    };
     if esc_pressed {
         return (None, Some(UiSfx::Cancel), true);
     }
@@ -598,7 +642,10 @@ pub fn draw_and_update_stats(
     }
 
     let win_rate = if stats.matches_played > 0 {
-        format!("{:.0}%", (stats.wins as f32 / stats.matches_played as f32) * 100.0)
+        format!(
+            "{:.0}%",
+            (stats.wins as f32 / stats.matches_played as f32) * 100.0
+        )
     } else {
         "--".to_owned()
     };
@@ -647,18 +694,31 @@ pub fn draw_and_update_stats(
     ];
 
     for (idx, (caption, value, color)) in entries.into_iter().enumerate() {
-        let col = idx % 2;
-        let row = idx / 2;
+        let col = idx % 4;
+        let row = idx / 4;
+        let w = (panel.w - 44.) / 4.;
         let tile = Rect::new(
-            panel.x + 14.0 + col as f32 * 188.0,
-            panel.y + 20.0 + row as f32 * 40.0,
-            180.0,
-            34.0,
+            panel.x + 10. + col as f32 * (w + 8.),
+            panel.y + 18. + row as f32 * 87.,
+            w,
+            79.,
         );
-        draw_rectangle(tile.x, tile.y, tile.w, tile.h, PANEL_INNER);
-        draw_rectangle_lines(tile.x, tile.y, tile.w, tile.h, 1.0, BORDER_DIM);
-        label(caption, tile.x + 8.0, tile.y + 5.0, 1.0, MUTED);
-        label(&value, tile.x + 8.0, tile.y + 18.0, 1.1, color);
+        draw_vgrad_rect(tile, super::widgets::with_alpha(color, 0.16), PANEL_INNER);
+        draw_rectangle(tile.x, tile.y, w, 1., color);
+        label(
+            caption,
+            tile.x + 6.,
+            tile.y + 9.,
+            ((w - 12.) / crate::pixel_text::width(caption, 1.)).min(0.7),
+            IVORY,
+        );
+        label(
+            &value,
+            tile.x + 6.,
+            tile.y + 31.,
+            ((w - 12.) / crate::pixel_text::width(&value, 1.)).min(1.85),
+            color,
+        );
     }
 
     let reset_r = Rect::new(panel.x + 14.0, panel.bottom() - 32.0, 130.0, 20.0);
@@ -673,16 +733,20 @@ pub fn draw_and_update_stats(
         hover,
         610,
     );
-    let (back_hit, s1) = rpg_button(
-        back_r,
-        language.text("BACK", "返回"),
-        ButtonStyle::Normal,
-        false,
-        pointer,
-        click,
-        hover,
-        611,
-    );
+    let (back_hit, s1) = if super::nav::full_page() {
+        (false, None)
+    } else {
+        rpg_button(
+            back_r,
+            language.text("BACK", "返回"),
+            ButtonStyle::Normal,
+            false,
+            pointer,
+            click,
+            hover,
+            611,
+        )
+    };
     let sfx = if back_hit {
         Some(UiSfx::Cancel)
     } else {
@@ -711,12 +775,18 @@ impl GuideState {
             ..
         } = ui;
         let lang = settings.language;
-        draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
-        let panel = draw_rpg_panel(
-            Rect::new(26.0, 18.0, 428.0, 234.0),
-            open_t,
-            Some(lang.text("CONTROLS & FIELD GUIDE", "操作说明与玩法指南")),
-        );
+        if !super::nav::full_page() {
+            draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
+        }
+        let panel = if super::nav::full_page() {
+            Rect::new(4., 2., 472., 266.)
+        } else {
+            draw_rpg_panel(
+                Rect::new(26.0, 18.0, 428.0, 234.0),
+                open_t,
+                Some(lang.text("CONTROLS & FIELD GUIDE", "操作说明与玩法指南")),
+            )
+        };
         if esc_pressed {
             return (Some(UiSfx::Cancel), true);
         }
@@ -739,7 +809,12 @@ impl GuideState {
             self.tab = t;
         }
 
-        let body = Rect::new(panel.x + 14.0, panel.y + 38.0, panel.w - 28.0, panel.h - 78.0);
+        let body = Rect::new(
+            panel.x + 14.0,
+            panel.y + 38.0,
+            panel.w - 28.0,
+            panel.h - 78.0,
+        );
         draw_rectangle(body.x, body.y, body.w, body.h, color_u8!(13, 18, 28, 230));
         draw_rectangle_lines(body.x, body.y, body.w, body.h, 1.0, BORDER_DIM);
 
@@ -779,8 +854,8 @@ impl GuideState {
                 (
                     lang.text("TACTICAL THROWABLES", "战术投掷物（手雷 / 烟雾弹 / 火焰弹）"),
                     lang.text(
-                        "Up to 3 of a kind per weapon slot; LMB throw clears high walls; RMB pulls Frag/Smoke pin; Fire follows terrain & burns after leaving.",
-                        "单类最多 3 枚占 1 个武器槽位；左键抛投可越墙，手雷/烟雾弹右键拔环；火焰弹沿地形蔓延并持续灼烧。",
+                        "Carry 3 per slot. LMB throws over walls. RMB primes frag or smoke.\nFire spreads along terrain and keeps burning after you leave.",
+                        "每槽可放 3 枚同类投掷物。左键越墙抛投，右键给手雷或烟雾弹拔环。\n火焰弹沿地形蔓延，离开火区后仍会持续灼烧。",
                     ),
                 ),
                 (
@@ -805,26 +880,36 @@ impl GuideState {
                     ),
                 ),
             ];
-            for (idx, (title, text)) in notes.into_iter().enumerate() {
-                let y = body.y + 5.0 + idx as f32 * 29.0;
-                draw_rectangle(body.x + 8.0, y, body.w - 16.0, 26.0, PANEL_INNER);
-                label(title, body.x + 14.0, y + 3.0, 1.0, GOLD);
-                label(text, body.x + 14.0, y + 14.0, 1.0, IVORY);
+            let mut y = body.y + 4.;
+            let gap = if super::nav::full_page() { 5. } else { 2. };
+            for (title, text) in notes {
+                let h = 14. + 10. * text.lines().count() as f32;
+                draw_rectangle(body.x + 8., y, body.w - 16., h, PANEL_INNER);
+                label(title, body.x + 14., y + 1., 0.89, GOLD);
+                for (line, t) in text.lines().enumerate() {
+                    let scale = ((body.w - 30.) / width(t, 1.)).min(0.86);
+                    label(t, body.x + 14., y + 12. + 10. * line as f32, scale, IVORY);
+                }
+                y += h + gap;
             }
         }
 
         let _ = (INK, height);
         let back_r = Rect::new(panel.right() - 100.0, panel.bottom() - 32.0, 88.0, 20.0);
-        let (b_hit, sb) = rpg_button(
-            back_r,
-            lang.text("BACK", "返回"),
-            ButtonStyle::Normal,
-            false,
-            pointer,
-            click,
-            hover,
-            799,
-        );
+        let (b_hit, sb) = if super::nav::full_page() {
+            (false, None)
+        } else {
+            rpg_button(
+                back_r,
+                lang.text("RETURN TO GAME", "返回游戏"),
+                ButtonStyle::Normal,
+                false,
+                pointer,
+                click,
+                hover,
+                799,
+            )
+        };
         sfx = sfx.or(sb);
         if b_hit {
             return (Some(UiSfx::Cancel), true);

@@ -471,7 +471,7 @@ pub async fn run_client() {
             Event::Guards(guards)=>{
                 let p=crate::profile::Profile{guards,combat:balance::combat_balance(),tuning,targets,weapons:profiles.clone()};
                 let ok=hub.store.active().is_some_and(|name|hub.store.save(&name,&p,false).is_ok());
-                if ok{crate::profile::set_local(p.guards);}
+                if ok{if let Some(d)=&mut gun_menu.guards{d.crc=p.crc();}crate::profile::set_local(p.guards);}
                 if let Some(d)=&mut gun_menu.guards{d.notice=if ok{"已保存生效"}else{"保存失败，请检查当前方案"};}
             }
             Event::ApplyTargets(values) => {

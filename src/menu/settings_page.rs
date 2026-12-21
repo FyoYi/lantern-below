@@ -2,9 +2,9 @@ use super::{
     SettingsTab,
     config::{AppSettings, BindAction, InputBind},
     widgets::{
-        AQUA, BORDER_DIM, CORAL, GOLD, INK, IVORY, MUTED, PANEL_INNER, ButtonStyle,
-        UiHoverTracker, UiInput, draw_rpg_panel, draw_scrim, rpg_button, rpg_cycle, rpg_scrollbar,
-        rpg_slider, rpg_tabs, rpg_toggle,
+        AQUA, BORDER_DIM, ButtonStyle, CORAL, GOLD, INK, IVORY, MUTED, PANEL_INNER, UiHoverTracker,
+        UiInput, draw_rpg_panel, draw_scrim, rpg_button, rpg_cycle, rpg_scrollbar, rpg_slider,
+        rpg_tabs, rpg_toggle,
     },
 };
 use crate::audio::UiSfx;
@@ -64,12 +64,18 @@ impl SettingsState {
         let mut out = SettingsOutcome::default();
         let lang = settings.language;
 
-        draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
-        let panel = draw_rpg_panel(
-            Rect::new(34.0, 20.0, 412.0, 230.0),
-            open_t,
-            Some(lang.text("SETTINGS", "系统设置")),
-        );
+        if !super::nav::full_page() {
+            draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
+        }
+        let panel = if super::nav::full_page() {
+            Rect::new(4., 2., 472., 266.)
+        } else {
+            draw_rpg_panel(
+                Rect::new(34.0, 20.0, 412.0, 230.0),
+                open_t,
+                Some(lang.text("SETTINGS", "系统设置")),
+            )
+        };
         if open_t < 0.35 {
             return out;
         }
@@ -126,7 +132,11 @@ impl SettingsState {
         let tab_x0 = panel.x + 12.0;
         let tab_y = panel.y + 16.0;
         let tab_rects: [Rect; 5] = std::array::from_fn(|i| {
-            Rect::new(tab_x0 + i as f32 * (tab_w + gap), tab_y, tab_w, 17.0)
+            if super::nav::full_page() {
+                Rect::new(tab_x0, tab_y + i as f32 * 32., 74., 26.)
+            } else {
+                Rect::new(tab_x0 + i as f32 * (tab_w + gap), tab_y, tab_w, 17.0)
+            }
         });
         let (picked_tab, tab_sfx) = rpg_tabs(
             &tab_rects,
@@ -146,7 +156,16 @@ impl SettingsState {
             self.listening = None;
         }
 
-        let body = Rect::new(panel.x + 14.0, panel.y + 40.0, panel.w - 28.0, panel.h - 82.0);
+        let body = if super::nav::full_page() {
+            Rect::new(99., 18., 365., 200.)
+        } else {
+            Rect::new(
+                panel.x + 14.0,
+                panel.y + 40.0,
+                panel.w - 28.0,
+                panel.h - 82.0,
+            )
+        };
         draw_rectangle(body.x, body.y, body.w, body.h, color_u8!(13, 18, 28, 225));
         draw_rectangle_lines(body.x, body.y, body.w, body.h, 1.0, BORDER_DIM);
 
@@ -371,8 +390,11 @@ impl SettingsState {
                     if clicked {
                         self.listening = Some(action);
                         self.notice = Some((
-                            lang.text("PRESS ANY KEY/MOUSE OR ESC TO CANCEL", "按下新键位或按 ESC 取消")
-                                .to_owned(),
+                            lang.text(
+                                "PRESS ANY KEY/MOUSE OR ESC TO CANCEL",
+                                "按下新键位或按 ESC 取消",
+                            )
+                            .to_owned(),
                             get_time() + 10.0,
                         ));
                     }
@@ -382,8 +404,26 @@ impl SettingsState {
                 rpg_scrollbar(track, self.bind_scroll, visible, actions.len());
                 let up_r = Rect::new(body.right() - 16.0, body.y + 7.0, 12.0, 13.0);
                 let dn_r = Rect::new(body.right() - 16.0, body.bottom() - 22.0, 12.0, 13.0);
-                let (u_hit, su) = rpg_button(up_r, "^", ButtonStyle::Normal, false, pointer, row_click, hover, 260);
-                let (d_hit, sd) = rpg_button(dn_r, "v", ButtonStyle::Normal, false, pointer, row_click, hover, 261);
+                let (u_hit, su) = rpg_button(
+                    up_r,
+                    "^",
+                    ButtonStyle::Normal,
+                    false,
+                    pointer,
+                    row_click,
+                    hover,
+                    260,
+                );
+                let (d_hit, sd) = rpg_button(
+                    dn_r,
+                    "v",
+                    ButtonStyle::Normal,
+                    false,
+                    pointer,
+                    row_click,
+                    hover,
+                    261,
+                );
                 out.sfx = out.sfx.or(su).or(sd);
                 if u_hit && self.bind_scroll > 0 {
                     self.bind_scroll -= 1;
@@ -400,7 +440,10 @@ impl SettingsState {
                     }
                 } else {
                     label(
-                        lang.text("Duplicate keys swap automatically.", "按键冲突时自动与原绑定互换"),
+                        lang.text(
+                            "Duplicate keys swap automatically.",
+                            "按键冲突时自动与原绑定互换",
+                        ),
                         body.x + 8.0,
                         body.bottom() - 16.0,
                         1.0,
@@ -485,16 +528,20 @@ impl SettingsState {
             hover,
             290,
         );
-        let (back_hit, s_back) = rpg_button(
-            back_r,
-            lang.text("BACK", "返回"),
-            ButtonStyle::Normal,
-            false,
-            pointer,
-            row_click,
-            hover,
-            291,
-        );
+        let (back_hit, s_back) = if super::nav::full_page() {
+            (false, None)
+        } else {
+            rpg_button(
+                back_r,
+                lang.text("RETURN TO GAME", "返回游戏"),
+                ButtonStyle::Normal,
+                false,
+                pointer,
+                row_click,
+                hover,
+                291,
+            )
+        };
         out.sfx = out.sfx.or(s_reset).or(s_back);
         if reset_hit {
             out.request_reset = true;

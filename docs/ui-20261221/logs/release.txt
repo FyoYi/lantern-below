@@ -1,0 +1,5 @@
+cargo build --release
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\ui-ux-client-20261221)
+    Finished `release` profile [optimized] target(s) in 2m 00s
+exit 0 seconds 120.11

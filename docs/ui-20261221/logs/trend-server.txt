@@ -1,0 +1,6 @@
+[lantern-server] listening on udp://127.0.0.1:47351 | bots registered: 9
+[room UB7R] created by River (127.0.0.1:50018)
+[room UB7R] Nova (127.0.0.1:50019) joined slot 1
+[room UB7R] Nova (127.0.0.1:50019) left
+[room UB7R] River (127.0.0.1:50018) left
+[room UB7R] closed (empty)

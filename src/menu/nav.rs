@@ -1,6 +1,14 @@
 //! Shared lobby navigation. The same transform is used for drawing and hit testing.
 use super::*;
+thread_local! {
+ static IN_PAGE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+ static MARK:std::cell::Cell<f32>=const{std::cell::Cell::new(-1.)};
+}
+pub fn full_page() -> bool {
+    IN_PAGE.get()
+}
 pub fn body(pointer: Vec2) -> Vec2 {
+    IN_PAGE.set(true);
     let scale = 240. / 270.;
     let transform =
         Mat4::from_translation(vec3(0., 30., 0.)) * Mat4::from_scale(vec3(1., scale, 1.));
@@ -10,6 +18,7 @@ pub fn body(pointer: Vec2) -> Vec2 {
     vec2(pointer.x, (pointer.y - 30.) / scale)
 }
 pub fn end() {
+    IN_PAGE.set(false);
     unsafe {
         get_internal_gl().quad_gl.pop_model_matrix();
     }
@@ -47,24 +56,32 @@ fn lantern() {
     }
 }
 fn icon(i: usize, c: Vec2, color: Color) {
-    if i == 7 {
+    if i == 6 {
+        draw_circle_lines(c.x, c.y, 6.6, 0.85, color);
+        label_shadow(
+            "?",
+            c.x - width("?", 0.7) / 2.,
+            c.y - height("?", 0.7) / 2.,
+            0.7,
+            color,
+        );
+    } else if i == 7 {
+        draw_circle_lines(c.x, c.y, 5., 1., color);
+        draw_circle_lines(c.x, c.y, 2., 1., color);
         for j in 0..8 {
             let d = Vec2::from_angle(j as f32 * std::f32::consts::FRAC_PI_4);
-            draw_line(
-                c.x + d.x * 4.,
-                c.y + d.y * 4.,
-                c.x + d.x * 8.5,
-                c.y + d.y * 8.5,
-                2.,
-                color,
-            );
+            let a = c + d * 4.5;
+            let b = c + d * 6.7;
+            draw_line(a.x, a.y, b.x, b.y, 1.35, color);
         }
-        draw_circle(c.x, c.y, 5., color);
-        draw_circle(c.x, c.y, 2.4, color_u8!(9, 18, 28, 255));
     } else {
-        draw_circle_lines(c.x, c.y + 1., 6., 1.6, color);
-        draw_rectangle(c.x - 3., c.y - 7., 6., 4., color_u8!(9, 18, 28, 255));
-        draw_rectangle(c.x - 1., c.y - 8., 2., 8., color);
+        for j in 0..24 {
+            let at = |k: f32| c + Vec2::from_angle(-1. + k * 5.14 / 24.) * 5.8;
+            let a = at(j as f32);
+            let b = at(j as f32 + 1.);
+            draw_line(a.x, a.y, b.x, b.y, 1.1, color);
+        }
+        draw_line(c.x, c.y - 7., c.x, c.y, 1.2, color);
     }
 }
 impl MenuStack {
@@ -83,8 +100,8 @@ impl MenuStack {
     }
 }
 pub fn header(page: MenuPage, p: Vec2, lang: Language, click: bool) -> Option<usize> {
-    draw_rectangle(0., 0., 480., 30., color_u8!(9, 18, 28, 255));
-    draw_rectangle(0., 29., 480., 1., color_u8!(126, 92, 52, 255));
+    draw_rectangle(0., 0., 480., 30., color_u8!(6, 15, 24, 228));
+    draw_rectangle(0., 29., 480., 1., color_u8!(180, 205, 220, 36));
     lantern();
     let title = lang.text("LANTERN BELOW", "灯下遗迹");
     label_shadow(title, 27., 9., (81. / width(title, 1.)).min(0.85), GOLD);
@@ -102,7 +119,8 @@ pub fn header(page: MenuPage, p: Vec2, lang: Language, click: bool) -> Option<us
     ];
     for (i, (en, zh, w)) in NAV_ITEMS.into_iter().enumerate() {
         let rect = Rect::new(x, 2., w, 26.);
-        let active = pages.get(i) == Some(&page);
+        let active = pages.get(i) == Some(&page)
+            || i == 0 && matches!(page, MenuPage::Solo | MenuPage::Multiplayer);
         let over = rect.contains(p);
         let col = if active {
             GOLD
@@ -111,11 +129,20 @@ pub fn header(page: MenuPage, p: Vec2, lang: Language, click: bool) -> Option<us
         } else {
             IVORY
         };
-        if active || over {
-            draw_rectangle(x, 2., w, 26., with_alpha(col, 0.09));
-            draw_rectangle(x, 27., w, 2., col);
+        if active {
+            let target = rect.center().x;
+            let x = if MARK.get() < 0. || cfg!(feature = "review") {
+                target
+            } else {
+                MARK.get() + (target - MARK.get()) * (get_frame_time() * 19.).min(1.)
+            };
+            MARK.set(x);
+            draw_radial_glow(vec2(x, 26.), 18., with_alpha(GOLD, 0.12), 20);
+            draw_rectangle(x - w * 0.4, 27., w * 0.8, 1., GOLD);
+        } else if over {
+            draw_rectangle(x + 4., 27., w - 8., 0.7, AQUA);
         }
-        if i >= 7 {
+        if i >= 6 {
             icon(i, rect.center(), col)
         } else {
             let text = lang.text(en, zh);

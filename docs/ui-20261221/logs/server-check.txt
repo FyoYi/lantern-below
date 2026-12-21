@@ -1,0 +1,4 @@
+cargo check --no-default-features --features server
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\ui-ux-client-20261221)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.17s
+exit 0 seconds 2.22

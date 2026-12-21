@@ -83,6 +83,18 @@ pub async fn exercise_room(port: u16, out: &str, post: impl Fn(u32, usize, isize
     assert!(lobby!(guest).config.survival);
     click!(host, 420., 44.);
     assert!(host.seats_open);
+    for i in 1..=6 {
+        post(0x20a, (-120i16 as u16 as usize) << 16, 0);
+        next_frame().await;
+        host.draw_room_lobby(
+            vec2(370., 142.),
+            get_time() as f32,
+            Language::SimplifiedChinese,
+            &art,
+            &mut audio,
+        );
+        assert_eq!(host.seat_scroll, i);
+    }
     click!(host, 420., 44.);
     assert!(!host.seats_open);
     for ready in [true, false, true] {
@@ -98,9 +110,9 @@ pub async fn exercise_room(port: u16, out: &str, post: impl Fn(u32, usize, isize
                     .any(|s| s.name == "Nova" && s.ready == ready)
         );
     }
-    click!(guest, 430., 19.);
+    click!(guest, 45., 16.);
     wait!(!guest.client.as_ref().unwrap().lobby.is_some() && lobby!(host).slots.len() == 1);
-    click!(host, 430., 19.);
+    click!(host, 45., 16.);
     assert!(!host.client.as_ref().unwrap().lobby.is_some());
-    std::fs::write(format!("{out}/room.ok"),format!("UDP {code} host River / guest Nova / control -> valley / join / synchronized {crc:08X} / seats open & close / ready true false true / guest left / host left")).unwrap();
+    std::fs::write(format!("{out}/room.ok"),format!("UDP {code} host River / guest Nova / control -> valley / join / synchronized {crc:08X} / seats 1-10 to 7-16 & close / ready true false true / guest left / host left")).unwrap();
 }

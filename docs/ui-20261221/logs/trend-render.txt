@@ -1,0 +1,4 @@
+WASAPI: no default output, using silent mixer
+scene upload 960x540
+scene upload 960x540
+scene upload 960x540

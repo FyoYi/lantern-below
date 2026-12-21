@@ -1,7 +1,7 @@
 pub mod backdrop;
-pub mod nav;
 mod codex_stats;
 pub mod config;
+pub mod nav;
 pub mod pages;
 mod preview;
 pub mod settings_page;
@@ -12,10 +12,9 @@ use self::{
     pages::{CodexState, DeploymentsState, GuideState, draw_and_update_stats},
     settings_page::SettingsState,
     widgets::{
-        AQUA, BORDER_DIM, BORDER_GOLD, ButtonStyle, ConfirmModal, ConfirmResult, GOLD,
-        IVORY, UiHoverTracker, UiInput, draw_accent_divider, draw_corner_ticks,
-        draw_hairline_rect, draw_radial_glow, draw_rpg_panel, draw_scrim,
-        draw_vgrad_rect, rpg_button, with_alpha,
+        AQUA, BORDER_DIM, ButtonStyle, ConfirmModal, ConfirmResult, GOLD, IVORY, UiHoverTracker,
+        UiInput, draw_hairline_rect, draw_radial_glow, draw_rpg_panel, draw_scrim, draw_vgrad_rect,
+        rpg_button, with_alpha,
     },
 };
 use crate::arena::HEIGHT;
@@ -28,10 +27,16 @@ use crate::weapon_art::WeaponSprites;
 use crate::weapon_settings::WeaponProfiles;
 use macroquad::prelude::*;
 
-const NAV_ITEMS:[(&str,&str,f32);9]=[
-    ("Lobby","大厅",34.),("Hero","角色",34.),("Armory","武器图鉴",51.),
-    ("Workshop","配置商店",55.),("Maps","地图存档",49.),("Stats","战绩",36.),
-    ("?","?",21.),("Options","设置",46.),("×","×",22.),
+const NAV_ITEMS: [(&str, &str, f32); 9] = [
+    ("Lobby", "大厅", 34.),
+    ("Hero", "角色", 34.),
+    ("Armory", "武器图鉴", 51.),
+    ("Workshop", "配置商店", 55.),
+    ("Maps", "地图存档", 49.),
+    ("Stats", "战绩", 36.),
+    ("?", "?", 21.),
+    ("Options", "设置", 46.),
+    ("×", "×", 22.),
 ];
 
 // Input belongs exclusively to the layer visible at the beginning of the frame.
@@ -99,7 +104,7 @@ pub enum MenuCommand {
     Hub,
     None,
     QuickHost(bool),
-    QuickJoin(bool,String),
+    QuickJoin(bool, String),
     OpenOnline,
     OpenLan,
     OpenEditor(Option<Setup>),
@@ -256,11 +261,21 @@ pub struct FrameMenuContext<'a> {
 }
 
 pub struct MenuSystem {
- pub multi:bool,pub lan:bool,pub character:bool,pub pose:usize,pub skin:crate::hero::HeroSkin,pub nick:String,pub naming:bool,pub code:String,
- pub anim:crate::hero::HeroAnimation,pub profile_name:String,
+    pub multi: bool,
+    pub lan: bool,
+    pub character: bool,
+    pub pose: usize,
+    pub skin: crate::hero::HeroSkin,
+    pub nick: String,
+    pub naming: bool,
+    pub code: String,
+    pub anim: crate::hero::HeroAnimation,
+    pub profile_name: String,
     pub status: [String; 2],
     pub selection: usize,
-    preview: Option<(usize, Texture2D)>,
+    mix: [f32; 3],
+    hover_mode: Option<usize>,
+    pub weapon: usize,
     pub stack: MenuStack,
     pub settings_state: SettingsState,
     pub deployments: DeploymentsState,
@@ -278,10 +293,21 @@ impl Default for MenuSystem {
 impl MenuSystem {
     pub fn new() -> Self {
         Self {
-            multi:false,lan:false,character:false,pose:0,skin:Default::default(),nick:String::new(),naming:false,code:String::new(),anim:Default::default(),profile_name:String::new(),
+            multi: false,
+            lan: false,
+            character: false,
+            pose: 0,
+            skin: Default::default(),
+            nick: String::new(),
+            naming: false,
+            code: String::new(),
+            anim: Default::default(),
+            profile_name: String::new(),
             status: ["尚未发现房间".into(), "等待连接".into()],
             selection: 0,
-            preview: None,
+            mix: [0.; 3],
+            hover_mode: None,
+            weapon: crate::weapon::WeaponKind::Carbine as usize,
             stack: MenuStack::default(),
             settings_state: SettingsState::default(),
             deployments: DeploymentsState::default(),
@@ -291,12 +317,15 @@ impl MenuSystem {
         }
     }
 
+    pub fn preview_mode(&self) -> Option<usize> {
+        self.hover_mode
+    }
     pub fn is_open(&self) -> bool {
         self.stack.is_open()
     }
 
     pub fn editing_text(&self) -> bool {
-        self.naming || self.multi && !self.character && self.stack.top()==Some(MenuPage::MainMenu)
+        self.naming || self.multi && !self.character && self.stack.top() == Some(MenuPage::MainMenu)
     }
 
     pub fn draw_and_update(
@@ -309,12 +338,39 @@ impl MenuSystem {
         self.hover.begin_frame();
 
         let has_confirm = self.stack.has_confirm();
-        let page=self.stack.top();
-        self.character=page==Some(MenuPage::Character);
-        let chrome=self.stack.from_lobby()&&matches!(page,Some(MenuPage::MainMenu|MenuPage::Character|MenuPage::Codex|MenuPage::Settings|MenuPage::Deployments|MenuPage::Guide|MenuPage::Stats|MenuPage::Workshop));
-        let inset=chrome&&!matches!(page,Some(MenuPage::MainMenu|MenuPage::Character|MenuPage::Workshop));
-        let physical=ctx.pointer;
-        if inset{ctx.pointer=nav::body(physical);}
+        let page = self.stack.top();
+        self.character = page == Some(MenuPage::Character);
+        let chrome = self.stack.from_lobby()
+            && matches!(
+                page,
+                Some(
+                    MenuPage::MainMenu
+                        | MenuPage::Solo
+                        | MenuPage::Multiplayer
+                        | MenuPage::Character
+                        | MenuPage::Codex
+                        | MenuPage::Settings
+                        | MenuPage::Deployments
+                        | MenuPage::Guide
+                        | MenuPage::Stats
+                        | MenuPage::Workshop
+                )
+            );
+        let inset = chrome
+            && !matches!(
+                page,
+                Some(
+                    MenuPage::MainMenu
+                        | MenuPage::Solo
+                        | MenuPage::Multiplayer
+                        | MenuPage::Character
+                        | MenuPage::Workshop
+                )
+            );
+        let physical = ctx.pointer;
+        if inset {
+            ctx.pointer = nav::body(physical);
+        }
         let raw_click = is_mouse_button_pressed(MouseButton::Left);
         let raw_down = is_mouse_button_down(MouseButton::Left);
         let raw_esc = ctx.esc_allowed && is_key_pressed(KeyCode::Escape);
@@ -336,202 +392,14 @@ impl MenuSystem {
         };
 
         match self.stack.top() {
-            Some(MenuPage::Solo | MenuPage::Multiplayer) => {
-                let solo = self.stack.top() == Some(MenuPage::Solo);
-                draw_scrim(0.82);
-                draw_rpg_panel(
-                    Rect::new(13., 11., 454., 248.),
-                    open_t,
-                    Some(if solo {
-                        settings.language.text("SOLO","单人游戏    /    SOLO")
-                    } else {
-                        settings.language.text("NETWORK","多人模式    /    NETWORK")
-                    }),
-                );
-                let mut button = |r, title: &str, style, id| {
-                    rpg_button(
-                        r,
-                        title,
-                        style,
-                        false,
-                        ctx.pointer,
-                        page_click,
-                        &mut self.hover,
-                        id,
-                    )
-                    .0
-                };
-                if page_esc
-                    || button(
-                        Rect::new(26., 224., 81., 21.),
-                        settings.language.text("BACK","返回"),
-                        ButtonStyle::Ghost,
-                        807,
-                    )
-                {
-                    self.stack.pop();
-                } else if solo {
-                    for (i, (title, tag)) in [
-                        (settings.language.text("Mist Valley","雾汀河谷"), settings.language.text("01    SURVIVAL","01    生存演练")),
-                        (settings.language.text("Custom","自定义对战"), settings.language.text("02    EDITOR","02    战术编辑器")),
-                        (settings.language.text("Training","综合训练基地"), settings.language.text("03    PRACTICE","03    五区训练")),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        let r = card(i);
-                        let on = self.selection == i;
-                        draw_vgrad_rect(
-                            r,
-                            if on {
-                                color_u8!(82, 61, 37, 245)
-                            } else {
-                                color_u8!(31, 45, 57, 245)
-                            },
-                            color_u8!(12, 21, 31, 245),
-                        );
-                        draw_hairline_rect(r, if on { GOLD } else { BORDER_DIM });
-                        label_shadow(tag, r.x + 10., r.y + 7., 0.58, if on { GOLD } else { AQUA });
-                        label_shadow(title, r.x + 10., r.y + 23., 0.94, IVORY);
-                        if r.contains(ctx.pointer) {
-                            draw_corner_ticks(r, 5., IVORY);
-                            if page_click {
-                                self.selection = i;
-                            }
-                        }
-                    }
-                    let i = self.selection;
-                    if self.preview.as_ref().is_none_or(|(n, _)| *n != i) {
-                        self.preview = Some((i, survey(i)));
-                    }
-                    let zone = Rect::new(176., 47., 278., 159.);
-                    draw_vgrad_rect(zone, color_u8!(24, 42, 47, 250), color_u8!(11, 20, 30, 252));
-                    let tex = &self.preview.as_ref().unwrap().1;
-                    draw_texture_ex(
-                        tex,
-                        181.,
-                        51.,
-                        WHITE,
-                        DrawTextureParams {
-                            dest_size: Some(vec2(151., 151.)),
-                            ..Default::default()
-                        },
-                    );
-                    draw_hairline_rect(zone, BORDER_GOLD);
-                    draw_corner_ticks(zone, 4., GOLD);
-                    let lines = [
-                        [
-                            settings.language.text("Mist Valley","雾汀河谷"),
-                            "384 × 384",
-                            settings.language.text("Blind pick 20s","20 秒盲选"),
-                            settings.language.text("Scavenge","空手搜集"),
-                            settings.language.text("Outer loot","外围富区"),
-                            settings.language.text("Six phases","六阶段缩圈"),
-                        ],
-                        [
-                            settings.language.text("Ash Kiln","灰烬窑"),
-                            settings.language.text("Teams / Zones","团竞 · 占点"),
-                            settings.language.text("Ruins","手工遗迹"),
-                            settings.language.text("Eclipse Dock","蚀月坞"),
-                            settings.language.text("User maps","自定义地图"),
-                            settings.language.text("Presets","预设管理"),
-                        ],
-                        [
-                            settings.language.text("Training","训练基地"),
-                            settings.language.text("Armory","军械库"),
-                            settings.language.text("Range","测伤靶场"),
-                            settings.language.text("Acoustics","听声暗室"),
-                            settings.language.text("Arena","模拟赛场"),
-                            settings.language.text("Destruction","道具破坏区"),
-                        ],
-                    ][i];
-                    for (j, t) in lines.iter().enumerate() {
-                        label_shadow(
-                            t,
-                            345.,
-                            60. + j as f32 * 23.,
-                            if j == 0 { 0.9 } else { 0.72 },
-                            if j == 0 { GOLD } else { IVORY },
-                        );
-                    }
-                    if button(
-                        Rect::new(305., 218., 149., 28.),
-                        [settings.language.text("PLAY","开始游戏"), settings.language.text("OPEN EDITOR","进入编辑器"), settings.language.text("TRAIN","开始训练")][i],
-                        ButtonStyle::Hero,
-                        821,
-                    ) {
-                        command = match i {
-                            0 => MenuCommand::Survival,
-                            1 => MenuCommand::OpenEditor(None),
-                            _ => MenuCommand::StartTraining,
-                        };
-                    }
-                } else {
-                    for i in 0..2 {
-                        let x = 26. + i as f32 * 219.;
-                        let r = Rect::new(x, 47., 209., 163.);
-                        draw_vgrad_rect(
-                            r,
-                            if i == 0 {
-                                color_u8!(26, 55, 64, 248)
-                            } else {
-                                color_u8!(60, 46, 37, 248)
-                            },
-                            color_u8!(12, 20, 32, 252),
-                        );
-                        draw_hairline_rect(r, BORDER_GOLD);
-                        draw_corner_ticks(r, 4., GOLD);
-                        label_shadow(
-                            ["01   /   LAN", "02   /   ONLINE"][i],
-                            x + 12.,
-                            58.,
-                            0.64,
-                            AQUA,
-                        );
-                        label_shadow(["局域网开黑", "公网服务器"][i], x + 12., 76., 1.07, IVORY);
-                        draw_accent_divider(x + 12., 101., 185., BORDER_GOLD);
-                        label_shadow(
-                            "团竞   ·   占点   ·   雾汀生存单排",
-                            x + 12.,
-                            110.,
-                            0.64,
-                            GOLD,
-                        );
-                        label_shadow(&self.status[i], x + 12., 137., 0.62, AQUA);
-                        if button(
-                            Rect::new(x + 10., 171., 90., 25.),
-                            "快速建房",
-                            ButtonStyle::Hero,
-                            832 + i as u64,
-                        ) {
-                            command = MenuCommand::QuickHost(i == 0);
-                        }
-                        if button(
-                            Rect::new(x + 108., 171., 90., 25.),
-                            "房间列表",
-                            ButtonStyle::Primary,
-                            835 + i as u64,
-                        ) {
-                            command = if i == 0 {
-                                MenuCommand::OpenLan
-                            } else {
-                                MenuCommand::OpenOnline
-                            };
-                        }
-                    }
-                    if button(
-                        Rect::new(377., 224., 77., 21.),
-                        "设置",
-                        ButtonStyle::Ghost,
-                        808,
-                    ) {
-                        self.stack.push(MenuPage::Settings);
-                    }
+            Some(MenuPage::Workshop) => {
+                if !has_confirm {
+                    command = MenuCommand::Hub;
                 }
             }
-            Some(MenuPage::Workshop)=>{if !has_confirm{command=MenuCommand::Hub;}},
-            Some(MenuPage::MainMenu|MenuPage::Character) => {
-
+            Some(
+                MenuPage::MainMenu | MenuPage::Solo | MenuPage::Multiplayer | MenuPage::Character,
+            ) => {
                 command = self.draw_main_menu(
                     ctx.pointer,
                     page_click,
@@ -633,13 +501,31 @@ impl MenuSystem {
             None => {}
         }
 
-        if inset{nav::end();ctx.pointer=physical;}
-        if chrome && let Some(i)=nav::header(page.unwrap(),physical,settings.language,page_click && open_t>0.3 && self.settings_state.listening.is_none() && !self.stack.has_confirm()){
-            command=self.go(i);
+        if inset {
+            nav::end();
+            ctx.pointer = physical;
+        }
+        if chrome && open_t < 1. && page != Some(MenuPage::Solo) {
+            draw_rectangle(0., 30., 480., 240., with_alpha(BLACK, 0.45 * (1. - open_t)));
+        }
+        if chrome
+            && let Some(i) = nav::header(
+                page.unwrap(),
+                physical,
+                settings.language,
+                page_click
+                    && open_t > 0.3
+                    && self.settings_state.listening.is_none()
+                    && !self.stack.has_confirm(),
+            )
+        {
+            command = self.go(i);
             sfx_queue.push(UiSfx::Click);
         }
-        if matches!(command,MenuCommand::Hub)&&self.stack.from_lobby(){self.stack.navigate(MenuPage::Workshop);}
-        self.character=self.stack.top()==Some(MenuPage::Character);
+        if matches!(command, MenuCommand::Hub) && self.stack.from_lobby() {
+            self.stack.navigate(MenuPage::Workshop);
+        }
+        self.character = self.stack.top() == Some(MenuPage::Character);
         if let Some((action, modal, ct)) = self.stack.confirm {
             let (res, csfx) = modal.draw_and_update(
                 settings.language,
@@ -710,55 +596,371 @@ impl MenuSystem {
         open_t: f32,
         sfx_queue: &mut Vec<UiSfx>,
     ) -> MenuCommand {
-        let tr=|en,zh|language.text(en,zh);
-        let mut btn=|x,y,w,h,title:&str,active:bool,id:u64|{
-            let r=Rect::new(x,y,w,h);let over=r.contains(pointer);
-            let c=if active{GOLD}else if over{AQUA}else{IVORY};
-            draw_rectangle(x,y,w,h,if id==99{GOLD}else{color_u8!(9,18,28,222)});
-            if active || over {draw_rectangle(x,y+h-1.5,w,1.5,c);}
-            let a=((w-5.)/width(title,1.).max(1.)).min(if id==99{1.1}else{0.71});
-            label_shadow(title,x+(w-width(title,a))*0.5,y+(h-height(title,a))*0.5,a,if id==99{BLACK}else{c});
-            let hit=over && click && open_t>0.3;
-            if hit{sfx_queue.push(UiSfx::Click);}hit
+        let tr = |en, zh| language.text(en, zh);
+        let expanded = self.stack.top() == Some(MenuPage::Solo);
+        let network = self.stack.top() == Some(MenuPage::Multiplayer);
+        self.hover_mode = None;
+        if network {
+            self.multi = true;
+        }
+        let center = |r: Rect, t: &str, c: Color, a: f32| {
+            let a = a.min((r.w - 4.) / width(t, 1.).max(1.));
+            label_shadow(
+                t,
+                r.center().x - width(t, a) * 0.5,
+                r.center().y - height(t, a) * 0.5,
+                a,
+                c,
+            );
         };
-        if self.character{
-            if esc_pressed&&self.naming{self.naming=false;}else if btn(12.,32.,80.,20.,tr("< BACK","< 返回"),false,1)||esc_pressed{self.stack.pop();self.character=false;self.naming=false;}
-            for (i,&skin) in crate::hero::HeroSkin::ALL.iter().enumerate(){
-                if btn(42.,55.+i as f32*32.,105.,29.,skin.label(language),self.skin==skin,2)||(click&&Rect::new(9.,55.+i as f32*32.,33.,29.).contains(pointer)){self.skin=skin;}
+        let mut btn = |x, y, w, h, title: &str, active: bool, id: u64| {
+            let r = Rect::new(x, y, w, h);
+            let over = r.contains(pointer);
+            let hvr = self.hover.hover_t(id, over);
+            let c = if active {
+                GOLD
+            } else if over {
+                AQUA
+            } else {
+                IVORY
+            };
+            if id == 99 {
+                draw_vgrad_rect(
+                    r,
+                    widgets::lerp_color(color_u8!(255, 212, 124, 255), IVORY, hvr),
+                    color_u8!(220, 145, 53, 255),
+                );
+            } else {
+                draw_rectangle(
+                    x,
+                    y,
+                    w,
+                    h,
+                    widgets::lerp_color(color_u8!(9, 21, 31, 231), color_u8!(29, 65, 73, 250), hvr),
+                );
             }
-            for (i,name) in [tr("Idle","待机"),tr("Run","奔跑"),tr("Armed","持枪")].iter().enumerate(){
-                if btn(179.+i as f32*51.,229.,49.,21.,name,self.pose==i,3){self.pose=i;}
+            draw_hairline_rect(r, if active || over { c } else { widgets::HAIRLINE });
+            if active {
+                draw_rectangle(x, y + h - 1., w, 1., c);
             }
-            label_shadow(tr("CALL SIGN","玩家昵称"),354.,127.,0.75,GOLD);
-            if btn(351.,146.,116.,22.,&format!("{}  {}",self.nick,if self.naming{"_"}else{" /"}),self.naming,4){self.naming=!self.naming;}
-            if self.naming{
-                while let Some(c)=get_char_pressed(){if !c.is_control()&&self.nick.chars().count()<12{self.nick.push(c);}}
-                if is_key_pressed(KeyCode::Backspace){self.nick.pop();}
-                if is_key_pressed(KeyCode::Enter){self.naming=false;}
+            if over && is_mouse_button_down(MouseButton::Left) {
+                draw_rectangle(x, y, w, h, with_alpha(BLACK, 0.2));
             }
-            return MenuCommand::None
+            center(
+                r,
+                title,
+                if id == 99 { BLACK } else { c },
+                if id == 99 { 1.15 } else { 0.72 },
+            );
+            let hit = over && click && open_t > 0.3;
+            if hit {
+                sfx_queue.push(UiSfx::Click);
+            }
+            hit
+        };
+        if self.character {
+            if esc_pressed {
+                if self.naming {
+                    self.naming = false;
+                } else {
+                    self.stack.pop();
+                    self.character = false;
+                }
+            }
+            label_shadow(tr("CALL SIGN", "玩家昵称"), 298., 47., 0.68, AQUA);
+            label_shadow(
+                tr("APPEARANCE   /   05", "出战形象   /   05"),
+                298.,
+                92.,
+                0.68,
+                AQUA,
+            );
+            for (i, &skin) in crate::hero::HeroSkin::ALL.iter().enumerate() {
+                let r = backdrop::portrait(i);
+                let on = self.skin == skin;
+                draw_hairline_rect(
+                    r,
+                    if on {
+                        GOLD
+                    } else if r.contains(pointer) {
+                        AQUA
+                    } else {
+                        widgets::HAIRLINE
+                    },
+                );
+                if on {
+                    let x = r.right() - 9.;
+                    draw_line(x, r.y + 4., x + 2., r.y + 6., 1., GOLD);
+                    draw_line(x + 2., r.y + 6., x + 6., r.y + 2., 1., GOLD);
+                }
+                let name = [
+                    tr("Maid", "原版女仆"),
+                    tr("Neon", "霓虹"),
+                    tr("Hydrogen", "氢"),
+                    tr("Astra", "星芒"),
+                    tr("Antlers", "鹿角"),
+                ][i];
+                center(
+                    Rect::new(r.x + 29., r.y + 4., 49., 14.),
+                    name,
+                    if on { GOLD } else { IVORY },
+                    0.67,
+                );
+                center(
+                    Rect::new(r.x + 29., r.y + 18., 49., 13.),
+                    ["DeepSeek", "Gemini", "Gemini", "GPT", "MiniMax"][i],
+                    AQUA,
+                    0.52,
+                );
+                if click && r.contains(pointer) {
+                    self.skin = skin;
+                }
+            }
+            center(
+                Rect::new(298., 228., 164., 24.),
+                &format!(
+                    "{}  ·  {}",
+                    tr("Active", "当前出战中"),
+                    self.skin.label(language)
+                ),
+                GOLD,
+                0.65,
+            );
+            for (i, name) in [tr("Idle", "待机"), tr("Run", "奔跑"), tr("Armed", "持枪")]
+                .iter()
+                .enumerate()
+            {
+                if btn(
+                    86. + i as f32 * 52.,
+                    237.,
+                    50.,
+                    20.,
+                    name,
+                    self.pose == i,
+                    30 + i as u64,
+                ) {
+                    self.pose = i;
+                }
+            }
+            if self.pose == 2 {
+                let all = crate::weapon::WeaponKind::ALL;
+                if btn(86., 213., 22., 19., "<", false, 41) {
+                    self.weapon = (self.weapon + all.len() - 1) % all.len();
+                }
+                if btn(218., 213., 22., 19., ">", false, 42) {
+                    self.weapon = (self.weapon + 1) % all.len();
+                }
+                btn(
+                    109.,
+                    213.,
+                    108.,
+                    19.,
+                    WeaponProfiles::default().name(all[self.weapon], language),
+                    false,
+                    43,
+                );
+            }
+            let caret = if self.naming && get_time() % 1. < 0.5 {
+                "|"
+            } else {
+                ""
+            };
+            if btn(
+                298.,
+                61.,
+                164.,
+                23.,
+                &format!("{}{caret}", self.nick),
+                self.naming,
+                4,
+            ) {
+                self.naming = true;
+            } else if click {
+                self.naming = false;
+            }
+            if self.naming {
+                while let Some(c) = get_char_pressed() {
+                    if !c.is_control() && self.nick.chars().count() < 12 {
+                        self.nick.push(c);
+                    }
+                }
+                if is_key_pressed(KeyCode::Backspace) {
+                    self.nick.pop();
+                }
+                if is_key_pressed(KeyCode::Enter) {
+                    self.naming = false;
+                }
+            }
+            return MenuCommand::None;
         }
-        let count=crate::editor::combat::guards::total(&crate::profile::local());
-        if btn(10.,34.,129.,17.,&format!("{}  ·  {} {}",self.profile_name,tr("Guards","守卫"),count),false,5){return MenuCommand::Hub}
-        if esc_pressed{self.stack.open_confirm(ConfirmAction::QuitGame)}
-        if btn(13.,162.,63.,19.,tr("Solo","单人"),!self.multi,11){self.multi=false;}
-        if btn(78.,162.,63.,19.,tr("Online","多人"),self.multi,12){self.multi=true;}
-        if self.multi{
-            while let Some(c)=get_char_pressed(){if c.is_ascii_alphanumeric()&&self.code.len()<4{self.code.push(c.to_ascii_uppercase());}}
-            if is_key_pressed(KeyCode::Backspace){self.code.pop();}
-            let join=btn(13.,139.,128.,20.,&format!("{}    {}   >",tr("Join","房号加入"),if self.code.is_empty(){"----"}else{&self.code}),self.code.len()==4,18);
-            if (join||is_key_pressed(KeyCode::Enter))&&self.code.len()==4{return MenuCommand::QuickJoin(self.lan,std::mem::take(&mut self.code))}
-            if btn(13.,183.,63.,18.,tr("Public","公网服务器"),!self.lan,13){self.lan=false}
-            if btn(78.,183.,63.,18.,"LAN",self.lan,14){self.lan=true}
-            if btn(13.,203.,128.,20.,tr("Find room / Join","浏览房间 / 房号加入"),false,15){return if self.lan{MenuCommand::OpenLan}else{MenuCommand::OpenOnline}}
-            if btn(13.,225.,128.,31.,tr("CREATE","创建房间"),true,99){return MenuCommand::QuickHost(self.lan)}
-        }else{
-            let title=[tr("Mist Valley","雾汀河谷生存"),tr("Custom","自定义对战"),tr("Training","综合训练基地")][self.selection];
-            if btn(13.,184.,128.,38.,&format!("{}    >",title),false,16){self.stack.push(MenuPage::Solo);}
-            if btn(13.,225.,128.,31.,tr("PLAY","开始游戏"),true,99){return [MenuCommand::Survival,MenuCommand::OpenEditor(None),MenuCommand::StartTraining].into_iter().nth(self.selection).unwrap()}
+        let count = crate::editor::combat::guards::total(&crate::profile::local());
+        if btn(
+            10.,
+            34.,
+            129.,
+            17.,
+            &format!(
+                "{}  ·  {} {}",
+                if matches!(self.profile_name.as_str(), "Valley" | "" | "Official") {
+                    tr("Official", "官方配置")
+                } else {
+                    &self.profile_name
+                },
+                tr("Guards", "守卫"),
+                count
+            ),
+            false,
+            5,
+        ) {
+            return MenuCommand::Hub;
         }
-        label_shadow(self.skin.label(language),220.,218.,0.72,IVORY);
-        label_shadow(&crate::update::badge(),348.,249.,0.5,GOLD);
+        if (expanded || network) && esc_pressed {
+            self.stack.pop();
+            return MenuCommand::None;
+        }
+        if esc_pressed {
+            self.stack.open_confirm(ConfirmAction::QuitGame)
+        }
+        if btn(13., 162., 63., 19., tr("Solo", "单人"), !self.multi, 11) {
+            self.multi = false;
+            if expanded || network {
+                self.stack.pop();
+            }
+        }
+        if btn(78., 162., 63., 19., tr("Online", "多人"), self.multi, 12) {
+            self.multi = true;
+            if expanded {
+                self.stack.pop();
+            }
+        }
+        if self.multi {
+            while let Some(c) = get_char_pressed() {
+                if c.is_ascii_alphanumeric() && self.code.len() < 4 {
+                    self.code.push(c.to_ascii_uppercase());
+                }
+            }
+            if is_key_pressed(KeyCode::Backspace) {
+                self.code.pop();
+            }
+            let join = btn(
+                13.,
+                139.,
+                128.,
+                20.,
+                &format!(
+                    "{}    {}   >",
+                    tr("Join", "房号加入"),
+                    if self.code.is_empty() {
+                        "----"
+                    } else {
+                        &self.code
+                    }
+                ),
+                self.code.len() == 4,
+                18,
+            );
+            if (join || is_key_pressed(KeyCode::Enter)) && self.code.len() == 4 {
+                return MenuCommand::QuickJoin(self.lan, std::mem::take(&mut self.code));
+            }
+            if btn(
+                13.,
+                183.,
+                63.,
+                18.,
+                tr("Public", "公网服务器"),
+                !self.lan,
+                13,
+            ) {
+                self.lan = false
+            }
+            if btn(78., 183., 63., 18., "LAN", self.lan, 14) {
+                self.lan = true
+            }
+            if btn(78., 205., 63., 36., tr("Browse", "房间列表"), false, 15) {
+                return if self.lan {
+                    MenuCommand::OpenLan
+                } else {
+                    MenuCommand::OpenOnline
+                };
+            }
+            if btn(13., 205., 63., 36., tr("Create", "创建房间"), true, 99) {
+                return MenuCommand::QuickHost(self.lan);
+            }
+        } else {
+            let titles = [
+                tr("Mist Valley", "雾汀河谷生存"),
+                tr("Custom", "自定义对战"),
+                tr("Training", "综合训练基地"),
+            ];
+            let selected = self.selection;
+            let mut tile = |r: Rect, i: usize, id: u64| {
+                let hit = btn(r.x, r.y, r.w, r.h, "", expanded && selected == i, id);
+                if id != 16 && r.contains(pointer) {
+                    draw_rectangle(r.x, r.y, 2., r.h, AQUA);
+                }
+                backdrop::picture(i, Rect::new(r.x + 4., r.center().y - 11., 39., 22.), 1.);
+                center(
+                    Rect::new(r.x + 45., r.y, r.w - 48., r.h - 9.),
+                    titles[i],
+                    IVORY,
+                    0.7,
+                );
+                center(
+                    Rect::new(r.x + 45., r.bottom() - 14., r.w - 48., 12.),
+                    if id == 16 {
+                        tr("Switch  ^", "切换  ^")
+                    } else {
+                        [
+                            tr("Survival", "生存演练"),
+                            tr("Editor", "战术编辑器"),
+                            tr("Practice", "自由练习"),
+                        ][i]
+                    },
+                    AQUA,
+                    0.52,
+                );
+                hit
+            };
+            if expanded {
+                for i in 0..3 {
+                    let mut r = card(i);
+                    let reveal = widgets::ease_out_cubic(open_t);
+                    r.y += (3 - i) as f32 * 8. * (1. - reveal);
+                    r.h -= 8. * (1. - reveal);
+                    if r.contains(pointer) {
+                        self.hover_mode = Some(i);
+                    }
+                    if tile(r, i, 50 + i as u64) {
+                        self.selection = i;
+                        self.stack.pop();
+                    }
+                }
+            }
+            if tile(Rect::new(13., 184., 128., 38.), self.selection, 16) {
+                if expanded {
+                    self.stack.pop();
+                } else {
+                    self.stack.push(MenuPage::Solo);
+                }
+            }
+            if btn(13., 225., 128., 31., tr("PLAY", "开始游戏"), true, 99) {
+                return [
+                    MenuCommand::Survival,
+                    MenuCommand::OpenEditor(None),
+                    MenuCommand::StartTraining,
+                ]
+                .into_iter()
+                .nth(self.selection)
+                .unwrap();
+            }
+        }
+        center(
+            Rect::new(179., 204., 132., 16.),
+            self.skin.label(language),
+            IVORY,
+            0.67,
+        );
+        label_shadow(&crate::update::badge(), 348., 249., 0.5, GOLD);
         MenuCommand::None
     }
 
@@ -871,15 +1073,21 @@ fn navigation_layout_and_modal_input() {
         Default::default(),
     )
     .unwrap();
-    let mut x=114.;
-    for (en,zh,w) in NAV_ITEMS {
-        assert!(x+w<=480.);
-        for text in [en,zh]{
-            assert!(text.chars().all(|c| font.lookup_glyph_index(c)!=0),"{text}");
-            let natural=text.chars().map(|c|font.metrics(c,11.).advance_width).sum::<f32>();
-            assert!(natural*0.60 < w-4.,"{text}");
+    let mut x = 114.;
+    for (en, zh, w) in NAV_ITEMS {
+        assert!(x + w <= 480.);
+        for text in [en, zh] {
+            assert!(
+                text.chars().all(|c| font.lookup_glyph_index(c) != 0),
+                "{text}"
+            );
+            let natural = text
+                .chars()
+                .map(|c| font.metrics(c, 11.).advance_width)
+                .sum::<f32>();
+            assert!(natural * 0.60 < w - 4., "{text}");
         }
-        x+=w+1.;
+        x += w + 1.;
     }
     for label in [
         "雾汀河谷",
@@ -958,7 +1166,7 @@ fn navigation_editor_settings_restore() {
 }
 
 fn card(i: usize) -> Rect {
-    Rect::new(26., 47. + i as f32 * 55., 138., 49.)
+    Rect::new(13., 55. + i as f32 * 35., 128., 33.)
 }
 fn survey_image(i: usize) -> Image {
     use crate::editor::{board::CellKind::*, ruins::Ruin};
@@ -994,7 +1202,7 @@ fn survey_image(i: usize) -> Image {
 #[test]
 fn valley_thumbnail() {
     let image = survey_image(0);
-    assert_eq!((image.width, image.height), (384,384));
+    assert_eq!((image.width, image.height), (384, 384));
 }
 pub(crate) fn survey(i: usize) -> Texture2D {
     let tex = Texture2D::from_image(&survey_image(i));

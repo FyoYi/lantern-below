@@ -938,8 +938,17 @@ impl Menu {
         target_settings: TargetSettings,
         profiles: &WeaponProfiles,
     ) -> Event {
-        if let Some(d)=&mut self.guards{return d.update(pointer)}
-        if self.developer() && crate::guard_editor::TAB.contains(pointer)&&is_mouse_button_pressed(MouseButton::Left){self.guards=Some(crate::guard_editor::Draft::new());return Event::Changed;}
+        if let Some(d)=&mut self.guards{
+            if d.renaming.is_none()&&is_mouse_button_pressed(MouseButton::Left)&&Rect::new(8.,2.,140.,18.).contains(pointer){
+                self.guards=None;
+                if pointer.x<78.{self.category=0;self.weapon=CATEGORIES[0].2[0];self.ensure_valid_section();}
+                else{self.category=CATEGORIES.len();self.system_group=SystemTab::ALL[0].groups()[0];}
+                self.scroll_detail=0.;self.scroll_sections=0.;self.scroll_weapons=0.;self.clamp_scrolls();
+                return Event::Changed;
+            }
+            return d.update(pointer)
+        }
+        if self.developer() && crate::guard_editor::TAB.contains(pointer)&&is_mouse_button_pressed(MouseButton::Left){let mut draft=crate::guard_editor::Draft::new();draft.names=profiles.clone();self.guards=Some(draft);return Event::Changed;}
         if !self.open() {
             return Event::None;
         }

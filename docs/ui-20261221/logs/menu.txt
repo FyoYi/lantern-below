@@ -1,0 +1,35 @@
+cargo test --release --lib menu::
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\ui-ux-client-20261221)
+    Finished `release` profile [optimized] target(s) in 1m 50s
+     Running unittests src\lib.rs (target\release\build\lantern-below/f83bcfac2941abd5\out\lantern_below-f83bcfac2941abd5.exe)
+
+running 18 tests
+test menu::config::tests::caps_and_custom_map_keys ... ok
+test menu::config::tests::career_stats_round_trip_and_corrupt_fallback ... ok
+test gun_menu::tests::resetting_rate_preserves_damage_spread_and_curve ... ok
+test gun_menu::selector_icons_click_and_scroll ... ok
+test menu::config::tests::settings_round_trip_and_corrupt_fallback ... ok
+test menu::navigation_returns_to_origin ... ok
+test menu::navigation_solo_cards ... ok
+test menu::preview::tests::popup_routing_and_permissions ... ok
+test menu::preview::tests::clicks_and_live_rules ... ok
+test menu::preview::tests::live_stat_comparisons ... ok
+test gun_menu::tests::developer_balance_ammo_and_saber_controls ... ok
+test menu::navigation_editor_settings_restore ... ok
+test gun_menu::gun_lab_menu ... ok
+test menu::valley_thumbnail ... ok
+test gun_menu::attachment_menu_click_cancel_apply_and_share ... ok
+
+running 1 test
+test gun_menu::tests::developer_balance_roundtrip ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 408 filtered out; finished in 0.03s
+
+test gun_menu::tests::developer_balance_roundtrip ... ok
+test menu::preview::tests::layouts_and_weapon_switches ... ok
+test menu::navigation_layout_and_modal_input ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 0.38s
+
+exit 0 seconds 111.53

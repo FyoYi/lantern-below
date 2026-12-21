@@ -1,0 +1,13 @@
+cargo test --release --lib server_rooms_menu
+    Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\ui-ux-client-20261221)
+    Finished `release` profile [optimized] target(s) in 1m 18s
+     Running unittests src\lib.rs (target\release\build\lantern-below/f83bcfac2941abd5\out\lantern_below-f83bcfac2941abd5.exe)
+
+running 2 tests
+test online::room_page::tests::server_rooms_menu_layout_and_pinned_selection ... ok
+test online::room_page::tests::server_rooms_menu_switch_and_exit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 407 filtered out; finished in 0.00s
+
+exit 0 seconds 79.41

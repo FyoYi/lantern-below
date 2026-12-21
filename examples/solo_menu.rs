@@ -52,15 +52,18 @@ async fn main() {
         ("multiplayer", 98, 169),
         ("single", 40, 169),
         ("characters", 164, 15),
-        ("gemini", 72, 101),
-        ("nickname", 389, 152),
+        ("gemini", 418, 124),
+        ("nickname", 389, 71),
         ("typed", 0, 0),
-        ("character-back", 44, 42),
+        ("character-back", 130, 15),
         ("solo", 70, 201),
-        ("kiln", 70, 123),
-        ("training", 70, 180),
+        ("hover-kiln", 70, 105),
+        ("kiln", 70, 105),
+        ("reopen1", 70, 202),
+        ("training", 70, 139),
+        ("reopen2", 70, 202),
         ("delta", 70, 68),
-        ("start", 370, 232),
+        ("start", 72, 239),
         ("back", 86, 112),
         ("pause", 0, 0),
         ("leave", 240, 177),
@@ -78,7 +81,7 @@ async fn main() {
         if step == "typed" {
             post(258, 82, 1);
         }
-        if x > 0 {
+        if x > 0 && step != "hover-kiln" {
             post(513, 0, 0);
         }
         next_frame().await;
@@ -113,6 +116,10 @@ async fn main() {
             "typed" => assert!(menu.nick.ends_with('R')),
             "character-back" => assert!(!menu.character && !menu.naming),
             "solo" => assert_eq!(menu.stack.top(), Some(MenuPage::Solo)),
+            "hover-kiln" => {
+                assert_eq!(menu.preview_mode(), Some(1));
+                assert_eq!(menu.selection, 0);
+            }
             "kiln" => assert_eq!(menu.selection, 1),
             "training" => assert_eq!(menu.selection, 2),
             "delta" => assert_eq!(menu.selection, 0),
@@ -183,7 +190,10 @@ async fn main() {
             if let Some((hero, _, _)) = &probe {
                 if round == 0 || round == rounds {
                     std::fs::write(format!("{out}/idle-{round}.ok"), "start").unwrap();
+                    let start = std::time::Instant::now();
+                    let mut samples = Vec::new();
                     for _ in 0..500 {
+                        let tick = std::time::Instant::now();
                         set_camera(&camera);
                         menu.character = false;
                         menu::backdrop::stage(&mut menu, hero, &weapons, 1. / 30., get_time() as _);
@@ -212,8 +222,10 @@ async fn main() {
                             },
                         );
                         next_frame().await;
-                        std::thread::sleep(std::time::Duration::from_millis(30));
+                        samples.push(tick.elapsed().as_secs_f64() * 1000.);
                     }
+                    samples.sort_by(f64::total_cmp);
+                    std::fs::write(format!("{out}/timing-{round}.txt"),format!("500 frames / {:.4}s / {:.2} FPS / median {:.3}ms / p95 {:.3}ms / max {:.3}ms",start.elapsed().as_secs_f64(),500./start.elapsed().as_secs_f64(),samples[250],samples[475],samples[499])).unwrap();
                 }
                 if round < rounds {
                     std::fs::write(format!("{out}/cycle-{round:02}.ok"), "start").unwrap();
@@ -236,7 +248,7 @@ async fn main() {
                 (0, 0, Workshop),
                 (0, 0, Codex),
                 (0, 0, Character),
-                (44, 42, MainMenu),
+                (130, 15, MainMenu),
             ] {
                 let prev = menu.stack.top().unwrap();
                 if x == 0 {
@@ -258,7 +270,6 @@ async fn main() {
                             volume: 0.,
                         },
                     );
-                    std::thread::sleep(std::time::Duration::from_millis(30));
                 }
                 if prev == Workshop {
                     shop.open = true;
@@ -297,48 +308,68 @@ async fn main() {
     let mut saved = false;
     for (step, x, y) in [
         ("open", 125, 34),
-        ("example", 107, 96),
-        ("groups", 105, 46),
-        ("next-page", 104, 232),
-        ("choose-path", 120, 212),
-        ("clear", 180, 96),
-        ("discard", 105, 246),
-        ("reset-view", 190, 32),
+        ("example", 172, 33),
+        ("groups", 105, 61),
+        ("wheel-groups", 110, 51),
+        ("pick-scrolled", 110, 76),
+        ("add-route", 97, 33),
+        ("loop", 64, 91),
+        ("spread", 139, 91),
+        ("reject", 38, 251),
+        ("clear", 186, 251),
+        ("discard", 105, 251),
+        ("reset-view", 438, 250),
         ("new", 36, 32),
-        ("a", 399, 189),
-        ("b", 420, 189),
-        ("c", 420, 212),
-        ("d", 399, 212),
-        ("rename", 105, 63),
+        ("a", 400, 192),
+        ("b", 420, 192),
+        ("c", 420, 214),
+        ("d", 400, 214),
+        ("rename", 105, 93),
         ("enter-name", 0, 0),
-        ("ok-name", 30, 144),
-        ("add", 152, 79),
-        ("add-again", 152, 79),
-        ("members", 68, 79),
-        ("select-first", 60, 68),
-        ("skin", 32, 112),
-        ("apply", 35, 94),
-        ("save", 28, 246),
-        ("clear-again", 180, 96),
-        ("restore", 105, 246),
-        ("return", 176, 246),
+        ("ok-name", 224, 92),
+        ("add", 128, 109),
+        ("add-again", 128, 109),
+        ("members", 46, 109),
+        ("wheel-members", 42, 110),
+        ("select-first", 27, 109),
+        ("skin", 216, 129),
+        ("slider", 110, 146),
+        ("drag", 166, 146),
+        ("damage", 170, 161),
+        ("apply", 180, 110),
+        ("save", 28, 250),
+        ("clear-again", 180, 252),
+        ("restore", 105, 251),
+        ("return", 435, 12),
     ] {
         if step == "enter-name" {
             for c in "Pine".bytes() {
                 post(258, c as usize, 1);
             }
-        } else {
+        } else if step.starts_with("wheel-") {
+            post(0x20a, (-120i16 as u16 as usize) << 16, 0);
+        } else if step != "drag" {
             post(513, 0, 0);
         }
         next_frame().await;
         let event = dev.update(vec2(x as f32, y as f32), p.tuning, p.targets, &p.weapons);
         match step {
-            "groups" => assert_eq!(dev.guards.as_ref().unwrap().list, Some(false)),
-            "choose-path" => {
+            "pick-scrolled" => assert_eq!(dev.guards.as_ref().unwrap().group, 3),
+            "wheel-members" => assert_eq!(dev.guards.as_ref().unwrap().member, 2),
+            "spread" => {
                 let d = dev.guards.as_ref().unwrap();
-                assert!(!d.posts[d.group].zone);
+                let q = &d.posts[d.group];
+                assert!(q.spread && q.cycle && !q.zone);
             }
-            "members" => assert_eq!(dev.guards.as_ref().unwrap().list, Some(true)),
+            "reject" => assert!(
+                matches!(event, gun_menu::Event::None)
+                    && !dev.guards.as_ref().unwrap().notice.is_empty()
+            ),
+            "groups" => assert_eq!(dev.guards.as_ref().unwrap().group, 1),
+            "members" => assert_eq!(dev.guards.as_ref().unwrap().member, 1),
+            "slider" => assert_eq!(dev.guards.as_ref().unwrap().posts[0].members[0].hp, 106),
+            "drag" => assert_eq!(dev.guards.as_ref().unwrap().posts[0].members[0].hp, 182),
+            "damage" => assert_eq!(dev.guards.as_ref().unwrap().posts[0].members[0].damage, 14),
             "select-first" => assert_eq!(dev.guards.as_ref().unwrap().member, 0),
             "ok-name" => assert_eq!(dev.guards.as_ref().unwrap().posts[0].name, "Pine"),
             "open" => assert!(dev.guards.is_some()),
@@ -348,7 +379,7 @@ async fn main() {
             }
             "save" => {
                 let gun_menu::Event::Guards(posts) = event else {
-                    panic!("invalid plan")
+                    panic!("invalid plan {:?}", dev.guards.as_ref().unwrap().posts)
                 };
                 assert_eq!(posts.len(), 1);
                 assert_eq!(posts[0].points.len(), 4);
@@ -361,7 +392,12 @@ async fn main() {
                 assert_eq!(q.crc(), current.crc());
                 assert_eq!(q.guards[0].name, "Pine");
                 assert_eq!(q.guards[0].members.len(), 3);
-                assert!(q.guards[0].members.iter().all(|m| m.skin == 1));
+                assert!(
+                    q.guards[0]
+                        .members
+                        .iter()
+                        .all(|m| m.skin == 1 && m.hp == 182 && m.damage == 14)
+                );
                 assert_eq!(
                     (q.stats().guards, q.stats().posts, q.stats().paths),
                     (3, 1, 0)
@@ -381,7 +417,9 @@ async fn main() {
         if !saved {
             assert!(profile::local().is_empty());
         }
-        post(514, 0, 0);
+        if step != "slider" {
+            post(514, 0, 0);
+        }
         next_frame().await;
         std::fs::write(
             format!("{out}/draft-{step}.ok"),
