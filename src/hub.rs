@@ -35,12 +35,12 @@ enum SortMode {
 
 impl SortMode {
     const ALL: [Self; 4] = [Self::Featured, Self::Downloads, Self::Likes, Self::Newest];
-    fn label(self) -> &'static str {
+    fn label(self,lang:crate::localization::Language) -> &'static str {
         match self {
-            Self::Featured => "综合推荐",
-            Self::Downloads => "最热下载",
-            Self::Likes => "最多点赞",
-            Self::Newest => "最新发布",
+            Self::Featured => lang.text("Featured","综合推荐"),
+            Self::Downloads => lang.text("Popular","最热下载"),
+            Self::Likes => lang.text("Top rated","最多点赞"),
+            Self::Newest => lang.text("Latest","最新发布"),
         }
     }
 }
@@ -66,6 +66,7 @@ struct LocalMeta {
 }
 
 pub struct Hub {
+    pub language:crate::localization::Language,
     pending: Option<Profile>,
     importing: Option<Profile>,
     import_patch: bool,
@@ -223,10 +224,15 @@ fn sanitize_profile_name(raw: &str) -> String {
     }
 }
 
+fn guard_summary(v:&ProfileStats,lang:crate::localization::Language)->String{
+ if v.guards==0{return lang.text("0 guards","守卫 0 人").into()}
+ if lang==crate::localization::Language::English{format!("{} guards / {} posts / {} paths",v.guards,v.posts,v.paths)}
+ else {format!("守卫 {} 人 · {} 驻地 {} 路线",v.guards,v.posts,v.paths)}
+}
 impl Hub {
     pub fn new() -> Self {
         Self {
-            pending: None,
+            language:crate::localization::Language::SimplifiedChinese, pending: None,
             importing: None,
             import_patch: false,
             queued: None,
@@ -525,6 +531,7 @@ impl Hub {
     }
 
     fn cancel_layer(&mut self) {
+        if self.confirm || self.confirm_admin_delete.is_some(){self.confirm=false;self.confirm_admin_delete=None;return;}
         if self.manifest.is_some() {
             if self.install.is_none() {
                 self.manifest = None;
@@ -796,6 +803,21 @@ impl Hub {
         }
     }
 
+    pub fn draw_lobby(&mut self,p:Vec2,profile:&Profile,menu:&mut crate::menu::MenuSystem,lang:crate::localization::Language)->Option<Profile>{
+        use crate::menu::{nav,MenuPage};
+        self.language=lang;
+        let enabled=self.password.is_none()&&self.importing.is_none()&&self.official.is_none()&&self.manifest.is_none()&&!self.confirm&&self.confirm_admin_delete.is_none();
+        let change=self.draw(nav::body(p),profile);
+        nav::end();
+        let hit=nav::header(MenuPage::Workshop,p,lang,enabled&&is_mouse_button_pressed(MouseButton::Left));
+        if !self.open{menu.stack.pop();}
+        else if let Some(i)=hit.filter(|&i|i!=3){
+            self.open=false;
+            menu.go(i);
+        }
+        menu.character=menu.stack.top()==Some(MenuPage::Character);
+        change
+    }
     pub fn draw(&mut self, p: Vec2, profile: &Profile) -> Option<Profile> {
         if std::mem::take(&mut self.fresh_focus)
             || self.manifest.is_some()
@@ -814,34 +836,34 @@ impl Hub {
         let col_w = (w - 4.0) * 0.5;
         let rows: [(&str, String, Color, &str, String, Color); 4] = [
             (
-                "生命",
+                self.language.text("HP","生命"),
                 fmt_num(stats.max_hp),
                 diff_color(stats.max_hp, base.max_hp),
-                "甲耐久",
+                self.language.text("Armor","甲耐久"),
                 format!("{}", stats.armor_dur),
                 diff_color(stats.armor_dur as f32, base.armor_dur as f32),
             ),
             (
-                "枪减伤",
+                self.language.text("Resist","枪减伤"),
                 format!("{}/{}/{}", stats.armor_dr[0], stats.armor_dr[1], stats.armor_dr[2]),
                 if stats.armor_dr == base.armor_dr { IVORY } else { GOLD },
-                "步枪",
+                self.language.text("Rifle","步枪"),
                 format!("{}/{:.2}s", fmt_num(stats.carbine_dmg), stats.carbine_int),
                 diff_color(stats.carbine_dmg, base.carbine_dmg),
             ),
             (
-                "狙击",
+                self.language.text("Sniper","狙击"),
                 fmt_num(stats.sniper_dmg),
                 diff_color(stats.sniper_dmg, base.sniper_dmg),
-                "军刀",
+                self.language.text("Saber","军刀"),
                 fmt_num(stats.saber_dmg),
                 diff_color(stats.saber_dmg, base.saber_dmg),
             ),
             (
-                "手雷",
+                self.language.text("Frag","手雷"),
                 fmt_num(stats.frag_dmg),
                 diff_color(stats.frag_dmg, base.frag_dmg),
-                "移速",
+                self.language.text("Speed","移速"),
                 format!("{}/{}", fmt_num(stats.walk_speed), fmt_num(stats.run_speed)),
                 diff_color(stats.run_speed, base.run_speed),
             ),
@@ -880,9 +902,9 @@ impl Hub {
             };
             draw_rectangle(r.x, r.y, r.w, r.h, bg);
             draw_hairline_rect(r, if active { GOLD } else { BORDER_DIM });
-            let tw = text_width(mode.label(), 0.58);
+            let tw = text_width(mode.label(self.language), 0.58);
             text_c(
-                mode.label(),
+                mode.label(self.language),
                 r.x + (r.w - tw) * 0.5,
                 r.y + 3.0,
                 0.58,
@@ -896,13 +918,13 @@ impl Hub {
             let _ = idx;
         }
 
-        let count_lbl = format!("共 {} 个", self.entries.len());
+        let count_lbl = format!("{} {}",self.entries.len(),self.language.text("items","个"));
         text_c(&count_lbl, 344.0, 45.0, 0.58, MUTED);
         if self.btn_styled(
             p,
             101,
             Rect::new(398.0, 41.0, 60.0, 17.0),
-            if self.cloud.is_some() { "同步中" } else { "刷新商店" },
+            if self.cloud.is_some() { self.language.text("Syncing","同步中") } else { self.language.text("Refresh","刷新商店") },
             ButtonStyle::Ghost,
             self.cloud.is_some(),
         ) {
@@ -934,9 +956,9 @@ impl Hub {
 
         if sorted.is_empty() {
             let empty_msg = if self.cloud.is_some() {
-                "正在连接云端配置商店…"
+                self.language.text("Connecting to Workshop...","正在连接云端配置商店…")
             } else {
-                "云端商店还没有玩家配置"
+                self.language.text("No profiles yet","云端商店还没有玩家配置")
             };
             let mw = text_width(empty_msg, 0.66);
             text_c(
@@ -947,7 +969,7 @@ impl Hub {
                 MUTED,
             );
             text_c(
-                "成为第一个分享玩法配置的作者吧！",
+                self.language.text("Share the first profile","成为第一个分享玩法配置的作者吧！"),
                 list_rect.x + 42.0,
                 list_rect.y + 78.0,
                 0.58,
@@ -957,7 +979,7 @@ impl Hub {
                 p,
                 102,
                 Rect::new(list_rect.x + 65.0, list_rect.y + 104.0, 120.0, 20.0),
-                "去上传我的配置",
+                self.language.text("Upload mine","去上传我的配置"),
                 ButtonStyle::Primary,
                 false,
             ) {
@@ -1026,7 +1048,7 @@ impl Hub {
                     draw_pill(
                         card.x + 6.0,
                         card.y + 3.0,
-                        "官方",
+                        self.language.text("Official","官方"),
                         GOLD,
                         with_alpha(GOLD, 0.18),
                         with_alpha(GOLD, 0.7),
@@ -1036,14 +1058,14 @@ impl Hub {
                     draw_pill(
                         card.x + 6.0,
                         card.y + 3.0,
-                        "社区",
+                        self.language.text("User","社区"),
                         AQUA,
                         with_alpha(AQUA, 0.14),
                         with_alpha(AQUA, 0.5),
                         0.52,
                     )
                 };
-                let metrics = format!("下{}  赞{}", entry.downloads, entry.likes);
+                let metrics = format!("{}{}  {}{}",self.language.text("DL ","下"),entry.downloads,self.language.text("+","赞"),entry.likes);
                 let mw = text_width(&metrics, 0.54);
                 let title_x = card.x + 6.0 + badge_w + 4.0;
                 let title_max = (card.right() - mw - 6.0 - title_x).max(40.0);
@@ -1064,13 +1086,13 @@ impl Hub {
 
                 // Row 2: Author + CRC + Active tag
                 let author_crc = format!(
-                    "守卫 {} [{}] {} {}",entry.stats.guards,
-                    if entry.is_patch { "补丁" } else { "完整" },
+                    "{} [{}] {} {}",guard_summary(&entry.stats,self.language),
+                    if entry.is_patch { self.language.text("Patch","补丁") } else { self.language.text("Full","完整") },
                     clip_text(&entry.game_version, 42., 0.54),
                     if entry.schema > crate::profile::CURRENT_SCHEMA {
-                        "需更新客户端"
+                        self.language.text("Update required","需更新客户端")
                     } else if entry.schema < crate::profile::CURRENT_SCHEMA {
-                        "已自动补齐新版默认"
+                        self.language.text("Defaults added","已自动补齐新版默认")
                     } else {
                         &entry.author
                     }
@@ -1078,11 +1100,11 @@ impl Hub {
                 let author_crc = clip_text(&author_crc, card.w - 56., 0.54);
                 text_c(&author_crc, card.x + 7.0, card.y + 16.0, 0.54, MUTED);
                 if entry.crc == profile.crc() {
-                    let aw = text_width("当前使用", 0.50) + 8.0;
+                    let aw = text_width(self.language.text("Active","当前使用"), 0.50) + 8.0;
                     draw_pill(
                         card.right() - aw - 5.0,
                         card.y + 15.0,
-                        "当前使用",
+                        self.language.text("Active","当前使用"),
                         AQUA,
                         with_alpha(AQUA, 0.15),
                         with_alpha(AQUA, 0.6),
@@ -1093,7 +1115,7 @@ impl Hub {
                 // Row 3: Quick flavor stats strip
                 let s = &entry.stats;
                 let quick = format!(
-                    "血{}  甲{}/{}/{}  步枪{}  狙{}  刀{}  速{}",
+                    "HP {}   DEF {}/{}/{}   R {}   S {}   K {}   V {}",
                     fmt_num(s.max_hp),
                     s.armor_dr[0],
                     s.armor_dr[1],
@@ -1151,7 +1173,7 @@ impl Hub {
                 draw_pill(
                     detail_rect.right() - 32.0,
                     detail_rect.y + 6.0,
-                    "官方",
+                    self.language.text("Official","官方"),
                     GOLD,
                     with_alpha(GOLD, 0.2),
                     GOLD,
@@ -1159,7 +1181,7 @@ impl Hub {
                 );
             }
             text_c(
-                &format!("守卫 {} · {}  ·  {:08X}",entry.stats.guards, clip_text(&entry.author, 66.0, 0.54), entry.crc),
+                &format!("{} · {:08X}",guard_summary(&entry.stats,self.language),entry.crc),
                 ix,
                 detail_rect.y + 19.5,
                 0.54,
@@ -1189,7 +1211,7 @@ impl Hub {
                 p,
                 110,
                 Rect::new(ix, y_cta, iw, 18.0),
-                "下载并立即启用",
+                self.language.text("Download and use","下载并立即启用"),
                 ButtonStyle::Primary,
                 busy,
             ) {
@@ -1215,7 +1237,7 @@ impl Hub {
                 p,
                 111,
                 Rect::new(ix, y_row2, half, 16.0),
-                "仅保存本地",
+                self.language.text("Save locally","仅保存本地"),
                 ButtonStyle::Ghost,
                 busy,
             ) {
@@ -1236,9 +1258,9 @@ impl Hub {
             }
             let liked = self.liked_ids.contains(&entry.id);
             let like_lbl = if liked {
-                format!("已赞 {}", entry.likes)
+                format!("{} {}",self.language.text("Liked","已赞"),entry.likes)
             } else {
-                format!("点赞 {}", entry.likes)
+                format!("{} {}",self.language.text("Like","点赞"),entry.likes)
             };
             if self.btn_styled(
                 p,
@@ -1271,7 +1293,7 @@ impl Hub {
                     p,
                     120,
                     Rect::new(admin_bar.right() - 156.0, admin_bar.y + 1.5, 76.0, 15.0),
-                    if entry.official { "已是官方" } else { "设为官方" },
+                    if entry.official { self.language.text("Official","已是官方") } else { self.language.text("Promote","设为官方") },
                     ButtonStyle::Primary,
                     busy || entry.official,
                 ) {
@@ -1290,7 +1312,7 @@ impl Hub {
                     p,
                     121,
                     Rect::new(admin_bar.right() - 76.0, admin_bar.y + 1.5, 72.0, 15.0),
-                    if confirming { "确认删除" } else { "删除配置" },
+                    if confirming { self.language.text("Confirm","确认删除") } else { self.language.text("Delete","删除配置") },
                     ButtonStyle::Danger,
                     busy,
                 ) {
@@ -1311,7 +1333,7 @@ impl Hub {
                 }
             }
         } else {
-            let msg = "选择左侧配置查看详细数值";
+            let msg = self.language.text("Select a profile","选择左侧配置查看详细数值");
             let mw = text_width(msg, 0.58);
             text_c(
                 msg,
@@ -1399,7 +1421,7 @@ impl Hub {
                 draw_pill(
                     card.right() - 42.0,
                     card.y + 4.0,
-                    "当前生效",
+                    self.language.text("Active","当前生效"),
                     GOLD,
                     with_alpha(GOLD, 0.18),
                     with_alpha(GOLD, 0.7),
@@ -1408,11 +1430,7 @@ impl Hub {
             }
             text_c(
                 &format!(
-                    "{:08X}  ·  血{}  步枪{}  守卫{}",
-                    meta.crc,
-                    fmt_num(meta.stats.max_hp),
-                    fmt_num(meta.stats.carbine_dmg),
-                    meta.stats.guards
+                    "{:08X}   {}",meta.crc,guard_summary(&meta.stats,self.language)
                 ),
                 card.x + 7.0,
                 card.y + 18.5,
@@ -1432,10 +1450,10 @@ impl Hub {
         let sel_name = selected_meta
             .as_ref()
             .map(|m| m.name.as_str())
-            .unwrap_or("无");
+            .unwrap_or(self.language.text("None","无"));
 
         text_c(
-            &format!("选中方案: {}", clip_text(sel_name, iw - 54.0, 0.66)),
+            &format!("{}  {}",self.language.text("Profile","选中方案"), clip_text(sel_name, iw - 54.0, 0.66)),
             ix,
             panel_rect.y + 7.0,
             0.66,
@@ -1447,12 +1465,12 @@ impl Hub {
 
         // Name input field
         let box_y = panel_rect.y + 92.0;
-        text_c("新名称（另存为 / 重命名）", ix, box_y, 0.54, MUTED);
+        text_c(self.language.text("New name for copy or rename","新名称（另存为 / 重命名）"), ix, box_y, 0.54, MUTED);
         let input_r = Rect::new(ix, box_y + 11.0, iw, 18.0);
         draw_rectangle(input_r.x, input_r.y, input_r.w, input_r.h, WELL_BG);
         draw_hairline_rect(input_r, with_alpha(GOLD, 0.65));
         let shown = if self.input.is_empty() {
-            "直接键盘输入名称…".to_owned()
+            self.language.text("Type name...","直接键盘输入名称…").to_owned()
         } else {
             format!("{}_", self.input)
         };
@@ -1470,9 +1488,9 @@ impl Hub {
         let row3_y = row2_y + 21.0;
 
         for (col, (act_i, lbl, style)) in [
-            (0usize, "切换启用", ButtonStyle::Primary),
-            (1, "另存为", ButtonStyle::Ghost),
-            (2, "重命名", ButtonStyle::Ghost),
+            (0usize, self.language.text("Use","切换启用"), ButtonStyle::Primary),
+            (1, self.language.text("Save as","另存为"), ButtonStyle::Ghost),
+            (2, self.language.text("Rename","重命名"), ButtonStyle::Ghost),
         ]
         .into_iter()
         .enumerate()
@@ -1494,11 +1512,11 @@ impl Hub {
         }
 
         for (col, (act_i, lbl, style)) in [
-            (4usize, "导出JSON", ButtonStyle::Ghost),
-            (5, "导入JSON", ButtonStyle::Ghost),
+            (4usize, self.language.text("Export","导出JSON"), ButtonStyle::Ghost),
+            (5, self.language.text("Import","导入JSON"), ButtonStyle::Ghost),
             (
                 3,
-                if self.confirm { "确认删除" } else { "删除" },
+                if self.confirm { self.language.text("Confirm","确认删除") } else { self.language.text("Delete","删除") },
                 ButtonStyle::Danger,
             ),
         ]
@@ -1528,7 +1546,7 @@ impl Hub {
             p,
             220,
             Rect::new(ix, row3_y, iw * 0.36, 18.0),
-            "上传分享",
+            self.language.text("Share","上传分享"),
             ButtonStyle::Ghost,
             false,
         ) {
@@ -1548,9 +1566,9 @@ impl Hub {
             799,
             r,
             if self.patch {
-                "差异补丁包（推荐）"
+                self.language.text("Patch (default)","差异补丁包（推荐）")
             } else {
-                "完整快照包"
+                self.language.text("Snapshot","完整快照包")
             },
             ButtonStyle::Ghost,
             false,
@@ -1569,9 +1587,9 @@ impl Hub {
 
         let fx = form_rect.x + 10.0;
         let fw = form_rect.w - 20.0;
-        text_c("分享配置到开源商店", fx, form_rect.y + 8.0, 0.72, GOLD);
+        text_c(self.language.text("Share a profile","分享配置到开源商店"), fx, form_rect.y + 8.0, 0.72, GOLD);
         text_c(
-            "点击输入框切换编辑 · 所有玩家均可免费上传与下载",
+            self.language.text("Select a field to edit","点击输入框切换编辑 · 所有玩家均可免费上传与下载"),
             fx,
             form_rect.y + 23.0,
             0.54,
@@ -1579,9 +1597,9 @@ impl Hub {
         );
 
         let fields: [(UploadField, &str, &str, f32, f32); 3] = [
-            (UploadField::Title, "配置标题（最多24字）", &self.upload_title.clone(), 40.0, 18.0),
-            (UploadField::Author, "作者昵称（最多18字）", &self.upload_author.clone(), 76.0, 18.0),
-            (UploadField::Desc, "玩法简介（最多80字）", &self.upload_desc.clone(), 112.0, 32.0),
+            (UploadField::Title, self.language.text("Title (24)","配置标题（最多24字）"), &self.upload_title.clone(), 40.0, 18.0),
+            (UploadField::Author, self.language.text("Author (18)","作者昵称（最多18字）"), &self.upload_author.clone(), 76.0, 18.0),
+            (UploadField::Desc, self.language.text("Description (80)","玩法简介（最多80字）"), &self.upload_desc.clone(), 112.0, 32.0),
         ];
         for (kind, lbl, val, dy, h) in fields {
             let focused = self.upload_field == kind;
@@ -1595,7 +1613,7 @@ impl Hub {
             let display = if focused {
                 format!("{val}_")
             } else if val.is_empty() {
-                "点击填写…".into()
+                self.language.text("Click to edit","点击填写…").into()
             } else {
                 val.to_owned()
             };
@@ -1616,7 +1634,7 @@ impl Hub {
             p,
             301,
             Rect::new(fx, btn_y, half, 19.0),
-            "上传到开源商店",
+            self.language.text("Upload","上传到开源商店"),
             ButtonStyle::Primary,
             busy,
         ) {
@@ -1642,7 +1660,7 @@ impl Hub {
             p,
             302,
             Rect::new(fx + half + 6.0, btn_y, half, 19.0),
-            "发布为官方配置",
+            self.language.text("Publish official","发布为官方配置"),
             ButtonStyle::Ghost,
             busy,
         ) {
@@ -1657,7 +1675,7 @@ impl Hub {
                         self.upload_title.clone()
                     },
                     author: if self.upload_author.trim().is_empty() {
-                        "官方".into()
+                        self.language.text("Official","官方").into()
                     } else {
                         self.upload_author.clone()
                     },
@@ -1678,7 +1696,7 @@ impl Hub {
         let px = prev_rect.x + 8.0;
         let pw = prev_rect.w - 16.0;
         let stats = profile.stats();
-        text_c("商店卡片实时预览", px, prev_rect.y + 8.0, 0.64, AQUA);
+        text_c(self.language.text("Preview","商店卡片实时预览"), px, prev_rect.y + 8.0, 0.64, AQUA);
         text_c(
             &format!(
                 "当前生效: {}",
@@ -1700,9 +1718,9 @@ impl Hub {
         self.mode_button(p, Rect::new(px, prev_rect.y + 125., pw, 18.));
         text_c(
             if self.patch {
-                "仅改动项 · 新枪随版本更新"
+                self.language.text("Patch / new defaults","仅改动项 · 新枪随版本更新")
             } else {
-                "完整快照 · 锁定全部数值"
+                self.language.text("Snapshot / fixed values","完整快照 · 锁定全部数值")
             },
             px,
             prev_rect.y + 152.,
@@ -1838,7 +1856,7 @@ impl Hub {
                 0.54,
                 MUTED,
             );
-            if self.btn(p, 2, 250., 174., 110., "取消") {
+            if self.btn(p, 2, 250., 174., 110., self.language.text("Cancel","取消")) {
                 self.cancel_layer()
             } else if self.btn(
                 p,
@@ -1863,7 +1881,7 @@ impl Hub {
                             self.upload_title.clone()
                         },
                         author: if self.upload_author.trim().is_empty() {
-                            "官方".into()
+                            self.language.text("Official","官方").into()
                         } else {
                             self.upload_author.clone()
                         },
@@ -1889,9 +1907,9 @@ impl Hub {
             text_c(&format!("{}_", self.input), box_r.x + 8., box_r.y + 5., 0.68, IVORY);
             text_c("可直接修改名称，最多 24 字。确认后保存并启用。", 76., 118., 0.58, MUTED);
             text_c(&self.notice, 76., 142., 0.60, CORAL);
-            if self.btn(p, 2, 250., 180., 110., "取消") {
+            if self.btn(p, 2, 250., 180., 110., self.language.text("Cancel","取消")) {
                 self.cancel_layer();
-            } else if self.btn(p, 1, 118., 180., 116., "确认导入") || is_key_pressed(KeyCode::Enter)
+            } else if self.btn(p, 1, 118., 180., 116., self.language.text("Import","确认导入")) || is_key_pressed(KeyCode::Enter)
             {
                 match self.commit_import() {
                     Ok(v) => return Some(v),
@@ -1906,7 +1924,7 @@ impl Hub {
         draw_rpg_panel(outer, 1., None);
 
         // Header bar (y = 14..36)
-        text_c("灯下配置商店", 22., 15., 0.82, GOLD);
+        text_c(self.language.text("WORKSHOP","灯下配置商店"), 22., 15., 0.82, GOLD);
         let cur_pill = format!(
             "{} · {:08X}",
             clip_text(&self.store.active().unwrap_or_default(), 64., 0.52),
@@ -1924,9 +1942,9 @@ impl Hub {
 
         // Top Navigation Tabs
         let tabs = [
-            (HubTab::Store, "云端商店", 204.0, 56.0),
-            (HubTab::Local, "本地配置", 264.0, 56.0),
-            (HubTab::Upload, "上传分享", 324.0, 56.0),
+            (HubTab::Store, self.language.text("Browse","云端商店"), 204.0, 56.0),
+            (HubTab::Local, self.language.text("Local","本地配置"), 264.0, 56.0),
+            (HubTab::Upload, self.language.text("Share","上传分享"), 324.0, 56.0),
         ];
         let click = is_mouse_button_pressed(MouseButton::Left);
         for (t, lbl, tx, tw) in tabs {
@@ -1966,7 +1984,7 @@ impl Hub {
             p,
             90,
             Rect::new(386.0, 14.0, 38.0, 18.0),
-            if admin_on { "管理中" } else { "管理" },
+            if admin_on { self.language.text("Admin","管理中") } else { self.language.text("Admin","管理") },
             if admin_on { ButtonStyle::Primary } else { ButtonStyle::Ghost },
             false,
         ) {
@@ -1985,7 +2003,7 @@ impl Hub {
             p,
             91,
             Rect::new(427.0, 14.0, 32.0, 18.0),
-            "返回",
+            self.language.text("Back","返回"),
             ButtonStyle::Ghost,
             false,
         ) {
@@ -2038,9 +2056,9 @@ impl Hub {
             } else if !self.notice.is_empty() {
                 text_c(&clip_text(&self.notice, 330.0, 0.58), 22.0, status_y, 0.58, notice_col);
             } else {
-                text_c("滚轮翻页 · 点击卡片查看详细数值对比", 22.0, status_y, 0.56, MUTED);
+                text_c(self.language.text("Scroll to browse  /  Select a profile to compare","滚轮翻页 · 点击卡片查看详细数值对比"), 22.0, status_y, 0.56, MUTED);
             }
-            let hint = "Esc 返回";
+            let hint = self.language.text("Esc Back","Esc 返回");
             let hw = text_width(hint, 0.56);
             text_c(hint, 458.0 - hw, status_y, 0.56, MUTED);
         }
@@ -2083,9 +2101,9 @@ fn balance_named_profiles_and_import() {
 }
 
 #[cfg(any(test,feature="review"))]
-fn offline(store: Store) -> Hub {
+pub fn offline(store: Store) -> Hub {
     Hub {
-        pending: None,
+        language:crate::localization::Language::SimplifiedChinese, pending: None,
         importing: None,
         import_patch: false,
         queued: None,
@@ -2319,14 +2337,15 @@ fn workshop_sorting_and_glyph_coverage() {
         fontdue::FontSettings::default(),
     )
     .unwrap();
+    let lang=crate::localization::Language::SimplifiedChinese;
     for label in [
         "灯下配置商店",
         "云端商店",
         "本地配置",
         "上传分享",
-        "综合推荐",
-        "最热下载",
-        "最多点赞",
+        lang.text("Featured","综合推荐"),
+        lang.text("Popular","最热下载"),
+        lang.text("Top rated","最多点赞"),
         "最新发布",
         "下载并立即启用",
         "仅保存本地",
@@ -2365,14 +2384,14 @@ fn schema_export_modes() {
 }
 
 #[cfg(feature="review")]
-pub fn review(p:&Profile,local:bool){
+pub fn review(p:&Profile,local:bool,lang:crate::localization::Language){
  let mut h=offline(Store(std::env::temp_dir().join("review23-profiles")));
  h.open=true;
  if local{let _=h.store.save("Valley",p,false);h.refresh_local();}else{
  h.tab=HubTab::Store;
  for (i,title) in ["河谷联防","空白生存","沿岸巡逻"].iter().enumerate(){
  let mut cfg=p.clone();if i==1{cfg.guards.clear()}else if i==2{cfg.guards.retain(|g|!g.zone)}
- h.entries.push(StoreEntry{schema:2,game_version:"v23".into(),is_patch:false,id:i as u32+1,crc:cfg.crc(),title:title.to_string(),author:"Local".into(),desc:"离线验收样例".into(),official:false,downloads:0,likes:0,updated_at:0,stats:cfg.stats()});}
+ h.entries.push(StoreEntry{schema:2,game_version:"v23".into(),is_patch:false,id:i as u32+1,crc:cfg.crc(),title:lang.text(["Valley","Empty","Coast"][i],title).to_string(),author:"Local".into(),desc:lang.text("Offline sample","离线验收样例").into(),official:false,downloads:0,likes:0,updated_at:0,stats:cfg.stats()});}
  }
- h.draw(Vec2::ZERO,p);
+ let mut menu=crate::menu::MenuSystem::new();menu.stack.push(crate::menu::MenuPage::Workshop);h.draw_lobby(Vec2::ZERO,p,&mut menu,lang);
 }

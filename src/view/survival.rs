@@ -25,18 +25,18 @@ pub(super) fn point(b: &Battle, p: Vec2) -> Option<SpawnChoice> {
         })
         .map(SpawnChoice::Point)
 }
-pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache) {
+pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,lang:Language) {
     let round = b.survival.as_ref().unwrap();
     rect(0., 0., WIDTH, HEIGHT, color_u8!(5, 11, 19, 246));
     let panel = Rect::new(10., 12., 198., 246.);
     draw_vgrad_rect(panel, PANEL_TOP, PANEL_BOT);
     draw_hairline_rect(panel, BORDER_GOLD);
     draw_corner_ticks(panel, 5., GOLD);
-    label_shadow("雾汀河谷", 22., 26., 1.45, IVORY);
-    label_shadow("生存模式    /    个人单排", 23., 51., 0.82, GOLD);
+    label_shadow(lang.text("Mist Valley","雾汀河谷"), 22., 26., 1.45, IVORY);
+    label_shadow(lang.text("Survival  /  Solo","生存模式    /    个人单排"), 23., 51., 0.82, GOLD);
     draw_accent_divider(22., 72., 174., BORDER_GOLD);
     label_shadow(
-        &format!("部署倒计时    {:02} s", b.prep_timer.ceil()),
+        &format!("{}    {:02} s",lang.text("Drop in","部署倒计时"), b.prep_timer.ceil()),
         23.,
         84.,
         1.05,
@@ -44,9 +44,9 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache)
     );
     label_shadow(
         if round.online_alive.is_none() {
-            "点击圆点选择落点，确认后出发"
+            lang.text("Choose a dot and confirm","点击圆点选择落点，确认后出发")
         } else {
-            "点击落点，确认后等待其他玩家"
+            lang.text("Choose a dot, confirm and wait","点击落点，确认后等待其他玩家")
         },
         23.,
         171.,
@@ -55,7 +55,7 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache)
     );
     let (ready, total) = b.prep_ready_counts();
     label_shadow(
-        &format!("已确认  {ready} / {total}       红色为富区"),
+        &format!("{} {ready}/{total}    {}",lang.text("Ready","已确认"),lang.text("Red = rich","红色为富区")),
         23.,
         188.,
         0.7,
@@ -63,19 +63,19 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache)
     );
     let mine = b.human_selected_spawn();
     let msg = if b.human().is_none() {
-        "观战席".into()
+        lang.text("Spectator","观战席").into()
     } else if let Some(SpawnChoice::Point(i)) = mine {
         format!(
             "{}    {:02}",
             if b.is_human_prep_ready() {
-                "已确认"
+                lang.text("Ready","已确认")
             } else {
-                "确认出生点"
+                lang.text("Confirm","确认出生点")
             },
             i + 1
         )
     } else {
-        "请点击地图上的圆点".into()
+        lang.text("Pick a drop point","请点击地图上的圆点").into()
     };
     draw_vgrad_rect(
         CONFIRM,

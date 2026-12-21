@@ -1352,6 +1352,7 @@ impl GameAudio {
                 &self.spatial[i * 9 + channel],
                 self.effective_gain() * (1. - dist / e.loudness) * match (i,e.kind) {
                     (9..=19,kind)=> (if kind==WalkStep {0.43}else{0.65})*(0.94+(self.foley_seed&255) as f32*0.00047),
+                    (25,_)=>0.32,
                     (2,_) if board.side()==384=>0.36,
                     _=>0.65,
                 },

@@ -5,7 +5,7 @@ impl OnlineController {
         &mut self,
         pointer: Vec2,
         now: f32,
-        audio: &mut GameAudio,
+        audio: &mut GameAudio,lang:Language,
     ) -> OnlineOutcome {
         if is_mouse_button_pressed(MouseButton::Left)&&Rect::new(110.,20.,80.,18.).contains(pointer){self.leave_all();self.enter(self.selected_skin);return OnlineOutcome::Stay}
         let lan = self.lan.as_mut().unwrap();
@@ -18,7 +18,7 @@ impl OnlineController {
         draw_vgrad_rect(panel, color_u8!(15, 22, 34, 245), color_u8!(9, 14, 24, 252));
         draw_hairline_rect(panel, BORDER_GOLD);
         draw_corner_ticks(panel, 4., GOLD);
-        label_shadow("公网 >",116.,22.,0.78,AQUA);label_shadow("局域网联机", 26., 22., 0.88, GOLD);
+        label_shadow(lang.text("Public >","公网 >"),116.,22.,0.78,AQUA);label_shadow(lang.text("LAN","局域网联机"), 26., 22., 0.88, GOLD);
         let mut button = |x, y, w, text: &str, style, id| {
             let (hit, sfx) = rpg_button(
                 Rect::new(x, y, w, 18.),
@@ -36,16 +36,16 @@ impl OnlineController {
             hit
         };
         if lan.busy() {
-            label_shadow("正在连接房间…", 175., 106., 0.8, AQUA);
-            if button(197., 140., 86., "取消", ButtonStyle::Danger, 9510) || esc {
+            label_shadow(lang.text("Joining...","正在连接房间…"), 175., 106., 0.8, AQUA);
+            if button(197., 140., 86., lang.text("Cancel","取消"), ButtonStyle::Danger, 9510) || esc {
                 lan.cancel(&mut self.client, "已取消连接");
             }
             return OnlineOutcome::Stay;
         }
-        if button(394., 20., 60., "返回", ButtonStyle::Ghost, 9501) || esc {
+        if button(394., 20., 60., lang.text("Back","返回"), ButtonStyle::Ghost, 9501) || esc {
             return OnlineOutcome::ExitToMainMenu;
         }
-        if button(204., 20., 104., "创建房间", ButtonStyle::Hero, 9502) {
+        if button(204., 20., 104., lang.text("Create","创建房间"), ButtonStyle::Hero, 9502) {
             self.editing = TextField::None;
             match lan.host(skin) {
                 Ok(c) => self.client = Some(c),
@@ -53,12 +53,12 @@ impl OnlineController {
             }
             return OnlineOutcome::Stay;
         }
-        if button(317., 20., 68., "刷新", ButtonStyle::Primary, 9503) {
+        if button(317., 20., 68., lang.text("Refresh","刷新"), ButtonStyle::Primary, 9503) {
             lan.scan(true)
         }
         draw_accent_divider(26., 45., 428., BORDER_GOLD);
         label(
-            "附近房间    ·    仅在可信的私有网络中联机",
+            lang.text("Local rooms / Trusted private networks only","附近房间    ·    仅在可信的私有网络中联机"),
             27.,
             53.,
             0.54,
@@ -83,7 +83,7 @@ impl OnlineController {
         }
         if lan.rooms.is_empty() {
             label(
-                "尚未发现房间，请先创建房间或输入房主地址",
+                lang.text("Create a room or enter the host address","尚未发现房间，请先创建房间或输入房主地址"),
                 97.,
                 113.,
                 0.64,
@@ -101,26 +101,26 @@ impl OnlineController {
             .enumerate()
         {
             let y = 70. + i as f32 * 22.;
-            label(&format!("灯下 {}", r.code), 28., y + 4., 0.6, GOLD);
+            label(&format!("LAN {}", r.code), 28., y + 4., 0.6, GOLD);
             label(&r.addr.to_string(), 104., y + 4., 0.54, IVORY);
             label(
-                &format!("{}/{} 人", r.humans, r.capacity),
+                &format!("{}/{}", r.humans, r.capacity),
                 255.,
                 y + 4.,
                 0.55,
                 AQUA,
             );
             let status = if !r.compatible {
-                "版本不同"
+                lang.text("Mismatch","版本不同")
             } else if r.playing {
-                "对局中"
+                lang.text("Playing","对局中")
             } else if r.issue().is_some() {
-                "已满"
+                lang.text("Full","已满")
             } else {
-                "等待中"
+                lang.text("Lobby","等待中")
             };
             label(status, 310., y + 4., 0.52, MUTED);
-            if button(382., y, 72., "加入", ButtonStyle::Primary, 9520 + i as u64) {
+            if button(382., y, 72., lang.text("Join","加入"), ButtonStyle::Primary, 9520 + i as u64) {
                 self.editing = TextField::None;
                 match lan.join(&r, skin) {
                     Ok(c) => self.client = Some(c),
@@ -131,7 +131,7 @@ impl OnlineController {
         }
         draw_accent_divider(26., 183., 428., HAIRLINE);
         label(
-            "房主 IPv4 地址    ·    端口可省略，例如 192.168.1.8:7778",
+            lang.text("Host IPv4 / optional port (192.168.1.8:7778)","房主 IPv4 地址    ·    端口可省略，例如 192.168.1.8:7778"),
             27.,
             190.,
             0.53,
@@ -146,7 +146,7 @@ impl OnlineController {
             }
         }
         draw_text_input_box(input, &lan.input, self.editing == TextField::LanAddr, now);
-        if button(326., 205., 128., "直接加入", ButtonStyle::Primary, 9506) {
+        if button(326., 205., 128., lang.text("Direct join","直接加入"), ButtonStyle::Primary, 9506) {
             if let Err(e) = lan.direct(skin) {
                 lan.message = e
             }

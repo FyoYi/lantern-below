@@ -58,6 +58,7 @@ pub enum Footstep {
 pub struct HeroAnimation {
     clip: Clip,
     elapsed_ms: f32,
+    stage_seconds:f32,
     airborne: bool,
     land_ms: f32,
     backpedaling: bool,
@@ -87,6 +88,7 @@ impl HeroAnimation {
         airborne: bool,
         backpedaling: bool,
     ) -> Option<Footstep> {
+        self.stage_seconds=(self.stage_seconds+dt)%3.8;
         self.backpedaling = moving && backpedaling;
         let speed_mult = if self.backpedaling && running { 1.32 } else { 1.0 };
         let dt_ms = dt * 1000.0 * speed_mult;
@@ -164,6 +166,8 @@ impl HeroAnimation {
         }
     }
 
+    #[cfg(feature="client")]
+    pub fn blink(&self)->bool{self.clip==Clip::Idle && (1.63..1.76).contains(&self.stage_seconds)}
     pub fn frame(&self) -> HeroFrame {
         if self.airborne {
             return HeroFrame {

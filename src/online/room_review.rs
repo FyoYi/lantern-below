@@ -6,6 +6,7 @@ pub async fn exercise_room(port: u16, out: &str, post: impl Fn(u32, usize, isize
     let art = HeroArt::load();
     let mut p = crate::profile::Profile::legacy();
     p.guards = crate::editor::combat::guards::defaults(&crate::editor::delta::map().board, 71);
+    p.guards[0].name = "松塔".into();
     let crc = p.crc();
     let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
     let mut host = OnlineController::new(HeroSkin::Default);
@@ -77,7 +78,7 @@ pub async fn exercise_room(port: u16, out: &str, post: impl Fn(u32, usize, isize
                 .download
                 .profile
                 .as_ref()
-                .is_some_and(|p| p.crc() == crc)
+                .is_some_and(|p| p.crc() == crc && p.guards[0].name == "松塔")
     );
     assert!(lobby!(guest).config.survival);
     click!(host, 420., 44.);

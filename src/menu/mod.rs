@@ -1,4 +1,5 @@
 pub mod backdrop;
+pub mod nav;
 mod codex_stats;
 pub mod config;
 pub mod pages;
@@ -74,6 +75,8 @@ pub enum MenuPage {
     Solo,
     Multiplayer,
     MainMenu,
+    Character,
+    Workshop,
     Pause(PauseContext),
     Settings,
     Deployments,
@@ -298,7 +301,7 @@ impl MenuSystem {
 
     pub fn draw_and_update(
         &mut self,
-        ctx: FrameMenuContext<'_>,
+        mut ctx: FrameMenuContext<'_>,
         settings: &mut AppSettings,
     ) -> (MenuCommand, Vec<UiSfx>) {
         let mut sfx_queue = Vec::new();
@@ -306,6 +309,12 @@ impl MenuSystem {
         self.hover.begin_frame();
 
         let has_confirm = self.stack.has_confirm();
+        let page=self.stack.top();
+        self.character=page==Some(MenuPage::Character);
+        let chrome=self.stack.from_lobby()&&matches!(page,Some(MenuPage::MainMenu|MenuPage::Character|MenuPage::Codex|MenuPage::Settings|MenuPage::Deployments|MenuPage::Guide|MenuPage::Stats|MenuPage::Workshop));
+        let inset=chrome&&!matches!(page,Some(MenuPage::MainMenu|MenuPage::Character|MenuPage::Workshop));
+        let physical=ctx.pointer;
+        if inset{ctx.pointer=nav::body(physical);}
         let raw_click = is_mouse_button_pressed(MouseButton::Left);
         let raw_down = is_mouse_button_down(MouseButton::Left);
         let raw_esc = ctx.esc_allowed && is_key_pressed(KeyCode::Escape);
@@ -520,7 +529,8 @@ impl MenuSystem {
                     }
                 }
             }
-            Some(MenuPage::MainMenu) => {
+            Some(MenuPage::Workshop)=>{if !has_confirm{command=MenuCommand::Hub;}},
+            Some(MenuPage::MainMenu|MenuPage::Character) => {
 
                 command = self.draw_main_menu(
                     ctx.pointer,
@@ -623,6 +633,13 @@ impl MenuSystem {
             None => {}
         }
 
+        if inset{nav::end();ctx.pointer=physical;}
+        if chrome && let Some(i)=nav::header(page.unwrap(),physical,settings.language,page_click && open_t>0.3 && self.settings_state.listening.is_none() && !self.stack.has_confirm()){
+            command=self.go(i);
+            sfx_queue.push(UiSfx::Click);
+        }
+        if matches!(command,MenuCommand::Hub)&&self.stack.from_lobby(){self.stack.navigate(MenuPage::Workshop);}
+        self.character=self.stack.top()==Some(MenuPage::Character);
         if let Some((action, modal, ct)) = self.stack.confirm {
             let (res, csfx) = modal.draw_and_update(
                 settings.language,
@@ -705,7 +722,7 @@ impl MenuSystem {
             if hit{sfx_queue.push(UiSfx::Click);}hit
         };
         if self.character{
-            if btn(12.,12.,80.,20.,tr("< LOBBY","< 返回大厅"),false,1)||esc_pressed{self.character=false;self.naming=false;}
+            if esc_pressed&&self.naming{self.naming=false;}else if btn(12.,32.,80.,20.,tr("< BACK","< 返回"),false,1)||esc_pressed{self.stack.pop();self.character=false;self.naming=false;}
             for (i,&skin) in crate::hero::HeroSkin::ALL.iter().enumerate(){
                 if btn(42.,55.+i as f32*32.,105.,29.,skin.label(language),self.skin==skin,2)||(click&&Rect::new(9.,55.+i as f32*32.,33.,29.).contains(pointer)){self.skin=skin;}
             }
@@ -721,18 +738,8 @@ impl MenuSystem {
             }
             return MenuCommand::None
         }
-        draw_rectangle(0.,0.,480.,30.,color_u8!(7,14,23,229));
-        draw_rectangle(11.,9.,8.,12.,GOLD);draw_rectangle(9.,7.,12.,2.,IVORY);draw_rectangle(9.,21.,12.,2.,IVORY);
-        label_shadow(tr("LANTERN BELOW","灯下遗迹"),26.,8.,0.83,GOLD);
         let count=crate::editor::combat::guards::total(&crate::profile::local());
         if btn(10.,34.,129.,17.,&format!("{}  ·  {} {}",self.profile_name,tr("Guards","守卫"),count),false,5){return MenuCommand::Hub}
-        let mut x=114.;
-        for (i,(en,zh,w)) in NAV_ITEMS.into_iter().enumerate(){
-            let name=tr(en,zh);
-            if btn(x,3.,w,24.,name,i==0,i as u64){match i{
-                1=>self.character=true,2=>self.stack.push(MenuPage::Codex),3=>return MenuCommand::Hub,4=>self.stack.push(MenuPage::Deployments),5=>self.stack.push(MenuPage::Stats),6=>self.stack.push(MenuPage::Guide),7=>self.stack.push(MenuPage::Settings),8=>self.stack.open_confirm(ConfirmAction::QuitGame),_=>{}
-            }}x+=w+1.;
-        }
         if esc_pressed{self.stack.open_confirm(ConfirmAction::QuitGame)}
         if btn(13.,162.,63.,19.,tr("Solo","单人"),!self.multi,11){self.multi=false;}
         if btn(78.,162.,63.,19.,tr("Online","多人"),self.multi,12){self.multi=true;}

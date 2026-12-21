@@ -1,2 +1,11 @@
-panicked at C:\Users\Fyoyi\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\quad-snd-0.2.8\src\wasapi_snd.rs:85:5:
-GetDefaultAudioEndPoint failed
+review23
+WASAPI: no default output, using silent mixer
+
+peak_working_set_bytes 1685725184 peak_pagefile_bytes 1619972096
+render exit 0
+
+solo_menu + loopback
+WASAPI: no default output, using silent mixer
+
+peak_working_set_bytes 2275573760 peak_pagefile_bytes 2187837440
+render exit 0

@@ -315,9 +315,10 @@ impl Service {
                 e.schema = schema;
                 e.is_patch = patch;
                 let new_crc = profile.crc();
-                if e.crc != new_crc {
+                let stats = profile.stats();
+                if e.crc != new_crc || e.stats != stats {
                     e.crc = new_crc;
-                    e.stats = profile.stats();
+                    e.stats = stats;
                     migrated = true;
                 }
                 true
@@ -1332,6 +1333,14 @@ mod tests {
         svc2.workshop_dir = dir.join("workshop");
         svc2.load_workshop();
         assert_eq!(svc2.workshop.entries.len(), 1);
+        let expected = custom.stats();
+        assert!(expected.posts + expected.paths > 0);
+        svc2.workshop.entries[0].stats.posts = 0;
+        svc2.workshop.entries[0].stats.paths = 0;
+        svc2.save_workshop_index().unwrap();
+        svc2.load_workshop();
+        assert_eq!(svc2.workshop.entries[0].stats, expected);
+        assert_eq!(svc2.workshop.entries[0].crc, expected_crc);
         assert_eq!(svc2.workshop.entries[0].downloads, 1);
         assert_eq!(svc2.workshop.entries[0].likes, 1);
 

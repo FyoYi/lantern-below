@@ -1,0 +1,6 @@
+Windows Job process memory limit 1073741824
+profile D094E202 raw=23950 compressed=4331
+v23 synchronized 16 humans all ready
+tick=724 players=15 guards=20 snapshot=2210 bytes
+returned and left
+peak_working_set_bytes 61779968 peak_pagefile_bytes 55410688

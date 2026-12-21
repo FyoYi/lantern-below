@@ -48,3 +48,7 @@ fontdue = "0.9"
 [[example]]
 name="review23"
 required-features=["review"]
+
+# Windows headless output fallback. Upstream 0.2.8 asserts on a missing default endpoint.
+[patch.crates-io]
+quad-snd = { path = "vendor/quad-snd" }

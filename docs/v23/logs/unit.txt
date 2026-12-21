@@ -1,30 +1,51 @@
 Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 26.66s
-     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.88s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/83bf9711ced2dc39\out\lantern_below-83bf9711ced2dc39.exe)
 
-running 52 tests
+running 66 tests
+test attachments::tests::category_replacement_and_locks ... ok
 test audio::tests::all_embedded_wav_assets_match_quad_snd_native_pcm_format ... ok
 test audio::tests::synthesized_crossbow_wavs_match_quad_snd_native_pcm_format ... ok
 test audio::tests::synthesized_feedback_wavs_match_quad_snd_native_pcm_format ... ok
 test audio::tests::synthesized_grenade_wavs_match_quad_snd_native_pcm_format ... ok
 test audio::tests::valley_alarm_stages ... ok
+test audio::valley_audio_baseline ... ok
 test authority::valley_private_warning_and_furniture_snapshot ... ok
 test client_app::navigation_rules_restore_editor_or_main ... ok
+test editor::combat::facility::training_facility::acoustic ... ok
+test editor::combat::facility::training_facility::armor_and_windows ... ok
 test editor::combat::facility::training_facility::navigation_supply ... ok
-test editor::combat::guards::tests::guard_break_contact_and_inventory ... ok
-test editor::combat::guards::tests::patrol_live_fire ... ok
+test editor::combat::guards::tests::guard_break_contact_and_inventory ... first guard round 240
+warning [1, 2, 3, 4], disengaged outside route, returned to waypoint, magazine 30->29, dropped [Some(29)] + 60
+ok
+test editor::combat::guards::tests::patrol_live_fire ... killed at tick 439
+ok
 test editor::combat::guards::tests::storm_neutral ... ok
-test editor::combat::guards::tests::threshold_search_and_loot ... ok
+test editor::combat::guards::tests::threshold_search_and_loot ... heard step, opened IVec2(31, 43), entered, closed behind patrol
+return crossing reopened and closed threshold
+ok
+test editor::combat::guards::tests::v23_cover_radio_consumption_and_disengage ... Frag: wall occlusion, single radio + pulse, throw 2 -> 1, interrupted by movement and hit, both contacts expired at 8 s
+Smoke: wall occlusion, single radio + pulse, throw 2 -> 1, interrupted by movement and hit, both contacts expired at 8 s
+Incendiary: wall occlusion, single radio + pulse, throw 2 -> 1, interrupted by movement and hit, both contacts expired at 8 s
+ok
 test editor::combat::guards::tests::v23_equipment_spending_and_loot ... ok
 test editor::combat::guards::tests::v23_geometry_load_and_contacts ... ok
+test editor::combat::guards::tests::v23_pickup_damage_is_personal ... Carbine picked up via slot_inventory: guard 1500 / player 1000
+ok
+test editor::combat::guards::tests::v23_two_humans_route_spacing_and_live_switch ... ok
 test editor::combat::guards::tests::valley_guard_house_routes ... ok
 test editor::combat::guards::tests::valley_guard_pair ... ok
 test editor::combat::guards::tests::watch_memory_and_reset ... ok
 test editor::preset::tests::author_role_round_trips_in_preset ... ok
 test editor::preset::tests::fog_setting_round_trips_and_v2_remains_compatible ... ok
-test editor::preset::tests::ruins_valley_saves ... ok
+test editor::preset::tests::ruins_valley_saves ... SAVE 193 bytes 38026
+SAVE 384 bytes 148305
+ok
 test editor::preset::tests::v4_preserves_custom_shape_obstacles_and_eight_spawns ... ok
 test editor::preset::tests::versioned_deployments_keep_equipment_and_reject_incomplete_slots ... ok
+test game::tests::attachment_hot_change_and_full_bag ... ok
+test game::tests::shotgun_pellets_spread_directly_from_muzzle_and_respect_barrel_cover ... ok
+test gun_menu::attachment_menu_click_cancel_apply_and_share ... ok
 test hub::balance_named_profiles_and_import ... ok
 test hub::balance_share_cancel_collision_and_failure ... ok
 test hub::navigation_alert_queue_and_focus ... ok
@@ -38,8 +59,30 @@ test menu::navigation_returns_to_origin ... ok
 test menu::navigation_solo_cards ... ok
 test net::directory::tests::server_rooms_rejects_short_invalid_and_excess_queries ... ok
 test net::directory::tests::server_rooms_snapshot_retry_and_reordering ... ok
-test net::lan::browser::tests::v23_lan_full_roster ... ok
-test online::navigation_lan_loopback_overlay ... ok
+test net::lan::browser::tests::v23_lan_full_roster ... [room C3RR] created by Host (127.0.0.1:64882)
+[room C3RR] Human1 (127.0.0.1:64883) joined slot 1
+[room C3RR] Human2 (127.0.0.1:64884) joined slot 2
+[room C3RR] Human3 (127.0.0.1:64885) joined slot 3
+[room C3RR] Human4 (127.0.0.1:64886) joined slot 4
+[room C3RR] Human5 (127.0.0.1:64887) joined slot 5
+[room C3RR] Human6 (127.0.0.1:64888) joined slot 6
+[room C3RR] Human7 (127.0.0.1:64889) joined slot 7
+[room C3RR] Human8 (127.0.0.1:64890) joined slot 8
+[room C3RR] Human9 (127.0.0.1:64891) joined slot 9
+[room C3RR] Human10 (127.0.0.1:64892) joined slot 10
+[room C3RR] Human11 (127.0.0.1:64893) joined slot 11
+[room C3RR] Human12 (127.0.0.1:64894) joined slot 12
+[room C3RR] Human13 (127.0.0.1:64895) joined slot 13
+[room C3RR] Human14 (127.0.0.1:64896) joined slot 14
+[room C3RR] Human15 (127.0.0.1:64897) joined slot 15
+[room C3RR] match started (16 humans + 0 bots, seed=12303151137777044043)
+LAN v23 16 humans + 20 guards, profile F29400B7, host-only live debug
+[room C3RR] returned to lobby
+ok
+test net::protocol::parity_tests::server_authoritative_wire_preserves_every_attachment_combination ... ok
+test online::navigation_lan_loopback_overlay ... [room QHES] created by Host (127.0.0.1:51617)
+[room QHES] Guest4 (127.0.0.1:51619) joined slot 3
+ok
 test online::room_page::tests::server_rooms_menu_layout_and_pinned_selection ... ok
 test online::room_page::tests::server_rooms_menu_switch_and_exit ... ok
 test pixel_text::tests::cjk_font_params_single_atlas_bucket_and_exact_logical_size ... ok
@@ -47,13 +90,26 @@ test profile::backup_guard ... ok
 test profile::balance_profile_roundtrip ... ok
 test profile::compressed_frame_integrity ... ok
 test profile::frost_v9_active_and_share_migration ... ok
-test profile::gun_lab_profiles ... ok
+test profile::gun_lab_profiles ... v11 12470 v12 14991 compressed 3494
+ok
 test profile::legacy_rate_and_embedded_data ... ok
 test profile::patch_tracks_new_defaults_and_scope ... ok
 test profile::schema_safety ... ok
-test transfer::tests::workshop_patch_roundtrip ... ok
-test transfer::tests::workshop_store_upload_list_download_like_and_admin ... ok
-test transfer::tests::workshop_v9_entry_migration_preserves_likes_and_official ... ok
+test transfer::tests::workshop_patch_roundtrip ... [room BAEZ] created by Host (127.0.0.1:51627)
+[room BAEZ] Guest2 (127.0.0.1:51629) joined slot 1
+room patch host/server/member=9D919F5A restored=260D2696
+ok
+test transfer::tests::workshop_store_upload_list_download_like_and_admin ... [room FN3A] created by Host (127.0.0.1:51644)
+[room FN3A] Guest2 (127.0.0.1:51646) joined slot 1
+room full host/server/member=9D919F5A restored=260D2696
+ok
+test transfer::tests::workshop_v9_entry_migration_preserves_likes_and_official ... [room KGN2] created by Host (127.0.0.1:51659)
+[room KGN2] Guest2 (127.0.0.1:51661) joined slot 1
+room v9 host/server/member=52863A92 restored=260D2696
+ok
+test view::atlas::valley_map_toggle ... ok
 test view::valley::survival_lamp_and_canopy ... ok
+test weapon::balance_slash_edges ... ok
+test weapon_art::attachment_offscreen_layers ... ok
 
-test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 353 filtered out; finished in 10.71s
+test result: ok. 66 passed; 0 failed; 0 ignored; 0 measured; 342 filtered out; finished in 15.90s

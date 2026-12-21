@@ -21,6 +21,8 @@ use std::{
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct ProfileStats {
     #[serde(default)] pub guards:u8,
+    #[serde(default)] pub posts:u8,
+    #[serde(default)] pub paths:u8,
     pub max_hp: f32,
     pub armor_dur: u32,
     pub armor_dr: [u8; 3],
@@ -61,6 +63,18 @@ fn guns() -> impl Iterator<Item = Gun> {
     [Gun::Carbine, Gun::Shotgun, Gun::Crossbow]
         .into_iter()
         .chain((0..crate::weapon::FIREARMS.len()).map(Gun::Catalog))
+}
+// Keep the canonical bytes and CRC of v23 plans authored before naming.
+fn guard_json(posts:&[Post])->J {
+    let mut value=J::parse(&serde_json::to_string(posts).unwrap()).unwrap();
+    if let J::Array(records)=&mut value {
+        for record in records {
+            if let J::Object(fields)=record {
+                fields.retain(|(key,v)|key!="name"||!matches!(v,J::String(name) if name.is_empty()));
+            }
+        }
+    }
+    value
 }
 pub const LIMIT: usize = 65536;
 pub const WIRE: usize = 24576;
@@ -201,7 +215,7 @@ impl Profile {
         ];
 
         if !self.guards.is_empty(){
-            fields.push(("guards".into(),J::parse(&serde_json::to_string(&self.guards).unwrap()).unwrap()));
+            fields.push(("guards".into(),guard_json(&self.guards)));
         }
         for g in guns() {
             fields.push((gun_json_filename(g), t.gun_mut(g).to_json()));
@@ -281,7 +295,7 @@ impl Profile {
             ),
         ];
         if !self.guards.is_empty(){
-            fields.push(("guards".into(),J::parse(&serde_json::to_string(&self.guards).unwrap()).unwrap()));
+            fields.push(("guards".into(),guard_json(&self.guards)));
         }
         for g in guns() {
             fields.push((
@@ -326,6 +340,7 @@ impl Profile {
             .map(|idx| t.gun_mut(Gun::Catalog(idx))[Field::Damage])
             .unwrap_or(95.0);
         ProfileStats {
+            posts:self.guards.iter().filter(|p|p.zone).count() as u8,paths:self.guards.iter().filter(|p|!p.zone).count() as u8,
             guards: guards::total(&self.guards) as u8, max_hp: self.combat.max_hp,
             armor_dur: self.combat.armor_durability_points[2],
             armor_dr: [

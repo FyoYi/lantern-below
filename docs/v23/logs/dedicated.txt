@@ -1,8 +1,8 @@
 Windows Job process memory limit 1073741824
 
 running 1 test
-dedicated=Some(45719) seed=16641530565428581426 point=16 seat=0 cover=IVec2(164, 125)
-before turn [(0, 5264.0, 4016.0, 128), (1, 5136.0, 4016.0, 64), (16, 1368.397, 400.0, 0), (17, 1301.2985, 400.0, 0)]
+dedicated=Some(45719) seed=5679161075882217980 point=8 seat=0 cover=IVec2(165, 125)
+before turn [(0, 5296.0, 4016.0, 128), (1, 5168.0, 4016.0, 64), (16, 1369.497, 400.0, 0), (17, 1302.3984, 400.0, 0)]
 v23 late spectator + follow, reveal tick 140, hidden again after 120 ticks
 water reached
 hidden
@@ -10,9 +10,9 @@ deep water enemy omitted and restored, oxygen=0.94999933
 v23 viewer=0 drowning: one environmental death, no killer, winner=Some(1)
 v23 viewer=1 drowning: one environmental death, no killer, winner=Some(1)
 rematch cleared plan, inventory, effects and marks
-round two medicine Med(Bandage, 3) pickup/full HP/drop with duplicate packets
+round two medicine Med(Kit, 1) pickup/full HP/drop with duplicate packets
 test net::lan::browser::tests::grass_loopback ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 404 filtered out; finished in 28.41s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 407 filtered out; finished in 28.14s
 
-peak_working_set_bytes 43401216 peak_pagefile_bytes 37326848
+peak_working_set_bytes 43442176 peak_pagefile_bytes 37404672

@@ -5256,7 +5256,7 @@ fn draw_respawn_overlay(
     minimap_cache: &mut MinimapCache,
 ) {
     if b.survival.is_some() {
-        return survival::deploy(game, b, pointer, minimap_cache);
+        return survival::deploy(game, b, pointer, minimap_cache,lang);
     }
     if b.rules.play_mode == PlayMode::ControlPoint {
         draw_shop_overlay(b, remaining, weapons, lang, pointer, time);

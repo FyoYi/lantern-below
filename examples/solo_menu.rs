@@ -55,7 +55,7 @@ async fn main() {
         ("gemini", 72, 101),
         ("nickname", 389, 152),
         ("typed", 0, 0),
-        ("character-back", 44, 20),
+        ("character-back", 44, 42),
         ("solo", 70, 201),
         ("kiln", 70, 123),
         ("training", 70, 180),
@@ -160,28 +160,118 @@ async fn main() {
         .unwrap();
     }
 
+    #[cfg(feature = "review")]
+    {
+        use MenuPage::*;
+        let mut shop = hub::offline(profile::Store(
+            std::env::temp_dir().join("review23-profiles"),
+        ));
+        let mut trace = String::new();
+        for (x, y, want) in [
+            (166, 13, Character),
+            (207, 13, Codex),
+            (259, 13, Workshop),
+            (312, 13, Deployments),
+            (358, 13, Stats),
+            (388, 13, Guide),
+            (422, 13, Settings),
+            (0, 0, Guide),
+            (0, 0, Stats),
+            (0, 0, Deployments),
+            (0, 0, Workshop),
+            (0, 0, Codex),
+            (0, 0, Character),
+            (44, 42, MainMenu),
+        ] {
+            let prev = menu.stack.top().unwrap();
+            if x == 0 {
+                post(256, 27, 0x10001);
+            } else {
+                post(513, 0, 0);
+            }
+            next_frame().await;
+            set_camera(&camera);
+            let pointer = vec2(x as f32, y as f32);
+            if prev == Workshop {
+                shop.open = true;
+                shop.draw_lobby(pointer, &p, &mut menu, settings.language);
+            } else {
+                menu.draw_and_update(
+                    FrameMenuContext {
+                        dt: 1.,
+                        pointer,
+                        esc_allowed: true,
+                        weapons: &weapons,
+                        gear: &gear,
+                        tuning: &p.tuning,
+                        profiles: &p.weapons,
+                        stats: Default::default(),
+                    },
+                    &mut settings,
+                );
+            }
+            assert_eq!(menu.stack.top(), Some(want), "from {prev:?} at {pointer:?}");
+            trace += &format!("{prev:?} -> {want:?} ({x},{y})\n");
+            if x == 0 {
+                post(257, 27, 0xc0010001u32 as isize);
+            } else {
+                post(514, 0, 0);
+            }
+            set_default_camera();
+            next_frame().await;
+        }
+        std::fs::write(format!("{out}/navigation.ok"), trace).unwrap();
+    }
+
     let mut dev = gun_menu::Menu::new(p.tuning, settings.language);
     dev.open_developer(p.tuning, &p.weapons, p.targets);
     let mut saved = false;
     for (step, x, y) in [
         ("open", 125, 34),
         ("example", 107, 96),
+        ("groups", 105, 46),
+        ("next-page", 104, 232),
+        ("choose-path", 120, 212),
         ("clear", 180, 96),
         ("discard", 105, 246),
+        ("reset-view", 190, 32),
         ("new", 36, 32),
         ("a", 399, 189),
         ("b", 420, 189),
         ("c", 420, 212),
         ("d", 399, 212),
+        ("rename", 105, 63),
+        ("enter-name", 0, 0),
+        ("ok-name", 30, 144),
+        ("add", 152, 79),
+        ("add-again", 152, 79),
+        ("members", 68, 79),
+        ("select-first", 60, 68),
+        ("skin", 32, 112),
+        ("apply", 35, 94),
         ("save", 28, 246),
         ("clear-again", 180, 96),
         ("restore", 105, 246),
         ("return", 176, 246),
     ] {
-        post(513, 0, 0);
+        if step == "enter-name" {
+            for c in "Pine".bytes() {
+                post(258, c as usize, 1);
+            }
+        } else {
+            post(513, 0, 0);
+        }
         next_frame().await;
         let event = dev.update(vec2(x as f32, y as f32), p.tuning, p.targets, &p.weapons);
         match step {
+            "groups" => assert_eq!(dev.guards.as_ref().unwrap().list, Some(false)),
+            "choose-path" => {
+                let d = dev.guards.as_ref().unwrap();
+                assert!(!d.posts[d.group].zone);
+            }
+            "members" => assert_eq!(dev.guards.as_ref().unwrap().list, Some(true)),
+            "select-first" => assert_eq!(dev.guards.as_ref().unwrap().member, 0),
+            "ok-name" => assert_eq!(dev.guards.as_ref().unwrap().posts[0].name, "Pine"),
             "open" => assert!(dev.guards.is_some()),
             "example" => assert!(!dev.guards.as_ref().unwrap().posts.is_empty()),
             "clear" | "clear-again" | "discard" => {
@@ -200,6 +290,18 @@ async fn main() {
                 store.save("Review", &current, false).unwrap();
                 let q = store.select("Review").unwrap();
                 assert_eq!(q.crc(), current.crc());
+                assert_eq!(q.guards[0].name, "Pine");
+                assert_eq!(q.guards[0].members.len(), 3);
+                assert!(q.guards[0].members.iter().all(|m| m.skin == 1));
+                assert_eq!(
+                    (q.stats().guards, q.stats().posts, q.stats().paths),
+                    (3, 1, 0)
+                );
+                std::fs::write(
+                    format!("{out}/named.ok"),
+                    format!("Pine 3 members, skin 1, crc {:08X}", q.crc()),
+                )
+                .unwrap();
                 profile::set_local(q.guards);
                 saved = true;
             }

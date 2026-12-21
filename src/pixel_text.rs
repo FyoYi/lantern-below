@@ -2,12 +2,11 @@ use macroquad::prelude::*;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
-    sync::OnceLock,
 };
 
 thread_local! {
     static RASTER_SCALE: Cell<f32> = const { Cell::new(1.0) };
-    static SEEN_GLYPHS: RefCell<HashSet<(char, u16)>> = RefCell::new(HashSet::new());
+    static PAGES: RefCell<Vec<GlyphPage>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Target physical glyph raster height in pixels.
@@ -24,14 +23,38 @@ pub(crate) fn raster_scale() -> f32 {
     RASTER_SCALE.get()
 }
 
-fn cjk_font() -> &'static Font {
-    static FONT: OnceLock<Font> = OnceLock::new();
-    FONT.get_or_init(|| {
-        let mut font =
-            load_ttf_font_from_bytes(include_bytes!("../assets/fonts/lantern-ui-sc.ttf"))
-                .expect("embedded Chinese UI font");
-        font.set_filter(FilterMode::Linear);
-        font
+// Keep each page well below a 1024px atlas, including Macroquad's preloaded
+// ASCII cache. A page owns complete labels so kerning and metrics stay intact.
+struct GlyphPage {
+    font: Font,
+    glyphs: HashSet<(char, u16)>,
+}
+fn cjk_font(text: &str, size: u16) -> Font {
+    PAGES.with_borrow_mut(|pages| {
+        let keys = || text.chars().map(|c| (c, size));
+        if let Some(p) = pages.iter().find(|p| keys().all(|c| p.glyphs.contains(&c))) {
+            return p.font.clone();
+        }
+        unsafe {
+            get_internal_gl().flush();
+        }
+        let n = text.chars().count();
+        if pages.last().is_none_or(|p| p.glyphs.len() + n > 430) {
+            if pages.len() == 6 {
+                pages.remove(0);
+            }
+            let mut font =
+                load_ttf_font_from_bytes(include_bytes!("../assets/fonts/lantern-ui-sc.ttf"))
+                    .expect("embedded Chinese UI font");
+            font.set_filter(FilterMode::Linear);
+            pages.push(GlyphPage {
+                font,
+                glyphs: HashSet::new(),
+            });
+        }
+        let p = pages.last_mut().unwrap();
+        p.glyphs.extend(keys());
+        p.font.clone()
     })
 }
 
@@ -47,32 +70,12 @@ fn cjk_font_params(scale: f32, dpi: f32) -> (u16, f32) {
     (font_size, font_scale)
 }
 
-fn flush_before_new_glyphs(text: &str, font_size: u16) {
-    let needs_flush = SEEN_GLYPHS.with(|seen| {
-        let mut seen = seen.borrow_mut();
-        let mut added = false;
-        for ch in text.chars() {
-            if seen.insert((ch, font_size)) {
-                added = true;
-            }
-        }
-        added
-    });
-    if needs_flush {
-        // Flush already-queued quads before Macroquad potentially resizes the
-        // font atlas and deletes the previous GL texture ID mid-frame.
-        unsafe {
-            get_internal_gl().flush();
-        }
-    }
-}
-
-fn cjk_metrics(text: &str, scale: f32) -> (u16, f32, TextDimensions) {
+fn cjk_metrics(text: &str, scale: f32) -> (u16, f32, TextDimensions, Font) {
     let dpi = miniquad::window::dpi_scale();
     let (size, font_scale) = cjk_font_params(scale, dpi);
-    flush_before_new_glyphs(text, size);
-    let dimensions = measure_text(text, Some(cjk_font()), size, font_scale);
-    (size, font_scale, dimensions)
+    let font = cjk_font(text, size);
+    let dimensions = measure_text(text, Some(&font), size, font_scale);
+    (size, font_scale, dimensions, font)
 }
 
 pub fn width(text: &str, scale: f32) -> f32 {
@@ -104,7 +107,7 @@ pub fn label_shadow(text: &str, x: f32, y: f32, scale: f32, color: Color) {
 
 pub fn label(text: &str, x: f32, y: f32, scale: f32, color: Color) {
     if has_cjk(text) {
-        let (font_size, font_scale, dimensions) = cjk_metrics(text, scale);
+        let (font_size, font_scale, dimensions, font) = cjk_metrics(text, scale);
         let snap = RASTER_SCALE.get().max(1.0);
         let align = |point: f32| (point * snap).round() / snap;
         draw_text_ex(
@@ -112,7 +115,7 @@ pub fn label(text: &str, x: f32, y: f32, scale: f32, color: Color) {
             align(x),
             align(y + dimensions.offset_y),
             TextParams {
-                font: Some(cjk_font()),
+                font: Some(&font),
                 font_size,
                 font_scale,
                 color,

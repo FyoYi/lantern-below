@@ -18,36 +18,36 @@ fn row(panel: Rect, i: usize) -> Rect {
     )
 }
 
-fn details(r: &Entry) -> (String, String, &'static str) {
+fn details(r: &Entry,lang:Language) -> (String, String, &'static str) {
     let mode = if r.survival {
-        "生存"
+        lang.text("Survival","生存")
     } else if r.control_point {
-        "据点"
+        lang.text("Control","据点")
     } else {
-        "团队死斗"
+        lang.text("TDM","团队死斗")
     };
     let map = if r.survival {
-        "雾汀河谷".to_owned()
+        lang.text("Valley","雾汀河谷").to_owned()
     } else if r.custom {
-        "自定义".to_owned()
+        lang.text("Custom","自定义").to_owned()
     } else {
-        format!("随机{}人图", r.map_players)
+        format!("{} {}",lang.text("Random","随机"), r.map_players)
     };
     let title = format!("{}  {}  · {}  {}", r.code,r.host, mode, map);
     let counts = format!(
-        "真人 {}/{}   玩家 {}   观战 {}   AI {}",
+        "{} {}/{}   {} {}   {} {}   AI {}",lang.text("Seats","真人"),
         u16::from(r.players) + u16::from(r.spectators),
         r.capacity,
-        r.players,
-        r.spectators,
+        lang.text("Play","玩家"),r.players,
+        lang.text("Watch","观战"),r.spectators,
         r.bots
     );
     let tag = match r.state {
-        State::Open => "等待 · 加入",
-        State::Full => "席位已满",
-        State::HumanLimit => "真人已满",
-        State::Playing => "对战 · 观战",
-        State::Finished => "结算中",
+        State::Open => lang.text("Join","等待 · 加入"),
+        State::Full => lang.text("Full","席位已满"),
+        State::HumanLimit => lang.text("Full","真人已满"),
+        State::Playing => lang.text("Watch","对战 · 观战"),
+        State::Finished => lang.text("Ended","结算中"),
     };
     (title, counts, tag)
 }
@@ -98,7 +98,7 @@ impl RoomPage {
         panel: Rect,
         pointer: Vec2,
         click: bool,
-        hover: &mut UiHoverTracker,
+        hover: &mut UiHoverTracker,lang:Language,
     ) -> Option<String> {
         let x = panel.x + 8.;
         let y = panel.bottom() - 34.;
@@ -133,11 +133,11 @@ impl RoomPage {
         draw_accent_divider(x, panel.y + 21., panel.w - 16., HAIRLINE);
         if rooms.is_empty() {
             let msg = match status {
-                Status::Connecting => "正在连接服务器…",
-                Status::Offline => "连接已断开，正在重试",
-                Status::Loading => "正在查询房间…",
-                Status::Ready => "当前没有房间，可在左侧创建",
-                Status::Timeout => "列表超时，服务器可能不支持房间列表",
+                Status::Connecting => lang.text("Connecting...","正在连接服务器…"),
+                Status::Offline => lang.text("Reconnecting...","连接已断开，正在重试"),
+                Status::Loading => lang.text("Searching...","正在查询房间…"),
+                Status::Ready => lang.text("No rooms yet","当前没有房间，可在左侧创建"),
+                Status::Timeout => lang.text("Directory unavailable","列表超时，服务器可能不支持房间列表"),
             };
             label(
                 msg,
@@ -151,7 +151,7 @@ impl RoomPage {
                 },
             );
             if status == Status::Timeout {
-                label("仍可创建房间或用房间号加入", x, panel.y + 71., 0.58, MUTED);
+                label(lang.text("Create or join by code","仍可创建房间或用房间号加入"), x, panel.y + 71., 0.58, MUTED);
             }
         } else {
             for (i, code) in self.visible.iter().enumerate() {
@@ -177,7 +177,7 @@ impl RoomPage {
                     );
                     continue;
                 };
-                let (title, counts, tag) = details(r);
+                let (title, counts, tag) = details(r,lang);
                 fit(&title, x + 3., rect.y + 4., rect.w - 65., 0.64, IVORY);
                 fit(&format!("{}ms · {counts}",c.ping_ms), x + 3., rect.y + 15., rect.w - 65., 0.56, MUTED);
                 label(
@@ -189,12 +189,12 @@ impl RoomPage {
                 );
             }
             let suffix = if status == Status::Loading {
-                " · 刷新中"
+                lang.text(" / refreshing"," · 刷新中")
             } else {
                 ""
             };
             label(
-                &format!("共 {} 间{}", rooms.len(), suffix),
+                &format!("{} {}{}",rooms.len(),lang.text("rooms","间"),suffix),
                 x,
                 y + 4.,
                 0.56,
@@ -212,7 +212,7 @@ impl RoomPage {
             }
         }
         if c.entering_room() {
-            label("正在进入房间…", x, y + 20., 0.58, GOLD);
+            label(lang.text("Joining...","正在进入房间…"), x, y + 20., 0.58, GOLD);
         } else if let Some(err) = &c.last_error {
             fit(err, x, y + 20., panel.w - 16., 0.56, CORAL);
         }
@@ -271,7 +271,7 @@ mod tests {
         );
         rooms[1].state = State::Finished;
         assert!(page.select(&rooms, panel, cursor, true).is_none());
-        assert_eq!(details(&rooms[1]).2, "结算中");
+        assert_eq!(details(&rooms[1],Language::SimplifiedChinese).2, "结算中");
         rooms.remove(1);
         assert!(page.select(&rooms, panel, cursor, true).is_none());
         page.select(&rooms, panel, Vec2::ZERO, false);

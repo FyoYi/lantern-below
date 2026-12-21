@@ -10,6 +10,8 @@ pub const FIRST: usize = 16;
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Post {
     #[serde(default)]
+    pub name: String,
+    #[serde(default)]
     pub zone: bool,
     #[serde(default)]
     pub spread: bool,
@@ -63,7 +65,9 @@ pub fn valid_plan(posts: &[Post]) -> bool {
     posts.len() <= 20
         && total(posts) <= 20
         && posts.iter().all(|p| {
-            p.members.len() == p.count as usize
+            p.name.chars().count() <= 12
+                && !p.name.chars().any(char::is_control)
+                && p.members.len() == p.count as usize
                 && p.points.len() >= 2
                 && p.members.iter().all(|m| {
                     m.ammo.iter().all(|&n| n <= 500)
@@ -248,6 +252,7 @@ pub fn defaults(board: &Board, seed: u64) -> Vec<Post> {
     for (x, y, _) in delta::TOWNS {
         if let Some(p) = snap(board, ivec2(x + roll(), y + roll())) {
             posts.push(Post {
+                name: String::new(),
                 zone: false,
                 spread: false,
                 members: vec![],
@@ -274,6 +279,7 @@ pub fn defaults(board: &Board, seed: u64) -> Vec<Post> {
             .filter_map(|p| snap(board, p))
             .collect();
         let post = Post {
+            name: String::new(),
             zone: false,
             spread: false,
             members: vec![],
@@ -790,6 +796,7 @@ mod tests {
         for &(x, y, w, h) in &valley.homes {
             let goal = ivec2(x + w / 2, y + h / 2);
             let post = Post {
+                name: String::new(),
                 zone: false,
                 spread: false,
                 members: vec![],
@@ -848,6 +855,7 @@ mod tests {
         let mut g = Game::for_map(survival::solo());
         let b = g.battle.as_mut().unwrap();
         b.survival.as_mut().unwrap().posts = vec![Post {
+            name: String::new(),
             zone: false,
             spread: false,
             members: vec![],
@@ -912,6 +920,7 @@ mod tests {
         let mut game = Game::for_map(survival::solo());
         let b = game.battle.as_mut().unwrap();
         let post = Post {
+            name: String::new(),
             zone: false,
             spread: false,
             members: vec![],
@@ -987,6 +996,7 @@ mod tests {
         let mut g = Game::for_map(survival::solo());
         let b = g.battle.as_mut().unwrap();
         let post = Post {
+            name: String::new(),
             zone: false,
             spread: false,
             members: vec![],
@@ -1136,6 +1146,7 @@ mod tests {
                 .is_empty()
         );
         let mut post = Post {
+            name: String::new(),
             zone: true,
             spread: false,
             cycle: false,
@@ -1225,6 +1236,7 @@ mod tests {
             ..Default::default()
         };
         b.survival.as_mut().unwrap().posts = vec![Post {
+            name: String::new(),
             zone: false,
             spread: false,
             cycle: false,
@@ -1306,6 +1318,7 @@ mod tests {
             ..Default::default()
         };
         let mut post = Post {
+            name: String::new(),
             zone: false,
             spread: false,
             cycle: false,
@@ -1349,5 +1362,181 @@ mod tests {
         let g = &b.fighters[FIRST + 1].as_ref().unwrap().patrol;
         assert!(g.last[1].is_some());
         assert!(g.last[0].unwrap().1 < 4.);
+    }
+
+    #[test]
+    fn v23_cover_radio_consumption_and_disengage() {
+        use crate::inventory::InvItemKind as Item;
+        for (index, kind) in GrenadeKind::ALL.into_iter().enumerate() {
+            let mut game = Game::for_map(survival::solo());
+            let b = game.battle.as_mut().unwrap();
+            let mut m = Member {
+                armor: 0,
+                meds: [2, 1, 1],
+                ..Default::default()
+            };
+            m.throws[index] = 2;
+            let post = Post {
+                name: "North".into(),
+                zone: false,
+                spread: false,
+                members: vec![m, Member::default()],
+                count: 2,
+                points: vec![[38, 12], [45, 12]],
+                radius: 5,
+                cycle: false,
+            };
+            b.survival.as_mut().unwrap().posts = vec![post];
+            b.deploy_survival(21.);
+            let start = center(ivec2(38, 12));
+            let known = start + Vec2::X * 192.;
+            for x in 38..=46 {
+                b.board.set_cell(ivec2(x, 12), CellKind::Floor);
+            }
+            for i in FIRST..FIRST + 2 {
+                let f = b.fighters[i].as_mut().unwrap();
+                f.pos = start;
+                f.facing = Vec2::X;
+            }
+            b.fighters[0].as_mut().unwrap().pos = known;
+            b.sound_events.clear();
+            for _ in 0..179 {
+                b.patrol_inputs(1. / 60.);
+            }
+            assert!(!b.sound_events.iter().any(|s| s.door == 3));
+            for _ in 0..68 {
+                b.patrol_inputs(1. / 60.);
+            }
+            assert_eq!(b.sound_events.iter().filter(|s| s.door == 3).count(), 1);
+            assert!(
+                b.fighters[FIRST..FIRST + 2]
+                    .iter()
+                    .flatten()
+                    .any(|f| f.patrol.radio > 0.)
+            );
+            assert!(b.grenades.active.is_empty());
+            b.board.set_cell(ivec2(42, 12), CellKind::StoneHigh);
+            b.fighters[0].as_mut().unwrap().pos += Vec2::X * 32.;
+            b.fighters[FIRST].as_mut().unwrap().hp = 33.;
+            b.patrol_inputs(1. / 60.);
+            assert_eq!(b.grenades.active.len(), 1);
+            assert_eq!(b.grenades.active[0].kind, kind);
+            let f = b.fighters[FIRST].as_mut().unwrap();
+            assert!(
+                f.inventory
+                    .items
+                    .iter()
+                    .any(|e| matches!(e.kind,Item::Throwable{kind:k,count:1} if k==kind))
+            );
+            assert!(f.inventory.treatment.using.is_some());
+            f.velocity = Vec2::X * 12.;
+            b.patrol_inputs(1. / 60.);
+            let f = b.fighters[FIRST].as_mut().unwrap();
+            assert!(f.inventory.treatment.using.is_none());
+            f.velocity = Vec2::ZERO;
+            b.patrol_inputs(1. / 60.);
+            assert!(
+                b.fighters[FIRST]
+                    .as_ref()
+                    .unwrap()
+                    .inventory
+                    .treatment
+                    .using
+                    .is_some()
+            );
+            b.player_hit(FIRST, 100, DamageSource::Bullet);
+            assert!(
+                b.fighters[FIRST]
+                    .as_ref()
+                    .unwrap()
+                    .inventory
+                    .treatment
+                    .using
+                    .is_none()
+            );
+            for _ in 0..466 {
+                b.patrol_inputs(1. / 60.);
+            }
+            for i in FIRST..FIRST + 2 {
+                assert_eq!(
+                    b.fighters[i].as_ref().unwrap().patrol.last[0].unwrap().0,
+                    known
+                );
+            }
+            for _ in 0..14 {
+                b.patrol_inputs(1. / 60.);
+            }
+            for i in FIRST..FIRST + 2 {
+                let g = &b.fighters[i].as_ref().unwrap().patrol;
+                assert!(g.last[0].is_none() && g.search.is_none());
+            }
+            println!(
+                "{kind:?}: wall occlusion, single radio + pulse, throw 2 -> 1, interrupted by movement and hit, both contacts expired at 8 s"
+            );
+        }
+    }
+
+    #[test]
+    fn v23_pickup_damage_is_personal() {
+        use crate::{
+            game::VicinityRef,
+            inventory_action::{InventoryAction, PendingOrigin},
+        };
+        let Map::Skirmish(mut setup) = survival::solo() else {
+            unreachable!()
+        };
+        setup.slots[1] = setup.slots[0];
+        setup.seed = 42;
+        let mut game = Game::for_map(Map::Skirmish(setup));
+        let b = game.battle.as_mut().unwrap();
+        b.enable_server_authoritative();
+        let m = Member {
+            damage: 15,
+            armor: 0,
+            ..Default::default()
+        };
+        b.survival.as_mut().unwrap().posts = vec![Post {
+            name: "Camp".into(),
+            zone: false,
+            spread: false,
+            members: vec![m],
+            count: 1,
+            points: vec![[38, 12], [45, 12]],
+            radius: 5,
+            cycle: false,
+        }];
+        b.deploy_survival(21.);
+        assert_eq!(
+            b.score_hit_internal(FIRST, 1, 1000, Vec2::X, DamageSource::Bullet, false),
+            1500
+        );
+        b.player_hit(FIRST, 100000, DamageSource::Bullet);
+        let drop=b.drops.iter_mut().find(|d|d.death.is_some()&&matches!(d.item,DropItem::Slot(e) if e.item==SlotItem::Weapon(WeaponKind::Carbine))).unwrap();
+        drop.landing = None;
+        let id = drop.id;
+        b.fighters[0].as_mut().unwrap().pos = drop.pos;
+        game.slot_inventory(
+            0,
+            Some(InventoryAction::Quick(PendingOrigin::Vicinity(
+                VicinityRef::SkirmishDrop(id),
+            ))),
+        );
+        let b = game.battle.as_mut().unwrap();
+        assert!(!b.drops.iter().any(|d| d.id == id));
+        assert!(
+            b.fighters[0]
+                .as_ref()
+                .unwrap()
+                .loadout
+                .slots
+                .iter()
+                .flatten()
+                .any(|s| s.item == SlotItem::Weapon(WeaponKind::Carbine))
+        );
+        assert_eq!(
+            b.score_hit_internal(0, 1, 1000, Vec2::X, DamageSource::Bullet, false),
+            1000
+        );
+        println!("Carbine picked up via slot_inventory: guard 1500 / player 1000");
     }
 }

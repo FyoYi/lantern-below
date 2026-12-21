@@ -45,11 +45,21 @@ else:
  desk=u.CreateDesktopW(desktop,None,None,0,0x1ff,None)
  assert desk,c.get_last_error()
  si=Startup();si.cb=c.sizeof(si);si.desktop=desktop
+ # Capture backend diagnostics without attaching the child to any visible console.
+ import msvcrt
+ output=tempfile.TemporaryFile()
+ null=open(os.devnull,"rb")
+ si.dwords[7]=0x100 # STARTF_USESTDHANDLES
+ si.handles[0]=msvcrt.get_osfhandle(null.fileno())
+ si.handles[1]=si.handles[2]=msvcrt.get_osfhandle(output.fileno())
+ for handle in si.handles: os.set_handle_inheritable(handle,True)
  proc=Proc()
  cmd=c.create_unicode_buffer(sp.list2cmdline(sys.argv[2:]))
- assert k.CreateProcessW(None,cmd,None,None,False,sp.CREATE_NO_WINDOW,None,None,c.byref(si),c.byref(proc)),c.get_last_error()
+ assert k.CreateProcessW(None,cmd,None,None,True,sp.CREATE_NO_WINDOW,None,None,c.byref(si),c.byref(proc)),c.get_last_error()
  h=w.HANDLE(proc.process)
  if k.WaitForSingleObject(h,120000)!=0:k.TerminateProcess(h,100)
+ output.seek(0)
+ print(output.read().decode("utf-8",errors="replace"),flush=True)
  metrics(proc.process)
  code=w.DWORD()
  k.GetExitCodeProcess(h,c.byref(code))

@@ -592,12 +592,27 @@ impl HeroArt {
     }
 
     pub fn stage(&self,skin:HeroSkin,anim:&HeroAnimation,feet:Vec2,scale:f32){
-        let frame=anim.frame();
+        let mut frame=anim.frame();if anim.blink(){frame.column=0;}
         let origin=feet+frame_top_left(skin,frame,false,Vec2::ZERO)*scale;
         draw_texture_ex(&self.set_for(skin).sheet,origin.x,origin.y,WHITE,DrawTextureParams{
             source:Some(Rect::new(frame.column as f32*FRAME_SIZE,frame.row as u8 as f32*FRAME_SIZE,FRAME_SIZE,FRAME_SIZE)),
             dest_size:Some(vec2(FRAME_SIZE,FRAME_SIZE-frame.squash)*scale),..Default::default()
         });
+        // Idle sheets animate cloth and hair. Closed lids align with column zero.
+        if anim.blink(){
+            let (x,y,w,r,rw,tone)=match skin{
+                HeroSkin::Default=>(21.,19.,3.,29.,2.,color_u8!(251,235,244,255)),
+                HeroSkin::GeminiBig=>(21.,18.,3.,29.,2.,color_u8!(255,233,223,255)),
+                HeroSkin::GeminiSmall=>(22.,19.,4.,29.,2.,color_u8!(255,228,208,255)),
+                HeroSkin::GptAstra=>(23.,14.,3.,30.,2.,color_u8!(255,231,215,255)),
+                HeroSkin::MiniMax=>(22.,19.,3.,29.,2.,color_u8!(253,229,211,255))
+            };
+            for(left,n) in [(x,w),(r,rw)]{
+                let p=origin+vec2(left,y)*scale;
+                macroquad::prelude::draw_rectangle(p.x,p.y,n*scale,if skin==HeroSkin::Default||skin==HeroSkin::MiniMax{3.*scale}else{4.*scale},tone);
+                macroquad::prelude::draw_rectangle(p.x,p.y+2.*scale,n*scale,scale,color_u8!(69,39,57,255));
+            }
+        }
     }
     fn draw_layer(
         &self,

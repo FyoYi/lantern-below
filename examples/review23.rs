@@ -50,6 +50,7 @@ async fn main() {
             "multi",
             "modes",
             "browser",
+            "lan",
             "room",
             "room-motion",
             "drawer",
@@ -57,6 +58,8 @@ async fn main() {
             "store",
             "local",
             "zone",
+            "groups",
+            "members",
             "routes",
             "codex",
             "settings",
@@ -83,17 +86,39 @@ async fn main() {
             m.nick = "River".into();
             m.profile_name = "Valley".into();
             match name {
-                "browser" | "room" | "room-motion" | "drawer" | "rules" => {
+                "lan" | "browser" | "room" | "room-motion" | "drawer" | "rules" => {
                     online::review(name, &p, &hero, &mut audio, t, settings.language)
                 }
-                "store" | "local" => hub::review(&p, name == "local"),
-                "zone" | "routes" => {
+                "store" | "local" => hub::review(&p, name == "local", settings.language),
+                "zone" | "routes" | "groups" | "members" => {
                     let mut d = guard_editor::Draft::new();
-                    d.group = if name == "zone" {
+                    d.group = if name != "routes" {
                         0
                     } else {
                         d.posts.iter().position(|a| !a.zone).unwrap()
                     };
+                    if name != "routes" {
+                        let q = &mut d.posts[0];
+                        q.name = settings.language.text("Pine Camp", "松塔营地").into();
+                        let [x, y] = q.points[0];
+                        q.points = vec![
+                            [x, y],
+                            [x + 19, y],
+                            [x + 19, y + 21],
+                            [x + 11, y + 13],
+                            [x, y + 21],
+                        ];
+                        q.count = 4;
+                        q.members = vec![Default::default(); 4];
+                        for (i, m) in q.members.iter_mut().enumerate() {
+                            m.skin = i as u8;
+                            m.hp = 100 + 15 * i as u16;
+                        }
+                        d.member = 1;
+                        if matches!(name, "groups" | "members") {
+                            d.list = Some(name == "members");
+                        }
+                    }
                     if name == "routes" {
                         let mut second = d.posts[d.group].clone();
                         for offset in 6..30 {
@@ -108,6 +133,13 @@ async fn main() {
                             }
                         }
                     }
+                    if name == "routes" {
+                        let q = &mut d.posts[d.group];
+                        q.spread = true;
+                        q.count = 3;
+                        q.members = vec![Default::default(); 3];
+                    }
+                    assert!(guards::valid_plan(&d.posts));
                     d.focus();
                     d.draw(Vec2::ZERO, settings.language);
                 }
@@ -116,6 +148,7 @@ async fn main() {
                     cfg.meds = [3, 2, 1];
                     cfg.throws = if name == "medical" { [0; 3] } else { [2, 2, 1] };
                     profile::set_local(vec![guards::Post {
+                        name: String::new(),
                         zone: false,
                         spread: false,
                         cycle: false,
@@ -202,6 +235,9 @@ async fn main() {
                         _ => 0,
                     };
                     m.character = matches!(name, "character" | "run" | "armed");
+                    if m.character {
+                        m.stack.push(MenuPage::Character);
+                    }
                     m.pose = match name {
                         "run" => 1,
                         "armed" => 2,

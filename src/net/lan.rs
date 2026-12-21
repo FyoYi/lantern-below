@@ -446,6 +446,7 @@ mod browser {
                 p.guards[i].members.push(Default::default());
                 p.guards[i].count+=1;
             }
+            p.guards[0].name="松塔".into();
             let crc=p.crc();
             let scope=crate::profile::enter(Some(std::sync::Arc::new(p)));
             let mut host=Some(server.host(0).unwrap());
@@ -498,7 +499,7 @@ mod browser {
                 survival: true,
                 ..Default::default()
             };
-            let plan=crate::editor::combat::guards::Post{zone:false,spread:false,members:vec![Default::default();2],points:vec![[38,12],[45,12],[43,17]],radius:10,cycle:true,count:2};
+            let plan=crate::editor::combat::guards::Post {name:String::new(),zone:false,spread:false,members:vec![Default::default();2],points:vec![[38,12],[45,12],[43,17]],radius:10,cycle:true,count:2};
             let mut profile=crate::profile::Profile::legacy();
             profile.guards=vec![plan.clone()];
             let _scope=crate::profile::enter(Some(std::sync::Arc::new(profile)));

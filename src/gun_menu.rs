@@ -905,7 +905,7 @@ impl Menu {
     }
 
     pub fn editing_name(&self) -> bool {
-        self.edit
+        self.guards.as_ref().is_some_and(|d|d.renaming.is_some()) || self.edit
             .as_ref()
             .is_some_and(|edit| edit.field == Setting::Name)
     }

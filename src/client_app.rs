@@ -374,6 +374,7 @@ pub async fn run_client() {
                 }
             }};
         }
+        if screen==AppScreen::MainMenu && menu_sys.stack.top()==Some(MenuPage::Workshop)&&!menu_sys.stack.has_confirm()&&!hub.open {hub.open=true;}
         if hub.open
             || (screen == AppScreen::MainMenu
                 && !gun_menu.open()
@@ -386,11 +387,14 @@ pub async fn run_client() {
                 targets,
                 weapons: profiles.clone(),
             };
+            hub.language=settings.language;
             hub.poll(&current);
             if hub.blocking() {
                 set_camera(&canvas_camera);
                 clear_background(color_u8!(9, 14, 22, 255));
-                if let Some(p) = hub.draw(pointer, &current) {
+                let lobby=screen==AppScreen::MainMenu&&menu_sys.stack.top()==Some(MenuPage::Workshop);
+                let change=if lobby{hub.draw_lobby(pointer,&current,&mut menu_sys,settings.language)}else{hub.draw(pointer,&current)};
+                if let Some(p) = change {
                     session
                         .game
                         .rescale_vitals(&balance::combat_balance(), &p.combat);
@@ -612,7 +616,7 @@ pub async fn run_client() {
                 gun_menu.draw(pointer, &weapons, false, game_audio.volume);
             }
             if online.in_lobby() {
-                pixel_text::label_shadow("F2 设置", 430., 1., 0.5, menu::widgets::GOLD);
+                pixel_text::label_shadow(settings.language.text("F2 Menu","F2 设置"), 430., 1., 0.5, menu::widgets::GOLD);
             }
             if online.paused() {
                 let just_opened_pause = !menu_sys.is_open();
@@ -732,7 +736,7 @@ pub async fn run_client() {
                     canvas_camera.rotation = 0.;
                     set_camera(&canvas_camera);
                     editor.draw(pointer, settings.language, &weapons, &tuning, &profiles);
-                    pixel_text::label_shadow("F2 设置", 430., 1., 0.5, menu::widgets::GOLD);
+                    pixel_text::label_shadow(settings.language.text("F2 Menu","F2 设置"), 430., 1., 0.5, menu::widgets::GOLD);
                     if gun_menu.open() {
                         gun_menu.draw(pointer, &weapons, false, game_audio.volume);
                     }
@@ -747,6 +751,7 @@ pub async fn run_client() {
             show_mouse(true);
             canvas_camera.zoom=base_zoom;canvas_camera.target=canvas_center;canvas_camera.rotation=0.;
             set_camera(&canvas_camera);
+            menu_sys.character=menu_sys.stack.top()==Some(MenuPage::Character);
             menu_sys.skin=selected_player_skin;
             menu::backdrop::stage(&mut menu_sys,&hero,&weapons,dt,get_time()as f32);
             menu_sys.skin=selected_player_skin;

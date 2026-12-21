@@ -15,7 +15,10 @@ pub const TAB: Rect = Rect::new(104., 27., 70., 15.);
 pub struct Draft {
     pub posts: Vec<Post>,
     pub group: usize,
-    member: usize,
+    pub member: usize,
+    pub list: Option<bool>,
+    scroll: usize,
+    pub renaming: Option<String>,
     zoom: f32,
     origin: Vec2,
     drag: Option<usize>,
@@ -30,6 +33,9 @@ impl Draft {
             posts: crate::profile::local(),
             group: 0,
             member: 0,
+            list: None,
+            scroll: 0,
+            renaming: None,
             zoom: 1.,
             origin: Vec2::ZERO,
             drag: None,
@@ -134,6 +140,18 @@ impl Draft {
                 lang.text("Back", "返回").into(),
             ],
         );
+        if let Some(post) = a.filter(|q| q.zone) {
+            buttons[8].1 = lang.text("Rename", "驻地命名").into();
+            buttons[9].1 = if post.name.is_empty() {
+                format!("#{:02}", self.group + 1)
+            } else {
+                post.name.clone()
+            };
+        }
+        if a.is_some() {
+            buttons[5].1 = format!("{}  {}", lang.text("List", "列表"), buttons[5].1);
+            buttons[11].1 = format!("{} {}", lang.text("List", "列表"), buttons[11].1);
+        }
         if let Some(m) = a.and_then(|p| p.members.get(self.member)) {
             let gun = |i: usize| m.guns[i].map_or(lang.text("None", "空"), |w| w.label());
             let values = [
@@ -173,7 +191,66 @@ impl Draft {
         let right = is_mouse_button_pressed(MouseButton::Right);
         let board = &delta::map().board;
         let n = guards::total(&self.posts);
-        if is_key_pressed(KeyCode::Escape) {
+        let esc = is_key_pressed(KeyCode::Escape);
+        if let Some(name) = self.renaming.as_mut() {
+            while let Some(c) = get_char_pressed() {
+                if !c.is_control() && name.chars().count() < 12 {
+                    name.push(c);
+                }
+            }
+            if is_key_pressed(KeyCode::Backspace) {
+                name.pop();
+            }
+            if esc || left && Rect::new(113., 138., 98., 22.).contains(p) {
+                self.renaming = None;
+            } else if is_key_pressed(KeyCode::Enter)
+                || left && Rect::new(12., 138., 96., 22.).contains(p)
+            {
+                self.posts[self.group].name = name.trim().to_string();
+                self.renaming = None;
+            }
+            return Event::None;
+        }
+        if let Some(members) = self.list {
+            let size = if members {
+                self.posts[self.group].members.len()
+            } else {
+                self.posts.len()
+            };
+            let wheel = mouse_wheel().1.signum() as i32;
+            let turn = if mouse_wheel().1 != 0. {
+                -wheel
+            } else if left && p.y >= 222. && p.y <= 240. {
+                if p.x < 75. {
+                    -8
+                } else if p.x < 145. {
+                    8
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            self.scroll =
+                (self.scroll as i32 + turn).clamp(0, size.saturating_sub(8) as i32) as usize;
+            if esc || left && (p.x > 217. || p.y < 42. || p.y >= 222. && p.x >= 145.) {
+                self.list = None;
+            } else if left && (62.0..222.).contains(&p.y) {
+                let i = self.scroll + ((p.y - 62.) / 20.) as usize;
+                if i < size {
+                    if members {
+                        self.member = i;
+                    } else {
+                        self.group = i;
+                        self.member = 0;
+                        self.focus();
+                    }
+                    self.list = None;
+                }
+            }
+            return Event::None;
+        }
+        if esc {
             return Event::CloseGuards;
         }
         if !is_mouse_button_down(MouseButton::Left) {
@@ -244,6 +321,7 @@ impl Draft {
                     self.group = len;
                     self.member = 0;
                     self.posts.push(Post {
+                        name: String::new(),
                         zone: k == 0,
                         cycle: false,
                         spread: false,
@@ -262,7 +340,15 @@ impl Draft {
                     self.origin = Vec2::ZERO;
                     self.zoom = 1.;
                 }
-                4..=6 if len > 0 => {
+                5 | 11 if len > 0 => {
+                    self.list = Some(k == 11);
+                    self.scroll = if k == 11 { self.member } else { self.group }.saturating_sub(4);
+                }
+                8 | 9 if len > 0 && self.posts[self.group].zone => {
+                    while get_char_pressed().is_some() {}
+                    self.renaming = Some(self.posts[self.group].name.clone());
+                }
+                4 | 6 if len > 0 => {
                     self.group = (self.group + if k == 4 { len - 1 } else { 1 }) % len;
                     self.member = 0;
                     self.focus();
@@ -398,7 +484,13 @@ impl Draft {
                 r.x + (r.w - width(s, a)) * 0.5,
                 r.y + 2.,
                 a,
-                if k == 18 { GOLD } else { IVORY },
+                if k == 18 {
+                    GOLD
+                } else if k == 5 || k == 11 {
+                    AQUA
+                } else {
+                    IVORY
+                },
             );
         }
         if let Some(m) = self
@@ -436,16 +528,116 @@ impl Draft {
             MUTED,
         );
         label_shadow(
-            if self.notice.is_empty() {
-                ""
-            } else {
-                lang.text("Check crossings, ground and paths", self.notice)
+            match self.notice {
+                "" => "",
+                "已保存生效" => lang.text("Saved and active", self.notice),
+                "保存失败，请检查当前方案" => lang.text("Could not save active profile", self.notice),
+                _ => lang.text("Check crossings, ground and paths", self.notice),
             },
             48.,
             221.,
             0.6,
             GOLD,
         );
+        if let Some(members) = self.list {
+            draw_rectangle(6., 40., 212., 201., color_u8!(10, 21, 32, 255));
+            let post = &self.posts[self.group];
+            let size = if members {
+                post.members.len()
+            } else {
+                self.posts.len()
+            };
+            let sel = if members { self.member } else { self.group };
+            label_shadow(
+                &format!(
+                    "{}    {} / {}",
+                    if members {
+                        lang.text("MEMBERS", "本组成员")
+                    } else {
+                        lang.text("POSTS  /  PATHS", "驻地与巡逻路线")
+                    },
+                    sel + 1,
+                    size
+                ),
+                12.,
+                44.,
+                0.8,
+                GOLD,
+            );
+            let offset = self.scroll.min(size.saturating_sub(8));
+            for i in offset..size.min(offset + 8) {
+                let y = 62. + (i - offset) as f32 * 20.;
+                let text = if members {
+                    let m = post.members[i];
+                    format!(
+                        "#{:02}   {}   HP {}   ×{:.1}",
+                        i + 1,
+                        HeroSkin::ALL[m.skin as usize].label(lang),
+                        m.hp,
+                        m.damage as f32 / 10.
+                    )
+                } else {
+                    let q = &self.posts[i];
+                    format!(
+                        "#{:02}   {}   {}    {} {}",
+                        i + 1,
+                        if q.zone {
+                            lang.text("Post", "驻地")
+                        } else {
+                            lang.text("Path", "路线")
+                        },
+                        q.name,
+                        q.count,
+                        lang.text("units", "人")
+                    )
+                };
+                let r = Rect::new(9., y, 205., 18.);
+                draw_rectangle(
+                    r.x,
+                    y,
+                    r.w,
+                    r.h,
+                    if i == sel {
+                        color_u8!(93, 65, 32, 255)
+                    } else if r.contains(p) {
+                        color_u8!(42, 72, 81, 255)
+                    } else {
+                        color_u8!(23, 41, 54, 255)
+                    },
+                );
+                label_shadow(
+                    &text,
+                    13.,
+                    y + 3.,
+                    (196. / width(&text, 1.)).min(0.73),
+                    if i == sel { GOLD } else { IVORY },
+                );
+            }
+            for (i, t) in [
+                lang.text("< Prev", "上页"),
+                lang.text("Next >", "下页"),
+                lang.text("Close", "收起"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                label_shadow(t, 14. + i as f32 * 69., 225., 0.7, AQUA);
+            }
+        }
+        if let Some(name) = &self.renaming {
+            draw_rectangle(7., 45., 210., 138., color_u8!(9, 20, 31, 255));
+            label_shadow(
+                lang.text("Post name   /   12 max", "驻地名称   /   最多 12 字"),
+                14.,
+                66.,
+                0.8,
+                GOLD,
+            );
+            draw_rectangle(12., 96., 199., 25., color_u8!(30, 50, 65, 255));
+            label_shadow(&format!("{name}_"), 16., 101., 0.85, IVORY);
+            label_shadow(lang.text("OK", "确定"), 31., 141., 0.83, AQUA);
+            label_shadow(lang.text("Cancel", "取消"), 135., 141., 0.83, IVORY);
+        }
         draw_texture_ex(
             &self.map,
             MAP.x,
@@ -465,10 +657,41 @@ impl Draft {
         let project = |x: f32, y: f32| {
             MAP.point() + ((vec2(x, y) + 0.5) / 384. - self.origin) * MAP.w * self.zoom
         };
-        for (x, y, t) in delta::TOWNS {
+        for (index, (x, y, t)) in delta::TOWNS.into_iter().enumerate() {
+            let text = lang.text(
+                [
+                    "Pine", "Mill", "Port", "Clay", "Fields", "Beacon", "Salt", "Quarry", "Reeds",
+                    "South",
+                ][index],
+                t,
+            );
             let a = project(x as f32, y as f32);
-            if MAP.contains(a) && a.x < 440. {
-                label_shadow(t, a.x, a.y, 0.51, IVORY);
+            if !MAP.contains(a) {
+                continue;
+            }
+            let w = width(text, 0.56) + 4.;
+            for dy in [-15., 6., -28., 20.] {
+                let r = Rect::new(
+                    (a.x - w / 2.).clamp(MAP.x, MAP.right() - w),
+                    a.y + dy,
+                    w,
+                    10.,
+                );
+                if r.y < MAP.y || r.bottom() > MAP.bottom() {
+                    continue;
+                }
+                let blocked = Rect::new(r.x - 9., r.y - 4., r.w + 13., r.h + 13.);
+                if self
+                    .posts
+                    .iter()
+                    .flat_map(|q| &q.points)
+                    .any(|v| blocked.contains(project(v[0] as f32, v[1] as f32)))
+                {
+                    continue;
+                }
+                draw_rectangle(r.x, r.y, w, 10., color_u8!(9, 18, 27, 187));
+                label_shadow(text, r.x + 2., r.y + 1., 0.56, IVORY);
+                break;
             }
         }
         for (i, q) in self.posts.iter().enumerate() {
@@ -540,7 +763,13 @@ impl Draft {
                 if MAP.contains(a) {
                     draw_circle(a.x, a.y, 2., col);
                     if selected {
-                        label_shadow(&(j + 1).to_string(), a.x + 2., a.y - 7., 0.52, WHITE);
+                        label_shadow(
+                            &(j + 1).to_string(),
+                            (a.x + 2.).min(MAP.right() - 9.),
+                            (a.y - 7.).max(MAP.y),
+                            0.52,
+                            WHITE,
+                        );
                     }
                 }
             }

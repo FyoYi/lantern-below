@@ -3,4 +3,4 @@ profile D094E202 raw=23950 compressed=4331
 v23 synchronized 16 humans all ready
 tick=724 players=16 guards=20 snapshot=1836 bytes
 returned and left
-peak_working_set_bytes 60203008 peak_pagefile_bytes 54050816
+peak_working_set_bytes 60170240 peak_pagefile_bytes 54079488
