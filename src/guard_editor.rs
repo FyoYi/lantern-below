@@ -123,7 +123,7 @@ impl Draft {
                 (10, 8., 12., "<"),
                 (12, 108., 12., ">"),
                 (13, 122., 13., "+"),
-                (14, 137., 13., "−"),
+                (14, 137., 13., "-"),
                 (15, 152., 69., tr("Apply all", "应用到本组全部")),
             ] {
                 buttons[k] = (Rect::new(x, 103., w, 15.), t.into());
@@ -439,10 +439,9 @@ impl Draft {
                                 } else {
                                     return Event::None;
                                 };
-                                let step =
-                                    |x: u8, max: i32| (x as i32 + d).rem_euclid(max + 1) as u8;
+                                let step = |x: u8, max: i32| (x as i32 + d).clamp(0, max) as u8;
                                 match k - 21 {
-                                    0 => m.skin = step(m.skin, 4),
+                                    0 => m.skin = (m.skin as i32 + d).rem_euclid(5) as u8,
                                     1 => m.hp = (m.hp as i32 + d * 5).clamp(20, 200) as u16,
                                     2 => m.damage = (m.damage as i32 + d).clamp(1, 15) as u8,
                                     3 => m.armor = step(m.armor, 3),
@@ -532,7 +531,49 @@ impl Draft {
         );
         let current = self.posts.get(self.group);
         let unit = current.and_then(|q| q.members.get(self.member));
+        let total = guards::total(&self.posts);
+        let stepper = |r: Rect, plus: bool, enabled: bool| {
+            let hot = enabled && r.contains(p);
+            let ink = if !enabled {
+                MUTED
+            } else if hot {
+                IVORY
+            } else {
+                AQUA
+            };
+            block(
+                r,
+                with_alpha(
+                    ink,
+                    if hot {
+                        0.34
+                    } else if enabled {
+                        0.12
+                    } else {
+                        0.045
+                    },
+                ),
+            );
+            draw_hairline_rect(r, with_alpha(ink, if hot { 0.85 } else { 0.22 }));
+            let c = r.center();
+            draw_rectangle(c.x - 3., c.y - 0.65, 6., 1.3, ink);
+            if plus {
+                draw_rectangle(c.x - 0.65, c.y - 3., 1.3, 6., ink);
+            }
+        };
         for (k, (r, t)) in self.buttons(lang).into_iter().enumerate() {
+            if k == 13 || k == 14 {
+                stepper(
+                    r,
+                    k == 13,
+                    if k == 13 {
+                        total < 20
+                    } else {
+                        current.is_some_and(|q| q.count > 1)
+                    },
+                );
+                continue;
+            }
             if r.w == 0. {
                 continue;
             }
@@ -592,13 +633,28 @@ impl Draft {
                     );
                 }
             } else if k >= 21 {
-                let arrows = if matches!(k, 21 | 26 | 27) {
-                    ["<", ">"]
-                } else {
-                    ["−", "+"]
+                let m = unit.unwrap();
+                let limits = match k {
+                    22 => Some((m.hp, 20, 200)),
+                    23 => Some((m.damage as u16, 1, 15)),
+                    24 => Some((m.armor as u16, 0, 3)),
+                    25 => Some((m.pack as u16, 0, 3)),
+                    28 | 29 => Some((m.ammo[k - 28], 0, 500)),
+                    30..=32 => Some((m.meds[k - 30] as u16, 0, 20)),
+                    33..=35 => Some((m.throws[k - 33] as u16, 0, 10)),
+                    _ => None,
                 };
-                for (x, l) in [(r.x, arrows[0]), (r.right() - 12., arrows[1])] {
-                    text(Rect::new(x, r.y, 12., r.h), l, AQUA, 0.75);
+                for (x, plus) in [(r.x, false), (r.right() - 12., true)] {
+                    let button = Rect::new(x, r.y, 12., r.h);
+                    if let Some((value, min, max)) = limits {
+                        stepper(button, plus, if plus { value < max } else { value > min });
+                    } else {
+                        block(
+                            button,
+                            with_alpha(AQUA, if button.contains(p) { 0.25 } else { 0.08 }),
+                        );
+                        text(button, if plus { ">" } else { "<" }, AQUA, 0.75);
+                    }
                 }
                 if matches!(k, 22 | 23) {
                     let m = unit.unwrap();
@@ -658,7 +714,11 @@ impl Draft {
             label_shadow(&name, 14., r.y + 2., (139. / width(&name, 1.)).min(0.62), c);
             text(
                 Rect::new(156., r.y, 43., 13.),
-                &format!("{} {}", q.count, tr("units", "人")),
+                &format!(
+                    "{} {}",
+                    q.count,
+                    tr(if q.count == 1 { "unit" } else { "units" }, "人")
+                ),
                 IVORY,
                 0.6,
             );

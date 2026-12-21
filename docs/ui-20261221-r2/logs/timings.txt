@@ -1,0 +1,12 @@
+idle-0 500 frames / 8.3055s / 60.20 FPS / median 16.669ms / p95 17.536ms / max 19.684ms
+first / last 2s median RSS, private MiB [438.11, 343.96] [438.12, 343.92]
+idle-30 500 frames / 8.3313s / 60.01 FPS / median 16.667ms / p95 17.243ms / max 18.609ms
+first / last 2s median RSS, private MiB [433.45, 338.84] [433.68, 339.09]
+30 cycles 13.999s
+1-5 RSS/private MiB [439.34, 344.73]
+6-10 RSS/private MiB [434.23, 339.62]
+11-15 RSS/private MiB [434.23, 339.62]
+16-20 RSS/private MiB [434.23, 339.62]
+21-25 RSS/private MiB [433.45, 338.84]
+26-30 RSS/private MiB [433.45, 338.84]
+process peaks (MiB) [471.13, 375.69]

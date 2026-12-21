@@ -873,7 +873,7 @@ impl MenuSystem {
             ) {
                 self.lan = false
             }
-            if btn(78., 183., 63., 18., "LAN", self.lan, 14) {
+            if btn(78., 183., 63., 18., tr("LAN", "局域网"), self.lan, 14) {
                 self.lan = true
             }
             if btn(78., 205., 63., 36., tr("Browse", "房间列表"), false, 15) {

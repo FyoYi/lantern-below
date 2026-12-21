@@ -1,0 +1,20 @@
+formats [4, 4] indices [('−', 0), ('→', 0), ('-', 14), ('+', 12), ('<', 29), ('>', 31), ('×', 148), ('·', 515), ('°', 110), ('…', 252)]
+src\menu\backdrop.rs OK
+src\menu\codex_stats.rs OK
+src\menu\config.rs OK
+src\menu\mod.rs OK
+src\menu\nav.rs OK
+src\menu\pages.rs OK
+src\menu\preview.rs OK
+src\menu\settings_page.rs OK
+src\menu\widgets.rs OK
+src\online\flights.rs OK
+src\online\gun_input.rs OK
+src\online\lan_page.rs OK
+src\online\motion.rs OK
+src\online\room_page.rs OK
+src\online\room_review.rs OK
+src\online.rs OK
+src\hub.rs OK
+src\guard_editor.rs OK
+src\gun_menu.rs OK

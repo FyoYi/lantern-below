@@ -35,9 +35,14 @@ async fn main() {
         let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., 480., 270.));
         let z = camera.zoom;
         let center_camera = camera.target;
-        let rt = render_target(480 * scale, 270 * scale);
+        let raster = if std::env::var_os("LANTERN_REVIEW_HD").is_some() {
+            3
+        } else {
+            scale
+        };
+        let rt = render_target(480 * raster, 270 * raster);
         camera.render_target = Some(rt.clone());
-        pixel_text::set_raster_scale(scale);
+        pixel_text::set_raster_scale(raster);
         settings.language = if scale == 3 {
             localization::Language::SimplifiedChinese
         } else {
@@ -138,6 +143,10 @@ async fn main() {
             "pause-settings",
             "blade",
             "browser",
+            "browser-empty",
+            "browser-full",
+            "lan-empty",
+            "lan-full",
             "lan",
             "room",
             "room-motion",
@@ -151,6 +160,14 @@ async fn main() {
             "members",
             "routes",
             "codex",
+            "codex-long",
+            "codex-short",
+            "codex-popup",
+            "codex-kit",
+            "codex-clear",
+            "codex-detail",
+            "codex-disabled",
+            "codex-blade",
             "settings",
             "guide",
             "stats",
@@ -200,7 +217,8 @@ async fn main() {
             m.nick = "River".into();
             m.profile_name = "Valley".into();
             match name {
-                "lan" | "browser" | "room" | "room-motion" | "drawer" | "drawer-end" | "rules" => {
+                "lan" | "lan-full" | "lan-empty" | "browser-full" | "browser-empty" | "browser"
+                | "room" | "room-motion" | "drawer" | "drawer-end" | "rules" => {
                     online::review(name, &p, &hero, &mut audio, t, settings.language)
                 }
                 "store" | "local" => hub::review(&p, name == "local", settings.language),
@@ -392,7 +410,23 @@ async fn main() {
                     if name == "guide-rules" {
                         m.guide.tab = 1;
                     }
+                    let mut profiles = p.weapons.clone();
+                    match name {
+                        "codex-long" => m.codex.selected = weapon::WeaponKind::Rifle,
+                        "codex-short" => m.codex.selected = weapon::WeaponKind::Pistol,
+                        "codex-blade" => m.codex.selected = weapon::WeaponKind::Dagger,
+                        "codex-disabled" => {
+                            for slot in attachments::AttachmentSlot::ALL {
+                                profiles.select_parts(m.codex.selected, slot, 0);
+                            }
+                        }
+                        "codex-popup" | "codex-kit" | "codex-clear" | "codex-detail" => {
+                            m.codex.review_case(name, &profiles)
+                        }
+                        _ => {}
+                    }
                     let page = match name {
+                        _ if name.starts_with("codex-") => MenuPage::Codex,
                         "guide-rules" | "pause-guide" => MenuPage::Guide,
                         "pause-settings" => MenuPage::Settings,
                         _ if name.starts_with("settings-") => MenuPage::Settings,
@@ -430,7 +464,7 @@ async fn main() {
                                 weapons: &weapons,
                                 gear: &gear,
                                 tuning: &p.tuning,
-                                profiles: &p.weapons,
+                                profiles: &profiles,
                                 stats: Default::default(),
                             },
                             &mut settings,

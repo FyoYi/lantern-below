@@ -229,7 +229,7 @@ fn sanitize_profile_name(raw: &str) -> String {
 
 fn guard_summary(v:&ProfileStats,lang:crate::localization::Language)->String{
  if v.guards==0{return lang.text("0 guards","守卫 0 人").into()}
- if lang==crate::localization::Language::English{format!("{} guards / {} posts / {} paths",v.guards,v.posts,v.paths)}
+ if lang==crate::localization::Language::English{format!("{} guard{} / {} post{} / {} path{}",v.guards,if v.guards==1{""}else{"s"},v.posts,if v.posts==1{""}else{"s"},v.paths,if v.paths==1{""}else{"s"})}
  else {format!("守卫 {} 人 · {} 驻地 {} 路线",v.guards,v.posts,v.paths)}
 }
 impl Hub {
@@ -1749,7 +1749,7 @@ impl Hub {
             draw_rpg_panel(Rect::new(27., 18., 426., 234.), 1., None);
             text(
                 &format!(
-                    "发现新版   {}  →  {} #{}",
+                    "发现新版   {}  ->  {} #{}",
                     update::badge(),
                     m.version,
                     m.build
@@ -1799,7 +1799,7 @@ impl Hub {
             draw_rpg_panel(Rect::new(56., 48., 368., 174.), 1., None);
             text_c("检测到最新官方配置", 76., 68., 0.85, GOLD);
             text_c(
-                &format!("本地校验号 {:08X}   →   官方最新 {:08X}", profile.crc(), id),
+                &format!("本地校验号 {:08X}   ->   官方最新 {:08X}", profile.crc(), id),
                 76.,
                 104.,
                 0.66,

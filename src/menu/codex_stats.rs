@@ -28,6 +28,7 @@ pub(super) struct Row {
     pub title: &'static str,
     pub value: String,
     pub better: Option<bool>,
+    pub gauge: Option<(f32, f32, f32)>,
 }
 
 impl Row {
@@ -36,10 +37,18 @@ impl Row {
             title,
             value,
             better: None,
+            gauge: None,
         }
     }
 
-    fn compare(title: &'static str, base: f32, delta: f32, unit: &str, lower: bool) -> Self {
+    fn compare(
+        title: &'static str,
+        base: f32,
+        delta: f32,
+        unit: &str,
+        lower: bool,
+        scale: f32,
+    ) -> Self {
         let fmt = |v: f32| {
             format!("{v:.3}")
                 .trim_end_matches('0')
@@ -48,7 +57,10 @@ impl Row {
         };
         let current = base + delta;
         if fmt(current) == fmt(base) {
-            return Self::plain(title, format!("{}{unit}", fmt(base)));
+            return Self {
+                gauge: Some((base, base, scale)),
+                ..Self::plain(title, format!("{}{unit}", fmt(base)))
+            };
         }
         let sign = if delta > 0. { "+" } else { "-" };
         Self {
@@ -60,6 +72,7 @@ impl Row {
                 fmt(delta.abs())
             ),
             better: Some((delta < 0.) == lower),
+            gauge: Some((base, current, scale)),
         }
     }
 }
@@ -109,6 +122,7 @@ pub(super) fn rows(
         sum.damage,
         &pellets,
         false,
+        100.,
     )];
     // Nominal cyclic rate, excluding reloads. A three-round burst has two intra-burst gaps.
     let mode = [FireMode::Auto, FireMode::Single, FireMode::Burst]
@@ -129,6 +143,7 @@ pub(super) fn rows(
             sum.rpm,
             text(" rpm", "发/分"),
             false,
+            1200.,
         ));
     }
     out.push(Row::compare(
@@ -141,6 +156,7 @@ pub(super) fn rows(
         sum.rounds as f32,
         text(" rds", "发"),
         false,
+        60.,
     ));
     let reload = if shotgun {
         text("SHELL", "每发装填")
@@ -157,6 +173,7 @@ pub(super) fn rows(
         sum.reload,
         " s",
         true,
+        5.,
     ));
     out.push(Row::compare(
         text("RANGE", "射程"),
@@ -164,6 +181,7 @@ pub(super) fn rows(
         sum.range,
         " px",
         false,
+        1000.,
     ));
     if bow && count == 1 {
         out.push(Row::plain(
@@ -177,6 +195,7 @@ pub(super) fn rows(
             sum.spread,
             "°",
             true,
+            10.,
         ));
     }
     out.push(Row::plain(

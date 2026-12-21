@@ -427,6 +427,121 @@ async fn main() {
         )
         .unwrap();
     }
+    // Use native window events for both languages. The renderer and hit test
+    // consume the same logical pointer, including on letterboxed desktops.
+    for (tag, lang) in [
+        ("zh", localization::Language::SimplifiedChinese),
+        ("en", localization::Language::English),
+    ] {
+        let mut d = guard_editor::Draft::new();
+        let vertices = d.posts[0].points.clone();
+        d.focus();
+        let scale = (screen_width() / 480.).min(screen_height() / 270.);
+        let origin = (vec2(screen_width(), screen_height()) - vec2(480., 270.) * scale) / 2.;
+        macro_rules! click {
+            ($x:expr,$y:expr) => {{
+                let at = origin + vec2($x as f32, $y as f32) * scale;
+                let msg = at.x.round() as isize | ((at.y.round() as isize) << 16);
+                post(512, 0, msg);
+                post(513, 1, msg);
+                next_frame().await;
+                let pointer = (Vec2::from(mouse_position()) - origin) / scale;
+                assert!(pointer.distance(vec2($x as f32, $y as f32)) < 1.);
+                let event = d.update(pointer);
+                assert_eq!(d.posts[0].points, vertices);
+                post(514, 0, msg);
+                next_frame().await;
+                event
+            }};
+        }
+        macro_rules! shot {
+            ($name:expr) => {{
+                set_camera(&camera);
+                clear_background(BLACK);
+                d.draw(Vec2::ZERO, lang);
+                set_default_camera();
+                next_frame().await;
+                rt.texture
+                    .get_texture_data()
+                    .export_png(&format!("{out}/guard-{}-{tag}.png", $name));
+            }};
+        }
+        let mut base = d.posts[0].members[0];
+        base.hp = 125;
+        base.damage = 11;
+        base.armor = 2;
+        base.pack = 2;
+        base.ammo = [85, 40];
+        base.meds = [5, 4, 3];
+        base.throws = [3, 4, 5];
+        d.posts[0].members.fill(base);
+        let coords = [
+            (14, 147, 201),
+            (14, 162, 201),
+            (14, 196, 93),
+            (122, 196, 93),
+            (14, 209, 93),
+            (122, 209, 93),
+            (14, 222, 57),
+            (86, 222, 57),
+            (158, 222, 57),
+            (14, 235, 57),
+            (86, 235, 57),
+            (158, 235, 57),
+        ];
+        shot!("before");
+        click!(143, 110);
+        assert_eq!(d.posts[0].count, 2);
+        for (x, y, _) in coords {
+            click!(x, y);
+        }
+        let mut expected = base;
+        expected.hp = 120;
+        expected.damage = 10;
+        expected.armor = 1;
+        expected.pack = 1;
+        expected.ammo = [80, 35];
+        expected.meds = [4, 3, 2];
+        expected.throws = [2, 3, 4];
+        assert_eq!(d.posts[0].members[0], expected);
+        shot!("after");
+        let gun_menu::Event::Guards(guards) = click!(40, 254) else {
+            panic!("save rejected");
+        };
+        let mut current = p.clone();
+        current.guards = guards;
+        let store = profile::Store(std::env::temp_dir().join("stepper-test"));
+        let name = format!("Review-{tag}");
+        store.save(&name, &current, false).unwrap();
+        let restored = store.select(&name).unwrap();
+        assert_eq!(restored.guards, current.guards);
+        assert_eq!(restored.crc(), current.crc());
+        for (x, y, dx) in coords {
+            click!(x + dx, y);
+        }
+        assert_eq!(d.posts[0].members[0], base);
+        for upper in [false, true] {
+            let mut limit = base;
+            limit.hp = if upper { 200 } else { 20 };
+            limit.damage = if upper { 15 } else { 1 };
+            limit.armor = if upper { 3 } else { 0 };
+            limit.pack = limit.armor;
+            limit.ammo = [if upper { 500 } else { 0 }; 2];
+            limit.meds = [if upper { 20 } else { 0 }; 3];
+            limit.throws = [if upper { 10 } else { 0 }; 3];
+            let n = if upper { 20 } else { 1 };
+            d.posts[0].count = n;
+            d.posts[0].members = vec![limit; n as usize];
+            let saved = d.posts.clone();
+            click!(if upper { 128 } else { 143 }, 110);
+            for (x, y, dx) in coords {
+                click!(if upper { x + dx } else { x }, y);
+            }
+            assert_eq!(d.posts, saved);
+            shot!(if upper { "max" } else { "min" });
+        }
+        std::fs::write(format!("{out}/stepper-{tag}.ok"),format!("member 3 -> 2; before {base:?}; after {expected:?}; plus restored; lower and upper saturated; vertices preserved; profile round trip CRC {:08X}",current.crc())).unwrap();
+    }
     #[cfg(feature = "review")]
     if let Ok(port) = std::env::var("LANTERN_REVIEW_PORT") {
         online::exercise_room(port.parse().unwrap(), &out, post).await;

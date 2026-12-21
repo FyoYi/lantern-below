@@ -1,0 +1,4 @@
+cargo build --release --no-default-features --features server
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\ui-ux-client-20261221)
+    Finished `release` profile [optimized] target(s) in 21.88s
+exit 0, 21.92 s

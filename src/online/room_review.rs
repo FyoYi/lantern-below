@@ -67,7 +67,54 @@ pub async fn exercise_room(port: u16, out: &str, post: impl Fn(u32, usize, isize
     wait!(lobby!(host).config.survival);
     click!(host, 430., 25.);
     assert!(!host.drawer);
-    guest.quick_join(false, HeroSkin::GeminiBig, code.clone());
+    macro_rules! browse {
+        ($x:expr,$y:expr) => {{
+            post(513, 1, 0);
+            next_frame().await;
+            let p = vec2($x, $y);
+            if guest.lan.is_some() {
+                guest.draw_lan(
+                    p,
+                    get_time() as f32,
+                    &mut audio,
+                    Language::SimplifiedChinese,
+                );
+            } else {
+                guest.draw_browser(p, get_time() as f32, Language::English, &art, &mut audio);
+            }
+            post(514, 0, 0);
+            next_frame().await;
+        }};
+    }
+    macro_rules! type_text {
+        ($text:expr) => {{
+            for ch in $text.chars() {
+                post(258, ch as usize, 0);
+            }
+            next_frame().await;
+            guest.handle_text_input();
+        }};
+    }
+    guest.enter(HeroSkin::GeminiBig);
+    browse!(165., 16.);
+    assert!(guest.lan.is_some());
+    browse!(325., 75.);
+    type_text!("abcd5");
+    assert_eq!(guest.room_code_text, "ABCD");
+    browse!(330., 130.);
+    type_text!(guest.server_addr_text);
+    assert_eq!(guest.lan.as_ref().unwrap().input, guest.server_addr_text);
+
+    browse!(100., 17.);
+    assert!(guest.lan.is_none());
+    assert!(guest.room_code_text.is_empty());
+    wait!(guest.client.as_ref().is_some_and(|c| c.connected));
+    browse!(430., 16.);
+    browse!(330., 218.);
+    type_text!(code);
+    assert_eq!(guest.room_code_text, code);
+    browse!(430., 218.);
+    std::fs::write(format!("{out}/browser.ok"),format!("public -> LAN; WM_CHAR abcd5 -> ABCD; address {}; public refresh; entered {code} and clicked Join",guest.server_addr_text)).unwrap();
     wait!(
         guest.client.as_ref().unwrap().lobby.is_some()
             && lobby!(host).slots.len() == 2

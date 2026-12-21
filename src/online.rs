@@ -1513,6 +1513,7 @@ impl OnlineController {
         if self.editing == TextField::None {
             return;
         }
+        let local=self.lan.is_some();
         let target = match self.editing {
             TextField::LanAddr => &mut self.lan.as_mut().unwrap().input,
             TextField::ServerAddr => &mut self.server_addr_text,
@@ -1524,7 +1525,7 @@ impl OnlineController {
             TextField::LanAddr => 21,
             TextField::ServerAddr => 36,
             TextField::Nickname => 16,
-            TextField::RoomCode => 6,
+            TextField::RoomCode => if local{4}else{6},
             TextField::None => 0,
         };
         while let Some(ch) = get_char_pressed() {
@@ -1699,7 +1700,7 @@ impl OnlineController {
             if let Some(editor) = self.map_editor.as_mut() {
                 let action = editor.update(pointer, &tuning, profiles);
                 editor.draw(pointer, settings.language, weapons, &tuning, profiles);
-                label_shadow("开始对局 → 应用到联机房间", 155., 2., 0.52, GOLD);
+                label_shadow(settings.language.text("Start -> Apply to room","开始对局 -> 应用到联机房间"), 155., 2., 0.52, GOLD);
                 match action {
                     crate::editor::Action::Start(setup) => {
                         self.upload_setup(setup);
@@ -1736,7 +1737,7 @@ impl OnlineController {
             audio.play_ui_sfx(UiSfx::Cancel, now);
             return OnlineOutcome::ExitToMainMenu;
         }
-        if click && Rect::new(145.,10.,65.,20.).contains(pointer){self.enter_lan(self.selected_skin);return OnlineOutcome::Stay}
+        if click && room_page::LOCAL.contains(pointer){self.room_code_text.clear();self.enter_lan(self.selected_skin);return OnlineOutcome::Stay}
         // Never let a room action target the previous address after editing.
         if self.client.as_ref().is_some_and(|c| c.server_label != self.server_addr_text.trim()) {
             if let Some(mut c) = self.client.take() {
@@ -1746,18 +1747,14 @@ impl OnlineController {
         }
         let busy = self.client.as_ref().is_some_and(NetClient::entering_room);
         let status = self.client.as_ref().map_or(Status::Offline, NetClient::directory_status);
-        crate::menu::backdrop::landscape(0,now);
-        draw_rectangle(0.,0.,480.,270.,color_u8!(10,17,24,179));
+        room_page::browser_frame(lang,false,pointer,now);
         let panel=Rect::new(0.,4.,480.,262.);
-        label_shadow(lang.text("Public","公网服务器"),80.,15.,0.72,GOLD);
-        draw_rectangle(76.,29.,61.,1.,GOLD);
-        label_shadow(lang.text("LAN","局域网"),154.,15.,0.72,IVORY);
         let (connected, ping_ms) = self
             .client
             .as_ref()
             .map_or((false, 0), |c| (c.connected, c.ping_ms));
         let status_txt = if connected {
-            format!("{} · {ping_ms}ms",lang.text("Online","已连接"))
+            if ping_ms>0{format!("{} · {ping_ms} ms",lang.text("Online","已连接"))}else{lang.text("Online · RTT --","已连接 · 延迟 --").into()}
         } else {
             if self.browser_page.invalid { lang.text("Invalid address","服务器地址无效") }
             else if self.client.is_none() { lang.text("Click Connect","请点击连接") }
@@ -1768,13 +1765,13 @@ impl OnlineController {
         let sw = width(&status_txt, 0.62);
         label_shadow(
             &status_txt,
-            panel.right() - sw - 68.0,
+            room_page::REFRESH.x - sw - 9.0,
             panel.y + 11.0,
             0.62,
             status_col,
         );
 
-        let back_r = Rect::new(12., panel.y + 7.0, 56.0, 16.0);
+        let back_r=room_page::BACK;
         let (hit_back, sfx) = rpg_button(
             back_r,
             lang.text("< Lobby", "< 返回大厅"),
@@ -1791,15 +1788,10 @@ impl OnlineController {
         if hit_back {
             return OnlineOutcome::ExitToMainMenu;
         }
-        draw_accent_divider(panel.x + 10.0, panel.y + 27.0, panel.w - 20.0, BORDER_GOLD);
-
-        // Left column: Profile + Server + Skin + Create/Join
-        let lx=302.;let lw=161.;
-        draw_vgrad_rect(Rect::new(294.,37.,177.,219.),color_u8!(24,43,53,227),color_u8!(10,21,31,234));
-
+        let lx=302.;let lw=160.;
         // Server input
-        label(lang.text("Server (UDP)","服务器地址 (UDP)"), lx, panel.y + 33.0, 0.58, MUTED);
-        let srv_box = Rect::new(lx, panel.y + 44.0, lw - 44.0, 16.0);
+        label(lang.text("Server (UDP)","服务器地址 (UDP)"), lx, panel.y + 37.0, 0.58, MUTED);
+        let srv_box = Rect::new(lx, panel.y + 47.0, lw - 44.0, 16.0);
         let nick_box = Rect::new(lx, panel.y + 76.0, lw, 16.0);
         let code_box = Rect::new(lx, panel.y + 204.0, 96.0, 18.0);
         if click {
@@ -1885,13 +1877,13 @@ impl OnlineController {
         }
 
         // Join by room code
-        label(lang.text("Join by code","房间号快速加入"), lx, panel.y + 193.0, 0.58, MUTED);
+        label(lang.text("Quick join · 4 characters","快速加入 · 四位房号"), lx, panel.y + 193.0, 0.58, MUTED);
         draw_text_input_box(code_box, &self.room_code_text, self.editing == TextField::RoomCode, now);
         let join_r = Rect::new(code_box.right() + 6.0, code_box.y, lw - 102.0, 18.0);
         let (hit_join, sfx) = rpg_button(
             join_r,
             lang.text("JOIN", "加入房间"),
-            ButtonStyle::Primary,
+            if busy || self.client.is_none() || self.room_code_text.trim().is_empty() { ButtonStyle::Disabled } else { ButtonStyle::Primary },
             false,
             pointer,
             click,
@@ -1911,14 +1903,13 @@ impl OnlineController {
             }
         }
 
-        // Right column: Live Room List
-        let rx=10.;let rw=276.;
-        let list_box = Rect::new(rx, panel.y + 34.0, rw, panel.h - 46.0);
-        draw_vgrad_rect(list_box, color_u8!(12, 18, 29, 235), color_u8!(8, 12, 20, 245));
-        draw_hairline_rect(list_box, HAIRLINE);
-        label_shadow(lang.text("Rooms","在线房间列表"), list_box.x + 8.0, list_box.y + 6.0, 0.72, IVORY);
-        let ref_r = Rect::new(416.,10.,48.,18.);
+        let list_box=room_page::LIST;
+        let ref_r=room_page::REFRESH;
         let (hit_ref, _) = rpg_button(ref_r, lang.text("Refresh","刷新"), ButtonStyle::Primary, false, pointer, click, &mut self.hover, 9007);
+        if self.client.is_none(){
+            label(lang.text("Connect to browse rooms","连接服务器后查看房间"),30.,120.,0.8,MUTED);
+            if hit_ref{self.reconnect();}
+        }
         if let Some(c) = self.client.as_mut() {
             if hit_ref {
                 c.request_room_list();
@@ -2017,7 +2008,7 @@ impl OnlineController {
             let title = format!("{}   {}",lobby.code,lang.text("Share this room code","发给好友输入即可加入"));
             label_shadow(&title, panel.x + 12.0, panel.y + 8.0, 0.86, GOLD);
         }
-        let ptxt = format!("Ping: {ping_ms}ms");
+        let ptxt = if ping_ms == 0 { lang.text("RTT --", "延迟 --").to_owned() } else { format!("{} {ping_ms} ms", lang.text("RTT","延迟")) };
         label(&ptxt, panel.right() - 122.0, panel.y + 11.0, 0.58, AQUA);
 
         let leave_r = Rect::new(panel.right() - 62.0, panel.y + 7.0, 52.0, 16.0);
@@ -4023,7 +4014,8 @@ pub fn room_stage(lobby:&crate::net::protocol::LobbySnapshot,hero:&HeroArt,anim:
  draw_rectangle(151.,4.,181.,24.,color_u8!(25,45,53,220));
  label_shadow(lang.text("Code","房间号"),157.,11.,0.63,IVORY);
  label_shadow(&lobby.code,188.,9.,0.95,GOLD);
- label_shadow(&format!("{ping} ms"),284.,11.,0.6,AQUA);
+ let latency=if ping==0{"-- ms".to_owned()}else{format!("{ping} ms")};
+ label_shadow(&latency,284.,11.,0.6,AQUA);
  let mut seats=lobby.slots.iter().filter(|s|!s.spectator).collect::<Vec<_>>();
  let team=seats.iter().find(|s|s.slot==lobby.your_slot).map(|s|s.team);
  seats.sort_by_key(|s|(s.slot!=lobby.your_slot,!s.is_host,!s.is_human,Some(s.team)!=team));
@@ -4048,16 +4040,21 @@ pub fn review(name:&str,p:&crate::profile::Profile,hero:&HeroArt,audio:&mut Game
  let mut o=OnlineController::new(HeroSkin::Default);
  o.server_addr_text="127.0.0.1:45719".into();o.nickname_text="River".into();
  let mut c=NetClient::connect(&o.server_addr_text).unwrap();
- if name=="lan"{o.lan=Some(crate::net::lan::Lan::new());o.draw_lan(Vec2::ZERO,t,audio,lang);return;}
- if name=="browser"{
- c.review_directory();
+ if name.starts_with("lan"){
+    o.lan=Some(crate::net::lan::Lan::new());
+    let fixture=match name{"lan-empty"=>None,"lan-full"=>Some(16),_=>Some(4)};
+    o.lan_view(Vec2::ZERO,t,audio,lang,fixture);return;
+ }
+ if name.starts_with("browser"){
+    c.review_directory();
+    if name=="browser-empty"{c.rooms.clear();}
+    if name=="browser-full"{c.rooms[0].players=16;c.rooms[0].state=crate::net::directory::State::Full;}
+    o.client=Some(c);o.draw_browser(Vec2::ZERO,t,lang,hero,audio);return;
  }
  let n=if matches!(name,"drawer"|"drawer-end"|"rules"){16}else{4};
- if name!="browser"{
  c.lobby=Some(LobbySnapshot{profile_name:"Valley".into(),profile_crc:p.crc(),custom_map:Some(crate::editor::ruins::Ruin::Delta.packet()),code:"GBVH".into(),your_slot:0,is_host:true,in_match:false,config:RoomConfig{survival:true,..Default::default()},slots:(0..n).map(|i|LobbySlotInfo{spectator:false,slot:i,is_human:true,is_host:i==0,name:format!("River{:02}",i+1),skin:i%5,team:i%4,bot_preset:0,ping_ms:1,ready:i%3!=2}).collect()});
- }
  o.client=Some(c);o.drawer=name=="rules";o.seats_open=name.starts_with("drawer");if name=="drawer-end"{o.seat_scroll=6;}o.preview_anim.advance(t,false,false,false);
- if name=="browser"{o.draw_browser(Vec2::ZERO,t,lang,hero,audio);}else{o.draw_room_lobby(Vec2::ZERO,t,lang,hero,audio);}
+ o.draw_room_lobby(Vec2::ZERO,t,lang,hero,audio);
 }
 
 #[cfg(feature="review")]

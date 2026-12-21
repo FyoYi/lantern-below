@@ -275,6 +275,10 @@ impl Default for CodexState {
 }
 
 impl CodexState {
+    #[cfg(feature = "review")]
+    pub fn review_case(&mut self, case: &str, p: &WeaponProfiles) {
+        self.preview.setup_review(case, self.selected, p);
+    }
     pub(crate) fn revalidate(&mut self, profiles: &WeaponProfiles) {
         self.preview.revalidate(profiles);
     }
@@ -465,37 +469,30 @@ impl CodexState {
         kit: crate::attachments::WeaponAttachments,
     ) {
         let art_box = Rect::new(detail.x + 8.0, detail.y + 8.0, detail.w - 16.0, 52.0);
-        draw_rectangle(
-            art_box.x,
-            art_box.y,
-            art_box.w,
-            art_box.h,
-            color_u8!(12, 16, 26, 255),
-        );
-        draw_rectangle_lines(art_box.x, art_box.y, art_box.w, art_box.h, 1.0, BORDER_GOLD);
+        super::preview::lightbox(Rect::new(art_box.x, art_box.y, 126., art_box.h));
         weapons.box_kit(
             self.selected,
             kit,
-            vec2(art_box.x + 56., art_box.center().y),
-            vec2(100., 46.),
-            3.,
+            vec2(art_box.x + 63., art_box.center().y),
+            vec2(114., 44.),
+            5.,
             false,
             WHITE,
         );
         let (class_label, desc) = weapon_codex_info(self.selected, language);
         super::preview::fit(
             profiles.name(self.selected, language),
-            art_box.x + 112.,
+            art_box.x + 133.,
             art_box.y + 17.,
-            art_box.w - 118.,
+            art_box.w - 139.,
             1.2,
             GOLD,
         );
         super::preview::fit(
             class_label,
-            art_box.x + 112.,
+            art_box.x + 133.,
             art_box.y + 36.,
-            art_box.w - 118.,
+            art_box.w - 139.,
             1.,
             AQUA,
         );

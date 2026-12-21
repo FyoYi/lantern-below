@@ -1,4 +1,5 @@
 use super::*;
+use crate::menu::widgets::BORDER_DIM;
 use crate::net::directory::{Entry, State};
 
 const ROWS: usize = 5;
@@ -9,45 +10,160 @@ pub(super) struct RoomPage {
     visible: Vec<String>,
 }
 
-fn row(panel: Rect, i: usize) -> Rect {
+pub(super) const LIST: Rect = Rect::new(10., 38., 276., 216.);
+pub(super) const PUBLIC: Rect = Rect::new(76., 8., 67., 22.);
+pub(super) const LOCAL: Rect = Rect::new(145., 8., 65., 22.);
+pub(super) const REFRESH: Rect = Rect::new(415., 9., 54., 20.);
+pub(super) const BACK: Rect = Rect::new(10., 9., 60., 20.);
+pub(super) fn browser_frame(lang: Language, local: bool, p: Vec2, now: f32) {
+    crate::menu::backdrop::landscape(0, now);
+    draw_rectangle(0., 0., 480., 270., color_u8!(10, 17, 24, 181));
+    draw_rectangle(0., 0., 480., 34., color_u8!(6, 14, 24, 209));
+    for (r, t, active) in [
+        (PUBLIC, lang.text("Public", "公网服务器"), !local),
+        (LOCAL, lang.text("LAN", "局域网"), local),
+    ] {
+        let color = if active {
+            GOLD
+        } else if r.contains(p) {
+            AQUA
+        } else {
+            IVORY
+        };
+        label_shadow(t, r.center().x - width(t, 0.76) / 2., 14., 0.76, color);
+        if active || r.contains(p) {
+            draw_rectangle(r.x + 3., 29., r.w - 6., 1.2, color);
+        }
+    }
+    for r in [LIST, Rect::new(294., 38., 176., 216.)] {
+        draw_vgrad_rect(r, color_u8!(22, 40, 53, 226), color_u8!(8, 17, 28, 236));
+        draw_hairline_rect(r, HAIRLINE);
+    }
+    label_shadow(
+        if local {
+            lang.text("Nearby rooms", "附近房间")
+        } else {
+            lang.text("Public rooms", "在线房间")
+        },
+        19.,
+        45.,
+        0.82,
+        IVORY,
+    );
+    draw_accent_divider(18., 59., 260., HAIRLINE);
+}
+pub(super) fn row(panel: Rect, i: usize) -> Rect {
+    let step = (panel.h - 60.) / ROWS as f32;
     Rect::new(
         panel.x + 6.,
-        panel.y + 25. + i as f32 * 27.,
+        panel.y + 25. + i as f32 * step,
         panel.w - 12.,
-        25.,
+        step - 2.,
     )
 }
-
-fn details(r: &Entry,lang:Language) -> (String, String, &'static str) {
+pub(super) struct RoomCard<'a> {
+    pub code: &'a str,
+    pub owner: &'a str,
+    pub subtitle: &'a str,
+    pub count: u16,
+    pub capacity: u8,
+    pub ping: Option<u32>,
+    pub action: &'a str,
+    pub enabled: bool,
+}
+impl RoomCard<'_> {
+    pub fn draw(&self, r: Rect, p: Vec2, lang: Language) {
+        let hot = self.enabled && r.contains(p);
+        let c = if !self.enabled {
+            CORAL
+        } else if hot {
+            GOLD
+        } else {
+            AQUA
+        };
+        let x = r.x + 6.;
+        let y = r.y;
+        draw_rectangle(
+            r.x,
+            y,
+            r.w,
+            r.h,
+            if hot {
+                color_u8!(36, 69, 78, 245)
+            } else {
+                color_u8!(12, 25, 37, 226)
+            },
+        );
+        draw_rectangle(r.x, y, 1.4, r.h, c);
+        fit(self.code, x, y + 7., 44., 1.13, GOLD);
+        fit(self.owner, x + 48., y + 3., 92., 0.72, IVORY);
+        fit(self.subtitle, x + 48., y + 16., 92., 0.54, MUTED);
+        let sx = r.right() - 110.;
+        let count = format!("{}/{}", self.count, self.capacity);
+        fit(&count, sx, y + 4., 34., 0.66, IVORY);
+        let ping = self.ping.filter(|&ms| ms > 0).map_or_else(
+            || lang.text("RTT --", "延迟 --").into(),
+            |ms| format!("{ms} ms"),
+        );
+        fit(&ping, sx + 32., y + 5., 29., 0.5, MUTED);
+        draw_rectangle(sx, y + 19., 58., 2.4, BORDER_DIM);
+        draw_rectangle(
+            sx,
+            y + 19.,
+            58. * (self.count as f32 / self.capacity.max(1) as f32).min(1.),
+            2.4,
+            c,
+        );
+        let b = Rect::new(r.right() - 46., y + 4., 42., r.h - 8.);
+        draw_rectangle(
+            b.x,
+            b.y,
+            b.w,
+            b.h,
+            with_alpha(c, if hot { 0.24 } else { 0.1 }),
+        );
+        draw_hairline_rect(b, with_alpha(c, 0.4));
+        let a = (37. / width(self.action, 1.).max(1.)).min(0.69);
+        label_shadow(
+            self.action,
+            b.center().x - width(self.action, a) / 2.,
+            b.center().y - height(self.action, a) / 2.,
+            a,
+            c,
+        );
+    }
+}
+fn details(r: &Entry, lang: Language) -> (String, String, &'static str) {
     let mode = if r.survival {
-        lang.text("Survival","生存")
+        lang.text("Survival", "生存")
     } else if r.control_point {
-        lang.text("Control","据点")
+        lang.text("Control", "据点")
     } else {
-        lang.text("TDM","团队死斗")
+        lang.text("TDM", "团队死斗")
     };
     let map = if r.survival {
-        lang.text("Valley","雾汀河谷").to_owned()
+        lang.text("Valley", "雾汀河谷").to_owned()
     } else if r.custom {
-        lang.text("Custom","自定义").to_owned()
+        lang.text("Custom", "自定义").to_owned()
     } else {
-        format!("{} {}",lang.text("Random","随机"), r.map_players)
+        format!("{} {}", lang.text("Random", "随机"), r.map_players)
     };
-    let title = format!("{}  {}  · {}  {}", r.code,r.host, mode, map);
+    let title = format!("{} · {}", mode, map);
     let counts = format!(
-        "{} {}/{}   {} {}   {} {}   AI {}",lang.text("Seats","真人"),
-        u16::from(r.players) + u16::from(r.spectators),
-        r.capacity,
-        lang.text("Play","玩家"),r.players,
-        lang.text("Watch","观战"),r.spectators,
+        "{} {} · {} {} · {} {}",
+        lang.text("Play", "参战"),
+        r.players,
+        lang.text("Watch", "观战"),
+        r.spectators,
+        lang.text("AI", "电脑"),
         r.bots
     );
     let tag = match r.state {
-        State::Open => lang.text("Join","等待 · 加入"),
-        State::Full => lang.text("Full","席位已满"),
-        State::HumanLimit => lang.text("Full","真人已满"),
-        State::Playing => lang.text("Watch","对战 · 观战"),
-        State::Finished => lang.text("Ended","结算中"),
+        State::Open => lang.text("Join", "加入"),
+        State::Full => lang.text("Full", "席位已满"),
+        State::HumanLimit => lang.text("Full", "真人已满"),
+        State::Playing => lang.text("Watch", "观战"),
+        State::Finished => lang.text("Ended", "结算中"),
     };
     (title, counts, tag)
 }
@@ -98,10 +214,11 @@ impl RoomPage {
         panel: Rect,
         pointer: Vec2,
         click: bool,
-        hover: &mut UiHoverTracker,lang:Language,
+        hover: &mut UiHoverTracker,
+        lang: Language,
     ) -> Option<String> {
         let x = panel.x + 8.;
-        let y = panel.bottom() - 34.;
+        let y = panel.bottom() - 32.;
         let status = c.directory_status();
         let pages = c.rooms.len().div_ceil(ROWS).max(1);
         let available = matches!(status, Status::Ready | Status::Loading);
@@ -130,14 +247,17 @@ impl RoomPage {
             }
         }
         let target = self.select(rooms, panel, pointer, click);
-        draw_accent_divider(x, panel.y + 21., panel.w - 16., HAIRLINE);
+
         if rooms.is_empty() {
             let msg = match status {
-                Status::Connecting => lang.text("Connecting...","正在连接服务器…"),
-                Status::Offline => lang.text("Reconnecting...","连接已断开，正在重试"),
-                Status::Loading => lang.text("Searching...","正在查询房间…"),
-                Status::Ready => lang.text("No rooms yet","当前没有房间，可在右侧创建"),
-                Status::Timeout => lang.text("Directory unavailable","列表超时，服务器可能不支持房间列表"),
+                Status::Connecting => lang.text("Connecting...", "正在连接服务器…"),
+                Status::Offline => lang.text("Reconnecting...", "连接已断开，正在重试"),
+                Status::Loading => lang.text("Searching...", "正在查询房间…"),
+                Status::Ready => lang.text("No rooms yet", "当前没有房间，可在右侧创建"),
+                Status::Timeout => lang.text(
+                    "Directory unavailable",
+                    "列表超时，服务器可能不支持房间列表",
+                ),
             };
             label(
                 msg,
@@ -151,52 +271,64 @@ impl RoomPage {
                 },
             );
             if status == Status::Timeout {
-                label(lang.text("Create or join by code","仍可创建房间或用房间号加入"), x, panel.y + 71., 0.58, MUTED);
+                label(
+                    lang.text("Create or join by code", "仍可创建房间或用房间号加入"),
+                    x,
+                    panel.y + 71.,
+                    0.58,
+                    MUTED,
+                );
             }
         } else {
             for (i, code) in self.visible.iter().enumerate() {
                 let rect = row(panel, i);
-                let hot = rect.contains(pointer);
-                draw_vgrad_rect(
-                    rect,
-                    if hot {
-                        color_u8!(26, 40, 62, 240)
-                    } else {
-                        color_u8!(16, 24, 38, 220)
-                    },
-                    color_u8!(12, 18, 28, 235),
-                );
-                draw_hairline_rect(rect, if hot { GOLD } else { HAIRLINE });
                 let Some(r) = find(rooms, code) else {
-                    label(
-                        &format!("{code}    房间已关闭 · 移开指针更新"),
-                        x + 3.,
-                        rect.y + 9.,
-                        0.59,
+                    fit(
+                        &format!(
+                            "{}    {}",
+                            code,
+                            lang.text(
+                                "Closed · move pointer to refresh",
+                                "房间已关闭 · 移开指针更新"
+                            )
+                        ),
+                        x,
+                        rect.y + 8.,
+                        rect.w - 8.,
+                        0.62,
                         MUTED,
                     );
                     continue;
                 };
-                let (title, counts, tag) = details(r,lang);
-                draw_rectangle(rect.x,rect.y,1.5,rect.h,if hot{GOLD}else{AQUA});
-                draw_rectangle(rect.right()-53.,rect.y+4.,51.,17.,with_alpha(AQUA,0.09));
-                fit(&title, x + 3., rect.y + 4., rect.w - 65., 0.64, IVORY);
-                fit(&format!("{}ms · {counts}",c.ping_ms), x + 3., rect.y + 15., rect.w - 65., 0.56, MUTED);
-                label(
-                    tag,
-                    rect.right() - width(tag, 0.59) - 5.,
-                    rect.y + 9.,
-                    0.59,
-                    if r.state == State::Open { AQUA } else { CORAL },
-                );
+                let (mode, counts, action) = details(r, lang);
+                let caption = format!("{}  ·  {}", lang.text("Host", "房主"), r.host);
+                RoomCard {
+                    code,
+                    owner: &caption,
+                    subtitle: &mode,
+                    count: u16::from(r.players) + u16::from(r.spectators),
+                    capacity: r.capacity,
+                    ping: Some(c.ping_ms as u32),
+                    action,
+                    enabled: matches!(r.state, State::Open | State::Playing),
+                }
+                .draw(rect, pointer, lang);
+                if rect.contains(pointer) && !c.entering_room() && c.last_error.is_none() {
+                    fit(&counts, x, y + 18., panel.w - 15., 0.61, AQUA);
+                }
             }
             let suffix = if status == Status::Loading {
-                lang.text(" / refreshing"," · 刷新中")
+                lang.text(" / refreshing", " · 刷新中")
             } else {
                 ""
             };
             label(
-                &format!("{} {}{}",rooms.len(),lang.text("rooms","间"),suffix),
+                &format!(
+                    "{} {}{}",
+                    rooms.len(),
+                    lang.text(if rooms.len() == 1 { "room" } else { "rooms" }, "间"),
+                    suffix
+                ),
                 x,
                 y + 4.,
                 0.56,
@@ -214,7 +346,13 @@ impl RoomPage {
             }
         }
         if c.entering_room() {
-            label(lang.text("Joining...","正在进入房间…"), x, y + 20., 0.58, GOLD);
+            label(
+                lang.text("Joining...", "正在进入房间…"),
+                x,
+                y + 20.,
+                0.58,
+                GOLD,
+            );
         } else if let Some(err) = &c.last_error {
             fit(err, x, y + 20., panel.w - 16., 0.56, CORAL);
         }
@@ -227,9 +365,10 @@ mod tests {
     use super::*;
     #[test]
     fn server_rooms_menu_layout_and_pinned_selection() {
-        let panel = Rect::new(236., 46., 218., 200.);
+        let panel = LIST;
         let mut rooms: Vec<_> = (0..13)
-            .map(|i| Entry {host:"River".into(),
+            .map(|i| Entry {
+                host: "River".into(),
                 code: format!("{i:04}"),
                 players: 7,
                 spectators: 1,
@@ -273,7 +412,7 @@ mod tests {
         );
         rooms[1].state = State::Finished;
         assert!(page.select(&rooms, panel, cursor, true).is_none());
-        assert_eq!(details(&rooms[1],Language::SimplifiedChinese).2, "结算中");
+        assert_eq!(details(&rooms[1], Language::SimplifiedChinese).2, "结算中");
         rooms.remove(1);
         assert!(page.select(&rooms, panel, cursor, true).is_none());
         page.select(&rooms, panel, Vec2::ZERO, false);

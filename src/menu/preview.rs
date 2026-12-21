@@ -47,7 +47,7 @@ fn enabled(slot: AttachmentSlot, allowed: u16) -> bool {
 fn cell(detail: Rect, slot: AttachmentSlot) -> Rect {
     let i = slot.display_index();
     Rect::new(
-        detail.right() - 154. + (i % 2) as f32 * 76.,
+        detail.right() - 123. + (i % 2) as f32 * 60.,
         detail.y + 5. + (i / 2) as f32 * 24.,
         22.,
         22.,
@@ -86,6 +86,40 @@ impl Picker {
 }
 
 impl Preview {
+    #[cfg(feature = "review")]
+    pub(super) fn setup_review(&mut self, case: &str, w: WeaponKind, p: &WeaponProfiles) {
+        let detail = Rect::new(142., 19., 320., 199.);
+        let mut click = |r: Rect| {
+            self.update(
+                w,
+                p,
+                detail,
+                UiInput {
+                    pointer: r.center(),
+                    click: true,
+                    down: false,
+                    esc: false,
+                    open_t: 1.,
+                },
+            )
+        };
+        if case == "codex-detail" {
+            click(Rect::new(142., 223., 90., 20.));
+            return;
+        }
+        for slot in AttachmentSlot::ALL {
+            let popup = click(cell(detail, slot)).popup.unwrap();
+            if case == "codex-popup" {
+                return;
+            }
+            let frame = click(popup.options[0].1);
+            assert!(frame.kit.get(slot).is_some());
+        }
+        if case == "codex-clear" {
+            let frame = click(Rect::new(238., 223., 68., 20.));
+            assert!(frame.kit.slots.iter().all(Option::is_none));
+        }
+    }
     pub(super) fn show_overview(&mut self) {
         self.details = false;
         self.popup = None;
@@ -190,7 +224,7 @@ impl Preview {
 impl Frame {
     fn art(&self) -> Rect {
         let d = self.detail;
-        Rect::new(d.x + 5., d.y + 4., d.w - 165., 72.)
+        Rect::new(d.x + 5., d.y + 4., d.w - 134., 72.)
     }
 
     pub(super) fn rows(
@@ -235,20 +269,18 @@ impl Frame {
             return sfx;
         }
         let art = self.art();
-        draw_rectangle(art.x, art.y, art.w, art.h, color_u8!(42, 59, 75, 255));
-        super::widgets::draw_radial_glow(art.center(),art.w*0.42,color_u8!(128,227,213,47),28);
-        draw_rectangle_lines(art.x, art.y, art.w, art.h, 1., BORDER_GOLD);
+        lightbox(art);
         weapons.box_kit(
             self.weapon,
             self.kit,
             art.center(),
-            art.size() - vec2(10., 6.),
-            4.,
+            art.size() - vec2(14., 11.),
+            6.,
             false,
             WHITE,
         );
         let d = self.detail;
-        fit(name, d.x + 8., d.y + 89., 145., 1.15, GOLD);
+        fit(name, d.x + 8., d.y + 88., 96., 1.03, GOLD);
         let count = self.kit.slots.iter().flatten().count();
         let slots = AttachmentSlot::ALL
             .into_iter()
@@ -259,7 +291,26 @@ impl Frame {
         } else {
             format!("{}  {count} / {slots}", lang.text("EQUIPPED", "已装配件"))
         };
-        fit(&summary, d.x + 165., d.y + 89., 145., 0.95, AQUA);
+        fit(&summary, d.x + 109., d.y + 88., 86., 0.72, IVORY);
+        let key = if rows.iter().any(|r| r.better.is_some()) {
+            lang.text("Kit", "装配")
+        } else {
+            lang.text("Kit = stock", "装配无变化")
+        };
+        for (x, t, c) in [
+            (d.x + 202., lang.text("Stock", "原厂"), GOLD),
+            (d.x + 249., key, AQUA),
+        ] {
+            draw_rectangle(x, d.y + 87., 7., 1.7, c);
+            fit(
+                t,
+                x + 10.,
+                d.y + 88.,
+                if x > d.x + 240. { 52. } else { 34. },
+                0.6,
+                c,
+            );
+        }
         draw_line(
             d.x + 7.,
             d.y + 99.,
@@ -342,10 +393,10 @@ impl Frame {
             }
             fit(
                 slot.label(lang),
-                r.right() + 5.,
+                r.right() + 3.,
                 r.center().y,
-                46.,
-                0.93,
+                32.,
+                0.76,
                 if !on {
                     MUTED
                 } else if focus {
@@ -427,15 +478,44 @@ pub(super) fn fit(text: &str, x: f32, cy: f32, limit: f32, max: f32, color: Colo
     label(text, x, cy - height(text, s) * 0.5, s, color);
 }
 
+pub(super) fn lightbox(r: Rect) {
+    use super::widgets::*;
+    draw_vgrad_rect(r, color_u8!(12, 27, 40, 255), color_u8!(29, 56, 70, 255));
+    for i in 0..16 {
+        let t = 1. - i as f32 / 17.;
+        draw_ellipse(
+            r.center().x,
+            r.center().y,
+            r.w * t * 0.49,
+            r.h * t * 0.49,
+            0.,
+            color_u8!(127, 226, 222, 10),
+        );
+    }
+    draw_accent_divider(r.x + 9., r.bottom() - 5., r.w - 18., with_alpha(AQUA, 0.35));
+    draw_corner_ticks(r, 4., with_alpha(GOLD, 0.64));
+}
 pub(super) fn draw_row(row: &Row, r: Rect) {
+    let mut r = r;
+    if let Some((base, current, scale)) = row.gauge {
+        let span = scale.max(base).max(current);
+        for (y, v, c) in [
+            (r.bottom() - 4.5, base, GOLD),
+            (r.bottom() - 2., current, AQUA),
+        ] {
+            draw_rectangle(r.x, y, r.w, 1.45, BORDER_DIM);
+            draw_rectangle(r.x, y, r.w * v.max(0.) / span, 1.45, c);
+        }
+        r.h -= 5.;
+    }
     let color = match row.better {
         Some(true) => AQUA,
         Some(false) => color_u8!(255, 147, 123, 255),
         None => IVORY,
     };
-    let split = width(row.title, 0.9).min(r.w * 0.4) + 5.;
-    fit(row.title, r.x, r.center().y, split - 5., 0.9, MUTED);
-    let s = ((r.w - split) / width(&row.value, 1.).max(1.)).min(0.94);
+    let split = width(row.title, 0.78).min(r.w * 0.4) + 5.;
+    fit(row.title, r.x, r.center().y, split - 5., 0.78, MUTED);
+    let s = ((r.w - split) / width(&row.value, 1.).max(1.)).min(0.82);
     label(
         &row.value,
         r.right() - width(&row.value, s),
@@ -598,6 +678,9 @@ mod tests {
                 .zip(&base)
                 .all(|(a, b)| a.value == b.value && a.better.is_none())
         );
+        assert!(live.iter().filter_map(|r| r.gauge).all(|(b, c, _)| b == c));
+        assert_eq!(live[0].gauge, Some((10., 10., 100.)));
+        assert_eq!(r[0].gauge, Some((10., 11., 100.)));
         for _ in 0..20 {
             f = choose(&mut state, Carbine, &p, Quick.slot(), Some(Quick));
             let q = view(&f, &p);
