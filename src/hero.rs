@@ -1,4 +1,6 @@
 mod animation;
+#[cfg(feature = "client")]
+mod hydrogen;
 
 pub use animation::{Footstep, HeroAnimation, HeroFrame};
 
@@ -507,6 +509,10 @@ struct HeroSpriteSet {
 impl HeroSpriteSet {
     fn from_png_bytes(bytes: &[u8], masks: &[[FrameMask; SHEET_COLS]; SHEET_ROWS]) -> Self {
         let sheet = Texture2D::from_file_with_format(bytes, Some(ImageFormat::Png));
+        Self::with_outline(sheet, masks)
+    }
+
+    fn with_outline(sheet: Texture2D, masks: &[[FrameMask; SHEET_COLS]; SHEET_ROWS]) -> Self {
         sheet.set_filter(FilterMode::Nearest);
 
         let mut outline_img = Image::gen_image_color(
@@ -575,7 +581,7 @@ impl HeroArt {
         Self {
             default: HeroSpriteSet::from_png_bytes(SHEET_BYTES, sprite_masks()),
             gemini_big: HeroSpriteSet::load_embedded(GEMINI_BIG_BYTES),
-            gemini_small: HeroSpriteSet::load_embedded(GEMINI_SMALL_BYTES),
+            gemini_small: hydrogen::load(),
             gpt_astra: HeroSpriteSet::load_embedded(GPT_ASTRA_BYTES),
             minimax: HeroSpriteSet::load_embedded(MINIMAX_BYTES),
         }

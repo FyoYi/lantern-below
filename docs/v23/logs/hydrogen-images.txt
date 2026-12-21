@@ -1,0 +1,49 @@
+27 frames x 2 orientations: exact horizontal mirrors
+before-armed.png changed bounds (80, 412, 843, 561)
+before-character.png changed bounds (80, 412, 844, 561)
+before-drawer.png changed bounds (284, 248, 844, 513)
+before-room-motion.png changed bounds (997, 511, 1043, 545)
+before-room.png changed bounds (997, 512, 1043, 545)
+before-run.png changed bounds (80, 412, 803, 563)
+before-valley-motion.png changed bounds (771, 522, 832, 565)
+before-valley.png changed bounds (771, 526, 832, 570)
+before-zone.png changed bounds (84, 663, 105, 678)
+armed-2.png updated (54, 275, 64, 283)
+armed-3.png updated (80, 412, 97, 424)
+character-2.png updated (54, 275, 64, 283)
+character-3.png updated (80, 412, 97, 424)
+drawer-2.png updated (190, 165, 562, 342)
+drawer-3.png updated (284, 248, 844, 513)
+room-2.png updated (664, 342, 695, 364)
+room-3.png updated (997, 512, 1043, 545)
+room-motion-2.png updated (664, 341, 696, 363)
+room-motion-3.png updated (997, 511, 1043, 545)
+run-2.png updated (54, 275, 64, 283)
+run-3.png updated (80, 412, 97, 424)
+a1e3420c6affc23b1aad55cdf0196e54e46c5fde4151d919dcfc0b4cdcfb0e74  hydrogen/after-armed.png
+1a2b17b3bf0a75f3db76738be9e96cad79211005cacbcc0deda90f22d062c655  hydrogen/after-character.png
+f021dd438edbda5721d3d7c06222cdf3ce27fcc6042fa9501eb97cbb2c7c6a7d  hydrogen/after-drawer.png
+4b46a02ed593265c167acf5b803e8a42b9d1f92d782e32aca1dc2cb1cdaf4b29  hydrogen/after-room-motion.png
+c250f2fdcc5c1e0193d8969ca5797a82afa861344b6b9807fbe0a5a210d56d8c  hydrogen/after-room.png
+cefff07d523ab47dc7ebb721b7a58c2287eee7cb8954b31a844f9b6eca9451a0  hydrogen/after-run.png
+3e0c7f39520d55786e215476b68103de39302a5001f5a11c50d30a85cbaa958a  hydrogen/after-valley-motion.png
+4f637de51558fe5f9a97e441f71b3f7ae6c961afad042228e744ecfaddd9f8ff  hydrogen/after-valley.png
+070d1c936246a849b98c81c63c9f05dc7860beff449235878e0f916233e31b11  hydrogen/after-zone.png
+0bb7fb5134f406e2ce21957cf067cbaadf66716c179b70139d09112471a02f60  hydrogen/before-armed.png
+8ebc49bc3921e75dcaf0dbbc3c5d25dc73bed436b2b6ef7023e3785bb34d4231  hydrogen/before-character.png
+6949cdc91f3489c3e77ea57fc93b7a7cc11cbe7f8c1849c18255d57f7e2fde01  hydrogen/before-drawer.png
+b42d9a759135db581245c0d7e6c484fa23babbcd55dab603efd06ee7a47144c3  hydrogen/before-room-motion.png
+66a8f5d079cb50bc9b48a59545e2f06407bfc39446ad2a564e44acf007b83598  hydrogen/before-room.png
+f0f8e29f3f4f0351c4954373a25d004b0cd25548c48243dd9bd7a2b17a38e703  hydrogen/before-run.png
+e90f49a1e87462e55b3d7c311ea94252e1f166fd860b366e7f73cb0da10a375b  hydrogen/before-valley-motion.png
+7ea506c416f270268a98a2c6ad3ef0fed5642619f50d766116fd8f3564a0b262  hydrogen/before-valley.png
+3373c419e0107fc70747040378aba867224c72961d5e8d86eb918909909dcabd  hydrogen/before-zone.png
+4307298b387f4e407d3d9cf0fbd9941efebe3a0d4630ad5864551eb3ae2ecdc1  hydrogen/compare-armed.png
+c52091988ece93e58703b920994502ac42556933bedf2f9a00b7c07a2ba5f957  hydrogen/compare-character.png
+5d7fd9f2c495cc0d35c07d79b885aaca58dae0230321f5727fc3d1ff1f562808  hydrogen/compare-room-motion.png
+11937563d1aa61c7f9c9099acc1e50ad296c4dded875f4cab53e52ab712d636f  hydrogen/compare-room.png
+57229be807fb2690ba06b6a7350215b3b64e19cd8883def1feab47a1d28a1e61  hydrogen/compare-zone.png
+76a1e99c77a88de1418f9df3b71c8056d5dc54409798476e6bb5ecb0fd75ae42  hydrogen/left.png
+a46466b2bdc97a180e7e4c1033fc8429bb96791379fd2396bec7edb838d2b867  hydrogen/report-3.png
+ff65dec13d5b017f9ca4df1ca45cbb076537cf4c0d36b813a819137f66ab6d2f  hydrogen/right.png
+5717629718f4b3cacbe4a3d5fded5d6562761ace6ba8dc4cd79f87b155ad16cf  hydrogen/switch.png

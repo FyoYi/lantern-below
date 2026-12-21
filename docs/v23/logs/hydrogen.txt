@@ -1,0 +1,79 @@
+client
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.61s
+
+server
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.47s
+
+review
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.73s
+
+build
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `release` profile [optimized] target(s) in 40.56s
+
+tests
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.98s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/83bf9711ced2dc39\out\lantern_below-83bf9711ced2dc39.exe)
+
+running 5 tests
+test editor::combat::guards::tests::v23_equipment_spending_and_loot ... ok
+test editor::combat::guards::tests::v23_geometry_load_and_contacts ... ok
+test hero::hydrogen::artwork_matches_visible_outline_and_preserves_collision_source ... ok
+test hero::tests::custom_skins_hit_core_body_and_ignore_decorative_tails_or_antlers ... ok
+test hero::tests::ground_contour_grazes_head_and_edges_while_ignoring_empty_corners ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 404 filtered out; finished in 0.23s
+
+before.txt
+elapsed_ms,working_set_bytes,commit_bytes,last_output
+219,94486528,42647552,-
+422,122331136,70004736,-
+625,210092032,137977856,frames-true.png
+828,324505600,254836736,frames-true.png
+1031,375128064,310476800,character-3.png
+1234,425541632,355479552,zone-3.png
+WASAPI: no default output, using silent mixer
+
+peak_working_set_bytes 450940928 peak_pagefile_bytes 380866560
+render exit 0
+
+fixed.txt
+elapsed_ms,working_set_bytes,commit_bytes,last_output
+219,25878528,10629120,-
+422,100892672,48857088,-
+625,131469312,77881344,-
+828,187125760,115318784,switch.png
+1031,303255552,233263104,switch.png
+1234,384589824,315629568,run-3.png
+1438,386043904,316555264,room-motion-3.png
+1656,425373696,355614720,zone-3.png
+2000,182702080,126996480,report-3.png
+WASAPI: no default output, using silent mixer
+
+peak_working_set_bytes 450994176 peak_pagefile_bytes 381009920
+render exit 0
+
+pages.txt
+elapsed_ms,working_set_bytes,commit_bytes,last_output
+219,96935936,44855296,-
+422,122867712,70258688,-
+625,232407040,167067648,-
+813,348688384,288960512,-
+1016,385429504,316264448,character-3.png
+1266,380116992,314286080,room-3.png
+1469,504016896,436248576,store-3.png
+1672,518107136,449781760,settings-3.png
+1875,532836352,470769664,medical-3.png
+2109,528846848,467005440,browser-2.png
+2313,529154048,469102592,rules-2.png
+2516,529162240,469106688,store-2.png
+2719,540753920,472334336,deploy-2.png
+2922,288964608,234561536,throw-2.png
+WASAPI: no default output, using silent mixer
+
+peak_working_set_bytes 559177728 peak_pagefile_bytes 490905600
+render exit 0

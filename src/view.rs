@@ -868,7 +868,7 @@ pub fn draw_world(
                 );
                 let skin = game.battle.as_ref().map_or_else(
                     || crate::hero::HeroSkin::for_role(f.slot.role),
-                    |b| b.skin_of(i),
+                    |b| if f.patrol.hp > 0 { b.slot_skins[i] } else { b.skin_of(i) },
                 );
                 draw_rival(
                     game, hero, weapons, accent, f, skin, &name, false, regen, is_enemy, game.time,
@@ -1027,7 +1027,7 @@ pub fn draw_world(
                 weapons,
                 fighter_accent(b, i),
                 f,
-                b.skin_of(i),
+                if f.patrol.hp > 0 { b.slot_skins[i] } else { b.skin_of(i) },
                 &fighter_display_name(b, i, language),
                 true,
                 b.survival.is_none() && f.is_regenerating(b.time),

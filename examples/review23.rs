@@ -16,6 +16,7 @@ async fn main() {
     std::panic::set_hook(Box::new(move |e| {
         let _ = std::fs::write(&log, e.to_string());
     }));
+    let hydrogen = std::env::var_os("LANTERN_HYDROGEN").is_some();
     let hero = hero::HeroArt::load();
     let gear = gear_art::GearSprites::load();
     let weapons = weapon_art::WeaponSprites::load();
@@ -28,6 +29,9 @@ async fn main() {
     let mut cache = MinimapCache::new();
     let mut settings = AppSettings::default();
     for scale in [3, 2] {
+        if hydrogen && scale == 2 {
+            break;
+        }
         let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., 480., 270.));
         let z = camera.zoom;
         let center_camera = camera.target;
@@ -39,6 +43,75 @@ async fn main() {
         } else {
             localization::Language::English
         };
+        if hydrogen {
+            let skin = hero::HeroSkin::GeminiSmall;
+            for left in [false, true] {
+                set_camera(&camera);
+                clear_background(color_u8!(82, 152, 131, 255));
+                for (row, count) in [6, 8, 6, 3, 4].into_iter().enumerate() {
+                    for col in 0..count {
+                        hero.draw_frame_skin(
+                            skin,
+                            row as u8,
+                            col,
+                            vec2(
+                                if left { 15. } else { 25. } + col as f32 * 42.,
+                                40. + row as f32 * 42.,
+                            ),
+                            left,
+                            WHITE,
+                        );
+                    }
+                }
+                set_default_camera();
+                next_frame().await;
+                rt.texture
+                    .get_texture_data()
+                    .export_png(&format!("{out}/frames-{left}.png"));
+            }
+            let mut anim = hero::HeroAnimation::default();
+            set_camera(&camera);
+            clear_background(color_u8!(70, 106, 123, 255));
+            for (i, (dt, moving, run)) in [
+                (0.1, false, false),
+                (1.59, false, false),
+                (0.09, false, false),
+                (0.06, true, false),
+                (0.2, true, false),
+                (0.1, true, true),
+                (0.12, true, true),
+                (0.08, false, false),
+                (0.3, false, false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                anim.advance(dt, moving, run, false);
+                assert_eq!(anim.blink(), i == 1);
+                let x = 27. + 52. * i as f32;
+                hero.stage(skin, &anim, vec2(x, 58.), 1.4);
+                for left in [false, true] {
+                    let feet = vec2(x, if left { 156. } else { 108. });
+                    hero.draw_skin(skin, &anim, feet, left, WHITE);
+                    let armed_feet = feet + vec2(0., 96.);
+                    hero.draw_skin(skin, &anim, armed_feet, left, WHITE);
+                    let kind = weapon::WeaponKind::Carbine;
+                    let aim = if left { -Vec2::X } else { Vec2::X };
+                    weapons.draw(
+                        kind,
+                        armed_feet - Vec2::Y * weapon::GRIP_HEIGHT + skin.grip_offset(left),
+                        kind.pose(aim, left, &Default::default(), 0.),
+                        left,
+                        WHITE,
+                    );
+                }
+            }
+            set_default_camera();
+            next_frame().await;
+            rt.texture
+                .get_texture_data()
+                .export_png(&format!("{out}/switch.png"));
+        }
         for name in [
             "valley",
             "valley-motion",
@@ -71,6 +144,23 @@ async fn main() {
             "medical",
             "throw",
         ] {
+            if hydrogen
+                && !matches!(
+                    name,
+                    "character"
+                        | "run"
+                        | "armed"
+                        | "valley"
+                        | "zone"
+                        | "room"
+                        | "room-motion"
+                        | "drawer"
+                        | "report"
+                        | "valley-motion"
+                )
+            {
+                continue;
+            }
             camera.target = center_camera;
             camera.zoom = z;
             set_camera(&camera);
@@ -83,6 +173,9 @@ async fn main() {
                 0.1
             };
             let mut m = MenuSystem::new();
+            if hydrogen {
+                m.skin = hero::HeroSkin::GeminiSmall;
+            }
             m.nick = "River".into();
             m.profile_name = "Valley".into();
             match name {
@@ -114,7 +207,7 @@ async fn main() {
                             m.skin = i as u8;
                             m.hp = 100 + 15 * i as u16;
                         }
-                        d.member = 1;
+                        d.member = if hydrogen { 2 } else { 1 };
                         if matches!(name, "groups" | "members") {
                             d.list = Some(name == "members");
                         }
@@ -145,6 +238,9 @@ async fn main() {
                 }
                 "deploy" | "report" | "medical" | "throw" => {
                     let mut cfg = guards::Member::default();
+                    if hydrogen {
+                        cfg.skin = 2;
+                    }
                     cfg.meds = [3, 2, 1];
                     cfg.throws = if name == "medical" { [0; 3] } else { [2, 2, 1] };
                     profile::set_local(vec![guards::Post {
@@ -175,6 +271,13 @@ async fn main() {
                             let f = b.fighters[16 + i].as_mut().unwrap();
                             f.pos = pos + vec2(i as f32 * 38., i as f32 * 30.);
                             f.facing = Vec2::X;
+                        }
+                        if hydrogen {
+                            for i in 16..19 {
+                                assert_eq!(b.slot_skins[i], hero::HeroSkin::GeminiSmall);
+                                b.fighters[i].as_mut().unwrap().facing =
+                                    if i == 17 { -Vec2::X } else { Vec2::X };
+                            }
                         }
                         b.player_hit(16, 8000, armor::DamageSource::Bullet);
                         b.update_step(Some((human, 0., -Vec2::X)), 1. / 60., true);
