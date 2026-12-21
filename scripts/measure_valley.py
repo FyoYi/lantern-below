@@ -57,7 +57,24 @@ else:
  cmd=c.create_unicode_buffer(sp.list2cmdline(sys.argv[2:]))
  assert k.CreateProcessW(None,cmd,None,None,True,sp.CREATE_NO_WINDOW,None,None,c.byref(si),c.byref(proc)),c.get_last_error()
  h=w.HANDLE(proc.process)
- if k.WaitForSingleObject(h,120000)!=0:k.TerminateProcess(h,100)
+ if sys.argv[1]=='trend':
+  # Keep the reviewed process below normal priority. Never attach to a user window.
+  k.SetPriorityClass(h,0x4000)
+  start=time.monotonic()
+  from pathlib import Path
+  folder=Path(sys.argv[3])
+  print("elapsed_ms,working_set_bytes,commit_bytes,last_output",flush=True)
+  while k.WaitForSingleObject(h,200)==258:
+   data=Counters()
+   if not ps.GetProcessMemoryInfo(h,c.byref(data),c.sizeof(data)): break
+   elapsed=time.monotonic()-start
+   latest=max(folder.iterdir(),key=lambda f:f.stat().st_mtime_ns,default=None)
+   print(round(elapsed*1000),data.k1,data.k6,latest.name if latest else '-',sep=',',flush=True)
+   if elapsed>180 or data.k6>1024**3:
+    k.TerminateProcess(h,100)
+    k.WaitForSingleObject(h,3000)
+    break
+ elif k.WaitForSingleObject(h,120000)!=0:k.TerminateProcess(h,100)
  output.seek(0)
  print(output.read().decode("utf-8",errors="replace"),flush=True)
  metrics(proc.process)

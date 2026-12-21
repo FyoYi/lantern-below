@@ -1,0 +1,22 @@
+Compiling quad-snd v0.2.8 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221\vendor\quad-snd)
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+   Compiling macroquad v0.4.16
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 39.75s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/83bf9711ced2dc39\out\lantern_below-83bf9711ced2dc39.exe)
+
+running 11 tests
+test audio::valley_audio_baseline ... ok
+test client_app::navigation_rules_restore_editor_or_main ... ok
+test editor::combat::facility::training_facility::navigation_supply ... ok
+test hub::navigation_alert_queue_and_focus ... ok
+test hub::workshop_sorting_and_glyph_coverage ... ok
+test menu::navigation_editor_settings_restore ... ok
+test menu::navigation_layout_and_modal_input ... ok
+test menu::navigation_returns_to_origin ... ok
+test menu::navigation_solo_cards ... ok
+test online::navigation_lan_loopback_overlay ... [room CDVE] created by Host (127.0.0.1:57523)
+[room CDVE] Guest4 (127.0.0.1:57525) joined slot 3
+ok
+test pixel_text::tests::cjk_font_params_single_atlas_bucket_and_exact_logical_size ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 397 filtered out; finished in 4.73s

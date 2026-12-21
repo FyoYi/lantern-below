@@ -1,21 +1,60 @@
 review23
+elapsed_ms,working_set_bytes,commit_bytes,last_output
+219,85987328,41242624,-
+422,111034368,59101184,-
+625,185143296,119115776,-
+828,296751104,232837120,-
+1031,385290240,316506112,character-3.png
+1234,387907584,319025152,modes-3.png
+1453,389500928,319205376,room-motion-3.png
+1703,502603776,439779328,drawer-3.png
+1906,518045696,449986560,members-3.png
+2109,547577856,479207424,deploy-3.png
+2312,530280448,471408640,armed-2.png
+2515,531214336,469352448,drawer-2.png
+2719,531787776,471445504,local-2.png
+2922,537067520,474513408,codex-2.png
+3547,537067520,474513408,settings-2.png
+4047,537079808,474517504,maps-2.png
+4531,534376448,474378240,deploy-2.png
+4750,534937600,471945216,report-2.png
+4984,529838080,468684800,throw-2.png
 WASAPI: no default output, using silent mixer
 
-peak_working_set_bytes 1685725184 peak_pagefile_bytes 1619972096
+peak_working_set_bytes 559230976 peak_pagefile_bytes 490905600
 render exit 0
 
-solo_menu + loopback
+solo_menu + dedicated loopback
+elapsed_ms,working_set_bytes,commit_bytes,last_output
+218,95518720,46002176,-
+421,254885888,155099136,-
+625,350961664,260587520,menu-main.ok
+828,351793152,261394432,menu-typed.ok
+1031,388632576,297529344,menu-start.ok
+1234,389668864,298504192,menu-returned.ok
+1437,409980928,318345216,menu-returned.ok
+1640,410021888,318345216,navigation.ok
+1843,419364864,327475200,draft-clear.ok
+2046,419377152,327475200,draft-c.ok
+2250,419377152,327475200,draft-add-again.ok
+2453,419549184,327475200,draft-apply.ok
+2656,420962304,328884224,draft-return.ok
+2859,438116352,346001408,draft-return.ok
+3062,467951616,371855360,draft-return.ok
+3265,470790144,371884032,draft-return.ok
+3468,470835200,371888128,draft-return.ok
+3671,171524096,114954240,room.ok
 WASAPI: no default output, using silent mixer
 
-peak_working_set_bytes 2275573760 peak_pagefile_bytes 2187837440
+peak_working_set_bytes 470863872 peak_pagefile_bytes 371888128
 render exit 0
 
 [lantern-server] listening on udp://127.0.0.1:45729 | bots registered: 9
-[room 6VVL] created by River (127.0.0.1:64120)
-[room 6VVL] Nova (127.0.0.1:64121) joined slot 1
-[room 6VVL] Nova (127.0.0.1:64121) left
-[room 6VVL] River (127.0.0.1:64120) left
-[room 6VVL] closed (empty)
+[room 4QCM] created by River (127.0.0.1:56451)
+[room 4QCM] Nova (127.0.0.1:56452) joined slot 1
+[room 4QCM] Nova (127.0.0.1:56452) left
+[room 4QCM] River (127.0.0.1:56451) left
+[room 4QCM] closed (empty)
 
 
 menu-main.ok  Vec2(0.0, 0.0) Some(MainMenu)
@@ -77,4 +116,4 @@ draft-save.ok  active=1 saved=true
 draft-clear-again.ok  active=1 saved=true
 draft-restore.ok  active=1 saved=true
 draft-return.ok  active=1 saved=true
-room.ok  UDP 6VVL host River / guest Nova / control -> valley / join / synchronized A6D12975 / seats open & close / ready true false true / guest left / host left
+room.ok  UDP 4QCM host River / guest Nova / control -> valley / join / synchronized A6D12975 / seats open & close / ready true false true / guest left / host left

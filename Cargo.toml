@@ -7,7 +7,7 @@ default-run = "lantern-below"
 [features]
 review = ["client"]
 default = ["client"]
-client = ["dep:macroquad", "dep:if-addrs", "dep:windows-sys"]
+client = ["dep:fontdue", "dep:macroquad", "dep:if-addrs", "dep:windows-sys"]
 server = ["dep:glam"]
 
 [[bin]]
@@ -41,6 +41,10 @@ required-features = ["client"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", optional = true, features = ["Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[dependencies.fontdue]
+version = "0.9"
+optional = true
 
 [dev-dependencies]
 fontdue = "0.9"

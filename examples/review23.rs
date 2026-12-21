@@ -279,4 +279,44 @@ async fn main() {
                 .export_png(&format!("{out}/{name}-{scale}.png"));
         }
     }
+    if std::env::var_os("LANTERN_REVIEW_GLYPHS").is_some() {
+        // Retire several pages and check that a previously cached label still renders.
+        let rt = render_target(960, 540);
+        let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., 480., 270.));
+        camera.render_target = Some(rt.clone());
+        let mut reference = None;
+        for i in 0..=65 {
+            set_camera(&camera);
+            clear_background(BLACK);
+            if i == 0 || i == 65 {
+                pixel_text::label("雾汀河谷 123 abc · 站台", 12., 15., 1., WHITE);
+            } else {
+                let first = 0x4e00 + (i - 1) * 64;
+                for row in 0..4 {
+                    let line: String = (0..16)
+                        .filter_map(|n| char::from_u32(first + row * 16 + n))
+                        .collect();
+                    pixel_text::label(&line, 5., 22. * row as f32, 1., WHITE);
+                }
+            }
+            set_default_camera();
+            next_frame().await;
+            if i == 0 || i == 65 {
+                let image = rt.texture.get_texture_data();
+                assert!(image.bytes.chunks_exact(4).filter(|p| p[0] > 128).count() > 200);
+                if let Some(before) = reference.as_ref() {
+                    let delta = image
+                        .bytes
+                        .iter()
+                        .zip(before)
+                        .map(|(a, b): (&u8, &u8)| a.abs_diff(*b))
+                        .max()
+                        .unwrap();
+                    println!("4096 distinct CJK characters, reference max channel delta {delta}");
+                    assert!(delta <= 2);
+                }
+                reference = Some(image.bytes);
+            }
+        }
+    }
 }

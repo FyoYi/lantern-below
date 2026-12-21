@@ -1,0 +1,21 @@
+elapsed_ms,working_set_bytes,commit_bytes,last_output
+219,101113856,46673920,-
+437,249004032,148557824,-
+641,413052928,322916352,menu-main.ok
+844,419397632,329261056,menu-character-back.ok
+1047,456478720,365674496,menu-start.ok
+1250,579649536,488914944,menu-returned.ok
+1453,1235185664,1145556992,menu-returned.ok
+1656,1283862528,1195073536,menu-returned.ok
+1859,1366351872,1279332352,menu-returned.ok
+2062,1412538368,1326346240,menu-returned.ok
+2266,1413898240,1327210496,draft-example.ok
+2469,1413902336,1327210496,draft-reset-view.ok
+2672,1413906432,1327210496,draft-rename.ok
+2875,1413906432,1327210496,draft-select-first.ok
+3078,1414098944,1327210496,draft-restore.ok
+3266,386289664,337027072,draft-return.ok
+WASAPI: no default output, using silent mixer
+
+peak_working_set_bytes 1414369280 peak_pagefile_bytes 1328230400
+render exit 0

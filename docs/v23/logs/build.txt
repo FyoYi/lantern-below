@@ -1,23 +1,27 @@
 $ cargo check --offline --message-format short
-Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.68s
+Compiling quad-snd v0.2.8 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221\vendor\quad-snd)
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Checking macroquad v0.4.16
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.66s
 
 $ cargo check --no-default-features --features server --offline --message-format short
 Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.01s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.02s
 
 $ cargo check --all-targets --features review --offline --message-format short
 Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.38s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.85s
 
 $ cargo build --release --offline --message-format short
 Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
-    Finished `release` profile [optimized] target(s) in 38.48s
+    Finished `release` profile [optimized] target(s) in 1m 06s
 
 $ cargo build --release --no-default-features --features server --offline --message-format short
-Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
-    Finished `release` profile [optimized] target(s) in 26.02s
+Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `release` profile [optimized] target(s) in 1m 18s
 
 $ cargo build --release --features review --example review23 --example solo_menu --offline --message-format short
-Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
-    Finished `release` profile [optimized] target(s) in 37.71s
+Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `release` profile [optimized] target(s) in 1m 09s

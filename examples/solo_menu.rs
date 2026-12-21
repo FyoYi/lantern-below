@@ -167,58 +167,127 @@ async fn main() {
             std::env::temp_dir().join("review23-profiles"),
         ));
         let mut trace = String::new();
-        for (x, y, want) in [
-            (166, 13, Character),
-            (207, 13, Codex),
-            (259, 13, Workshop),
-            (312, 13, Deployments),
-            (358, 13, Stats),
-            (388, 13, Guide),
-            (422, 13, Settings),
-            (0, 0, Guide),
-            (0, 0, Stats),
-            (0, 0, Deployments),
-            (0, 0, Workshop),
-            (0, 0, Codex),
-            (0, 0, Character),
-            (44, 42, MainMenu),
-        ] {
-            let prev = menu.stack.top().unwrap();
-            if x == 0 {
-                post(256, 27, 0x10001);
-            } else {
-                post(513, 0, 0);
+        let probe = if std::env::var_os("LANTERN_REVIEW_TREND").is_some() {
+            let audio = audio::GameAudio::load().await;
+            let sample = macroquad::audio::load_sound_from_bytes(include_bytes!(
+                "../assets/valley22/default_grass_footstep.1.wav"
+            ))
+            .await
+            .unwrap();
+            Some((hero::HeroArt::load(), sample, audio))
+        } else {
+            None
+        };
+        let rounds = if probe.is_some() { 30 } else { 1 };
+        for round in 0..=rounds {
+            if let Some((hero, _, _)) = &probe {
+                if round == 0 || round == rounds {
+                    std::fs::write(format!("{out}/idle-{round}.ok"), "start").unwrap();
+                    for _ in 0..500 {
+                        set_camera(&camera);
+                        menu.character = false;
+                        menu::backdrop::stage(&mut menu, hero, &weapons, 1. / 30., get_time() as _);
+                        menu.draw_and_update(
+                            FrameMenuContext {
+                                dt: 1. / 30.,
+                                pointer: vec2(-1., -1.),
+                                esc_allowed: true,
+                                weapons: &weapons,
+                                gear: &gear,
+                                tuning: &p.tuning,
+                                profiles: &p.weapons,
+                                stats: Default::default(),
+                            },
+                            &mut settings,
+                        );
+                        set_default_camera();
+                        draw_texture_ex(
+                            &rt.texture,
+                            0.,
+                            0.,
+                            WHITE,
+                            DrawTextureParams {
+                                flip_y: true,
+                                ..Default::default()
+                            },
+                        );
+                        next_frame().await;
+                        std::thread::sleep(std::time::Duration::from_millis(30));
+                    }
+                }
+                if round < rounds {
+                    std::fs::write(format!("{out}/cycle-{round:02}.ok"), "start").unwrap();
+                }
             }
-            next_frame().await;
-            set_camera(&camera);
-            let pointer = vec2(x as f32, y as f32);
-            if prev == Workshop {
-                shop.open = true;
-                shop.draw_lobby(pointer, &p, &mut menu, settings.language);
-            } else {
-                menu.draw_and_update(
-                    FrameMenuContext {
-                        dt: 1.,
-                        pointer,
-                        esc_allowed: true,
-                        weapons: &weapons,
-                        gear: &gear,
-                        tuning: &p.tuning,
-                        profiles: &p.weapons,
-                        stats: Default::default(),
-                    },
-                    &mut settings,
-                );
+            if round == rounds {
+                break;
             }
-            assert_eq!(menu.stack.top(), Some(want), "from {prev:?} at {pointer:?}");
-            trace += &format!("{prev:?} -> {want:?} ({x},{y})\n");
-            if x == 0 {
-                post(257, 27, 0xc0010001u32 as isize);
-            } else {
-                post(514, 0, 0);
+            for (x, y, want) in [
+                (166, 13, Character),
+                (207, 13, Codex),
+                (259, 13, Workshop),
+                (312, 13, Deployments),
+                (358, 13, Stats),
+                (388, 13, Guide),
+                (422, 13, Settings),
+                (0, 0, Guide),
+                (0, 0, Stats),
+                (0, 0, Deployments),
+                (0, 0, Workshop),
+                (0, 0, Codex),
+                (0, 0, Character),
+                (44, 42, MainMenu),
+            ] {
+                let prev = menu.stack.top().unwrap();
+                if x == 0 {
+                    post(256, 27, 0x10001);
+                } else {
+                    post(513, 0, 0);
+                }
+                next_frame().await;
+                set_camera(&camera);
+                let pointer = vec2(x as f32, y as f32);
+                if let Some((hero, sample, _audio)) = &probe {
+                    menu.character = prev == Character;
+                    menu::backdrop::stage(&mut menu, hero, &weapons, 1. / 30., get_time() as _);
+                    // Exercise real Play messages without audible playback, even on a machine with speakers.
+                    macroquad::audio::play_sound(
+                        sample,
+                        macroquad::audio::PlaySoundParams {
+                            looped: false,
+                            volume: 0.,
+                        },
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                }
+                if prev == Workshop {
+                    shop.open = true;
+                    shop.draw_lobby(pointer, &p, &mut menu, settings.language);
+                } else {
+                    menu.draw_and_update(
+                        FrameMenuContext {
+                            dt: 1.,
+                            pointer,
+                            esc_allowed: true,
+                            weapons: &weapons,
+                            gear: &gear,
+                            tuning: &p.tuning,
+                            profiles: &p.weapons,
+                            stats: Default::default(),
+                        },
+                        &mut settings,
+                    );
+                }
+                assert_eq!(menu.stack.top(), Some(want), "from {prev:?} at {pointer:?}");
+                trace += &format!("{prev:?} -> {want:?} ({x},{y})\n");
+                if x == 0 {
+                    post(257, 27, 0xc0010001u32 as isize);
+                } else {
+                    post(514, 0, 0);
+                }
+                set_default_camera();
+                next_frame().await;
             }
-            set_default_camera();
-            next_frame().await;
         }
         std::fs::write(format!("{out}/navigation.ok"), trace).unwrap();
     }

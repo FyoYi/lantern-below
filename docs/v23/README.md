@@ -2,7 +2,7 @@
 
 开发分支 FyoYi/guards-lobby-v23-20261221 从 FyoYi/valley-v20-polish-20261220 的 c18baf823aba1c8c618637b92c2665dbb2987953 新建。在 eb4daa636e9393892e7ee26605531ee513633a14 上继续修订。协议 v23，目录 LRQB / LRPB，配置 schema 2。客户端与独服须配套。没有操作 main、业务云端、真实商店、签名密钥、部署或发布。
 
-[60 张正式渲染图及取景条件](SCREENSHOTS.md) · [构建记录](logs/build.txt) · [按键和房间操作](logs/clicks.txt) · [独服满载](logs/load.txt) · [逐步耗时](logs/ticks.txt)
+[三轮客户端内存诊断与图包复核](MEMORY.md) · [60 张正式渲染图及取景条件](SCREENSHOTS.md) · [构建记录](logs/build.txt) · [按键和房间操作](logs/clicks.txt) · [独服满载](logs/load.txt) · [逐步耗时](logs/ticks.txt)
 
 ## 从空配置开始
 
