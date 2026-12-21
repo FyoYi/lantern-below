@@ -591,6 +591,14 @@ impl HeroArt {
         }
     }
 
+    pub fn stage(&self,skin:HeroSkin,anim:&HeroAnimation,feet:Vec2,scale:f32){
+        let frame=anim.frame();
+        let origin=feet+frame_top_left(skin,frame,false,Vec2::ZERO)*scale;
+        draw_texture_ex(&self.set_for(skin).sheet,origin.x,origin.y,WHITE,DrawTextureParams{
+            source:Some(Rect::new(frame.column as f32*FRAME_SIZE,frame.row as u8 as f32*FRAME_SIZE,FRAME_SIZE,FRAME_SIZE)),
+            dest_size:Some(vec2(FRAME_SIZE,FRAME_SIZE-frame.squash)*scale),..Default::default()
+        });
+    }
     fn draw_layer(
         &self,
         skin: HeroSkin,

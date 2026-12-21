@@ -130,6 +130,7 @@ impl RunningMatch {
 }
 
 struct Room {
+    profile_name:String,
     package: crate::transfer::Package,
     custom_map: Option<CustomMap>,
     code: String,
@@ -168,7 +169,7 @@ impl Room {
 
     fn first_free_slot(&self) -> Option<usize> {
         let used = self.occupied_slots();
-        used.iter().position(|&u| !u)
+        used[..16].iter().position(|&u| !u)
     }
 
     fn lobby_snapshot_for(&self, viewer: SocketAddr) -> LobbySnapshot {
@@ -210,6 +211,7 @@ impl Room {
         }
         slots.sort_by_key(|s| s.slot);
         LobbySnapshot {
+            profile_name:self.profile_name.clone(),
             profile_crc: self.package.id,
             custom_map: self.custom_map.clone(),
             code: self.code.clone(),
@@ -226,6 +228,7 @@ impl Room {
         let spectators = self.humans.iter().filter(|h| h.spectator).count();
         let players = self.humans.len() - spectators;
         Entry {
+            host:self.humans.iter().find(|h|h.addr==self.host_addr).map(|h|h.name.chars().take(8).collect()).unwrap_or_default(),
             code: self.code.clone(),
             players: players as u8,
             spectators: spectators as u8,
@@ -618,6 +621,7 @@ pub(crate) fn snapshot_fighter(i: usize, f: &crate::editor::combat::Fighter) -> 
     let vel = f.velocity();
     let pose = f.pose();
     NetFighter {
+        guard_skin:0,treating:f.inventory.treatment.using.is_some(),radio:f.patrol.radio,guard_hp:f.patrol.hp,
         alert:f.patrol.alert,
         alert_percent:f.patrol.percent,
         diving: f.diving,
@@ -671,10 +675,10 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
             && b.fighters[ls].as_ref().is_some_and(|f| f.hp <= 0.)
             && b.prep_timer <= 0.);
 
-    let mut prep_ready_mask = 0u32;
+    let mut prep_ready_mask = 0u64;
     for i in 0..MAX_SLOTS {
         if b.prep_ready[i] {
-            prep_ready_mask |= 1u32 << (i as u32);
+            prep_ready_mask |= 1u64 << (i as u32);
         }
     }
 
@@ -751,7 +755,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         if !visible {
             continue;
         }
-        let mut state = snapshot_fighter(i, f);
+        let mut state = snapshot_fighter(i, f);state.guard_skin=crate::net::protocol::skin_to_u8(b.slot_skins[i]);
         if b.survival.is_some() && f.loadout.active_weapon().is_none() {
             state.rounds = 0;
         }
@@ -981,7 +985,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
                 team_counts: z.team_counts,
             })
             .collect(),
-        team_scores: b.team_scores,
+        team_scores: b.team_scores.to_vec(),
         local_gold: b.gold[ls],
         owned: b.owned_weapon[ls],
         bought_armor: b.pending_armor[ls],
@@ -1272,7 +1276,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                             }
                         }
                         ClientPacket::CreateRoom {
-                            profile_crc,
+                            profile_name,profile_crc,
                             nickname,
                             skin,
                             config,
@@ -1294,6 +1298,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                             let code = generate_room_code(&mut rng_state, &rooms);
                             let name = sanitize_nickname(&nickname);
                             let mut room = Room {
+                                profile_name:sanitize_nickname(&profile_name),
                                 package,
                                 custom_map: config
                                     .survival
@@ -1382,7 +1387,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 send_pkt(
                                     &socket,
                                     src,
-                                    &ServerPacket::Error("房间真人席位已满 (最多8人)".into()),
+                                    &ServerPacket::Error("房间真人席位已满 (最多16人)".into()),
                                 );
                                 continue;
                             }
@@ -1390,7 +1395,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 send_pkt(&socket, src, &ServerPacket::Error("房间已满".into()));
                                 continue;
                             };
-                            let name = if local.is_some() { format!("Guest{}", slot + 1) } else { sanitize_nickname(&nickname) };
+                            let name = if local.is_some() && nickname=="Guest" { format!("Guest{}", slot + 1) } else { sanitize_nickname(&nickname) };
                             let team = (room.humans.len() as u8) % 4;
                             room.humans.push(HumanMember {
                                 valley_v2: valley.remove(&src).is_some_and(|t| t.elapsed().as_secs()<15),
@@ -1399,7 +1404,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 name: name.clone(),
                                 skin,
                                 team,
-                                ready: local.is_none(),
+                                ready: false,
                                 last_seen: now,
                                 ping_ms: 0,
                                 spectator: spectate,
@@ -1522,12 +1527,27 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 }
                             }
                         }
+                        ClientPacket::HostTeam{slot,team}=>{
+                            if let Some(room)=addr_to_room.get(&src).and_then(|k|rooms.get_mut(k))
+                            && room.host_addr==src && room.running.is_none() && !room.config.survival && team<8{
+                                if let Some(h)=room.humans.iter_mut().find(|h|h.slot==slot as usize){h.team=team;}
+                                if let Some(b)=room.bots.iter_mut().find(|b|b.slot==slot as usize){b.team=team;}
+                                room.config.team_preset=3;
+                                broadcast_lobby(&socket,room);
+                            }
+                        }
                         ClientPacket::HostRemoveSlot { slot } => {
                             if let Some(code) = addr_to_room.get(&src)
                                 && let Some(room) = rooms.get_mut(code)
                                 && room.host_addr == src
                                 && room.running.is_none()
                             {
+                                if let Some(index)=room.humans.iter().position(|h|h.slot==slot as usize && h.addr!=src){
+                                    let addr=room.humans.remove(index).addr;
+                                    addr_to_room.remove(&addr);
+                                    send_pkt(&socket,addr,&ServerPacket::Error("已被房主移出房间".into()));
+                                    broadcast_lobby(&socket,room);
+                                }
                                 let before = room.bots.len();
                                 room.bots.retain(|b| b.slot != usize::from(slot));
                                 if room.bots.len() != before {
@@ -1541,7 +1561,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 && room.host_addr == src
                                 && room.running.is_none()
                             {
-                                if local.is_some() && room.humans.iter().any(|h| !h.spectator && !h.ready) {
+                                if room.humans.iter().any(|h| !h.spectator && !h.ready) {
                                     send_pkt(&socket, src, &ServerPacket::Error("请等待来宾准备".into()));
                                     continue;
                                 }
@@ -1738,19 +1758,6 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 }
                             }
                         }
-                        ClientPacket::GuardPlan {match_id,revision,posts} => {
-                            if let Some(room)=addr_to_room.get(&src).and_then(|c|rooms.get_mut(c))
-                                && room.host_addr==src
-                                && let Some(rm)=room.running.as_mut()
-                                && !rm.ended && rm.match_id==match_id && rm.battle.prep_timer>0.
-                                && rm.battle.survival.as_ref().is_some_and(|r|revision>r.revision) && posts.len()<=16 && crate::editor::combat::guards::total(&posts)<=16
-                                && posts.iter().all(|p|p.valid(&rm.battle.board)) {
-                                if rm.battle.survival.as_ref().unwrap().revision==0 {rm.battle.prep_timer=rm.battle.prep_timer.max(120.);}
-                                let r=rm.battle.survival.as_mut().unwrap();
-                                r.revision=revision;
-                                r.posts=posts;
-                            }
-                        }
                         ClientPacket::PrepAction(act) => {
                             if let Some(code) = addr_to_room.get(&src)
                                 && let Some(room) = rooms.get_mut(code)
@@ -1856,6 +1863,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                     if let Some(start)=start && rm.battle.prep_timer<=0. {
                         samples.push(start.elapsed().as_micros());
                         if samples.len()==60 {
+                            eprintln!("tick_us={samples:?}");
                             samples.sort_unstable();
                             eprintln!("simulation n=60 tick={} avg_us={} p95_us={} max_us={}",rm.tick,samples.iter().sum::<u128>()/60,samples[56],samples[59]);
                             samples.clear();
@@ -2139,6 +2147,7 @@ fn valley_private_warning_and_furniture_snapshot() {
     use crate::editor::{board::center,combat::{guards::FIRST,survival}};
     let mut world=Box::new(crate::game::Game::for_map(survival::solo()));
     let b=world.battle.as_mut().unwrap();
+    b.survival.as_mut().unwrap().posts=crate::editor::combat::guards::defaults(&b.board,42);
     b.set_human_spawn_choice(crate::editor::combat::SpawnChoice::Point(0));
     b.request_human_respawn();
     world.update(1./60.,Default::default());

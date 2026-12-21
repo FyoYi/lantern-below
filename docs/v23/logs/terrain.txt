@@ -1,0 +1,210 @@
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.53s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 35 tests
+test editor::board::tests::brush_keeps_the_last_passage_and_round_trips_the_edited_board ... ok
+test editor::board::tests::cell_heights_distinguish_low_cover_high_walls_and_sealing ... ok
+test editor::board::tests::dense_layouts_leave_all_spawn_areas_clear_and_connected ... ok
+test editor::board::tests::edited_layout_endurance ... ignored
+test editor::board::tests::random_level_generator_builds_varied_shapes_and_requested_spawns ... ok
+test editor::board::tests::tier_side_matches_player_count_brackets ... ok
+test editor::board::tests::valley_legacy_coordinates ... ok
+test editor::combat::survival::tests::drowning_resolution ... server=false storm=false hp=12 lethal=Drowning tag=5 deaths=1 kills=0
+server=false storm=true hp=30 lethal=Drowning tag=5 deaths=1 kills=0
+server=false storm=true hp=24 lethal=Storm tag=4 deaths=1 kills=0
+server=true storm=false hp=12 lethal=Drowning tag=5 deaths=1 kills=0
+server=true storm=true hp=30 lethal=Drowning tag=5 deaths=1 kills=0
+server=true storm=true hp=24 lethal=Storm tag=4 deaths=1 kills=0
+ok
+test editor::combat::survival::tests::survival_conflicts_and_finish ... timeout, contention, armor bypass, reentry, no regen, simultaneous draw, single whole gun drop passed
+ok
+test editor::combat::survival::tests::survival_full_clock ... walk 4296 ticks to IVec2(238, 221)
+continuous 60 Hz stage 1 time 71.617485 hp 100
+continuous 60 Hz stage 2 time 220.00706 hp 100
+continuous 60 Hz stage 3 time 360.00623 hp 100
+continuous 60 Hz stage 4 time 455.01636 hp 100
+continuous 60 Hz stage 5 time 505.00415 hp 100
+continuous 60 Hz stage 6 time 537.013 hp 100
+solo survived 567.0057 s, all 340 floor items persisted
+ok
+test editor::combat::survival::tests::survival_geometry ... 128 rounds, 7168 homes, 43520 items, nested circles and reachable focus
+ok
+test editor::combat::survival::tests::survival_humans ... walk 29 ticks to IVec2(114, 318)
+walk 13 ticks to IVec2(113, 318)
+server=false ammo after firing=Some((27, 30)) drops=338
+reloaded without pack Some((30, 30))
+walk 29 ticks to IVec2(114, 318)
+walk 13 ticks to IVec2(113, 318)
+server=true ammo after firing=Some((27, 30)) drops=338
+reloaded without pack Some((30, 30))
+ok
+test editor::combat::survival::tests::survival_same_sector_and_door ... ok
+test editor::combat::survival::tests::survival_saved_threshold ... ok
+test editor::combat::survival::tests::survival_shotgun_pane ... shotgun server=false x=16 broken [(24, 0.4333335)]
+shotgun server=true x=16 broken [(24, 0.4333335)]
+shotgun server=false x=17 broken [(24, 0.4166668)]
+shotgun server=true x=17 broken [(24, 0.4166668)]
+ok
+test editor::combat::survival::tests::survival_sills ... 540 directional walking jumps
+ok
+test editor::combat::survival::tests::survival_water ... ok
+test editor::combat::survival::tests::survival_window_authority_hit ... frame 2 from Vec2(871.875, 1486.875) to Vec2(894.328, 1485.3744) height 10
+jump=false target=100
+frame 2 from Vec2(871.875, 1486.8445) to Vec2(893.8605, 1483.2717) height 13.969444
+frame 3 from Vec2(893.8605, 1483.2717) to Vec2(916.89166, 1479.529) height 13.969444
+frame 4 from Vec2(916.89166, 1479.529) to Vec2(933.6162, 1476.8113) height 13.969444
+jump=true target=85
+ok
+test editor::combat::survival::tests::swim_and_dive ... ok
+test editor::combat::survival::tests::valley_concealment_human_seats ... cover IVec2(57, 127) blind hit 100 -> 70
+cover IVec2(219, 81) blind hit 100 -> 70
+ok
+test editor::combat::survival::tests::valley_concealment_solo ... ok
+test editor::combat::survival::tests::valley_furniture_bullets ... ok
+test editor::combat::survival::tests::valley_medical_authority ... ok
+test editor::delta::valley_coast_and_density ... trees=14559 cover=9205 grass=16791 shallow=3618 deep=6897 furniture=681 doors=148 windows=270
+ok
+test editor::fog::tests::cone_120_degrees_and_infinite_range ... ok
+test editor::fog::tests::explored_persists_after_turning_away_or_landing ... ok
+test editor::fog::tests::low_vs_high_obstacle_vision_when_ground_vs_jumping ... ok
+test editor::fog::tests::scene_vision_checks_120_degrees_and_low_vs_tall_obstacles ... ok
+test editor::fog::tests::smoke_occludes_sightlines_and_caps_inside_vision ... ok
+test editor::fog::tests::valley_block_culling_matches_full_mask ... ok
+test editor::ruins::tests::survival_udp ... [room TD3N] created by A (127.0.0.1:50861)
+[room TD3N] B (127.0.0.1:50862) joined slot 1
+[room TD3N] watch (127.0.0.1:50863) joined slot 2
+[room TD3N] match started (3 humans + 0 bots, seed=1396881316239896353)
+timer before [19.900002, 19.900002, 19.900002] slot=0 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=1 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=2 after 19.900002
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=0 seed=1396881316239896353 viewer=0 bytes=1628 drops=6
+survival LAN=true round=0 seed=1396881316239896353 viewer=1 bytes=1628 drops=6
+LAN=true spectator sees 0 deployed guards after ready
+survival LAN=true round=0 seed=1396881316239896353 viewer=2 bytes=1467 drops=0
+watch viewer=2 target=0 at=Vec2(10164.707, 4528.0) legacy_center_distance=4333.3057 ids=[106, 107, 108, 109, 110, 302] gun=106 bytes=1624
+switch viewer=2 target=1 at=Vec2(4144.0, 10992.0) legacy_center_distance=5244.3403 ids=[231, 232, 233, 234, 235, 329] gun=106 bytes=1624
+return viewer=2 target=0 at=Vec2(10164.707, 4528.0) legacy_center_distance=4333.3057 ids=[106, 107, 108, 109, 110, 302] gun=106 bytes=1624
+pickup observer rejected, owner accepted, observer remaining ids=[107, 108, 109, 110, 302]
+UDP walked to IVec2(316, 141), took 106 once, fired 1 shots, ammo 10, payload 1801
+[room TD3N] late-wood (127.0.0.1:55818) joined slot 3
+LAN=true furniture IVec2(316, 139) destroyed, synced both players, observer and late spectator
+[room TD3N] late-wood (127.0.0.1:55818) left
+UDP walked to IVec2(322, 140), took 106 once, fired 2 shots, ammo 9, payload 1637
+[room TD3N] late (127.0.0.1:55825) joined slot 3
+LAN=true pane IVec2(324, 140) synced to both players, observer and late spectator
+[room TD3N] late (127.0.0.1:55825) left
+[room TD3N] returned to lobby
+[room TD3N] match started (3 humans + 0 bots, seed=925433971964671340)
+timer before [19.900002, 19.900002, 19.900002] slot=0 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=1 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=2 after 19.900002
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=1 seed=925433971964671340 viewer=0 bytes=1628 drops=6
+survival LAN=true round=1 seed=925433971964671340 viewer=1 bytes=1628 drops=6
+LAN=true spectator sees 0 deployed guards after ready
+survival LAN=true round=1 seed=925433971964671340 viewer=2 bytes=1467 drops=0
+LAN=true door IVec2(278, 220) closed=false verified on all seats
+[room TD3N] late-door (127.0.0.1:50040) joined slot 3
+[room TD3N] late-door (127.0.0.1:50040) left
+LAN=true door IVec2(278, 220) closed=true verified on all seats
+[room TD3N] B (127.0.0.1:50862) left
+[room TD3N] match finished, winner team=Some(0)
+[room F33K] created by A (127.0.0.1:50042)
+[room F33K] B (127.0.0.1:50043) joined slot 1
+[room F33K] watch (127.0.0.1:50044) joined slot 2
+[room F33K] match started (3 humans + 0 bots, seed=2038152783808191597)
+timer before [19.900002, 19.900002, 19.900002] slot=0 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=1 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=2 after 19.900002
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=0 seed=2038152783808191597 viewer=0 bytes=1628 drops=6
+survival LAN=false round=0 seed=2038152783808191597 viewer=1 bytes=1680 drops=8
+LAN=false spectator sees 0 deployed guards after ready
+survival LAN=false round=0 seed=2038152783808191597 viewer=2 bytes=1467 drops=0
+watch viewer=2 target=0 at=Vec2(5299.42, 1968.0) legacy_center_distance=4260.551 ids=[46, 47, 48, 49, 50, 290] gun=46 bytes=1624
+switch viewer=2 target=1 at=Vec2(10192.0, 976.0) legacy_center_distance=6564.642 ids=[66, 67, 68, 69, 70, 294, 295, 296] gun=46 bytes=1676
+return viewer=2 target=0 at=Vec2(5299.42, 1968.0) legacy_center_distance=4260.551 ids=[46, 47, 48, 49, 50, 290] gun=46 bytes=1624
+pickup observer rejected, owner accepted, observer remaining ids=[47, 48, 49, 50, 290]
+UDP walked to IVec2(163, 61), took 46 once, fired 1 shots, ammo 29, payload 1725
+[room F33K] late-wood (127.0.0.1:51937) joined slot 3
+LAN=false furniture IVec2(163, 63) destroyed, synced both players, observer and late spectator
+[room F33K] late-wood (127.0.0.1:51937) left
+UDP walked to IVec2(164, 63), took 46 once, fired 2 shots, ammo 28, payload 1713
+[room F33K] late (127.0.0.1:51944) joined slot 3
+LAN=false pane IVec2(164, 65) synced to both players, observer and late spectator
+[room F33K] late (127.0.0.1:51944) left
+[room F33K] returned to lobby
+[room F33K] match started (3 humans + 0 bots, seed=6183516459014183351)
+timer before [19.900002, 19.900002, 19.900002] slot=0 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=1 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=2 after 19.900002
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=1 seed=6183516459014183351 viewer=0 bytes=1628 drops=6
+survival LAN=false round=1 seed=6183516459014183351 viewer=1 bytes=1628 drops=6
+LAN=false spectator sees 0 deployed guards after ready
+survival LAN=false round=1 seed=6183516459014183351 viewer=2 bytes=1467 drops=0
+LAN=false door IVec2(144, 166) closed=false verified on all seats
+[room F33K] late-door (127.0.0.1:51951) joined slot 3
+[room F33K] late-door (127.0.0.1:51951) left
+LAN=false door IVec2(144, 166) closed=true verified on all seats
+[room F33K] B (127.0.0.1:50043) left
+[room F33K] match finished, winner team=Some(0)
+ok
+test menu::valley_thumbnail ... ok
+test net::lan::browser::tests::grass_loopback ... [room PKWX] created by Host (127.0.0.1:52954)
+[room PKWX] Guest2 (127.0.0.1:52955) joined slot 1
+[room PKWX] match started (2 humans + 0 bots, seed=16162696308313914186)
+dedicated=None seed=16162696308313914186 point=17 seat=0 cover=IVec2(165, 125)
+[room PKWX] Watch (127.0.0.1:52962) joined slot 2
+before turn [(0, 5296.0, 4016.0, 128), (1, 5168.0, 4016.0, 0), (16, 1369.497, 400.0, 0), (17, 1302.3984, 400.0, 0)]
+v23 late spectator + follow, reveal tick 142, hidden again after 120 ticks
+water reached
+hidden
+deep water enemy omitted and restored, oxygen=0.94999933
+[room PKWX] match finished, winner team=Some(1)
+v23 viewer=0 drowning: one environmental death, no killer, winner=Some(1)
+v23 viewer=1 drowning: one environmental death, no killer, winner=Some(1)
+[room PKWX] returned to lobby
+[room PKWX] match started (3 humans + 0 bots, seed=16565687971337065484)
+rematch cleared plan, inventory, effects and marks
+round two medicine Med(Kit, 1) pickup/full HP/drop with duplicate packets
+ok
+test net::lan::browser::tests::lan_validation ... ok
+test net::lan::browser::tests::v23_lan_full_roster ... [room 45RA] created by Host (127.0.0.1:60883)
+[room 45RA] Human1 (127.0.0.1:60884) joined slot 1
+[room 45RA] Human2 (127.0.0.1:60885) joined slot 2
+[room 45RA] Human3 (127.0.0.1:60886) joined slot 3
+[room 45RA] Human4 (127.0.0.1:60887) joined slot 4
+[room 45RA] Human5 (127.0.0.1:60888) joined slot 5
+[room 45RA] Human6 (127.0.0.1:60889) joined slot 6
+[room 45RA] Human7 (127.0.0.1:60890) joined slot 7
+[room 45RA] Human8 (127.0.0.1:60891) joined slot 8
+[room 45RA] Human9 (127.0.0.1:60892) joined slot 9
+[room 45RA] Human10 (127.0.0.1:60893) joined slot 10
+[room 45RA] Human11 (127.0.0.1:60894) joined slot 11
+[room 45RA] Human12 (127.0.0.1:60895) joined slot 12
+[room 45RA] Human13 (127.0.0.1:60896) joined slot 13
+[room 45RA] Human14 (127.0.0.1:60897) joined slot 14
+[room 45RA] Human15 (127.0.0.1:60904) joined slot 15
+[room 45RA] match started (16 humans + 0 bots, seed=2572352948915628226)
+LAN v23 16 humans + 20 guards, profile CB0837AB, host-only live debug
+[room 45RA] returned to lobby
+[room 45RA] Human14 (127.0.0.1:60897) left
+[room 45RA] Human13 (127.0.0.1:60896) left
+[room 45RA] Human12 (127.0.0.1:60895) left
+[room 45RA] Human11 (127.0.0.1:60894) left
+[room 45RA] Human10 (127.0.0.1:60893) left
+[room 45RA] Human9 (127.0.0.1:60892) left
+[room 45RA] Human8 (127.0.0.1:60891) left
+[room 45RA] Human7 (127.0.0.1:60890) left
+[room 45RA] Human6 (127.0.0.1:60889) left
+[room 45RA] Human5 (127.0.0.1:60888) left
+[room 45RA] Human4 (127.0.0.1:60887) left
+[room 45RA] Human3 (127.0.0.1:60886) left
+[room 45RA] Human2 (127.0.0.1:60885) left
+[room 45RA] Human1 (127.0.0.1:60884) left
+ok
+
+test result: ok. 34 passed; 0 failed; 1 ignored; 0 measured; 370 filtered out; finished in 120.59s

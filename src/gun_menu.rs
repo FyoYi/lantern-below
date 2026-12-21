@@ -404,6 +404,7 @@ impl SystemGroup {
 }
 
 pub enum Event {
+    Guards(Vec<crate::editor::combat::guards::Post>),CloseGuards,
     None,
     Changed,
     Restart,
@@ -465,6 +466,7 @@ struct Edit {
 }
 
 pub struct Menu {
+    pub guards:Option<crate::guard_editor::Draft>,
     page: Page,
     category: usize,
     weapon: WeaponKind,
@@ -494,7 +496,7 @@ pub struct Menu {
 impl Menu {
     pub fn new(tuning: Tuning, language: Language) -> Self {
         Self {
-            page: Page::Closed,
+            page: Page::Closed,guards:None,
             category: 0,
             weapon: WeaponKind::Carbine,
             section: Section::Ballistics,
@@ -536,7 +538,7 @@ impl Menu {
     pub fn resume_draft(&mut self) {
         self.page = Page::Developer;
     }
-    pub fn close(&mut self) {
+    pub fn close(&mut self) {self.guards=None;
         self.choosing = None;
         self.dragged = None;
         self.drag_scroll = None;
@@ -936,6 +938,8 @@ impl Menu {
         target_settings: TargetSettings,
         profiles: &WeaponProfiles,
     ) -> Event {
+        if let Some(d)=&mut self.guards{return d.update(pointer)}
+        if self.developer() && crate::guard_editor::TAB.contains(pointer)&&is_mouse_button_pressed(MouseButton::Left){self.guards=Some(crate::guard_editor::Draft::new());return Event::Changed;}
         if !self.open() {
             return Event::None;
         }
@@ -1649,7 +1653,9 @@ impl Menu {
         } else {
             tr("DEVELOPER MODE", "开发者模式")
         };
-        label(heading, 24.0, 27.0, 1.5, IVORY);
+        if let Some(d)=&self.guards{d.draw(pointer,self.language);return}
+        label(heading,24.,27.,0.75,IVORY);
+        if self.developer(){button(crate::guard_editor::TAB,tr("Guards","河谷布防"),pointer,false);}
         draw_dev_toggle(
             DEV_OPT_SOUND_WAVES,
             tr("SOUND WAVES", "声纹传播线"),

@@ -11,13 +11,13 @@ use self::{
     pages::{CodexState, DeploymentsState, GuideState, draw_and_update_stats},
     settings_page::SettingsState,
     widgets::{
-        AQUA, BORDER_DIM, BORDER_GOLD, ButtonStyle, ConfirmModal, ConfirmResult, GOLD, HAIRLINE,
-        IVORY, SPECULAR, UiHoverTracker, UiInput, draw_accent_divider, draw_corner_ticks,
-        draw_hairline_rect, draw_radial_glow, draw_rpg_panel, draw_scrim, draw_soft_shadow,
-        draw_vgrad_rect, ease_out_cubic, rpg_button, with_alpha,
+        AQUA, BORDER_DIM, BORDER_GOLD, ButtonStyle, ConfirmModal, ConfirmResult, GOLD,
+        IVORY, UiHoverTracker, UiInput, draw_accent_divider, draw_corner_ticks,
+        draw_hairline_rect, draw_radial_glow, draw_rpg_panel, draw_scrim,
+        draw_vgrad_rect, rpg_button, with_alpha,
     },
 };
-use crate::arena::{HEIGHT, WIDTH};
+use crate::arena::HEIGHT;
 use crate::audio::UiSfx;
 use crate::editor::Setup;
 use crate::gun_settings::Tuning;
@@ -27,52 +27,10 @@ use crate::weapon_art::WeaponSprites;
 use crate::weapon_settings::WeaponProfiles;
 use macroquad::prelude::*;
 
-const NAV_ITEMS: [(&str, &str, ButtonStyle, usize, f32, f32); 10] = [
-    ("SOLO", "单人游戏", ButtonStyle::Hero, 1, 46.0, 27.0),
-    (
-        "MULTIPLAYER",
-        "多人模式",
-        ButtonStyle::Primary,
-        0,
-        77.0,
-        14.0,
-    ),
-    (
-        "TRAINING RANGE",
-        "训练场",
-        ButtonStyle::Primary,
-        2,
-        92.0,
-        14.0,
-    ),
-    ("WORKSHOP", "配置商店", ButtonStyle::Primary, 9, 107.0, 14.0),
-    (
-        "DEPLOYMENTS",
-        "布置存档管理",
-        ButtonStyle::Ghost,
-        3,
-        125.0,
-        16.0,
-    ),
-    (
-        "WEAPON CODEX",
-        "武器图鉴",
-        ButtonStyle::Ghost,
-        4,
-        143.0,
-        16.0,
-    ),
-    (
-        "CAREER STATS",
-        "战绩统计",
-        ButtonStyle::Ghost,
-        5,
-        161.0,
-        16.0,
-    ),
-    ("CONTROLS", "操作说明", ButtonStyle::Ghost, 6, 183.0, 17.0),
-    ("SETTINGS", "系统设置", ButtonStyle::Ghost, 7, 202.0, 17.0),
-    ("QUIT GAME", "退出游戏", ButtonStyle::Danger, 8, 224.0, 17.0),
+const NAV_ITEMS:[(&str,&str,f32);9]=[
+    ("Lobby","大厅",34.),("Hero","角色",34.),("Armory","武器图鉴",51.),
+    ("Workshop","配置商店",55.),("Maps","地图存档",49.),("Stats","战绩",36.),
+    ("?","?",21.),("Options","设置",46.),("×","×",22.),
 ];
 
 // Input belongs exclusively to the layer visible at the beginning of the frame.
@@ -138,6 +96,7 @@ pub enum MenuCommand {
     Hub,
     None,
     QuickHost(bool),
+    QuickJoin(bool,String),
     OpenOnline,
     OpenLan,
     OpenEditor(Option<Setup>),
@@ -294,6 +253,8 @@ pub struct FrameMenuContext<'a> {
 }
 
 pub struct MenuSystem {
+ pub multi:bool,pub lan:bool,pub character:bool,pub pose:usize,pub skin:crate::hero::HeroSkin,pub nick:String,pub naming:bool,pub code:String,
+ pub anim:crate::hero::HeroAnimation,pub profile_name:String,
     pub status: [String; 2],
     pub selection: usize,
     preview: Option<(usize, Texture2D)>,
@@ -314,6 +275,7 @@ impl Default for MenuSystem {
 impl MenuSystem {
     pub fn new() -> Self {
         Self {
+            multi:false,lan:false,character:false,pose:0,skin:Default::default(),nick:String::new(),naming:false,code:String::new(),anim:Default::default(),profile_name:String::new(),
             status: ["尚未发现房间".into(), "等待连接".into()],
             selection: 0,
             preview: None,
@@ -331,7 +293,7 @@ impl MenuSystem {
     }
 
     pub fn editing_text(&self) -> bool {
-        false
+        self.naming || self.multi && !self.character && self.stack.top()==Some(MenuPage::MainMenu)
     }
 
     pub fn draw_and_update(
@@ -372,9 +334,9 @@ impl MenuSystem {
                     Rect::new(13., 11., 454., 248.),
                     open_t,
                     Some(if solo {
-                        "单人游戏    /    SOLO"
+                        settings.language.text("SOLO","单人游戏    /    SOLO")
                     } else {
-                        "多人模式    /    NETWORK"
+                        settings.language.text("NETWORK","多人模式    /    NETWORK")
                     }),
                 );
                 let mut button = |r, title: &str, style, id| {
@@ -393,7 +355,7 @@ impl MenuSystem {
                 if page_esc
                     || button(
                         Rect::new(26., 224., 81., 21.),
-                        "返回",
+                        settings.language.text("BACK","返回"),
                         ButtonStyle::Ghost,
                         807,
                     )
@@ -401,9 +363,9 @@ impl MenuSystem {
                     self.stack.pop();
                 } else if solo {
                     for (i, (title, tag)) in [
-                        ("雾汀河谷", "01    生存演练"),
-                        ("自定义对战", "02    战术编辑器"),
-                        ("综合训练基地", "03    五区训练"),
+                        (settings.language.text("Mist Valley","雾汀河谷"), settings.language.text("01    SURVIVAL","01    生存演练")),
+                        (settings.language.text("Custom","自定义对战"), settings.language.text("02    EDITOR","02    战术编辑器")),
+                        (settings.language.text("Training","综合训练基地"), settings.language.text("03    PRACTICE","03    五区训练")),
                     ]
                     .into_iter()
                     .enumerate()
@@ -450,28 +412,28 @@ impl MenuSystem {
                     draw_corner_ticks(zone, 4., GOLD);
                     let lines = [
                         [
-                            "雾汀河谷",
+                            settings.language.text("Mist Valley","雾汀河谷"),
                             "384 × 384",
-                            "20 秒盲选",
-                            "空手搜集",
-                            "外围富区",
-                            "六阶段缩圈",
+                            settings.language.text("Blind pick 20s","20 秒盲选"),
+                            settings.language.text("Scavenge","空手搜集"),
+                            settings.language.text("Outer loot","外围富区"),
+                            settings.language.text("Six phases","六阶段缩圈"),
                         ],
                         [
-                            "灰烬窑",
-                            "团竞 · 占点",
-                            "手工遗迹",
-                            "蚀月坞",
-                            "自定义地图",
-                            "预设管理",
+                            settings.language.text("Ash Kiln","灰烬窑"),
+                            settings.language.text("Teams / Zones","团竞 · 占点"),
+                            settings.language.text("Ruins","手工遗迹"),
+                            settings.language.text("Eclipse Dock","蚀月坞"),
+                            settings.language.text("User maps","自定义地图"),
+                            settings.language.text("Presets","预设管理"),
                         ],
                         [
-                            "训练基地",
-                            "军械库",
-                            "测伤靶场",
-                            "听声暗室",
-                            "模拟赛场",
-                            "道具破坏区",
+                            settings.language.text("Training","训练基地"),
+                            settings.language.text("Armory","军械库"),
+                            settings.language.text("Range","测伤靶场"),
+                            settings.language.text("Acoustics","听声暗室"),
+                            settings.language.text("Arena","模拟赛场"),
+                            settings.language.text("Destruction","道具破坏区"),
                         ],
                     ][i];
                     for (j, t) in lines.iter().enumerate() {
@@ -485,7 +447,7 @@ impl MenuSystem {
                     }
                     if button(
                         Rect::new(305., 218., 149., 28.),
-                        ["开始游戏", "进入编辑器", "开始训练"][i],
+                        [settings.language.text("PLAY","开始游戏"), settings.language.text("OPEN EDITOR","进入编辑器"), settings.language.text("TRAIN","开始训练")][i],
                         ButtonStyle::Hero,
                         821,
                     ) {
@@ -559,7 +521,7 @@ impl MenuSystem {
                 }
             }
             Some(MenuPage::MainMenu) => {
-                label_shadow(&crate::update::badge(), 10., HEIGHT - 14., 0.52, GOLD);
+
                 command = self.draw_main_menu(
                     ctx.pointer,
                     page_click,
@@ -731,159 +693,65 @@ impl MenuSystem {
         open_t: f32,
         sfx_queue: &mut Vec<UiSfx>,
     ) -> MenuCommand {
-        let now = get_time() as f32;
-        let ease = ease_out_cubic(open_t);
-        let alpha = ease.clamp(0.0, 1.0);
-
-        // Center-anchored translucent frosted-glass navigation panel over the live skirmish
-        let rail = Rect::new((WIDTH - 186.0) * 0.5, 10.0, 186.0, 250.0);
-        draw_soft_shadow(rail, 5.0, 0.44 * alpha);
-        draw_vgrad_rect(
-            rail,
-            with_alpha(color_u8!(10, 15, 26, 206), alpha),
-            with_alpha(color_u8!(6, 10, 18, 222), alpha),
-        );
-        draw_hairline_rect(rail, with_alpha(color_u8!(206, 226, 248, 56), alpha));
-        draw_rectangle(
-            rail.x + 1.0,
-            rail.y + 0.6,
-            rail.w - 2.0,
-            0.7,
-            with_alpha(SPECULAR, alpha),
-        );
-        draw_accent_divider(
-            rail.x + 18.0,
-            rail.y + 0.4,
-            rail.w - 36.0,
-            with_alpha(BORDER_GOLD, 0.80 * alpha),
-        );
-        draw_corner_ticks(rail, 4.0, with_alpha(GOLD, 0.82 * alpha));
-
-        if open_t < 0.35 {
-            return MenuCommand::None;
-        }
-        if esc_pressed {
-            self.stack.open_confirm(ConfirmAction::QuitGame);
-            sfx_queue.push(UiSfx::Cancel);
-            return MenuCommand::None;
-        }
-
-        // Centered Lantern emblem & title header integrated inside the top of the panel
-        let main_title = language.text("LANTERN BELOW", "灯下遗迹");
-        let sub_title = language.text("TACTICAL ARENA", "LANTERN BELOW · 战术竞技");
-        let title_sc = ((rail.w - 46.0) / width(main_title, 1.0).max(1.0)).min(1.24);
-        let tw = width(main_title, title_sc);
-        let block_w = 17.0 + tw;
-        let block_x = (rail.x + (rail.w - block_w) * 0.5).round();
-        let emblem = vec2(block_x + 6.5, rail.y + 19.5);
-        let lantern_pulse = 0.86 + 0.14 * (now * 2.4).sin();
-        draw_radial_glow(
-            emblem,
-            18.0,
-            Color::new(1.0, 0.74, 0.30, 0.28 * lantern_pulse * alpha),
-            18,
-        );
-        let top_p = emblem + vec2(0.0, -7.5);
-        let right_p = emblem + vec2(5.8, 0.0);
-        let bot_p = emblem + vec2(0.0, 7.5);
-        let left_p = emblem + vec2(-5.8, 0.0);
-        draw_line(top_p.x, top_p.y, right_p.x, right_p.y, 1.0, BORDER_GOLD);
-        draw_line(right_p.x, right_p.y, bot_p.x, bot_p.y, 1.0, BORDER_GOLD);
-        draw_line(bot_p.x, bot_p.y, left_p.x, left_p.y, 1.0, BORDER_GOLD);
-        draw_line(left_p.x, left_p.y, top_p.x, top_p.y, 1.0, BORDER_GOLD);
-        draw_line(emblem.x, top_p.y - 2.0, emblem.x, top_p.y, 0.9, GOLD);
-        draw_circle(emblem.x, emblem.y, 2.5, Color::new(1.0, 0.78, 0.36, 0.92));
-        draw_circle(emblem.x, emblem.y, 1.1, IVORY);
-
-        label_shadow(main_title, block_x + 17.0, rail.y + 10.5, title_sc, IVORY);
-        let sub_sc = ((rail.w - 30.0) / width(sub_title, 1.0).max(1.0)).min(0.56);
-        let sw = width(sub_title, sub_sc);
-        label_shadow(
-            sub_title,
-            (rail.x + (rail.w - sw) * 0.5).round(),
-            rail.y + 31.5,
-            sub_sc,
-            with_alpha(AQUA, 0.92),
-        );
-        draw_accent_divider(
-            rail.x + 13.0,
-            rail.y + 44.5,
-            rail.w - 26.0,
-            with_alpha(BORDER_GOLD, 0.72),
-        );
-
-        draw_accent_divider(
-            rail.x + 14.0,
-            rail.y + 123.0,
-            rail.w - 28.0,
-            with_alpha(HAIRLINE, 1.2),
-        );
-        draw_accent_divider(
-            rail.x + 14.0,
-            rail.y + 179.0,
-            rail.w - 28.0,
-            with_alpha(HAIRLINE, 1.2),
-        );
-
-        for (en, zh, style, idx, y_off, btn_h) in NAV_ITEMS {
-            let btn = Rect::new(rail.x + 13.0, rail.y + y_off, rail.w - 26.0, btn_h);
-            let (hit, sfx) = rpg_button(
-                btn,
-                language.text(en, zh),
-                style,
-                false,
-                pointer,
-                click,
-                &mut self.hover,
-                10 + idx as u64,
-            );
-            if let Some(s) = sfx {
-                sfx_queue.push(s);
+        let tr=|en,zh|language.text(en,zh);
+        let mut btn=|x,y,w,h,title:&str,active:bool,id:u64|{
+            let r=Rect::new(x,y,w,h);let over=r.contains(pointer);
+            let c=if active{GOLD}else if over{AQUA}else{IVORY};
+            draw_rectangle(x,y,w,h,if id==99{GOLD}else{color_u8!(9,18,28,222)});
+            if active || over {draw_rectangle(x,y+h-1.5,w,1.5,c);}
+            let a=((w-5.)/width(title,1.).max(1.)).min(if id==99{1.1}else{0.71});
+            label_shadow(title,x+(w-width(title,a))*0.5,y+(h-height(title,a))*0.5,a,if id==99{BLACK}else{c});
+            let hit=over && click && open_t>0.3;
+            if hit{sfx_queue.push(UiSfx::Click);}hit
+        };
+        if self.character{
+            if btn(12.,12.,80.,20.,tr("< LOBBY","< 返回大厅"),false,1)||esc_pressed{self.character=false;self.naming=false;}
+            for (i,&skin) in crate::hero::HeroSkin::ALL.iter().enumerate(){
+                if btn(42.,55.+i as f32*32.,105.,29.,skin.label(language),self.skin==skin,2)||(click&&Rect::new(9.,55.+i as f32*32.,33.,29.).contains(pointer)){self.skin=skin;}
             }
-            if hit {
-                match idx {
-                    10 => return MenuCommand::Survival,
-                    9 => return MenuCommand::Hub,
-                    0 => self.stack.push(MenuPage::Multiplayer),
-                    1 => self.stack.push(MenuPage::Solo),
-                    2 => return MenuCommand::StartTraining,
-                    3 => self.stack.push(MenuPage::Deployments),
-                    4 => self.stack.push(MenuPage::Codex),
-                    5 => self.stack.push(MenuPage::Stats),
-                    6 => self.stack.push(MenuPage::Guide),
-                    7 => self.stack.push(MenuPage::Settings),
-                    8 => self.stack.open_confirm(ConfirmAction::QuitGame),
-                    _ => {}
-                }
+            for (i,name) in [tr("Idle","待机"),tr("Run","奔跑"),tr("Armed","持枪")].iter().enumerate(){
+                if btn(179.+i as f32*51.,229.,49.,21.,name,self.pose==i,3){self.pose=i;}
             }
+            label_shadow(tr("CALL SIGN","玩家昵称"),354.,127.,0.75,GOLD);
+            if btn(351.,146.,116.,22.,&format!("{}  {}",self.nick,if self.naming{"_"}else{" /"}),self.naming,4){self.naming=!self.naming;}
+            if self.naming{
+                while let Some(c)=get_char_pressed(){if !c.is_control()&&self.nick.chars().count()<12{self.nick.push(c);}}
+                if is_key_pressed(KeyCode::Backspace){self.nick.pop();}
+                if is_key_pressed(KeyCode::Enter){self.naming=false;}
+            }
+            return MenuCommand::None
         }
-
-        // Subtle live simulation status badge at bottom-right corner
-        let live_txt = language.text("LIVE ARENA SIMULATION", "实时模拟对局背景");
-        let live_sc = 0.56;
-        let live_w = width(live_txt, live_sc) + 18.0;
-        let live_r = Rect::new(WIDTH - live_w - 14.0, HEIGHT - 20.0, live_w, 13.0);
-        draw_vgrad_rect(
-            live_r,
-            color_u8!(12, 18, 28, 170),
-            color_u8!(7, 11, 18, 190),
-        );
-        draw_hairline_rect(live_r, HAIRLINE);
-        let pulse = 0.55 + 0.45 * (now * 3.2).sin();
-        draw_circle(
-            live_r.x + 6.5,
-            live_r.center().y,
-            1.6,
-            with_alpha(AQUA, pulse),
-        );
-        label_shadow(
-            live_txt,
-            live_r.x + 12.0,
-            (live_r.y + (live_r.h - height(live_txt, live_sc)) * 0.5).round(),
-            live_sc,
-            with_alpha(IVORY, 0.82),
-        );
-
+        draw_rectangle(0.,0.,480.,30.,color_u8!(7,14,23,229));
+        draw_rectangle(11.,9.,8.,12.,GOLD);draw_rectangle(9.,7.,12.,2.,IVORY);draw_rectangle(9.,21.,12.,2.,IVORY);
+        label_shadow(tr("LANTERN BELOW","灯下遗迹"),26.,8.,0.83,GOLD);
+        let count=crate::editor::combat::guards::total(&crate::profile::local());
+        if btn(10.,34.,129.,17.,&format!("{}  ·  {} {}",self.profile_name,tr("Guards","守卫"),count),false,5){return MenuCommand::Hub}
+        let mut x=114.;
+        for (i,(en,zh,w)) in NAV_ITEMS.into_iter().enumerate(){
+            let name=tr(en,zh);
+            if btn(x,3.,w,24.,name,i==0,i as u64){match i{
+                1=>self.character=true,2=>self.stack.push(MenuPage::Codex),3=>return MenuCommand::Hub,4=>self.stack.push(MenuPage::Deployments),5=>self.stack.push(MenuPage::Stats),6=>self.stack.push(MenuPage::Guide),7=>self.stack.push(MenuPage::Settings),8=>self.stack.open_confirm(ConfirmAction::QuitGame),_=>{}
+            }}x+=w+1.;
+        }
+        if esc_pressed{self.stack.open_confirm(ConfirmAction::QuitGame)}
+        if btn(13.,162.,63.,19.,tr("Solo","单人"),!self.multi,11){self.multi=false;}
+        if btn(78.,162.,63.,19.,tr("Online","多人"),self.multi,12){self.multi=true;}
+        if self.multi{
+            while let Some(c)=get_char_pressed(){if c.is_ascii_alphanumeric()&&self.code.len()<4{self.code.push(c.to_ascii_uppercase());}}
+            if is_key_pressed(KeyCode::Backspace){self.code.pop();}
+            let join=btn(13.,139.,128.,20.,&format!("{}    {}   >",tr("Join","房号加入"),if self.code.is_empty(){"----"}else{&self.code}),self.code.len()==4,18);
+            if (join||is_key_pressed(KeyCode::Enter))&&self.code.len()==4{return MenuCommand::QuickJoin(self.lan,std::mem::take(&mut self.code))}
+            if btn(13.,183.,63.,18.,tr("Public","公网服务器"),!self.lan,13){self.lan=false}
+            if btn(78.,183.,63.,18.,"LAN",self.lan,14){self.lan=true}
+            if btn(13.,203.,128.,20.,tr("Find room / Join","浏览房间 / 房号加入"),false,15){return if self.lan{MenuCommand::OpenLan}else{MenuCommand::OpenOnline}}
+            if btn(13.,225.,128.,31.,tr("CREATE","创建房间"),true,99){return MenuCommand::QuickHost(self.lan)}
+        }else{
+            let title=[tr("Mist Valley","雾汀河谷生存"),tr("Custom","自定义对战"),tr("Training","综合训练基地")][self.selection];
+            if btn(13.,184.,128.,38.,&format!("{}    >",title),false,16){self.stack.push(MenuPage::Solo);}
+            if btn(13.,225.,128.,31.,tr("PLAY","开始游戏"),true,99){return [MenuCommand::Survival,MenuCommand::OpenEditor(None),MenuCommand::StartTraining].into_iter().nth(self.selection).unwrap()}
+        }
+        label_shadow(self.skin.label(language),220.,218.,0.72,IVORY);
+        label_shadow(&crate::update::badge(),348.,249.,0.5,GOLD);
         MenuCommand::None
     }
 
@@ -996,17 +864,15 @@ fn navigation_layout_and_modal_input() {
         Default::default(),
     )
     .unwrap();
-    let mut bottom = 44.5;
-    for (_, zh, _, _, top, h) in NAV_ITEMS {
-        assert!(top > bottom && top + h <= 250.);
-        bottom = top + h;
-        assert!(
-            zh.chars()
-                .map(|c| font.metrics(c, 11.).advance_width)
-                .sum::<f32>()
-                < 150.
-        );
-        assert!(zh.chars().all(|c| font.lookup_glyph_index(c) != 0));
+    let mut x=114.;
+    for (en,zh,w) in NAV_ITEMS {
+        assert!(x+w<=480.);
+        for text in [en,zh]{
+            assert!(text.chars().all(|c| font.lookup_glyph_index(c)!=0),"{text}");
+            let natural=text.chars().map(|c|font.metrics(c,11.).advance_width).sum::<f32>();
+            assert!(natural*0.60 < w-4.,"{text}");
+        }
+        x+=w+1.;
     }
     for label in [
         "雾汀河谷",
@@ -1123,7 +989,7 @@ fn valley_thumbnail() {
     let image = survey_image(0);
     assert_eq!((image.width, image.height), (384,384));
 }
-fn survey(i: usize) -> Texture2D {
+pub(crate) fn survey(i: usize) -> Texture2D {
     let tex = Texture2D::from_image(&survey_image(i));
     tex.set_filter(FilterMode::Nearest);
     tex

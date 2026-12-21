@@ -1,0 +1,33 @@
+$ cargo check --offline --message-format short
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.93s
+
+$ cargo check --no-default-features --features server --offline --message-format short
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.89s
+
+$ cargo check --all-targets --features review --offline --message-format short
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.86s
+
+$ cargo build --release --offline --message-format short
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `release` profile [optimized] target(s) in 36.63s
+
+$ cargo build --release --no-default-features --features server --offline --message-format short
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `release` profile [optimized] target(s) in 23.94s
+
+$ cargo build --release --features review --example review23 --example solo_menu --offline --message-format short
+Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `release` profile [optimized] target(s) in 42.62s
+
+$ cargo build --release --features review --example solo_menu --offline --message-format short
+Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `release` profile [optimized] target(s) in 54.72s
+
+$ cargo build --release --example load23 --offline --message-format short
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `release` profile [optimized] target(s) in 39.29s

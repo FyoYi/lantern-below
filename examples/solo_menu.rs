@@ -1,4 +1,4 @@
-//! Exercise Macroquad's real event queue. Run on the private review desktop.
+// Exercise Macroquad's real event queue. Run on the private review desktop.
 #[cfg(not(windows))]
 fn main() {}
 
@@ -21,6 +21,10 @@ async fn main() {
         *,
     };
     let out = std::env::args().nth(1).unwrap();
+    let log = format!("{out}/errors.log");
+    std::panic::set_hook(Box::new(move |e| {
+        let _ = std::fs::write(&log, e.to_string());
+    }));
     let gear = gear_art::GearSprites::load();
     let weapons = weapon_art::WeaponSprites::load();
     let mut settings = AppSettings::default();
@@ -45,12 +49,18 @@ async fn main() {
     let mut game = None;
     for (step, x, y) in [
         ("main", 0, 0),
-        ("solo", 240, 70),
+        ("multiplayer", 98, 169),
+        ("single", 40, 169),
+        ("characters", 164, 15),
+        ("gemini", 72, 101),
+        ("nickname", 389, 152),
+        ("typed", 0, 0),
+        ("character-back", 44, 20),
+        ("solo", 70, 201),
         ("kiln", 70, 123),
         ("training", 70, 180),
         ("delta", 70, 68),
         ("start", 370, 232),
-        ("edit", 86, 112),
         ("back", 86, 112),
         ("pause", 0, 0),
         ("leave", 240, 177),
@@ -65,6 +75,9 @@ async fn main() {
             0,
             mouse.x.round() as isize | ((mouse.y.round() as isize) << 16),
         );
+        if step == "typed" {
+            post(258, 82, 1);
+        }
         if x > 0 {
             post(513, 0, 0);
         }
@@ -92,6 +105,13 @@ async fn main() {
             &mut settings,
         );
         match step {
+            "multiplayer" => assert!(menu.multi),
+            "single" => assert!(!menu.multi),
+            "characters" => assert!(menu.character),
+            "gemini" => assert_eq!(menu.skin, hero::HeroSkin::GeminiBig),
+            "nickname" => assert!(menu.naming),
+            "typed" => assert!(menu.nick.ends_with('R')),
+            "character-back" => assert!(!menu.character && !menu.naming),
             "solo" => assert_eq!(menu.stack.top(), Some(MenuPage::Solo)),
             "kiln" => assert_eq!(menu.selection, 1),
             "training" => assert_eq!(menu.selection, 2),
@@ -106,11 +126,10 @@ async fn main() {
                     p.weapons.clone(),
                 )));
             }
-            "edit" | "back" => {
+            "back" => {
                 let g = game.as_mut().unwrap();
                 let b = g.battle.as_mut().unwrap();
-                assert!(view::survival::edit(b, pointer));
-                assert_eq!(b.survival.as_ref().unwrap().edit.is_some(), step == "edit");
+                assert_eq!(b.prep_timer, 20.);
                 if step == "back" {
                     b.set_human_spawn_choice(editor::combat::SpawnChoice::Point(0));
                     b.request_human_respawn();
@@ -139,5 +158,68 @@ async fn main() {
             format!("{pointer:?} {:?}", menu.stack.top()),
         )
         .unwrap();
+    }
+
+    let mut dev = gun_menu::Menu::new(p.tuning, settings.language);
+    dev.open_developer(p.tuning, &p.weapons, p.targets);
+    let mut saved = false;
+    for (step, x, y) in [
+        ("open", 125, 34),
+        ("example", 107, 96),
+        ("clear", 180, 96),
+        ("discard", 105, 246),
+        ("new", 36, 32),
+        ("a", 399, 189),
+        ("b", 420, 189),
+        ("c", 420, 212),
+        ("d", 399, 212),
+        ("save", 28, 246),
+        ("clear-again", 180, 96),
+        ("restore", 105, 246),
+        ("return", 176, 246),
+    ] {
+        post(513, 0, 0);
+        next_frame().await;
+        let event = dev.update(vec2(x as f32, y as f32), p.tuning, p.targets, &p.weapons);
+        match step {
+            "open" => assert!(dev.guards.is_some()),
+            "example" => assert!(!dev.guards.as_ref().unwrap().posts.is_empty()),
+            "clear" | "clear-again" | "discard" => {
+                assert!(dev.guards.as_ref().unwrap().posts.is_empty())
+            }
+            "save" => {
+                let gun_menu::Event::Guards(posts) = event else {
+                    panic!("invalid plan")
+                };
+                assert_eq!(posts.len(), 1);
+                assert_eq!(posts[0].points.len(), 4);
+                let mut current = p.clone();
+                current.guards = posts.clone();
+                assert_ne!(current.crc(), p.crc());
+                let store = profile::Store(std::env::temp_dir().join("draft-test"));
+                store.save("Review", &current, false).unwrap();
+                let q = store.select("Review").unwrap();
+                assert_eq!(q.crc(), current.crc());
+                profile::set_local(q.guards);
+                saved = true;
+            }
+            "restore" => assert_eq!(dev.guards.as_ref().unwrap().posts, profile::local()),
+            "return" => assert!(matches!(event, gun_menu::Event::CloseGuards)),
+            _ => {}
+        }
+        if !saved {
+            assert!(profile::local().is_empty());
+        }
+        post(514, 0, 0);
+        next_frame().await;
+        std::fs::write(
+            format!("{out}/draft-{step}.ok"),
+            format!("active={} saved={saved}", profile::local().len()),
+        )
+        .unwrap();
+    }
+    #[cfg(feature = "review")]
+    if let Ok(port) = std::env::var("LANTERN_REVIEW_PORT") {
+        online::exercise_room(port.parse().unwrap(), &out, post).await;
     }
 }

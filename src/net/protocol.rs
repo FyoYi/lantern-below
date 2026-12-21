@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 22;
+pub const PROTOCOL_VERSION: u16 = 23;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -82,7 +82,7 @@ impl WorldAssembly {
         (result.len() <= MAX_WORLD).then_some(result)
     }
 }
-pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 8;
+pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 16;
 
 /// All selectable bot presets for online lobby (index 0 = baseline, 1.. = registered author bots).
 pub fn bot_preset_count() -> usize {
@@ -367,6 +367,7 @@ pub struct LobbySlotInfo {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LobbySnapshot {
+    pub profile_name:String,
     pub profile_crc: u32,
     pub custom_map: Option<CustomMap>,
     pub code: String,
@@ -539,6 +540,7 @@ pub enum ClientPacket {
     },
     ListRooms,
     CreateRoom {
+        profile_name:String,
         profile_crc: u32,
         nickname: String,
         skin: u8,
@@ -563,6 +565,7 @@ pub enum ClientPacket {
         bot_preset: u8,
         team: u8,
     },
+    HostTeam{slot:u8,team:u8},
     HostRemoveSlot {
         slot: u8,
     },
@@ -575,7 +578,6 @@ pub enum ClientPacket {
         point: u8,
         ready: bool,
     },
-    GuardPlan {match_id:u64, revision:u32, posts:Vec<crate::editor::combat::guards::Post>},
     PrepAction(NetPrepAction),
     ValleyV1,
     ValleyV2,
@@ -620,6 +622,7 @@ pub const F_FACING_LEFT: u8 = 1 << 6;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetFighter {
+    pub guard_skin:u8,pub radio:f32,pub guard_hp:u16,pub treating:bool,
     pub alert:u8,
     pub alert_percent:u8,
     pub diving: bool,
@@ -1022,7 +1025,7 @@ pub struct WorldSnapshot {
     pub landed: Vec<(u8, WeaponKind, [f32; 2], [f32; 2], f32)>,
     pub projectiles: Vec<(WeaponKind, [f32; 2], [f32; 2], f32)>,
     pub control_zones: Vec<NetControlZone>,
-    pub team_scores: [f32; MAX_SLOTS],
+    pub team_scores: Vec<f32>,
     pub local_gold: u32,
     pub owned: WeaponKind,
     pub bought_armor: ArmorLevel,
@@ -1036,7 +1039,7 @@ pub struct WorldSnapshot {
     pub inventory_ack: u32,
     pub time: f32,
     pub prep_timer: f32,
-    pub prep_ready_mask: u32,
+    pub prep_ready_mask: u64,
     pub match_ended: bool,
     pub winner_team: Option<u8>,
     pub local_slot: u8,

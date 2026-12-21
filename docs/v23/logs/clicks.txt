@@ -1,0 +1,52 @@
+review23
+peak_working_set_bytes 669978624 peak_pagefile_bytes 602894336
+render exit 0
+
+solo_menu + loopback
+peak_working_set_bytes 493174784 peak_pagefile_bytes 394002432
+render exit 0
+
+[lantern-server] listening on udp://127.0.0.1:45729 | bots registered: 9
+[room 5C9B] created by River (127.0.0.1:57737)
+[room 5C9B] Nova (127.0.0.1:57738) joined slot 1
+[room 5C9B] Nova (127.0.0.1:57738) left
+[room 5C9B] River (127.0.0.1:57737) left
+[room 5C9B] closed (empty)
+
+
+draft-a.ok  active=0 saved=false
+draft-b.ok  active=0 saved=false
+draft-c.ok  active=0 saved=false
+draft-clear-again.ok  active=1 saved=true
+draft-clear.ok  active=0 saved=false
+draft-d.ok  active=0 saved=false
+draft-discard.ok  active=0 saved=false
+draft-example.ok  active=0 saved=false
+draft-new.ok  active=0 saved=false
+draft-open.ok  active=0 saved=false
+draft-restore.ok  active=1 saved=true
+draft-return.ok  active=1 saved=true
+draft-save.ok  active=1 saved=true
+menu-back.ok  Vec2(86.0, 112.0) None
+menu-character-back.ok  Vec2(44.0, 20.0) Some(MainMenu)
+menu-characters.ok  Vec2(164.0, 15.0) Some(MainMenu)
+menu-confirm.ok  Vec2(175.0, 173.0) Some(MainMenu)
+menu-delta.ok  Vec2(70.0, 68.0) Some(Solo)
+menu-gemini.ok  Vec2(72.0, 101.0) Some(MainMenu)
+menu-kiln.ok  Vec2(70.0, 123.0) Some(Solo)
+menu-leave.ok  Vec2(240.0, 177.0) Some(Pause(PauseContext { online: false, is_skirmish: false }))
+menu-main.ok  Vec2(0.0, 0.0) Some(MainMenu)
+menu-multiplayer.ok  Vec2(98.0, 169.0) Some(MainMenu)
+menu-nickname.ok  Vec2(389.0, 152.0) Some(MainMenu)
+menu-pause.ok  Vec2(0.0, 0.0) Some(Pause(PauseContext { online: false, is_skirmish: false }))
+menu-returned.ok  Vec2(0.0, 0.0) Some(MainMenu)
+menu-single.ok  Vec2(40.0, 169.0) Some(MainMenu)
+menu-solo.ok  Vec2(70.0, 201.0) Some(Solo)
+menu-start.ok  Vec2(370.0, 232.0) None
+menu-training.ok  Vec2(70.0, 180.0) Some(Solo)
+menu-typed.ok  Vec2(0.0, 0.0) Some(MainMenu)
+room.ok  UDP 5C9B host River / guest Nova / control -> valley / join / synchronized 16A783AF / seats open & close / ready true false true / guest left / host left
+
+Muted private desktop, audio worker diagnostic
+panicked at C:\Users\Fyoyi\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\quad-snd-0.2.8\src\wasapi_snd.rs:85:5:
+GetDefaultAudioEndPoint failed

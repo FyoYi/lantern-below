@@ -17,7 +17,7 @@ def metrics(handle):
  data=Counters()
  assert ps.GetProcessMemoryInfo(w.HANDLE(handle),c.byref(data),c.sizeof(data))
  print('peak_working_set_bytes',data.k0,'peak_pagefile_bytes',data.k7,flush=True)
-if sys.argv[1]=='server':
+if sys.argv[1] in ('server','full'):
  job=w.HANDLE(k.CreateJobObjectW(None,None))
  data=c.create_string_buffer(144)
  c.c_uint32.from_buffer(data,16).value=0x2100
@@ -30,8 +30,8 @@ if sys.argv[1]=='server':
   print('Windows Job process memory limit',1<<30,flush=True)
   time.sleep(.35)
   assert p.poll() is None
-  test=os.path.abspath(sys.argv[2]);assert os.path.isfile(test) and os.path.basename(test).startswith('lantern_below-')
-  r=sp.run([test,'grass_loopback','--nocapture'],env=env,timeout=50)
+  test=os.path.abspath(sys.argv[2]);assert os.path.isfile(test) and (os.path.basename(test).startswith('lantern_below-') or os.path.basename(test)=='load23.exe')
+  r=sp.run(([test,'45719'] if sys.argv[1]=='full' else [test,'grass_loopback','--nocapture']),env=env,timeout=50)
   metrics(int(p._handle))
   sys.exit(r.returncode)
  finally:

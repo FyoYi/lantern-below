@@ -4416,6 +4416,7 @@ impl Battle {
     ) -> u32 {
         let bal = crate::balance::combat_balance();
         if self.survival.is_some() && owner >= guards::FIRST && target >= guards::FIRST { return 0; }
+        let units=if self.survival.is_some() && owner>=guards::FIRST && let Some(Some(f))=self.fighters.get(owner){(units as f32*f.patrol.damage as f32/10.).round() as u32}else{units};
         let units = if owner != target && self.same_team(owner, target) {
             let pct = match source {
                 DamageSource::Throwable => bal.friendly_throw,
@@ -6179,9 +6180,10 @@ impl Battle {
                 let saber = (f.slot.weapon == WeaponKind::Saber).then_some(&mut f.dagger);
                 // Ordinary bots retain virtual reserves. Scarce Magnum comes from actual loot.
                 let guard=self.survival.is_some() && i>=guards::FIRST;
-                let magnum = if guard {AmmoCaliber::for_weapon(f.slot.weapon).unwrap()} else {AmmoCaliber::Magnum};
+                let magnum = if guard {AmmoCaliber::for_weapon(f.slot.weapon).unwrap_or(AmmoCaliber::Magnum)} else {AmmoCaliber::Magnum};
                 let finite = guard || f.slot.weapon == WeaponKind::Frost
                     && AmmoCaliber::for_weapon(f.slot.weapon) == Some(magnum);
+                if guard && let Arm::Shells(g)=&mut f.arm{g.set_reserve(Some(f.inventory.ammo_count(magnum)));}
                 if finite && let Arm::Magazine(g) = &mut f.arm {
                     g.set_reserve(Some(f.inventory.ammo_count(magnum)));
                 }

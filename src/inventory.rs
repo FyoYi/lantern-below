@@ -689,6 +689,9 @@ fn frost_magnum_bag_split_and_recover() {
 
 impl PlayerInventory {
     pub fn start_med(&mut self, id: u32, m: Medicine, hp: f32) -> bool {
+        self.start_med_for(id,m,hp,crate::balance::combat_balance().max_hp)
+    }
+    pub(crate) fn start_med_for(&mut self,id:u32,m:Medicine,hp:f32,max_hp:f32)->bool{
         let t = &mut self.treatment;
         if t.using.is_some() {
             t.using = None;
@@ -696,8 +699,8 @@ impl PlayerInventory {
         }
         let b = crate::balance::combat_balance();
         if hp <= 0.
-            || hp >= b.max_hp
-            || m == Medicine::Kit && hp >= b.max_hp * 0.7
+            || hp >= max_hp
+            || m == Medicine::Kit && hp >= max_hp * 0.7
             || m == Medicine::Drink && t.boost > 0
         {
             return false;
@@ -708,6 +711,9 @@ impl PlayerInventory {
     }
     // Fixed 60 Hz simulation. No reservation is removed from the bag until completion.
     pub fn tick_med(&mut self, hp: &mut f32, interrupt: bool) {
+        self.tick_med_for(hp,interrupt,crate::balance::combat_balance().max_hp)
+    }
+    pub(crate) fn tick_med_for(&mut self,hp:&mut f32,interrupt:bool,max_hp:f32){
         if *hp <= 0. {
             self.treatment = Default::default();
             return;
@@ -720,13 +726,13 @@ impl PlayerInventory {
         if t.boost > 0 {
             t.boost -= 1;
             if t.boost % 60 == 0 {
-                *hp = (*hp + b.drink_rate).min(b.max_hp);
+                *hp = (*hp + b.drink_rate).min(max_hp);
             }
         }
         let Some((id, m, left, total)) = t.using.take() else {
             return;
         };
-        if interrupt || *hp >= b.max_hp || m == Medicine::Kit && *hp >= b.max_hp * 0.7 {
+        if interrupt || *hp >= max_hp || m == Medicine::Kit && *hp >= max_hp * 0.7 {
             return;
         }
         let Some(i) = self
@@ -747,8 +753,8 @@ impl PlayerInventory {
             }
         }
         match m {
-            Medicine::Bandage => *hp = (*hp + b.bandage_hp).min(b.max_hp),
-            Medicine::Kit => *hp = b.max_hp * 0.7,
+            Medicine::Bandage => *hp = (*hp + b.bandage_hp).min(max_hp),
+            Medicine::Kit => *hp = max_hp * 0.7,
             Medicine::Drink => t.boost = (b.drink_duration * 60.) as u16,
         }
     }

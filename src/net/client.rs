@@ -151,6 +151,12 @@ impl NetClient {
         });
     }
 
+    #[cfg(feature="review")]
+    pub fn review_directory(&mut self){
+        self.connected=true;
+        self.browser.status=super::directory::Status::Ready;
+        self.rooms=vec![super::directory::Entry{code:"GBVH".into(),host:"River".into(),players:4,spectators:0,capacity:16,bots:0,survival:true,control_point:false,custom:true,map_players:16,state:super::directory::State::Open}];
+    }
     pub fn request_room_list(&mut self) {
         if self.connected && self.lobby.is_none() && !self.in_match {
             self.browser.refresh_after_change();
@@ -195,6 +201,7 @@ impl NetClient {
             crate::profile::current(Clone::clone).unwrap_or_else(crate::profile::Profile::legacy);
         let profile_crc = p.crc();
         let pkt = ClientPacket::CreateRoom {
+            profile_name:crate::profile::Store(crate::balance::config_root().join("profiles")).active().unwrap_or_else(||"Default".into()),
             nickname,
             skin,
             config,
@@ -331,7 +338,7 @@ impl NetClient {
                             self.ping_ms = rtt.min(9999) as u16;
                         }
                         ServerPacket::RoomList(_) => continue,
-                        ServerPacket::Error(msg) => {
+                        ServerPacket::Error(msg) => {if msg=="已被房主移出房间"{self.lobby=None;}
                             if self.entering.take().is_some() {
                                 self.browser.refresh_after_change();
                             }

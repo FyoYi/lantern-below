@@ -1,3 +1,7 @@
+use crate::editor::combat::guards::{self,Post};
+thread_local!{static LOCAL: RefCell<Vec<Post>>=const{RefCell::new(Vec::new())};}
+pub fn local()->Vec<Post>{ LOCAL.with_borrow(Clone::clone) }
+pub fn set_local(v:Vec<Post>){LOCAL.set(v)}
 use crate::{
     balance::CombatBalance,
     gun_settings::{Field, Gun, Tuning, gun_json_filename},
@@ -16,6 +20,7 @@ use std::{
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct ProfileStats {
+    #[serde(default)] pub guards:u8,
     pub max_hp: f32,
     pub armor_dur: u32,
     pub armor_dr: [u8; 3],
@@ -30,6 +35,7 @@ pub struct ProfileStats {
 
 #[derive(Clone)]
 pub struct Profile {
+    pub guards:Vec<Post>,
     pub combat: CombatBalance,
     pub tuning: Tuning,
     pub weapons: WeaponProfiles,
@@ -159,7 +165,7 @@ impl Profile {
             combat: CombatBalance::load(),
             tuning: Tuning::load(),
             weapons: WeaponProfiles::load(),
-            targets: TargetSettings::load(),
+            guards:vec![], targets: TargetSettings::load(),
         }
     }
     pub fn factory() -> Self {
@@ -171,7 +177,7 @@ impl Profile {
             combat: CombatBalance::factory(),
             tuning,
             weapons: WeaponProfiles::factory(),
-            targets: TargetSettings::default(),
+            guards:vec![], targets: TargetSettings::default(),
         }
     }
     // Frozen v12 envelope. This is also the effective balance CRC input.
@@ -194,6 +200,9 @@ impl Profile {
             ),
         ];
 
+        if !self.guards.is_empty(){
+            fields.push(("guards".into(),J::parse(&serde_json::to_string(&self.guards).unwrap()).unwrap()));
+        }
         for g in guns() {
             fields.push((gun_json_filename(g), t.gun_mut(g).to_json()));
         }
@@ -271,6 +280,9 @@ impl Profile {
                 ),
             ),
         ];
+        if !self.guards.is_empty(){
+            fields.push(("guards".into(),J::parse(&serde_json::to_string(&self.guards).unwrap()).unwrap()));
+        }
         for g in guns() {
             fields.push((
                 gun_json_filename(g),
@@ -314,7 +326,7 @@ impl Profile {
             .map(|idx| t.gun_mut(Gun::Catalog(idx))[Field::Damage])
             .unwrap_or(95.0);
         ProfileStats {
-            max_hp: self.combat.max_hp,
+            guards: guards::total(&self.guards) as u8, max_hp: self.combat.max_hp,
             armor_dur: self.combat.armor_durability_points[2],
             armor_dr: [
                 self.combat.armor_bullet_reduction_pct[1].min(100) as u8,
@@ -380,6 +392,10 @@ impl Profile {
                     p.targets.set(f, n)
                 }
             }
+        }
+        if let Some(v)=root.get("guards"){
+            p.guards=serde_json::from_str(&v.to_pretty_string()).map_err(|_|invalid("守卫格式"))?;
+            if !guards::valid_plan(&p.guards){return Err(invalid("布防无效"))}
         }
         let mut effective = p.tree();
         if let J::Object(fields) = &mut effective {

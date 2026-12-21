@@ -16,8 +16,8 @@ pub const AQUA: Color = color_u8!(92, 234, 214, 255);
 pub const CORAL: Color = color_u8!(244, 112, 118, 255);
 pub const MUTED: Color = color_u8!(148, 169, 186, 255);
 
-pub const PANEL_TOP: Color = color_u8!(24, 34, 50, 244);
-pub const PANEL_BOT: Color = color_u8!(13, 20, 33, 248);
+pub const PANEL_TOP: Color = color_u8!(28, 35, 41, 244);
+pub const PANEL_BOT: Color = color_u8!(10, 17, 24, 248);
 pub const CARD_TOP: Color = color_u8!(31, 44, 64, 245);
 pub const CARD_BOT: Color = color_u8!(20, 30, 45, 248);
 pub const WELL_BG: Color = color_u8!(10, 15, 24, 245);
@@ -272,6 +272,9 @@ pub fn draw_rpg_panel(bounds: Rect, open_t: f32, title: Option<&str>) -> Rect {
     if let Some(title) = title
         && ease > 0.45
     {
+        draw_vgrad_rect(Rect::new(r.x,r.y,r.w,14.),with_alpha(INK,0.94),with_alpha(INK,0.0));
+        draw_rectangle(r.x+3.,r.y,5.,5.,GOLD);
+        draw_rectangle(r.right()-8.,r.y,5.,5.,GOLD);
         let tw = width(title, 0.94) + 22.0;
         let tx = (r.x + (r.w - tw) * 0.5).round();
         let ty = (r.y - 6.0).round();

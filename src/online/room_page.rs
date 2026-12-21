@@ -33,7 +33,7 @@ fn details(r: &Entry) -> (String, String, &'static str) {
     } else {
         format!("随机{}人图", r.map_players)
     };
-    let title = format!("{}    {}  ·  {}", r.code, mode, map);
+    let title = format!("{}  {}  · {}  {}", r.code,r.host, mode, map);
     let counts = format!(
         "真人 {}/{}   玩家 {}   观战 {}   AI {}",
         u16::from(r.players) + u16::from(r.spectators),
@@ -179,7 +179,7 @@ impl RoomPage {
                 };
                 let (title, counts, tag) = details(r);
                 fit(&title, x + 3., rect.y + 4., rect.w - 65., 0.64, IVORY);
-                fit(&counts, x + 3., rect.y + 15., rect.w - 65., 0.56, MUTED);
+                fit(&format!("{}ms · {counts}",c.ping_ms), x + 3., rect.y + 15., rect.w - 65., 0.56, MUTED);
                 label(
                     tag,
                     rect.right() - width(tag, 0.59) - 5.,
@@ -227,7 +227,7 @@ mod tests {
     fn server_rooms_menu_layout_and_pinned_selection() {
         let panel = Rect::new(236., 46., 218., 200.);
         let mut rooms: Vec<_> = (0..13)
-            .map(|i| Entry {
+            .map(|i| Entry {host:"River".into(),
                 code: format!("{i:04}"),
                 players: 7,
                 spectators: 1,

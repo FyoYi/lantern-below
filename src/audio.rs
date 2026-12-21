@@ -146,6 +146,7 @@ impl GameAudio {
         let [hit_confirm_wav, kill_confirm_wav] = synth_feedback_wavs();
         let (door, splash) = valley_foley();
         let glass = glass_wav();
+        let radio=alarm_wav(2);
         let mut spatial = Vec::new();
         for src in [
             STEP_WALK_1,
@@ -172,7 +173,7 @@ impl GameAudio {
             &include_bytes!("../assets/valley22/doors_door_close.wav")[..],
             &include_bytes!("../assets/valley22/default_break_glass.1.wav")[..],
             &include_bytes!("../assets/valley22/default_tool_breaks.1.wav")[..],
-            &include_bytes!("../assets/valley22/default_dig_snappy.wav")[..],
+            &include_bytes!("../assets/valley22/default_dig_snappy.wav")[..],&radio[..],
 
         ] {
             for i in -4..=4 {
@@ -608,7 +609,6 @@ async fn load(bytes: &[u8]) -> Sound {
         .expect("embedded game audio")
 }
 
-#[cfg(test)]
 fn alarm_wav(stage:usize)->Vec<u8> {
             let samples:Vec<_>=(0..stage*6100).map(|i| {
                 let t=(i%6100) as f32/44100.;
@@ -1331,7 +1331,7 @@ impl GameAudio {
                 *index=(*index+1+(self.foley_seed>>16) as usize%(n-1))%n;
                 9+surface*3+*index
             },
-            Crate if board.side()==384=>match e.door {1=>20,2=>21,_=>23},
+            Crate if board.side()==384=>match e.door {1=>20,2=>21,3=>25,_=>23},
             WalkStep | RunStep if board.water(e.pos) => 7,
             Explosion => 5,
             Crate => 6,

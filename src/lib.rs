@@ -1,5 +1,5 @@
 #[cfg(feature="client")]
-mod hub;
+pub mod hub;
 #[cfg(feature="client")]
 pub mod update;
 pub mod transfer;
@@ -40,6 +40,8 @@ pub mod game;
 #[cfg(feature = "client")]
 pub mod gear_art;
 #[cfg(feature = "client")]
+pub mod guard_editor;
+#[cfg(feature="client")]
 pub mod gun_menu;
 #[cfg(not(feature = "client"))]
 pub mod gun_menu {

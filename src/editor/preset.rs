@@ -315,7 +315,7 @@ fn decode(text: &str) -> Option<Setup> {
     let mut rules_line: Option<String> = None;
     for (i, slot) in slots.iter_mut().enumerate().take(slot_lines) {
         let Some(line) = lines.next() else {
-            if version == "arena-v5" && i >= 2 {
+            if version == "arena-v5" && i >= 2 || version=="arena-v4" && i==32 {
                 break;
             }
             return None;

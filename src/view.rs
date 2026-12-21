@@ -202,7 +202,7 @@ impl MinimapCache {
                 let col=if crate::editor::delta::art(x,y)==b'~'{AQUA}else{GOLD};
                 draw_rectangle(origin.x+(x-w-1)as f32*unit,origin.y+y as f32*unit,(w*2+3)as f32*unit,1.5,col);
             }
-            if b.survival.as_ref().is_some_and(|s|s.edit.is_some()) && extent==survival::SIDE {return;}
+
             for (x,y,name) in crate::editor::delta::TOWNS{
                 let at=origin+vec2(x as f32,y as f32)*unit;
                 if extent>=140. {label_shadow(name,at.x-width(name,0.39)/2.,at.y-2.,0.39,IVORY);}
@@ -1450,6 +1450,12 @@ fn draw_rival(
         valley::wake(feet, time);
     } else {
         hero.draw_skin(skin, &f.animation, body_feet, left, tint);
+        if f.patrol.radio>0.{let t=f.patrol.radio;draw_circle_lines(feet.x,feet.y-40.,3.+(1.-t)*8.,1.,Color::new(1.,0.75,0.3,t));draw_circle(feet.x,feet.y-40.,1.6,GOLD);}
+        if f.patrol.hp>0 && (f.patrol.treating||f.inventory.treatment.using.is_some()){
+            draw_rectangle(feet.x-10.,feet.y-46.,20.,9.,color_u8!(5,20,25,215));
+            draw_rectangle(feet.x-7.,feet.y-42.,6.,2.,AQUA);draw_rectangle(feet.x-5.,feet.y-44.,2.,6.,AQUA);
+            if let Some((_,_,left,total))=f.inventory.treatment.using{draw_rectangle(feet.x,feet.y-42.,8.*(1.-left as f32/total as f32),2.,GOLD);}
+        }
     }
     let grip_origin = origin + skin.grip_offset(left);
     if f.active_item() == Some(SlotItem::Weapon(WeaponKind::Saber)) {

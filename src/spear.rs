@@ -26,10 +26,6 @@ enum Mode {
 }
 
 impl Spear {
-    pub(crate) fn busy(&self) -> bool {
-        !matches!(self.mode, Mode::Ready)
-    }
-
     #[cfg(test)]
     pub fn advance(&mut self, dt: f32, held: bool, pressed: bool, charge: bool) -> Option<Attack> {
         self.advance_configured(

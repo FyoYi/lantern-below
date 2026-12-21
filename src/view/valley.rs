@@ -31,13 +31,13 @@ pub fn swatch(side: usize, x: i32, y: i32) -> Color {
         _ => 0x45654b,
     })
 }
-pub fn ground(side: usize, p: IVec2) {
+pub fn ground(side: usize, p: IVec2) {ground_at(side,p,p.as_vec2()*32.);}
+pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
     let a = match material(side,p.x,p.y) {
         b'V'|b'C'|b'F'|b'L'|b'E'|b'Q' if side==384 => b'p',
         key=>key,
     };
-    let x = p.x as f32 * 32.;
-    let y = p.y as f32 * 32.;
+    let x=at.x; let y=at.y;
     let mut seed = (p.x * 541 + p.y * 367) as u32;
     let mut rand = |n: u32| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);

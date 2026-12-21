@@ -100,14 +100,9 @@ fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>)
 }
 pub struct Round {
     pub posts:Vec<guards::Post>,
-    pub edit:Option<usize>,
-    pub drag:Option<usize>,
-    pub preset:String,
-    pub naming:bool,
-    pub notice:String,
     pub revision:u32,
     pub editable:bool,
-    pub preview: bool,
+
     pub debug_routes: bool,
     pub warnings: Vec<(u8,u8,u8)>,
     pub guard_positions: Vec<[f32;2]>,
@@ -207,7 +202,7 @@ impl Battle {
             }
         }
         self.survival = Some(Round {
-            posts:guards::defaults(&self.board,seed), edit:None,drag:None,preset:String::new(),naming:false,notice:String::new(),revision:0,editable:true,preview:true,debug_routes:false,warnings:vec![],guard_positions:vec![],seed,
+            posts:crate::profile::current(|p|p.guards.clone()).unwrap_or_else(crate::profile::local), revision:0,editable:true,debug_routes:false,warnings:vec![],guard_positions:vec![],seed,
             online_alive: None,
             rich,
             players,
@@ -290,6 +285,16 @@ impl Battle {
         }
         self.prep_timer = 0.;
         let mut landed: Vec<IVec2> = Vec::new();
+        let round=self.survival.as_ref().unwrap();
+        let mut rng=Roll(round.seed);
+        let mut starts=vec![];
+        for post in &round.posts{
+            let mut tiles=if post.zone{post.floors(&self.board)}else if post.spread{post.preview(&self.board)}else{vec![post.tile(0)]};
+            for j in 0..post.count as usize{
+                let t=if post.zone{let index=rng.next()%tiles.len();tiles.swap_remove(index)}else{tiles[tiles.len()*j/post.count as usize]};
+                starts.push(t);
+            }
+        }
         for i in 0..MAX_SLOTS {
             let Some(f) = self.fighters[i].as_mut() else {
                 continue;
@@ -297,8 +302,32 @@ impl Battle {
             if i>=guards::FIRST && f.slot.role.is_bot(){
                 if let Some(post)=guards::roster(&self.survival.as_ref().unwrap().posts).nth(i-guards::FIRST){
                     let rank=guards::roster(&self.survival.as_ref().unwrap().posts).take(i-guards::FIRST).filter(|q|std::ptr::eq(*q,post)).count();
-                    f.patrol.depart=rank as f32 * 0.8;
-                    f.pos=center(post.tile(0));f.previous=f.pos;f.hp=max_hp();
+                    use crate::inventory::{Medicine,InvItemKind as Item,BagEntry};
+                    let m=post.members.get(rank).copied().unwrap_or_default();
+                    f.patrol.depart=if post.spread || post.zone{0.}else{rank as f32};
+                    f.pos=center(starts[i-guards::FIRST]);f.previous=f.pos;f.hp=m.hp as f32;
+                    f.patrol.hp=m.hp; f.patrol.damage=m.damage;
+                    self.slot_skins[i]=HeroSkin::ALL[m.skin as usize];
+                    f.armor=ArmorState::from_level([ArmorLevel::None,ArmorLevel::Lv1,ArmorLevel::Lv2,ArmorLevel::Lv3][m.armor as usize]);
+                    f.inventory.clear();f.inventory.survival=true;
+                    f.inventory.backpack=BackpackKind::ALL.get((m.pack as usize).wrapping_sub(1)).copied();
+                    f.loadout=Loadout::empty();
+                    let mut give=|kind|{let id=1+f.inventory.items.len() as u32;f.inventory.items.push(BagEntry{id,kind});};
+                    for (a,w) in m.guns.iter().enumerate(){
+                        if let Some(w)=*w{
+                            f.loadout.slots[a*2]=Some(SlotEntry::weapon(w));
+                            if let Some(caliber)=AmmoCaliber::for_weapon(w) && m.ammo[a]>0{give(Item::Ammo{caliber,count:m.ammo[a]});}
+                        }
+                    }
+                    for j in 0..3{
+                        if m.meds[j]>0{give(Item::Med(Medicine::ALL[j],m.meds[j]));}
+                        if m.throws[j]>0{give(Item::Throwable{kind:GrenadeKind::ALL[j],count:m.throws[j]});}
+                    }
+                    f.loadout.active=if m.guns[0].is_some(){0}else{2};
+                    f.slot.weapon=f.loadout.active_weapon().unwrap_or(WeaponKind::Dagger);
+                    f.arm=Arm::new(f.slot.weapon,&self.tuning,&self.profiles);
+                    if post.zone{f.patrol.stops=post.floors(&self.board);let len=f.patrol.stops.len();f.patrol.stops.rotate_left(rng.next()%len);}
+                    if post.spread && !post.zone{f.patrol.next=(rank*post.points.len()/post.count as usize+1)%post.points.len();}
                     f.camera_offset=initial_camera_offset(f.pos,self.board.size());
                 }
                 continue;
@@ -322,6 +351,7 @@ impl Battle {
                     self.board.in_bounds(p)
                         && !self.board.blocked(center(p), RADIUS)
                         && delta::art(p.x, p.y) != b'W'
+                        && ((p-anchor).length_squared()>144 || starts.iter().all(|q|(p-*q).length_squared()>=64))
                         && landed.iter().all(|q| (p - *q).length_squared() >= 16)
                 })
                 .unwrap();

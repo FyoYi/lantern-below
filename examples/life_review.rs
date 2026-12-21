@@ -31,11 +31,12 @@ async fn main() {
         unreachable!()
     };
     s.seed = 137;
+    profile::set_local(editor::combat::guards::defaults(&editor::delta::map().board,137));
     let mut g = Game::with_tuning(Map::Skirmish(s), p.tuning, p.targets, p.weapons.clone());
     let mut menu = MenuSystem::new();
     for name in [
         "deploy",
-        "editor",
+
         "house",
         "archive",
         "tavern",
@@ -97,7 +98,7 @@ async fn main() {
                 "watch" => ivec2(31, 45),
                 "dive" | "drowned" => ivec2(253, 46),
                 "bench" => ivec2(33, 47),
-                "editor" => ivec2(33, 47),
+
                 "jump" => ivec2(220, 84),
                 "lamp" => ivec2(34, 34),
                 "river" => ivec2(253, 46),
@@ -106,7 +107,6 @@ async fn main() {
             };
             let b = g.battle.as_mut().unwrap();
             if name == "house" {
-                assert!(lantern_below::view::survival::toggle_editor(b));
                 b.set_human_spawn_choice(SpawnChoice::Point(0));
                 b.request_human_respawn();
                 g.update(1. / 60., Default::default());
@@ -118,11 +118,7 @@ async fn main() {
                 atlas::focus(vec2(0.5, 0.5), 1.);
             }
 
-            if name == "editor" {
-                assert!(lantern_below::view::survival::toggle_editor(b));
-                assert_eq!(b.prep_timer, 120.);
-            }
-            if name != "deploy" && name != "editor" {
+            if name == "deploy" { assert_eq!(b.prep_timer, 20.); } else {
                 g.player.pos = pos;
                 b.fighters[0].as_mut().unwrap().pos = pos;
                 b.time = 96.;

@@ -1,4 +1,4 @@
-//! Optional directory for v22. Padded requests bound the reply to one
+//! Optional directory for v23. Padded requests bound the reply to one
 //! datagram no larger than the request. No game or session data on this wire.
 use bincode::Options;
 use serde::{Deserialize, Serialize};
@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const QUERY: &[u8; 4] = b"LRQA";
-const REPLY: &[u8; 4] = b"LRPA";
+const QUERY: &[u8; 4] = b"LRQB";
+const REPLY: &[u8; 4] = b"LRPB";
 const SIZE: usize = 1024;
-const PAGE: usize = 32;
+const PAGE: usize = 12;
 const MAX_ROOMS: usize = 32usize.pow(4) + 1; // four base32 digits plus fallback
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -26,6 +26,7 @@ pub enum State {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Entry {
+    pub host:String,
     pub code: String,
     pub players: u8,
     pub spectators: u8,
@@ -276,7 +277,7 @@ mod tests {
     fn rooms(count: usize) -> Vec<Entry> {
         (0..count)
             .rev()
-            .map(|i| Entry {
+            .map(|i| Entry {host:"River".into(),
                 code: format!("{i:04}"),
                 players: 1,
                 spectators: 0,
@@ -296,7 +297,7 @@ mod tests {
         let mut index = Index::default();
         let mut browser = Browser::default();
         let q = browser.tick().unwrap();
-        let first = index.answer(src, &q, || rooms(70)).unwrap();
+        let first = index.answer(src, &q, || rooms(30)).unwrap();
         assert!(first.len() <= SIZE);
         assert!(browser.accept(&first).is_none());
         let page2 = browser.tick().unwrap();
@@ -312,7 +313,7 @@ mod tests {
         assert!(browser.accept(&second).is_none());
         let last = index.answer(src, &page3, || panic!()).unwrap();
         let all = browser.accept(&last).unwrap();
-        assert_eq!(all, rooms(70).into_iter().rev().collect::<Vec<_>>());
+        assert_eq!(all, rooms(30).into_iter().rev().collect::<Vec<_>>());
         browser.refresh();
         let fresh = browser.tick().unwrap();
         assert!(browser.accept(&first).is_none());

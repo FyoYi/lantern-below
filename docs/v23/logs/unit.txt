@@ -1,0 +1,59 @@
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\guards-lobby-v23-20261221)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 26.66s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/b1b4654e76cc97dc\out\lantern_below-b1b4654e76cc97dc.exe)
+
+running 52 tests
+test audio::tests::all_embedded_wav_assets_match_quad_snd_native_pcm_format ... ok
+test audio::tests::synthesized_crossbow_wavs_match_quad_snd_native_pcm_format ... ok
+test audio::tests::synthesized_feedback_wavs_match_quad_snd_native_pcm_format ... ok
+test audio::tests::synthesized_grenade_wavs_match_quad_snd_native_pcm_format ... ok
+test audio::tests::valley_alarm_stages ... ok
+test authority::valley_private_warning_and_furniture_snapshot ... ok
+test client_app::navigation_rules_restore_editor_or_main ... ok
+test editor::combat::facility::training_facility::navigation_supply ... ok
+test editor::combat::guards::tests::guard_break_contact_and_inventory ... ok
+test editor::combat::guards::tests::patrol_live_fire ... ok
+test editor::combat::guards::tests::storm_neutral ... ok
+test editor::combat::guards::tests::threshold_search_and_loot ... ok
+test editor::combat::guards::tests::v23_equipment_spending_and_loot ... ok
+test editor::combat::guards::tests::v23_geometry_load_and_contacts ... ok
+test editor::combat::guards::tests::valley_guard_house_routes ... ok
+test editor::combat::guards::tests::valley_guard_pair ... ok
+test editor::combat::guards::tests::watch_memory_and_reset ... ok
+test editor::preset::tests::author_role_round_trips_in_preset ... ok
+test editor::preset::tests::fog_setting_round_trips_and_v2_remains_compatible ... ok
+test editor::preset::tests::ruins_valley_saves ... ok
+test editor::preset::tests::v4_preserves_custom_shape_obstacles_and_eight_spawns ... ok
+test editor::preset::tests::versioned_deployments_keep_equipment_and_reject_incomplete_slots ... ok
+test hub::balance_named_profiles_and_import ... ok
+test hub::balance_share_cancel_collision_and_failure ... ok
+test hub::navigation_alert_queue_and_focus ... ok
+test hub::repair_publish_retry_state ... ok
+test hub::schema_export_modes ... ok
+test hub::workshop_sorting_and_glyph_coverage ... ok
+test inventory::valley_medical_limits ... ok
+test menu::navigation_editor_settings_restore ... ok
+test menu::navigation_layout_and_modal_input ... ok
+test menu::navigation_returns_to_origin ... ok
+test menu::navigation_solo_cards ... ok
+test net::directory::tests::server_rooms_rejects_short_invalid_and_excess_queries ... ok
+test net::directory::tests::server_rooms_snapshot_retry_and_reordering ... ok
+test net::lan::browser::tests::v23_lan_full_roster ... ok
+test online::navigation_lan_loopback_overlay ... ok
+test online::room_page::tests::server_rooms_menu_layout_and_pinned_selection ... ok
+test online::room_page::tests::server_rooms_menu_switch_and_exit ... ok
+test pixel_text::tests::cjk_font_params_single_atlas_bucket_and_exact_logical_size ... ok
+test profile::backup_guard ... ok
+test profile::balance_profile_roundtrip ... ok
+test profile::compressed_frame_integrity ... ok
+test profile::frost_v9_active_and_share_migration ... ok
+test profile::gun_lab_profiles ... ok
+test profile::legacy_rate_and_embedded_data ... ok
+test profile::patch_tracks_new_defaults_and_scope ... ok
+test profile::schema_safety ... ok
+test transfer::tests::workshop_patch_roundtrip ... ok
+test transfer::tests::workshop_store_upload_list_download_like_and_admin ... ok
+test transfer::tests::workshop_v9_entry_migration_preserves_likes_and_official ... ok
+test view::valley::survival_lamp_and_canopy ... ok
+
+test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 353 filtered out; finished in 10.71s

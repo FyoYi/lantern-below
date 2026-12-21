@@ -1211,6 +1211,7 @@ mod tests {
             .set_read_timeout(Some(Duration::from_millis(80)))
             .unwrap();
         let mut custom = Profile::legacy();
+        custom.guards=crate::editor::combat::guards::defaults(&crate::editor::delta::map().board,71);
         custom.combat.max_hp = 160.0;
         custom.combat.run_speed = 155.0;
         let expected_crc = custom.crc();

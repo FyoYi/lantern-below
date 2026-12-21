@@ -567,7 +567,7 @@ impl OnlineMatchState {
 
         if let Some(b) = self.game.battle.as_mut() {
             b.time = snap.time;
-            b.team_scores = snap.team_scores;
+            if let Ok(scores)=snap.team_scores.as_slice().try_into(){b.team_scores=scores;}
             b.gold[ls_idx] = snap.local_gold;
             b.owned_weapon[ls_idx] = snap.owned;
             b.pending_armor[ls_idx] = snap.bought_armor;
@@ -1329,6 +1329,8 @@ pub struct OnlineController {
     preset: usize,
     match_state: Option<OnlineMatchState>,
     browser_page: RoomPage,
+    pub drawer:bool,seats_open:bool,
+    pending_code:Option<(String,f32)>,
 }
 
 impl OnlineController {
@@ -1419,7 +1421,7 @@ impl OnlineController {
             map_editor: None,
             preset: 0,
             match_state: None,
-            browser_page: RoomPage::default(),
+            browser_page: RoomPage::default(),drawer:false,seats_open:false,pending_code:None,
         }
     }
 
@@ -1443,6 +1445,10 @@ impl OnlineController {
             }
         }
         "未连接  ·  可在列表设置地址".into()
+    }
+    pub fn quick_join(&mut self,local:bool,skin:HeroSkin,code:String){
+        if local{self.enter_lan(skin);self.pending_code=Some((code,5.));self.lan.as_mut().unwrap().scan(true);}
+        else{self.enter(skin);self.room_code_text=code.clone();if let Some(c)=&mut self.client{c.join_room(code,sanitize_nickname(&self.nickname_text),skin_to_u8(skin));}}
     }
     pub fn quick(&mut self, local: bool, skin: HeroSkin) {
         if local {
@@ -1476,10 +1482,10 @@ impl OnlineController {
     pub fn enter_lan(&mut self, skin: HeroSkin) {
         self.leave_all();
         self.selected_skin = skin;
-        self.lan = Some(crate::net::lan::Lan::new());
+        let mut lan=crate::net::lan::Lan::new();lan.nickname=sanitize_nickname(&self.nickname_text);self.lan=Some(lan);
     }
 
-    pub fn leave_all(&mut self) {
+    pub fn leave_all(&mut self) {self.pending_code=None;self.drawer=false;self.seats_open=false;
         if let Some(c) = self.client.as_mut() {
             c.leave_room();
         }
@@ -1577,13 +1583,20 @@ impl OnlineController {
         self.hover.begin_frame();
         self.preview_anim.advance(dt, false, false, false);
 
-        let _local = crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile {
+        let _local = crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile { guards:crate::profile::local(),
             tuning,
             weapons: profiles.clone(),
             targets,
             combat: crate::balance::combat_balance(),
         })));
         self.poll_overlay();
+        if let Some((code,timeout))=&mut self.pending_code && let Some(lan)=&mut self.lan{
+            *timeout-=dt;
+            if let Some(entry)=lan.rooms.iter().find(|r|r.code==*code).cloned(){
+                match lan.join(&entry,skin_to_u8(self.selected_skin)){Ok(c)=>self.client=Some(c),Err(e)=>lan.message=e}
+                self.pending_code=None;
+            }else if *timeout<=0.{lan.message="未发现该房间".into();self.pending_code=None;}
+        }
         let remote = self
             .client
             .as_ref()
@@ -1723,6 +1736,7 @@ impl OnlineController {
             audio.play_ui_sfx(UiSfx::Cancel, now);
             return OnlineOutcome::ExitToMainMenu;
         }
+        if click && Rect::new(148.,18.,65.,18.).contains(pointer){self.enter_lan(self.selected_skin);return OnlineOutcome::Stay}
         // Never let a room action target the previous address after editing.
         if self.client.as_ref().is_some_and(|c| c.server_label != self.server_addr_text.trim()) {
             if let Some(mut c) = self.client.take() {
@@ -1741,12 +1755,13 @@ impl OnlineController {
 
         // Header
         label_shadow(
-            lang.text("ONLINE MULTIPLAYER", "在线联机大厅 · 好友开黑"),
+            lang.text("PUBLIC", "公网服务器"),
             panel.x + 12.0,
             panel.y + 8.0,
             0.95,
             GOLD,
         );
+        label_shadow("LAN  >",150.,22.,0.8,AQUA);
         let (connected, ping_ms) = self
             .client
             .as_ref()
@@ -1944,6 +1959,53 @@ impl OnlineController {
         };
         let ping_ms = self.client.as_ref().map_or(0, |c| c.ping_ms);
 
+        if !self.drawer{
+            let me=lobby.slots.iter().find(|s|s.slot==lobby.your_slot);
+            let ready=me.is_some_and(|s|s.ready);
+            let count=self.client.as_ref().and_then(|c|c.download.profile.as_ref()).map_or_else(||crate::editor::combat::guards::total(&crate::profile::local()),|p|crate::editor::combat::guards::total(&p.guards));
+            room_stage(&lobby,hero,&self.preview_anim,now,ping_ms as u32,count,self.seats_open,lang);
+            let mut hit=|r,text:&str,id,style|rpg_button(r,text,style,false,pointer,click,&mut self.hover,id).0;
+            if hit(Rect::new(394.,36.,76.,20.),if self.seats_open{lang.text("Fold","收起席位")}else{lang.text("Seats","展开席位")},9121,ButtonStyle::Primary){self.seats_open=!self.seats_open;}
+            if self.seats_open{
+                if is_key_pressed(KeyCode::Escape){self.seats_open=false;return OnlineOutcome::Stay}
+                draw_rectangle(315.,59.,155.,205.,color_u8!(7,15,23,249));
+                draw_hairline_rect(Rect::new(315.,59.,155.,205.),BORDER_GOLD);
+                for slot in 0..16{
+                    let y=62.+slot as f32*12.4;
+                    let s=lobby.slots.iter().find(|s|s.slot==slot);
+                    draw_rectangle(318.,y,149.,11.5,if slot==lobby.your_slot{color_u8!(50,72,79,255)}else{color_u8!(23,34,42,255)});
+                    label(&format!("{:02}",slot+1),321.,y+2.,0.5,GOLD);
+                    if let Some(s)=s{
+                        let name=s.name.chars().take(8).collect::<String>();
+                        label(&name,336.,y+2.,0.49,IVORY);
+                        if !lobby.config.survival{
+                            let team=Rect::new(396.,y,19.,11.);
+                            label(&format!("T{}",s.team+1),team.x,y+2.,0.5,team_color(s.team));
+                            if click&&lobby.is_host&&team.contains(pointer)&&let Some(c)=&self.client{c.send(&crate::net::protocol::ClientPacket::HostTeam{slot,team:(s.team+1)%8});}
+                        }
+                        label(if s.is_host{lang.text("Host","房主")}else if s.spectator{lang.text("Watch","观战")}else if s.ready{lang.text("Ready","已准备")}else{lang.text("Wait","等待")},416.,y+2.,0.46,if s.ready{AQUA}else{MUTED});
+                        if lobby.is_host&&!s.is_host{
+                            label("×",455.,y,0.75,CORAL);
+                            if click&&Rect::new(450.,y,16.,12.).contains(pointer)&&let Some(c)=&self.client{c.host_remove_slot(slot);}
+                        }
+                    }else if lobby.is_host&&!lobby.config.survival{
+                        label("+ AI",336.,y+2.,0.55,AQUA);
+                        if click&&Rect::new(332.,y,60.,11.).contains(pointer)&&let Some(c)=&self.client{c.host_add_bot(self.selected_bot_preset,slot%4);}
+                    }else{label("—",336.,y+2.,0.55,MUTED);}
+                }
+            }
+            if hit(Rect::new(394.,8.,76.,20.),lang.text("Leave","离开房间"),9122,ButtonStyle::Danger)||is_key_pressed(KeyCode::Escape){
+                if let Some(lan)=&mut self.lan{lan.cancel(&mut self.client,"");}else if let Some(c)=&mut self.client{c.leave_room();c.request_room_list();}
+                return OnlineOutcome::Stay
+            }
+            if hit(Rect::new(335.,8.,53.,20.),lang.text("Copy","复制"),9123,ButtonStyle::Ghost){macroquad::miniquad::window::clipboard_set(&lobby.code);}
+            if hit(Rect::new(12.,188.,125.,24.),if lobby.config.survival{lang.text("Valley / Rules","雾汀河谷生存 / 规则")}else if lobby.config.control_point{lang.text("Control / Maps","占点 / 选择地图")}else{lang.text("Custom / Maps","自定义 / 选择地图")},9124,ButtonStyle::Primary){self.drawer=true;}
+            if hit(Rect::new(12.,217.,125.,34.),if lobby.is_host{lang.text("Start","开始游戏")}else if ready{lang.text("Unready","取消准备")}else{lang.text("Ready","准备")},9125,ButtonStyle::Hero)&& let Some(c)=&self.client{
+                if lobby.is_host{c.host_start_match();}else{c.update_player(skin_to_u8(self.selected_skin),None,!ready);}
+            }
+            if let Some(e)=self.client.as_ref().and_then(|c|c.last_error.as_ref()){label_shadow(e,150.,240.,0.6,CORAL);}
+            return OnlineOutcome::Stay
+        }
         clear_background(color_u8!(10, 14, 22, 255));
         let panel = Rect::new(14.0, 12.0, WIDTH - 28.0, HEIGHT - 24.0);
         draw_soft_shadow(panel, 5.0, 0.45);
@@ -1966,17 +2028,7 @@ impl OnlineController {
         label(&ptxt, panel.right() - 122.0, panel.y + 11.0, 0.58, AQUA);
 
         let leave_r = Rect::new(panel.right() - 62.0, panel.y + 7.0, 52.0, 16.0);
-        let (hit_leave, _) = rpg_button(leave_r, "离开房间", ButtonStyle::Danger, false, pointer, click, &mut self.hover, 9101);
-        if hit_leave || is_key_pressed(KeyCode::Escape) {
-            if let Some(lan) = &mut self.lan {
-                lan.cancel(&mut self.client, "");
-            } else if let Some(c) = self.client.as_mut() {
-                c.leave_room();
-                c.request_room_list();
-            }
-            audio.play_ui_sfx(UiSfx::Cancel, now);
-            return OnlineOutcome::Stay;
-        }
+        if rpg_button(leave_r,"收起",ButtonStyle::Primary,false,pointer,click,&mut self.hover,9101).0||is_key_pressed(KeyCode::Escape){self.drawer=false;return OnlineOutcome::Stay;}
         draw_accent_divider(panel.x + 10.0, panel.y + 27.0, panel.w - 20.0, BORDER_GOLD);
 
         // Left: Live generated map preview (exact single-player Editor style with spawn points!)
@@ -2079,7 +2131,7 @@ impl OnlineController {
         draw_hairline_rect(me_box, HAIRLINE);
         let my_slot_info = lobby.slots.iter().find(|s| s.slot == lobby.your_slot);
         let my_team = my_slot_info.map_or(0, |s| s.team);
-        let ready = self.lan.is_none() || my_slot_info.is_some_and(|s| s.ready);
+        let ready = my_slot_info.is_some_and(|s| s.ready);
         hero.draw_skin(
             self.selected_skin,
             &self.preview_anim,
@@ -2134,12 +2186,12 @@ impl OnlineController {
         label_shadow(&hdr, roster.x + 7.0, roster.y + 5.0, 0.58, IVORY);
 
         let mut remove_bot_slot: Option<u8> = None;
-        for (idx, s) in lobby.slots.iter().take(10).enumerate() {
+        for (idx, s) in lobby.slots.iter().take(16).enumerate() {
             let row = Rect::new(
                 roster.x + 5.0,
-                roster.y + 20.0 + (idx as f32) * 17.5,
+                roster.y + 17.0 + (idx as f32) * 11.2,
                 roster.w - 10.0,
-                15.5,
+                10.5,
             );
             let is_me = s.slot == lobby.your_slot;
             draw_rectangle(
@@ -2176,12 +2228,12 @@ impl OnlineController {
             };
             label(&line, row.x + 5.0, row.y + 4.0, 0.46, if s.is_human { IVORY } else { MUTED });
 
-            if self.lan.is_some() && s.is_human && !s.spectator {
+            if s.is_human && !s.spectator {
                 let (state, color) = if s.ready { ("已准备", AQUA) } else { ("未准备", GOLD) };
                 label(state, row.right() - 32., row.y + 4., 0.48, color);
             }
-            if lobby.is_host && !s.is_human {
-                let del_r = Rect::new(row.right() - 18.0, row.y + 1.5, 16.0, 12.5);
+            if lobby.is_host && !s.is_host {
+                let del_r = Rect::new(row.right() - 18.0, row.y, 16.0, 10.5);
                 let (hdel, _) = rpg_button(del_r, "×", ButtonStyle::Danger, false, pointer, click, &mut self.hover, 9200 + u64::from(s.slot));
                 if hdel {
                     remove_bot_slot = Some(s.slot);
@@ -2484,7 +2536,7 @@ impl OnlineController {
                     c.host_start_match();
                 }
             }
-        } else if self.lan.is_some() && !watching {
+        } else if !watching {
             let caption = if ready { "取消准备" } else { "准备" };
             if rpg_button(start_r, caption, ButtonStyle::Hero, false, pointer, click, &mut self.hover, 9160).0
                 && let Some(c) = &self.client
@@ -3125,7 +3177,7 @@ impl OnlineController {
                         &ms.tuning,
                         &ms.profiles,
                     );
-                    bf.patrol.percent=nf.alert_percent; bf.patrol.alert=nf.alert; bf.diving=nf.diving; bf.oxygen=nf.oxygen;
+                    if i>=16 && b.survival.is_some(){b.slot_skins[i]=skin_from_u8(nf.guard_skin);bf.patrol.radio=nf.radio;bf.patrol.treating=nf.treating;bf.patrol.hp=nf.guard_hp;}bf.patrol.percent=nf.alert_percent; bf.patrol.alert=nf.alert; bf.diving=nf.diving; bf.oxygen=nf.oxygen;
                     bf.sync_remote_arm(&nf);
                     bf.remote_pose = Some(crate::weapon::HeldPose {
                         offset: vec2(nf.pose[0], nf.pose[1]),
@@ -3306,17 +3358,7 @@ impl OnlineController {
         if needs_respawn_ui && !ms.pause_open
             && let (Some(b), Some(snap)) = (ms.game.battle.as_mut(), snap_opt.as_ref())
         {
-            let edit = if let Some(r)=&mut b.survival {
-                r.editable=self.client.as_ref().and_then(|c|c.lobby.as_ref()).is_some_and(|l|l.is_host);
-                let active=view::survival::edit(b,pointer);
-                let r=b.survival.as_ref().unwrap();
-                if let Some((ack,_))=&snap.guard_plan && *ack<r.revision && let Some(c)=&self.client && now>=ms.resend_at {
-                    c.send(&crate::net::protocol::ClientPacket::GuardPlan{match_id:ms.init.match_id,revision:r.revision,posts:r.posts.clone()});
-                    ms.resend_at=now+0.15;
-                }
-                active
-            }else{false};
-            if click && !edit {
+            if click {
                 if ms.init.config.survival || ms.init.config.control_point {
                     if view::respawn_confirm_hit(b, pointer) {
                         prep_action_to_send = Some(NetPrepAction::RequestDeploy);
@@ -3356,7 +3398,7 @@ impl OnlineController {
                 snap.local_respawn_timer <= 0.0
             };
             if prep_action_to_send.is_none()
-                && !edit && can_deploy
+                && can_deploy
                 && (is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter))
             {
                 prep_action_to_send = Some(NetPrepAction::RequestDeploy);
@@ -3419,12 +3461,7 @@ impl OnlineController {
                 c.send_prep_action(act);
             }
         }
-        // Queue a quick ready click until the authority has acknowledged the
-        // latest plan, including a deliberate clear with an empty vector.
-        let pending_plan = ms.game.battle.as_ref().and_then(|b| b.survival.as_ref())
-            .is_some_and(|r| r.editable && snap_opt.as_ref().and_then(|s|s.guard_plan.as_ref())
-                .is_some_and(|(ack,_)| *ack < r.revision));
-        if is_prep && !pending_plan
+        if is_prep
             && let Some(c) = &self.client
             && let Some(packet) = ms.deploy.packet(now, ms.init.match_id)
         {
@@ -3973,3 +4010,50 @@ fn training_match_armor_snapshot() {
         f.armor
     );
 }
+
+pub fn room_stage(lobby:&crate::net::protocol::LobbySnapshot,hero:&HeroArt,anim:&HeroAnimation,t:f32,ping:u32,count:usize,compact:bool,lang:Language){
+ use crate::menu::backdrop::*;
+ landscape(if lobby.config.survival{0}else{1},t);
+ draw_rectangle(0.,0.,480.,32.,color_u8!(9,17,25,223));
+ label_shadow(&format!("{}   /   CRC {:08X}   ·   {} {}   ·   {} ms",format!("{} {}",if lobby.is_host{lang.text("Host","房主")}else{lang.text("Sync","同步")},lobby.profile_name.chars().take(8).collect::<String>()),lobby.profile_crc,lang.text("Guards","守卫"),count,ping),10.,11.,0.65,AQUA);
+ label_shadow(&lobby.code,276.,7.,1.28,GOLD);
+ let mut seats=lobby.slots.iter().filter(|s|!s.spectator).collect::<Vec<_>>();
+ seats.sort_by_key(|s|(s.slot!=lobby.your_slot,!s.is_host,!s.is_human));
+ for (i,s) in seats.iter().enumerate().rev(){
+ let (x,y,z)=if compact{
+ match i{0=>(190.,216.,2.2),1=>(122.,180.,1.65),2=>(268.,181.,1.65),3=>(47.,174.,1.6),
+ _=>(19.+(i-4)as f32*25.,91.,0.77)}
+ }else{match i{0=>(252.,213.,2.7),1=>(174.,195.,2.2),2=>(330.,195.,2.2),3=>(411.,189.,2.),_=>(30.+(i-4)as f32*31.,95.,1.1)}};
+ let y=y+(t*3.+i as f32*1.37).sin()*1.6;
+ let h=y-z*32.-14.;
+ actor(hero,skin_from_u8(s.skin),anim,vec2(x,y),z);
+ let w=if compact{if i<4{61.}else{24.}}else if i<4{72.}else{30.};
+ draw_rectangle(x-w/2.,h,w,12.,color_u8!(9,15,26,223));draw_rectangle(x-w/2.,h,2.,12.,team_color(s.team));
+ if s.is_host{for dx in [-4.,0.,4.]{draw_triangle(vec2(x+dx-3.,h-6.),vec2(x+dx+3.,h-6.),vec2(x+dx,h-1.),GOLD);}draw_rectangle(x-6.,h-3.,12.,2.,GOLD);}
+ if s.ready{let u=x+w/2.-8.;draw_line(u,h+6.,u+2.,h+9.,1.5,AQUA);draw_line(u+2.,h+9.,u+6.,h+3.,1.5,AQUA);}
+ let name=if compact && i>=4{format!("{:02}",s.slot+1)}else{s.name.clone()};
+ label_shadow(&name,x-w/2.+4.,h+1.,((w-14.)/width(&name,1.)).min(0.67),if s.ready{AQUA}else{IVORY});
+ }
+}
+
+#[cfg(feature="review")]
+pub fn review(name:&str,p:&crate::profile::Profile,hero:&HeroArt,audio:&mut GameAudio,t:f32,lang:Language){
+ use crate::net::protocol::{LobbySnapshot,LobbySlotInfo};
+ let mut o=OnlineController::new(HeroSkin::Default);
+ o.server_addr_text="127.0.0.1:45719".into();o.nickname_text="River".into();
+ let mut c=NetClient::connect(&o.server_addr_text).unwrap();
+ if name=="browser"{
+ c.review_directory();
+ }
+ let n=if matches!(name,"drawer"|"rules"){16}else{4};
+ if name!="browser"{
+ c.lobby=Some(LobbySnapshot{profile_name:"Valley".into(),profile_crc:p.crc(),custom_map:Some(crate::editor::ruins::Ruin::Delta.packet()),code:"GBVH".into(),your_slot:0,is_host:true,in_match:false,config:RoomConfig{survival:true,..Default::default()},slots:(0..n).map(|i|LobbySlotInfo{spectator:false,slot:i,is_human:true,is_host:i==0,name:format!("River{:02}",i+1),skin:i%5,team:i%4,bot_preset:0,ping_ms:1,ready:i%3!=2}).collect()});
+ }
+ o.client=Some(c);o.drawer=name=="rules";o.seats_open=name=="drawer";o.preview_anim.advance(t,false,false,false);
+ if name=="browser"{o.draw_browser(Vec2::ZERO,t,lang,hero,audio);}else{o.draw_room_lobby(Vec2::ZERO,t,lang,hero,audio);}
+}
+
+#[cfg(feature="review")]
+mod room_review;
+#[cfg(feature="review")]
+pub use room_review::exercise_room;

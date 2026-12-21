@@ -270,6 +270,7 @@ pub async fn run_client() {
     let mut hub = crate::hub::Hub::new();
     let startup = hub.store.startup();
     balance::set_combat_balance(startup.combat);
+    crate::profile::set_local(startup.guards);
     let mut tuning = startup.tuning;
     let mut targets = startup.targets;
     let mut profiles = startup.weapons;
@@ -283,12 +284,6 @@ pub async fn run_client() {
 
     let mut gun_menu = Menu::new(tuning, settings.language);
     let mut menu_sys = MenuSystem::new();
-    let mut menu_backdrop = menu::backdrop::MenuBackdrop::new(
-        (tick ^ (tick >> 16)) as u64,
-        tuning,
-        targets,
-        &profiles,
-    );
     let mut editor = editor::Editor::new();
     let mut screen = AppScreen::MainMenu;
     let mut selected_player_skin = hero::HeroSkin::Default;
@@ -385,7 +380,7 @@ pub async fn run_client() {
                 && menu_sys.stack.top() == Some(MenuPage::MainMenu)
                 && !menu_sys.stack.has_confirm())
         {
-            let current = crate::profile::Profile {
+            let current = crate::profile::Profile { guards:crate::profile::local(),
                 combat: balance::combat_balance(),
                 tuning,
                 targets,
@@ -401,7 +396,7 @@ pub async fn run_client() {
                         .rescale_vitals(&balance::combat_balance(), &p.combat);
                     session.game.exercise_settings(p.targets);
                     tuning = p.tuning;
-                    targets = p.targets;
+                    crate::profile::set_local(p.guards); targets = p.targets;
                     profiles = p.weapons;
                     menu_sys.codex.revalidate(&profiles);
                     balance::set_combat_balance(p.combat);
@@ -455,7 +450,7 @@ pub async fn run_client() {
                     hub.store
                         .save(
                             &n,
-                            &crate::profile::Profile {
+                            &crate::profile::Profile { guards:crate::profile::local(),
                                 combat: balance,
                                 tuning,
                                 targets,
@@ -468,6 +463,13 @@ pub async fn run_client() {
                 gun_menu.report_saved(saved);
                 game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
             }
+            Event::CloseGuards=>gun_menu.guards=None,
+            Event::Guards(guards)=>{
+                let p=crate::profile::Profile{guards,combat:balance::combat_balance(),tuning,targets,weapons:profiles.clone()};
+                let ok=hub.store.active().is_some_and(|name|hub.store.save(&name,&p,false).is_ok());
+                if ok{crate::profile::set_local(p.guards);}
+                if let Some(d)=&mut gun_menu.guards{d.notice=if ok{"已保存生效"}else{"保存失败，请检查当前方案"};}
+            }
             Event::ApplyTargets(values) => {
                 targets = values;
                 session.game.exercise_settings(targets);
@@ -475,7 +477,7 @@ pub async fn run_client() {
                     hub.store
                         .save(
                             &n,
-                            &crate::profile::Profile {
+                            &crate::profile::Profile { guards:crate::profile::local(),
                                 combat: balance::combat_balance(),
                                 tuning,
                                 targets,
@@ -743,19 +745,13 @@ pub async fn run_client() {
 
         if screen == AppScreen::MainMenu {
             show_mouse(true);
-            menu_backdrop.update(dt, tuning, targets, &profiles);
-            canvas_camera.zoom = base_zoom;
-            canvas_camera.target = canvas_center;
-            canvas_camera.rotation = 0.;
-            menu_backdrop.draw(
-                &canvas_camera,
-                &hero,
-                &weapons,
-                &gear,
-                settings.language,
-                &mut fog_renderer,
-            );
+            canvas_camera.zoom=base_zoom;canvas_camera.target=canvas_center;canvas_camera.rotation=0.;
             set_camera(&canvas_camera);
+            menu_sys.skin=selected_player_skin;
+            menu::backdrop::stage(&mut menu_sys,&hero,&weapons,dt,get_time()as f32);
+            menu_sys.skin=selected_player_skin;
+            menu_sys.profile_name=hub.store.active().unwrap_or_default();
+            if !menu_sys.naming{menu_sys.nick=online.nickname_text.clone();}
             if !dev_blocking {
                 if menu_sys.stack.top() == Some(MenuPage::Multiplayer) {
                     let lan = discovery.get_or_insert_with(crate::net::lan::Lan::new);
@@ -784,13 +780,21 @@ pub async fn run_client() {
                     },
                     &mut settings,
                 );
+                selected_player_skin=menu_sys.skin;
+                online.nickname_text.clone_from(&menu_sys.nick);
                 for sfx in sfx_list {
                     game_audio.play_ui_sfx(sfx, now_clock);
                 }
                 match cmd {
                     MenuCommand::Hub => hub.show(),
+                    MenuCommand::QuickJoin(local,code)=>{
+                        online.quick_join(local,selected_player_skin,code);
+                        screen=AppScreen::Online;
+                        menu_sys.stack.clear();
+                    }
                     MenuCommand::QuickHost(local) => {
                         discovery = None;
+                        let _scope=crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile{guards:crate::profile::local(),combat:balance::combat_balance(),tuning,targets,weapons:profiles.clone()})));
                         online.quick(local, selected_player_skin);
                         screen = AppScreen::Online;
                         menu_sys.stack.clear();
@@ -1056,7 +1060,7 @@ pub async fn run_client() {
         if !paused
             && !was_menu_open
             && (restart_match
-                || is_key_pressed(KeyCode::F5) && !session.game.battle.as_ref().is_some_and(|b|b.survival.as_ref().is_some_and(|r|r.edit.is_some()))
+                || is_key_pressed(KeyCode::F5)
                 || (finished && is_key_pressed(KeyCode::Enter)))
         {
             restart_match = true;
@@ -1339,9 +1343,7 @@ pub async fn run_client() {
                         .as_ref()
                         .is_some_and(|b| view::respawn_confirm_hit(b, pointer));
                 let confirm_key = is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space);
-                if session.game.battle.as_mut().is_some_and(|b|view::survival::edit(b,pointer)) {
-                    session.ui_holds_trigger=true;
-                }else if confirm_clicked || confirm_key {
+                if confirm_clicked || confirm_key {
                     if confirm_clicked {
                         session.ui_holds_trigger = true;
                     }

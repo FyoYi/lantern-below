@@ -1064,7 +1064,7 @@ impl Hub {
 
                 // Row 2: Author + CRC + Active tag
                 let author_crc = format!(
-                    "[{}] {} {}",
+                    "守卫 {} [{}] {} {}",entry.stats.guards,
                     if entry.is_patch { "补丁" } else { "完整" },
                     clip_text(&entry.game_version, 42., 0.54),
                     if entry.schema > crate::profile::CURRENT_SCHEMA {
@@ -1159,7 +1159,7 @@ impl Hub {
                 );
             }
             text_c(
-                &format!("作者 {}  ·  {:08X}", clip_text(&entry.author, 66.0, 0.54), entry.crc),
+                &format!("守卫 {} · {}  ·  {:08X}",entry.stats.guards, clip_text(&entry.author, 66.0, 0.54), entry.crc),
                 ix,
                 detail_rect.y + 19.5,
                 0.54,
@@ -1408,11 +1408,11 @@ impl Hub {
             }
             text_c(
                 &format!(
-                    "{:08X}  ·  血{}  步枪{}  速{}",
+                    "{:08X}  ·  血{}  步枪{}  守卫{}",
                     meta.crc,
                     fmt_num(meta.stats.max_hp),
                     fmt_num(meta.stats.carbine_dmg),
-                    fmt_num(meta.stats.run_speed)
+                    meta.stats.guards
                 ),
                 card.x + 7.0,
                 card.y + 18.5,
@@ -2082,7 +2082,7 @@ fn balance_named_profiles_and_import() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[cfg(test)]
+#[cfg(any(test,feature="review"))]
 fn offline(store: Store) -> Hub {
     Hub {
         pending: None,
@@ -2362,4 +2362,17 @@ fn schema_export_modes() {
         assert_eq!((q.crc(), schema, mode), (p.crc(), 2, patch));
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(feature="review")]
+pub fn review(p:&Profile,local:bool){
+ let mut h=offline(Store(std::env::temp_dir().join("review23-profiles")));
+ h.open=true;
+ if local{let _=h.store.save("Valley",p,false);h.refresh_local();}else{
+ h.tab=HubTab::Store;
+ for (i,title) in ["河谷联防","空白生存","沿岸巡逻"].iter().enumerate(){
+ let mut cfg=p.clone();if i==1{cfg.guards.clear()}else if i==2{cfg.guards.retain(|g|!g.zone)}
+ h.entries.push(StoreEntry{schema:2,game_version:"v23".into(),is_patch:false,id:i as u32+1,crc:cfg.crc(),title:title.to_string(),author:"Local".into(),desc:"离线验收样例".into(),official:false,downloads:0,likes:0,updated_at:0,stats:cfg.stats()});}
+ }
+ h.draw(Vec2::ZERO,p);
 }

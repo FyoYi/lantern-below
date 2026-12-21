@@ -123,6 +123,7 @@ mod browser {
         last_scan: Option<Instant>,
         attempt: Option<Attempt>,
         host: Option<Host>,
+        pub nickname:String,
         pub rooms: Vec<Entry>,
         pub message: String,
         pub input: String,
@@ -164,7 +165,7 @@ mod browser {
                 last_scan: None,
                 attempt: None,
                 host: None,
-                rooms: vec![],
+                nickname:String::new(),rooms: vec![],
                 message: String::new(),
                 input: String::new(),
                 page: 0,
@@ -267,7 +268,7 @@ mod browser {
             });
             self.begin(target, None, skin);
             self.socket = None;
-            c.create_room("Host".into(), skin, RoomConfig::default());
+            c.create_room(if self.nickname.is_empty(){"Host".into()}else{self.nickname.clone()}, skin, RoomConfig::default());
             Ok(c)
         }
         fn begin(&mut self, target: SocketAddr, code: Option<String>, skin: u8) {
@@ -301,7 +302,7 @@ mod browser {
             let mut c = NetClient::connect(&r.addr.to_string())?;
             self.begin(r.addr, Some(r.code.clone()), skin);
             self.socket = None;
-            c.join_as(r.code.clone(), "Guest".into(), skin, r.playing);
+            c.join_as(r.code.clone(), if self.nickname.is_empty(){"Guest".into()}else{self.nickname.clone()}, skin, r.playing);
             Ok(c)
         }
         fn parse(&self, bytes: &[u8], addr: SocketAddr) -> Option<Entry> {
@@ -321,7 +322,7 @@ mod browser {
                 return None;
             }
             let capacity = bytes[19] & 127;
-            if bytes[18] == 0 || bytes[18] > capacity || capacity > 8 {
+            if bytes[18] == 0 || bytes[18] > capacity || capacity > 16 {
                 return None;
             }
             Some(Entry {
@@ -433,6 +434,55 @@ mod browser {
             Lan::init(Ipv4Addr::LOCALHOST, port, vec![])
         }
         #[test]
+        fn v23_lan_full_roster(){
+            use crate::editor::{combat::guards,delta};
+            use crate::net::protocol::*;
+            let port=unused();
+            let mut server=local(port);
+            server.empty_lobby=true;
+            let mut p=crate::profile::Profile::legacy();
+            p.guards=guards::defaults(&delta::map().board,71);
+            for i in 0..20-guards::total(&p.guards){
+                p.guards[i].members.push(Default::default());
+                p.guards[i].count+=1;
+            }
+            let crc=p.crc();
+            let scope=crate::profile::enter(Some(std::sync::Arc::new(p)));
+            let mut host=Some(server.host(0).unwrap());
+            drop(scope);
+            wait(||{pump(&mut server,&mut host);!server.busy()});
+            let mut cs=vec![host.unwrap()];
+            let code=cs[0].lobby.as_ref().unwrap().code.clone();
+            cs[0].send(&ClientPacket::HostTeam{slot:0,team:3});
+            wait(||{cs[0].poll();cs[0].lobby.as_ref().unwrap().slots[0].team==3});
+            cs[0].host_set_config(RoomConfig{survival:true,..Default::default()});
+            wait(||{cs[0].poll();cs[0].lobby.as_ref().unwrap().config.survival});
+            for j in 1..16{
+                let mut c=NetClient::connect(&format!("127.0.0.1:{port}")).unwrap();
+                c.join_room(code.clone(),format!("Human{j}"),1);
+                wait(||{for peer in &mut cs{peer.poll();}c.poll();c.lobby.is_some()});
+                c.update_player(1,None,true);
+                cs.push(c);
+            }
+            wait(||{for c in &mut cs{c.poll();}
+                cs.iter().all(|c|c.lobby.as_ref().is_some_and(|l|l.slots.len()==16&&l.slots.iter().all(|s|s.is_human&&s.ready))&&c.download.profile.as_ref().is_some_and(|p|p.crc()==crc))
+            });
+            cs[0].host_start_match();
+            wait(||{for c in &mut cs{c.poll();}cs.iter().all(|c|c.latest_snapshot.is_some())});
+            for (j,c) in cs.iter().enumerate(){
+                let s=c.latest_snapshot.as_ref().unwrap();
+                assert_eq!(s.guard_plan.is_some(),j==0);
+                c.send(&ClientPacket::Deploy{match_id:s.match_id,seq:1,point:j as u8,ready:true});
+            }
+            wait(||{for c in &mut cs{c.poll();}cs[0].latest_snapshot.as_ref().is_some_and(|s|s.alive_count==16&&s.guard_positions.len()==20)});
+            assert!(cs[1..].iter().all(|c|c.latest_snapshot.as_ref().unwrap().guard_positions.is_empty()));
+            println!("LAN v23 16 humans + 20 guards, profile {crc:08X}, host-only live debug");
+            cs[0].host_return_lobby();wait(||{for c in &mut cs{c.poll();}cs.iter().all(|c|c.pending_return_lobby)});
+            cs[0].host_remove_slot(15);
+            wait(||{for c in &mut cs{c.poll();}cs[15].lobby.is_none()&&cs[0].lobby.as_ref().unwrap().slots.len()==15});
+            for c in cs.iter_mut().rev(){c.leave_room();}
+        }
+        #[test]
         fn grass_loopback() {
             use crate::editor::{board::*, delta};
             use crate::net::protocol::*;
@@ -448,6 +498,10 @@ mod browser {
                 survival: true,
                 ..Default::default()
             };
+            let plan=crate::editor::combat::guards::Post{zone:false,spread:false,members:vec![Default::default();2],points:vec![[38,12],[45,12],[43,17]],radius:10,cycle:true,count:2};
+            let mut profile=crate::profile::Profile::legacy();
+            profile.guards=vec![plan.clone()];
+            let _scope=crate::profile::enter(Some(std::sync::Arc::new(profile)));
             let mut host = if external.is_some() {
                 let mut h = connect();
                 h.create_room("Host".into(), 0, config);
@@ -494,17 +548,8 @@ mod browser {
             });
             let init = host.pending_match_start.as_ref().unwrap().clone();
             let match_id = init.match_id;
-            let plan=crate::editor::combat::guards::Post{points:vec![[38,12],[45,12],[43,17]],radius:10,cycle:true,count:2};
-            guest.send(&ClientPacket::GuardPlan{match_id,revision:20,posts:vec![]});
-            host.send(&ClientPacket::GuardPlan{match_id,revision:1,posts:vec![plan.clone()]});
-            wait(||{
-                host.poll();guest.poll();
-                host.latest_snapshot.as_ref().and_then(|s|s.guard_plan.as_ref()).is_some_and(|(rev,p)|*rev==1 && p==&[plan.clone()])
-            });
+            wait(||{host.poll();guest.poll();host.latest_snapshot.as_ref().is_some_and(|s|s.guard_plan.as_ref().is_some_and(|(_,p)|p==&[plan.clone()]))&&guest.latest_snapshot.is_some()});
             assert!(guest.latest_snapshot.as_ref().unwrap().guard_plan.is_none());
-            let mut invalid=plan.clone();invalid.count=17;
-            host.send(&ClientPacket::GuardPlan{match_id,revision:2,posts:vec![invalid]});
-            println!("guest edit denied, host plan accepted, testing oversized replacement");
             let board = &delta::map().board;
             // Find the shortest unobstructed walk from a shared deployment
             // to cover within the other seat's line of sight.
@@ -746,7 +791,6 @@ mod browser {
             let sites=&cs[0].pending_match_start.as_ref().unwrap().spawn_points;
             let point=sites.iter().position(|&(x,y)|delta::map().homes.iter().any(|&(a,b,w,h)|
                 (a+1..a+w-1).contains(&(x as i32)) && (b+1..b+h-1).contains(&(y as i32)))).unwrap();
-            cs[0].send(&ClientPacket::GuardPlan{match_id:new_id,revision:1,posts:vec![]});
             for (j,c) in cs.iter().enumerate(){
                 c.send(&ClientPacket::Deploy{match_id:new_id,seq:1,point:((point+j)%sites.len()) as u8,ready:true});
             }

@@ -5,6 +5,7 @@ edition = "2024"
 default-run = "lantern-below"
 
 [features]
+review = ["client"]
 default = ["client"]
 client = ["dep:macroquad", "dep:if-addrs", "dep:windows-sys"]
 server = ["dep:glam"]
@@ -43,3 +44,7 @@ windows-sys = { version = "0.61.2", optional = true, features = ["Win32_UI_Contr
 
 [dev-dependencies]
 fontdue = "0.9"
+
+[[example]]
+name="review23"
+required-features=["review"]

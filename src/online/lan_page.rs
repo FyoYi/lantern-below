@@ -7,6 +7,7 @@ impl OnlineController {
         now: f32,
         audio: &mut GameAudio,
     ) -> OnlineOutcome {
+        if is_mouse_button_pressed(MouseButton::Left)&&Rect::new(110.,20.,80.,18.).contains(pointer){self.leave_all();self.enter(self.selected_skin);return OnlineOutcome::Stay}
         let lan = self.lan.as_mut().unwrap();
         let click = is_mouse_button_pressed(MouseButton::Left);
         let esc = is_key_pressed(KeyCode::Escape);
@@ -17,7 +18,7 @@ impl OnlineController {
         draw_vgrad_rect(panel, color_u8!(15, 22, 34, 245), color_u8!(9, 14, 24, 252));
         draw_hairline_rect(panel, BORDER_GOLD);
         draw_corner_ticks(panel, 4., GOLD);
-        label_shadow("局域网联机", 26., 22., 0.88, GOLD);
+        label_shadow("公网 >",116.,22.,0.78,AQUA);label_shadow("局域网联机", 26., 22., 0.88, GOLD);
         let mut button = |x, y, w, text: &str, style, id| {
             let (hit, sfx) = rpg_button(
                 Rect::new(x, y, w, 18.),
