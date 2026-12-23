@@ -60,6 +60,8 @@ pub struct InventoryUi {
     pub online: bool,
     pub outgoing: Option<InventoryAction>,
     source: Option<PendingOrigin>,
+    cache: Option<Option<(u64,u64)>>,
+    cache_title: String,
     vicinity_scroll: f32,
     bag_scroll: f32,
     pending: Option<PendingPress>,
@@ -87,6 +89,7 @@ impl InventoryUi {
             self.close(game);
         } else {
             self.open = true;
+            self.cache = None;
             self.vicinity_scroll = 0.0;
             self.bag_scroll = 0.0;
             self.pending = None;
@@ -114,7 +117,60 @@ impl InventoryUi {
             return;
         }
 
-        let vicinity = game.vicinity_items();
+        let mut vicinity = game.vicinity_items();
+        self.cache_title.clear();
+        if let Some(b) = &game.battle {
+            let caches: std::collections::HashMap<_, _> = b
+                .drops
+                .iter()
+                .filter_map(|d| d.death.map(|key| (d.id, key)))
+                .collect();
+            let group = |e: &VicinityEntry| match e.reference {
+                crate::game::VicinityRef::SkirmishDrop(id) => caches.get(&id).copied(),
+                _ => None,
+            };
+            let mut groups = Vec::new();
+            for e in &vicinity {
+                let key = group(e);
+                if !groups.contains(&key) {
+                    groups.push(key);
+                }
+            }
+            if groups.iter().any(Option::is_some) {
+                let nearest = groups[0];
+                groups.sort_unstable();
+                let mut idx = groups
+                    .iter()
+                    .position(|k| Some(*k) == self.cache)
+                    .unwrap_or_else(|| groups.iter().position(|k| *k == nearest).unwrap());
+                if !suppress_input
+                    && self.drag.is_none()
+                    && VICINITY_RECT.contains(pointer)
+                    && pointer.y < VICINITY_LIST_RECT.y
+                    && is_mouse_button_pressed(MouseButton::Left)
+                {
+                    idx = (idx + 1) % groups.len();
+                    self.vicinity_scroll = 0.;
+                }
+                if self.cache != Some(groups[idx]) {
+                    self.vicinity_scroll = 0.;
+                }
+                self.cache = Some(groups[idx]);
+                let name = if groups[idx].is_some() {
+                    language.text("LOOT", "战利品箱")
+                } else {
+                    language.text("FLOOR", "地面")
+                };
+                self.cache_title = format!("{}  {}/{}  >", name, idx + 1, groups.len());
+                vicinity.retain(|e| group(e) == groups[idx]);
+                vicinity.sort_by_key(|e| match e.reference {
+                    crate::game::VicinityRef::SkirmishDrop(id) => id,
+                    _ => 0,
+                });
+            } else {
+                self.cache = None;
+            }
+        }
         let max_vscroll = list_max_scroll(vicinity.len(), VICINITY_LIST_RECT.h);
         let max_bscroll = list_max_scroll(game.player.inventory.items.len(), BAG_LIST_RECT.h);
         self.vicinity_scroll = self.vicinity_scroll.clamp(0.0, max_vscroll);
@@ -133,7 +189,7 @@ impl InventoryUi {
             (weapons, gear),
             language,
             pointer,
-            &game.vicinity_items(),
+            &vicinity,
             drop_target,
         );
     }
@@ -147,7 +203,7 @@ impl InventoryUi {
     ) {
         let wheel = mouse_wheel().1;
         if wheel.abs() > 0.01 {
-            let step = 20.0;
+            let step = ROW_PITCH;
             if VICINITY_RECT.contains(pointer) {
                 self.vicinity_scroll =
                     (self.vicinity_scroll - wheel.signum() * step).clamp(0.0, max_vscroll);
@@ -400,7 +456,7 @@ impl InventoryUi {
         draw_box(VICINITY_RECT, PANEL, border);
 
         label(
-            language.text("VICINITY", "地面物资"),
+            if self.cache_title.is_empty() { language.text("VICINITY", "地面物资") } else { &self.cache_title },
             VICINITY_RECT.x + 5.0,
             VICINITY_RECT.y + 4.0,
             0.85,
@@ -425,7 +481,7 @@ impl InventoryUi {
 
         for (idx, entry) in vicinity.iter().enumerate() {
             let y = VICINITY_LIST_RECT.y + idx as f32 * ROW_PITCH - self.vicinity_scroll;
-            if y + ROW_H < VICINITY_LIST_RECT.y || y > VICINITY_LIST_RECT.bottom() {
+            if y < VICINITY_LIST_RECT.y || y + ROW_H > VICINITY_LIST_RECT.bottom() {
                 continue;
             }
             let row = Rect::new(VICINITY_LIST_RECT.x, y, VICINITY_LIST_RECT.w, ROW_H);
@@ -468,7 +524,11 @@ impl InventoryUi {
                 GOLD,
             );
         } else {
-            let tip = language.text("DRAG DROP · RMB LOOT", "拖入丢弃 · 右键拾取");
+            let tip = if game.player.inventory.pickup_blocked_until > game.battle.as_ref().map_or(game.time, |b| b.time) {
+                language.text("BAG FULL", "背包空间不足")
+            } else if !self.cache_title.is_empty() {
+                language.text("HEADER NEXT · RMB TAKE", "点标题切换 · 右键拾取")
+            } else { language.text("DRAG DROP · RMB LOOT", "拖入丢弃 · 右键拾取") };
             label(
                 tip,
                 VICINITY_RECT.x + 5.0,

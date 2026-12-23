@@ -1393,7 +1393,9 @@ impl Game {
         game.player.pos = f.pos;
         game.player.aim = f.facing;
         game.player.armor = f.armor;
+        game.player.diving = f.diving;
         let old = f.loadout.active_item();
+        f.save_inventory_rounds();
         game.player.loadout = f.loadout;
         game.player.inventory = std::mem::take(&mut f.inventory);
         game.player.apply_active_slot(true);
@@ -3705,6 +3707,7 @@ impl Game {
             self.player.loadout.thrown = false;
             return;
         }
+        self.player.inventory.pickup_blocked_until = 0.;
         if let Some((at, picked_opt, opened_crate)) = b.take_nearest_human_interact() {
 
             if let Some(picked) = picked_opt {
@@ -3743,15 +3746,7 @@ impl Game {
                         self.sounds.push(SoundCue::SpearPickup);
                     }
                     other => {
-                        if let Some(rem) = self
-                            .player
-                            .inventory
-                            .add_item(InvItemKind::from_drop_item(other))
-                        {
-                            b.refund_pickup(at, rem.to_drop_item());
-                        } else {
-                            self.sounds.push(SoundCue::SpearPickup);
-                        }
+                        self.receive_loot(InvItemKind::from_drop_item(other), at);
                     }
                 }
             } else if opened_crate && b.survival.is_none() {
@@ -4069,7 +4064,7 @@ impl Game {
             }
             for dr in b.drops.iter().filter(|d| d.landing.is_none()) {
                 let d = hf.pos.distance_squared(dr.pos);
-                if d <= max_sq {
+                if hf.alive() && b.loot_reachable(hf.pos, dr.pos) && dr.id != u32::MAX {
                     entries.push((
                         d,
                         VicinityEntry {
@@ -4451,10 +4446,64 @@ impl Game {
         Some(removed)
     }
 
+    pub(crate) fn report_bag_full(&mut self) {
+        self.player.inventory.pickup_blocked_until =
+            self.battle.as_ref().map_or(self.time, |b| b.time) + 1.8;
+    }
+
+    // Only implicit pickup uses this path. Explicit drag destinations take precedence.
+    fn receive_loot(&mut self, item: InvItemKind, at: Vec2) -> bool {
+        use InvItemKind::*;
+        self.player.inventory.pickup_blocked_until = 0.;
+        let active = self.player.loadout.active;
+        let remainder = match item {
+            _ if self.battle.as_ref().is_some_and(|b| b.facility.is_some()) => {
+                self.player.inventory.add_item(item)
+            }
+            Armor(a) if a.is_upgrade_over(self.player.armor) => {
+                let old = self.player.armor;
+                if old.is_intact() && self.player.inventory.add_item(Armor(old)).is_some() {
+                    Some(item)
+                } else {
+                    self.inv_equip_armor(a);
+                    return true;
+                }
+            }
+            Attachment(a)
+                if !self.player.diving
+                    && self.player.weapon.is_some()
+                    && self.player.loadout.active_weapon() == self.player.weapon
+                    && !self.player.loadout.reserved(active)
+                    && self.player.loadout.active_attachments().slots[a.slot().index()].is_none()
+                    && self.inv_install_attachment(active, a).is_ok() =>
+            {
+                return true;
+            }
+            Throwable { .. }
+                if self.player.loadout.slot(SLOT_THROWABLE).is_none()
+                    && self.inv_equip_to_slot(SLOT_THROWABLE, item).is_ok() =>
+            {
+                return true;
+            }
+            _ => self.player.inventory.add_item(item),
+        };
+        if let Some(rem) = remainder {
+            self.report_bag_full();
+            self.battle
+                .as_mut()
+                .unwrap()
+                .refund_pickup(at, rem.to_drop_item());
+            return rem != item;
+        }
+        self.sounds.push(SoundCue::SpearPickup);
+        true
+    }
+
     pub fn inv_quick_move_vicinity(&mut self, vref: VicinityRef) -> bool {
         let Some(item) = self.inv_take_from_vicinity(vref) else {
             return false;
         };
+        self.player.inventory.pickup_blocked_until = 0.;
         match item {
             InvItemKind::Weapon { kind, .. } => {
                 let candidate = if crate::grenade::is_sidearm_weapon(kind) {
@@ -4486,17 +4535,10 @@ impl Game {
             | InvItemKind::Ammo { .. }
             | InvItemKind::Med(..) | InvItemKind::Attachment(_) => {}
         }
-        if let VicinityRef::SkirmishDrop(_) = vref {
-            if let Some(rem) = self.player.inventory.add_item(item) {
-                self.battle
-                    .as_mut()
-                    .unwrap()
-                    .refund_pickup(self.player.pos, rem.to_drop_item());
-                return rem != item;
-            }
-        } else {
-            self.inv_store_or_drop(item);
+        if matches!(vref, VicinityRef::SkirmishDrop(_) | VicinityRef::SkirmishCrate(_)) {
+            return self.receive_loot(item, self.player.pos);
         }
+        self.inv_store_or_drop(item);
         true
     }
 

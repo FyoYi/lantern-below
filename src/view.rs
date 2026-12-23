@@ -748,7 +748,9 @@ pub fn draw_world(
                     actors.push((cr.pos.y, Actor::Crate(cr)));
                 }
             }
+            let mut shown = std::collections::HashSet::new();
             for dr in &b.drops {
+                if dr.death.is_some_and(|key| !shown.insert(key)) { continue; }
                 if visible.contains(dr.pos)
                     && vision_mask.is_none_or(|v| v.is_world_visible(dr.pos))
                 {
@@ -875,6 +877,8 @@ pub fn draw_world(
                 );
             }
             Actor::Crate(cr) => draw_supply_crate(cr, game.time),
+            Actor::Drop(dr) if dr.death.is_some() => draw_loot_cache(dr.pos,
+                active && game.battle.as_ref().is_some_and(|b| b.loot_reachable(player.pos,dr.pos))),
             Actor::Drop(dr) => draw_ground_drop(weapons, gear, dr, game.time),
             Actor::Barricade(tile, kind, hp, seed) => {
                 if game
@@ -1106,7 +1110,14 @@ pub fn draw_world(
         && let Some(b) = &game.battle
         && let Some((pos, _)) = b.nearest_interactable(player.pos)
     {
-        if let Some(text) = game.online_interact {
+        if player.inventory.pickup_blocked_until > b.time || b.drops.iter().any(|d| d.death.is_some() && d.pos == pos) {
+            let hint = if player.inventory.pickup_blocked_until > b.time {
+                language.text("BAG FULL", "背包空间不足")
+            } else { language.text("TAB LOOT", "TAB 搜刮") };
+            let w = width(hint,0.7);
+            rect(pos.x-w*0.5-3.,pos.y-28.,w+6.,10.,INK);
+            label(hint,pos.x-w*0.5,pos.y-26.,0.7,GOLD);
+        } else if let Some(text) = game.online_interact {
             let w = width(text, 0.7);
             draw_circle_lines(
                 pos.x,
@@ -1329,6 +1340,65 @@ fn draw_supply_crate(cr: &crate::editor::combat::SupplyCrate, time: f32) {
         3.0,
         Color { a: beacon, ..AQUA },
     );
+}
+
+/// Canvas straps, recessed carry handle and two brass toggle catches.
+pub fn draw_loot_cache(pos: Vec2, near: bool) {
+    const PIXELS: [&[u8]; 16] = [
+        b"   ##############   ",
+        b"  #hhhhhhhhhhhhhh#  ",
+        b" #ttDsTTTTTTTTsDtt# ",
+        b" #tTDsD######DsDTt# ",
+        b"#mmmDsTddddddTsDmmm#",
+        b"#ssdDsTTTTTTTTsDdss#",
+        b"#s#D##DDDDDDDD##D#s#",
+        b"###DhhD######DhhD###",
+        b"#sdDggDllllllDggDds#",
+        b"#dlDgDDlgggglDDgDld#",
+        b"#dlD##DlggDglD##Dld#",
+        b"#ddDDsddddddddsDDdd#",
+        b"#mmmDsddddddddsDmmm#",
+        b"#sDsDsDDDDDDDDsDsDs#",
+        b"#DgDDDDDDDDDDDDDDgD#",
+        b" ################## ",
+    ];
+    let p = pos.round();
+    shadow(p + vec2(0., 1.), 12.);
+    for (y, row) in PIXELS.iter().enumerate() {
+        for (x, px) in row.iter().enumerate() {
+            let rgb = match px {
+                b'#' => 0x171b21,
+                b'D' => 0x303635,
+                b'd' => 0x51573f,
+                b'l' => 0x696d50,
+                b's' => 0x525e60,
+                b'm' => 0xaab6ac,
+                b'T' => 0xa98d5d,
+                b't' => 0x79674a,
+                b'h' => 0xebc582,
+                b'g' => 0xc78c41,
+                _ => continue,
+            };
+            rect(
+                p.x + x as f32 - 10.,
+                p.y + y as f32 - 13.,
+                1.,
+                1.,
+                Color::from_hex(rgb),
+            );
+        }
+    }
+    if near {
+        for i in 0..3 {
+            rect(
+                p.x - 3. + i as f32,
+                p.y - 17. + i as f32,
+                6. - 2. * i as f32,
+                1.,
+                GOLD,
+            );
+        }
+    }
 }
 
 fn draw_ground_drop(

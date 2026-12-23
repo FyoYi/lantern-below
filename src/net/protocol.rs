@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 23;
+pub const PROTOCOL_VERSION: u16 = 24;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -805,6 +805,7 @@ impl NetSlotEntry {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct NetDrop {
+    pub cache: Option<(u64,u64)>,
     #[serde(with = "attachment_mask")]
     pub attachments: WeaponAttachments,
     pub id: u32,
@@ -812,7 +813,7 @@ pub struct NetDrop {
     pub y: f32,
     pub age: f32,
     pub ttl: f32,
-    pub kind_tag: u8, // 0=Weapon, 1=Throwable, 2=Armor, 3=Backpack, 4=Ammo, 5=Attachment, 6=Medicine
+    pub kind_tag: u8, // 0=Weapon, 1=Throwable, 2=Armor, 3=Backpack, 4=Ammo, 5=Attachment, 6=Medicine, 8=sealed death cache
     pub a: u8,
     pub b: u16,
 }
@@ -831,6 +832,7 @@ impl NetDrop {
             DropItem::Attachment(att) => (5, att.index() as u8, 0),
         };
         Self {
+            cache: None,
             id,
             x,
             y,
@@ -1387,12 +1389,17 @@ fn server_authoritative_udp_bulk_loot() {
     kit.install(AttachmentKind::Scope8, [true; 6]).unwrap();
     let item = DropItem::Slot(SlotEntry::weapon_with(WeaponKind::Frost, Some(0), kit));
     let drops: Vec<_> = (0..4096)
-        .map(|i| NetDrop::from_item(i, 10., 20., 1., f32::MAX, item))
+        .map(|i| {
+            let mut wire = NetDrop::from_item(i, 10., 20., 1., f32::MAX, item);
+            wire.cache = Some((1, 1));
+            wire
+        })
         .collect();
     let raw = encode_packet(&drops).unwrap();
     assert!(raw.len() > MAX_PACKET_BYTES);
     let chunks = world_datagrams(&raw);
     assert!(chunks.len() > 2);
+    println!("4096 cache entries, raw={} datagrams={} max={}",raw.len(),chunks.len(),chunks.iter().map(Vec::len).max().unwrap());
     let mut assembly = WorldAssembly::default();
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket
@@ -1413,6 +1420,7 @@ fn server_authoritative_udp_bulk_loot() {
     assert_eq!(actual.len(), drops.len());
     for (i, d) in actual.iter().enumerate() {
         assert_eq!(d.id, i as u32);
+        assert_eq!(d.cache, Some((1,1)));
         assert!(matches!(d.to_item(),DropItem::Slot(e) if e.ammo==Some(0)&&e.attachments==kit));
     }
 }

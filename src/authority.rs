@@ -847,6 +847,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
     let followed = human.observe.1.filter(|_| watching && b.prep_timer <= 0.)
         .and_then(|slot| b.observed_from(usize::from(slot)));
     let origin = if watching { followed.map(|(_, f)| f.pos) } else { Some(local_pos) };
+    let mut markers = std::collections::HashSet::new();
     let drops: Vec<NetDrop> = b
         .drops
         .iter()
@@ -855,7 +856,23 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
             (!fog_of_war && b.survival.is_none())
                 || origin.is_some_and(|p| d.pos.distance_squared(p) <= 420.0 * 420.0)
         })
-        .map(|d| NetDrop::from_item(d.id, d.pos.x, d.pos.y, d.age, d.ttl, d.item))
+        .filter_map(|d| {
+            let mut wire = NetDrop::from_item(d.id, d.pos.x, d.pos.y, d.age, d.ttl, d.item);
+            if let Some(key) = d.death {
+                wire.cache = Some(key);
+                if human.spectator || !b.fighters[ls].as_ref().is_some_and(|f| f.alive() && b.loot_reachable(f.pos, d.pos)) {
+                    if !markers.insert(key) || (fog_of_war && !visible_point(b, ls, d.pos)) {
+                        return None;
+                    }
+                    wire.id = u32::MAX;
+                    wire.kind_tag = 8;
+                    wire.attachments = Default::default();
+                    wire.a = 0;
+                    wire.b = 0;
+                }
+            }
+            Some(wire)
+        })
         .collect();
 
     let side = b.board.side();
@@ -1193,6 +1210,14 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         continue;
                     }
                     let Some(pkt) = decode_packet::<ClientPacket>(&recv_buf[..len]) else {
+                        // v23 shares the error envelope. Reject before decoding inventory.
+                        if len >= 21 && recv_buf[..4] == crate::net::protocol::PROTOCOL_MAGIC.to_le_bytes()
+                            && recv_buf[4..6] == 23u16.to_le_bytes()
+                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v24".into()))
+                        {
+                            reply[4..6].copy_from_slice(&23u16.to_le_bytes());
+                            let _ = socket.send_to(&reply, src);
+                        }
                         continue;
                     };
                     if let Some(lan) = &local {

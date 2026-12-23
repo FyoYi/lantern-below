@@ -646,7 +646,7 @@ impl OnlineMatchState {
                 .drops
                 .iter()
                 .map(|d| GroundDrop {
-                    death: None,
+                    death: d.cache,
                     landing: None,
                     id: d.id,
                     origin: vec2(d.x, d.y),

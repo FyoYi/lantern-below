@@ -266,6 +266,8 @@ pub struct BagEntry {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct PlayerInventory {
     #[serde(default)]
+    pub pickup_blocked_until: f32,
+    #[serde(default)]
     pub treatment: Treatment,
     #[serde(default)]
     pub survival: bool,
@@ -283,6 +285,7 @@ impl Default for PlayerInventory {
 impl PlayerInventory {
     pub fn new() -> Self {
         Self {
+            pickup_blocked_until: 0.,
             backpack: None,
             items: Vec::new(),
             treatment: Default::default(),
@@ -292,6 +295,7 @@ impl PlayerInventory {
     }
 
     pub fn clear(&mut self) {
+        self.pickup_blocked_until = 0.;
         self.backpack = None;
         self.treatment = Default::default();
         self.items.clear();

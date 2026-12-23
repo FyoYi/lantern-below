@@ -484,6 +484,226 @@ mod browser {
             for c in cs.iter_mut().rev(){c.leave_room();}
         }
         #[test]
+        fn loot_cache_loopback() {
+            use crate::{
+                editor::{board::*, delta},
+                game::VicinityRef,
+                inventory_action::{InventoryAction, PendingOrigin},
+                net::protocol::*,
+                sim_math::*,
+            };
+            let port = std::env::var("GRASS_DEDICATED_PORT")
+                .ok()
+                .map(|s| s.parse().unwrap());
+            let port_num = port.unwrap_or_else(unused);
+            let mut lan = local(port_num);
+            lan.empty_lobby = true;
+            let config = RoomConfig {
+                survival: true,
+                ..Default::default()
+            };
+            let mut profile = crate::profile::Profile::legacy();
+            profile.guards.clear();
+            let _scope = crate::profile::enter(Some(std::sync::Arc::new(profile)));
+            let mut host = if let Some(port) = port {
+                let mut h = NetClient::connect(&format!("127.0.0.1:{port}")).unwrap();
+                h.create_room("Host".into(), 0, config);
+                wait(|| {
+                    h.poll();
+                    h.lobby.is_some()
+                });
+                h
+            } else {
+                let mut h = Some(lan.host(0).unwrap());
+                wait(|| {
+                    pump(&mut lan, &mut h);
+                    !lan.busy()
+                });
+                h.unwrap()
+            };
+            host.host_set_config(config);
+            wait(|| {
+                host.poll();
+                host.lobby.as_ref().unwrap().config.survival
+            });
+            let code = host.lobby.as_ref().unwrap().code.clone();
+            let mut cs = vec![host];
+            for i in 1..4 {
+                let mut c = NetClient::connect(&format!("127.0.0.1:{port_num}")).unwrap();
+                c.join_as(code.clone(), format!("Seat{i}"), 1, i == 3);
+                wait(|| {
+                    for c in &mut cs {
+                        c.poll();
+                    }
+                    c.poll();
+                    c.lobby.is_some()
+                });
+                cs.push(c);
+            }
+            for (i, c) in cs[..3].iter().enumerate() {
+                c.update_player(0, Some(i as u8), true);
+            }
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                cs[0]
+                    .lobby
+                    .as_ref()
+                    .unwrap()
+                    .slots
+                    .iter()
+                    .all(|s| s.ready || s.spectator)
+            });
+            cs[0].host_start_match();
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                cs.iter().all(|c| c.latest_snapshot.is_some())
+            });
+            let snap = |c: &NetClient| c.latest_snapshot.clone().unwrap();
+            let mid = snap(&cs[0]).match_id;
+            let sites = &cs[0].pending_match_start.as_ref().unwrap().spawn_points;
+            let board = &delta::map().board;
+            let point = sites
+                .iter()
+                .position(|&(x, y)| {
+                    delta::map().homes.iter().any(|&(a, b, w, h)| {
+                        (a + 1..a + w - 1).contains(&(x as i32)) && (b + 1..b + h - 1).contains(&(y as i32))
+                    })
+                })
+                .unwrap();
+            for c in &cs[..3] {
+                c.send(&ClientPacket::Deploy {
+                    match_id: mid,
+                    seq: 1,
+                    point: point as u8,
+                    ready: true,
+                });
+            }
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                cs[..3].iter().all(|c| snap(c).prep_timer <= 0.)
+            });
+            let pos = |c: &NetClient| {
+                let s = snap(c);
+                let f = s.fighters.iter().find(|f| f.slot == s.local_slot).unwrap();
+                vec2(f.x, f.y)
+            };
+            let from = pos(&cs[0]);
+            let med = snap(&cs[0])
+                .drops
+                .into_iter()
+                .filter(|d| d.kind_tag == 6)
+                .min_by_key(|d| from.distance_squared(vec2(d.x, d.y)) as i32)
+                .unwrap();
+            let goal = vec2(med.x, med.y);
+            println!(
+                "spawn={:?} goal={goal:?}",
+                cs[..3].iter().map(pos).collect::<Vec<_>>()
+            );
+            let walk = |cs: &mut Vec<NetClient>, i: usize, goal: Vec2| {
+                let dist = board.distances(cell(goal));
+                let mut t = cell(pos(&cs[i]));
+                while t != cell(goal) {
+                    t = [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y]
+                        .map(|d| t + d)
+                        .into_iter()
+                        .find(|&p| dist[index(p)] < dist[index(t)])
+                        .unwrap();
+                    wait(|| {
+                        for c in &mut *cs {
+                            c.poll();
+                        }
+                        let d = center(t) - pos(&cs[i]);
+                        let a = d.clamp_length_max(12.) / 12.;
+                        cs[i].send_input(NetInput {
+                            move_x: (a.x * 100.) as i8,
+                            move_y: (a.y * 100.) as i8,
+                            aim_x: 1.,
+                            ..Default::default()
+                        });
+                        d.length() < 4.
+                    });
+                }
+                cs[i].send_input(NetInput {
+                    aim_x: 1.,
+                    ..Default::default()
+                });
+            };
+            let take = |id| ClientPacket::InventoryAction {
+                match_id: mid,
+                seq: 1,
+                action: InventoryAction::Quick(PendingOrigin::Vicinity(VicinityRef::SkirmishDrop(id))),
+            };
+            walk(&mut cs, 2, goal);
+            cs[2].send(&take(med.id));
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                !snap(&cs[2]).inventory.items.is_empty()
+            });
+            walk(&mut cs, 2, from);
+            cs.remove(2).leave_room();
+            cs[2].send(&ClientPacket::Observe {
+                match_id: mid,
+                seq: 1,
+                target: Some(0),
+            });
+            walk(&mut cs, 1, from);
+            println!(
+                "looters {:?} {:?}, spectator {:?}",
+                pos(&cs[0]),
+                pos(&cs[1]),
+                snap(&cs[2]).observing
+            );
+            let cache = |c: &NetClient| snap(c).drops.into_iter().find(|d| d.cache.is_some());
+            println!(
+                "cache tags {:?}",
+                cs.iter()
+                    .map(|c| cache(c).map(|d| d.kind_tag))
+                    .collect::<Vec<_>>()
+            );
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                cs[..2]
+                    .iter()
+                    .all(|c| cache(c).is_some_and(|d| d.kind_tag == 6))
+                    && cache(&cs[2]).is_some_and(|d| d.kind_tag == 8)
+            });
+            let id = cache(&cs[0]).unwrap().id;
+            assert_eq!(cache(&cs[1]).unwrap().id, id);
+            for i in [2, 0, 1, 1, 0] {
+                cs[i].send(&take(id));
+            }
+            wait(|| {
+                for c in &mut cs {
+                    c.poll();
+                }
+                cs[..2].iter().all(|c| snap(c).inventory_ack == 1) && cs.iter().all(|c| cache(c).is_none())
+            });
+            assert_eq!(snap(&cs[2]).inventory_ack, 0);
+            let got: Vec<_> = cs.iter().map(|c| snap(c).inventory.items).collect();
+            assert_eq!(got.iter().flatten().count(), 1);
+            assert_eq!(
+                got.iter().flatten().next().unwrap().kind.to_drop_item(),
+                med.to_item()
+            );
+            println!(
+                "v24 death cache item {id}, duplicate sends, owner inventories {got:?}, spectator marker only, all lists cleared"
+            );
+            for c in cs.iter_mut().rev() {
+                c.leave_room();
+            }
+        }
+
+        #[test]
         fn grass_loopback() {
             use crate::editor::{board::*, delta};
             use crate::net::protocol::*;

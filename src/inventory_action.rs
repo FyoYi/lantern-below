@@ -225,6 +225,11 @@ pub(crate) fn execute_drop(game: &mut Game, drag: DragState, pointer: Vec2) {
             }
         }
         DropTarget::ArmorSlot { valid: true } => {
+            if matches!(drag.origin, DragOrigin::Vicinity(_)) && game.player.armor.is_intact()
+                && !game.player.inventory.can_fit(InvItemKind::Armor(game.player.armor)) {
+                game.report_bag_full();
+                return;
+            }
             let Some(item) = take_drag_item(game, drag) else {
                 return;
             };
