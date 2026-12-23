@@ -422,6 +422,7 @@ pub struct AppSettings {
     pub scale_mode: ScaleMode,
     pub language: Language,
     pub camera_rotation: bool,
+    pub action_queue: bool,
     pub keybinds: KeyBindings,
 }
 
@@ -436,6 +437,7 @@ impl Default for AppSettings {
             scale_mode: ScaleMode::IntegerNearest,
             language: Language::SimplifiedChinese,
             camera_rotation: true,
+            action_queue: false,
             keybinds: KeyBindings::default(),
         }
     }
@@ -460,6 +462,7 @@ impl AppSettings {
 
     pub fn reset_gameplay(&mut self) {
         self.camera_rotation = true;
+        self.action_queue = false;
     }
 
     pub fn reset_keybinds(&mut self) {
@@ -478,6 +481,7 @@ impl AppSettings {
             self.language.text("en", "zh-CN"),
             self.camera_rotation,
         );
+        out.push_str(&format!("action_queue = {}\n", self.action_queue));
         out.push_str("map_toggle_v22=1\n");
         for action in BindAction::ALL {
             out.push_str(&format!(
@@ -539,6 +543,7 @@ impl AppSettings {
                         _ => settings.language,
                     };
                 }
+                "action_queue" => settings.action_queue = v.parse().unwrap_or(false),
                 "camera_rotation" => {
                     if let Ok(val) = v.parse::<bool>() {
                         settings.camera_rotation = val;
@@ -729,6 +734,7 @@ mod tests {
             scale_mode: ScaleMode::FitLinear,
             language: Language::English,
             camera_rotation: false,
+            action_queue: true,
             keybinds: KeyBindings::default(),
         };
         let swapped = settings

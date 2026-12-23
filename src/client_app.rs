@@ -1062,6 +1062,7 @@ pub async fn run_client() {
         }
 
         let paused = menu_sys.is_open() || gun_menu.open();
+        session.inventory_ui.actions.configure(settings.action_queue);
         if !paused
             && !was_menu_open
             && (restart_match
@@ -1601,7 +1602,7 @@ pub async fn run_client() {
             } else {
                 0
             };
-            let input = if show_map || session.map_used {
+            let mut input = if show_map || session.map_used {
                 Controls::default()
             } else {
                 Controls {
@@ -1618,6 +1619,16 @@ pub async fn run_client() {
                     ..combat_input(&settings.keybinds, inv_open)
                 }
             };
+            if !session.game.has_live_player() || picking_respawn {
+                session.inventory_ui.actions.reset();
+            } else if !show_map && !session.map_used && !session.ping_wheel.open {
+                let hp = session.game.battle.as_ref().and_then(|b| b.human()).map_or(0., |f| f.hp);
+                if let Some(action) = session.inventory_ui.actions.update(
+                    &session.game, &settings, &mut input, !inv_open, hp, None,
+                ) {
+                    action.apply(&mut session.game);
+                }
+            }
             let mut using=session.game.player.inventory.treatment.using;
             let mut panes = session
                 .game
@@ -1789,6 +1800,9 @@ pub async fn run_client() {
             );
         }
 
+        if !paused && !finished && !show_map && session.game.has_live_player() {
+            session.inventory_ui.actions.draw(&session.game, settings.language, inv_open);
+        }
         if menu_sys.is_open() && !dev_blocking {
             let (cmd, sfx_list) = menu_sys.draw_and_update(
                 FrameMenuContext {

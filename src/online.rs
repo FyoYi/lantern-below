@@ -2589,7 +2589,17 @@ impl OnlineController {
             && !match_ended
             && (is_prep || (!ms.init.config.survival && !is_alive));
 
+        let queue_state = |next_input, inventory_pending| {
+            let lf = local_fighter?;
+            Some((lf.hp, crate::action_queue::Authority {
+                next_input,
+                acknowledged: snap_opt.as_ref()?.ack_input_seq,
+                inventory_pending,
+                reloading: lf.flags & F_RELOADING != 0,
+            }))
+        };
         ms.inventory.online = true;
+        ms.inventory.actions.configure(settings.action_queue);
         if !is_alive || ms.pause_open || match_ended {
             ms.inventory.close(&mut ms.game);
         } else if settings.keybinds.is_pressed(BindAction::Inventory)
@@ -2809,7 +2819,7 @@ impl OnlineController {
                 pressed: fire_pressed,
                 released: fire_released,
             } = trigger;
-            let reload = input.reload;
+            let mut reload = input.reload;
             let jump = input.jump;
             let interact = input.pick_up
                 || default_alias(settings, BindAction::Interact, KeyCode::F, KeyCode::E);
@@ -2914,6 +2924,22 @@ impl OnlineController {
                 }
             }
             let action_seq = self.client.as_ref().map_or(0, |c| c.input_seq.wrapping_add(1));
+            let mut discrete = crate::game::Controls {
+                reload,
+                switch_slot: (switch_slot < 4).then_some(switch_slot as usize),
+                ..Default::default()
+            };
+            if let Some((hp, net)) = queue_state(action_seq, !ms.pending_inventory.is_empty())
+                && let Some(action) = ms.inventory.actions.update(
+                    &ms.game, settings, &mut discrete, !ms.ping_wheel.open, hp, Some(net),
+                )
+            {
+                ms.inventory_seq += 1;
+                ms.pending_inventory.push_back((ms.inventory_seq, action));
+                ms.resend_at = 0.;
+            }
+            reload = discrete.reload;
+            switch_slot = discrete.switch_slot.map_or(255, |i| i as u8);
             let p = &mut ms.game.player;
             if switch_slot < 4 {
                 p.save_active_ammo();
@@ -3326,8 +3352,21 @@ impl OnlineController {
             false,
         );
         if !is_alive || match_ended {
+            ms.inventory.actions.reset();
             ms.pending_inventory.clear();
             ms.predicted.interrupt();
+        }
+        if is_alive && !match_ended && !ms.pause_open && !ms.init.spectator {
+            if ms.inventory.open && ms.inventory.outgoing.is_none()
+                && let Some((hp, net)) = queue_state(0, !ms.pending_inventory.is_empty())
+            {
+                ms.inventory.outgoing = ms.inventory.actions.update(
+                    &ms.game, settings, &mut Default::default(), false, hp, Some(net),
+                );
+            }
+            if !show_map {
+                ms.inventory.actions.draw(&ms.game, settings.language, ms.inventory.open);
+            }
         }
         if let Some(action) = ms.inventory.outgoing.take() {
             ms.inventory_seq += 1;

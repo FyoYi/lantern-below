@@ -478,7 +478,24 @@ impl SettingsState {
                     MUTED,
                 );
 
-                let dev_r = Rect::new(body.x + 14.0, body.y + 78.0, 148.0, 24.0);
+                let (changed, sound) = rpg_toggle(
+                    Rect::new(r0.x, body.y + 70., r0.w, 22.),
+                    &mut settings.action_queue,
+                    lang.text("ACTION QUEUE", "动作队列"),
+                    lang.text("OFF", "关闭"), lang.text("ON", "开启"),
+                    pointer, row_click, hover, 274,
+                );
+                out.settings_changed |= changed;
+                out.sfx = out.sfx.or(sound);
+                let queue_help = if settings.keybinds == Default::default() {
+                    lang.text("5/6/7 Meds   R Reload   1-4 Swap   Backspace Clear (5 max)",
+                        "5/6/7 用药 · R 换弹 · 1-4 切换 · 退格清空（最多 5 项）")
+                } else {
+                    lang.text("Custom keys first · RMB for meds · Clear in bag with Backspace",
+                        "自定义键优先 · 背包右键用药 · 背包内退格清空（最多 5 项）")
+                };
+                label(queue_help, r0.x, body.y + 99., 0.82, MUTED);
+                let dev_r = Rect::new(body.x + 14.0, body.y + 118.0, 148.0, 24.0);
                 if !self.online {
                     out.open_hub = rpg_button(
                         Rect::new(dev_r.right() + 4., dev_r.y, body.w - 180., 24.),

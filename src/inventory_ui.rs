@@ -56,6 +56,7 @@ struct PendingPress {
 #[derive(Default)]
 pub struct InventoryUi {
     pub open: bool,
+    pub(crate) actions: crate::action_queue::Actions,
     pub online: bool,
     pub outgoing: Option<InventoryAction>,
     source: Option<PendingOrigin>,
@@ -184,7 +185,11 @@ impl InventoryUi {
         if let Some(pending) = self.pending {
             if !is_mouse_button_down(MouseButton::Left) {
                 self.pending = None;
-                if self.online {
+                if self.actions.enabled
+                    && let Some(InventoryAction::Select(i)) = pending.release_online(pointer)
+                {
+                    self.actions.clicked_slot = Some(i);
+                } else if self.online {
                     self.outgoing = pending.release_online(pointer);
                 } else if let PendingOrigin::CombatSlot(idx) = pending.origin
                     && combat_slot_hit_rect(idx).contains(pointer)
@@ -228,6 +233,13 @@ impl InventoryUi {
         } else {
             return;
         };
+        if let PendingOrigin::BagItem(id) = source
+            && let Some(InvItemKind::Med(m, _)) = game.player.inventory.items.iter()
+                .find(|e| e.id == id).map(|e| e.kind)
+        {
+            self.actions.clicked = Some((m, id));
+            return;
+        }
         let action = InventoryAction::Quick(source);
         if self.online {
             self.outgoing = Some(action);
@@ -355,7 +367,14 @@ impl InventoryUi {
             0.9,
             GOLD,
         );
-        if game.player.inventory.survival {label("右键药品使用 · 再按取消",150.,3.,0.75,WHITE);}
+        if game.player.inventory.survival {
+            let hint = if self.actions.enabled {
+                language.text("RMB USE / QUEUE   BACKSPACE CLEAR", "右键用药或排队 · 退格清空队列")
+            } else {
+                language.text("RMB USE / CANCEL", "右键用药 · 再按同一叠取消")
+            };
+            label(hint, 150., 3., 0.75, WHITE);
+        }
         self.draw_vicinity_panel(game, (weapons, gear), language, pointer, vicinity, drop_target);
         self.draw_bag_panel(game, (weapons, gear), language, pointer, drop_target);
         self.draw_right_panels(game, (weapons, gear), language, pointer, drop_target);
@@ -525,7 +544,11 @@ impl InventoryUi {
         }
 
         // Brief weight column header line.
-        let hint_l = language.text("ITEM", "物品名称");
+        let hint_l = if game.player.inventory.survival && self.actions.conflicting_keys {
+            language.text("KEY IN USE · RMB FOR MEDS", "快捷键已占用，可右键用药")
+        } else if game.player.inventory.survival {
+            language.text("5 BANDAGE  6 KIT  7 DRINK", "5 绷带  6 急救包  7 饮料")
+        } else { language.text("ITEM", "物品名称") };
         let hint_r = language.text("WT", "重量");
         label(hint_l, BAG_RECT.x + 6.0, BAG_RECT.y + 26.0, 0.64, MUTED);
         label(
@@ -1315,7 +1338,7 @@ fn describe_item_compact(game: &Game, language: Language, item: InvItemKind) -> 
         InvItemKind::Ammo { caliber, count } => {
             (caliber.short_name(language), format!("x{count}"))
         }
-        InvItemKind::Med(m,n)=>(m.name(),format!("×{n} {}",m.effect())),
+        InvItemKind::Med(m,n)=>(m.localized(language),format!("×{n} {}",m.localized_effect(language))),
         InvItemKind::Attachment(att) => (
             att.short_name(language),
             att.slot().short_label(language).to_string(),
@@ -1365,7 +1388,7 @@ fn describe_item(game: &Game, language: Language, item: InvItemKind) -> (&str, S
         InvItemKind::Ammo { caliber, count } => {
             (caliber.name(language), format!("x{count}  {wt_lbl} {wt}"))
         }
-        InvItemKind::Med(m,n)=>(m.name(),format!("×{n} {}",m.effect())),
+        InvItemKind::Med(m,n)=>(m.localized(language),format!("×{n} {}",m.localized_effect(language))),
         InvItemKind::Attachment(att) => (
             att.name(language),
             format!("{}  {wt_lbl} {wt}", att.stat_hint(language)),
@@ -1408,12 +1431,17 @@ mod online_input_tests {
     }
 }
 
-pub fn medical_icon(p:Vec2,m:crate::inventory::Medicine){
-    let c=[WHITE,RED,SKYBLUE][m as usize];
-    let w=if m==crate::inventory::Medicine::Drink {6.} else {10.};
-    draw_rectangle(p.x-w/2.-1.,p.y-5.,w+2.,10.,BLACK);
-    draw_rectangle(p.x-w/2.,p.y-4.,w,8.,c);
-    let ink=if c==WHITE {RED}else{WHITE};
-    draw_rectangle(p.x-1.,p.y-3.,2.,6.,ink);
-    draw_rectangle(p.x-3.,p.y-1.,6.,2.,ink);
+pub fn medical_icon(p: Vec2, m: crate::inventory::Medicine) {
+    thread_local! {
+        static ICONS: [Texture2D; 3] = [
+            include_bytes!("../assets/medicine/bandage.png").as_slice(),
+            include_bytes!("../assets/medicine/kit.png").as_slice(),
+            include_bytes!("../assets/medicine/drink.png").as_slice(),
+        ].map(|bytes| {
+            let tex = Texture2D::from_file_with_format(bytes, Some(ImageFormat::Png));
+            tex.set_filter(FilterMode::Nearest);
+            tex
+        });
+    }
+    ICONS.with(|icons| draw_texture(&icons[m as usize], p.x.round()-8., p.y.round()-8., WHITE));
 }

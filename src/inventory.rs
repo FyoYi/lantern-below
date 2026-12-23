@@ -76,17 +76,50 @@ pub enum Medicine {
     Kit,
     Drink,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MedBlock {
+    Dead,
+    Full,
+    KitLimit,
+    Boosted,
+}
+
 impl Medicine {
+    pub(crate) fn blocked(self, hp: f32, max_hp: f32, boost: u16) -> Option<MedBlock> {
+        if hp <= 0. {
+            Some(MedBlock::Dead)
+        } else if hp >= max_hp {
+            Some(MedBlock::Full)
+        } else if self == Self::Kit && hp >= max_hp * 0.7 {
+            Some(MedBlock::KitLimit)
+        } else if self == Self::Drink && boost > 0 {
+            Some(MedBlock::Boosted)
+        } else {
+            None
+        }
+    }
+
     pub const ALL: [Self; 3] = [Self::Bandage, Self::Kit, Self::Drink];
     pub fn name(self) -> &'static str {
         ["绷带", "急救包", "能量饮料"][self as usize]
     }
+    pub fn localized(self, language: crate::localization::Language) -> &'static str {
+        language.text(["Bandage", "First aid kit", "Energy drink"][self as usize], self.name())
+    }
+
     pub fn effect(self) -> String {
+        self.localized_effect(Language::SimplifiedChinese)
+    }
+
+    pub fn localized_effect(self, language: Language) -> String {
         let b = crate::balance::combat_balance();
         match self {
             Self::Bandage => format!("+{} HP", b.bandage_hp),
-            Self::Kit => "补至70%".into(),
-            Self::Drink => format!("+{}/秒 ×{}秒", b.drink_rate, b.drink_duration),
+            Self::Kit => language.text("To 70%", "补至70%").into(),
+            Self::Drink => {
+                let sec = language.text("s", "秒");
+                format!("+{}/{sec} ×{}{sec}", b.drink_rate, b.drink_duration)
+            }
         }
     }
 }
@@ -698,11 +731,7 @@ impl PlayerInventory {
             return false;
         }
         let b = crate::balance::combat_balance();
-        if hp <= 0.
-            || hp >= max_hp
-            || m == Medicine::Kit && hp >= max_hp * 0.7
-            || m == Medicine::Drink && t.boost > 0
-        {
+        if m.blocked(hp, max_hp, t.boost).is_some() {
             return false;
         }
         let ticks = ([b.bandage_time, b.kit_time, b.drink_time][m as usize] * 60.).round() as u16;

@@ -1929,11 +1929,12 @@ pub fn draw_ui(
                 let treatment=&game.player.inventory.treatment;
                 if let Some((_,m,left,total))=treatment.using {
                     let p=1.-left as f32/total.max(1) as f32;
-                    label_shadow(&format!("{}  {:.1}s",m.name(),left as f32/60.),207.,151.,0.8,IVORY);
+                    crate::inventory_ui::medical_icon(vec2(195.,153.),m);
+                    label_shadow(&format!("{}  {:.1}s",m.localized(language),left as f32/60.),207.,151.,0.8,IVORY);
                     draw_rectangle(200.,162.,80.,3.,INK);
                     draw_rectangle(200.,162.,80.*p,3.,AQUA);
                 }else if treatment.boost>0 {
-                    label_shadow(&format!("恢复中 {}s",treatment.boost.div_ceil(60)),208.,162.,0.7,AQUA);
+                    label_shadow(&format!("{} {}s",language.text("Healing","恢复中"),treatment.boost.div_ceil(60)),208.,162.,0.7,AQUA);
                 }
             }
             if !game.has_live_player()

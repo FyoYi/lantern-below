@@ -53,6 +53,8 @@ pub mod gun_menu {
 #[cfg(feature = "client")]
 pub mod inventory_ui;
 #[cfg(feature = "client")]
+mod action_queue;
+#[cfg(feature = "client")]
 pub mod menu;
 #[cfg(feature = "client")]
 pub mod online;
