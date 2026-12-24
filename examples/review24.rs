@@ -108,12 +108,14 @@ async fn main() {
                     }
                 }
                 assert!(g.player.armor.level > old.level);
+                // Replaced Lv1 armor is cleanly returned to chest/ground instead of occupying bag weight.
                 assert!(
-                    g.player
-                        .inventory
-                        .items
+                    g.battle
+                        .as_ref()
+                        .unwrap()
+                        .drops
                         .iter()
-                        .any(|i| i.kind == inventory::InvItemKind::Armor(old))
+                        .any(|d| d.item == editor::combat::DropItem::Armor(old))
                 );
             }
             let z = camera.zoom;

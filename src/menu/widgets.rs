@@ -367,8 +367,8 @@ pub fn rpg_button(
         ButtonStyle::Hero => {
             draw_radial_glow(
                 draw_rect.center(),
-                draw_rect.w * 0.42,
-                Color::new(1.0, 0.74, 0.30, 0.14 + 0.12 * ht),
+                (draw_rect.w * 0.28).min(draw_rect.h * 0.90),
+                Color::new(1.0, 0.74, 0.30, 0.12 + 0.10 * ht),
                 20,
             );
             draw_soft_shadow(draw_rect, 2.5, 0.34);
@@ -521,12 +521,16 @@ pub fn rpg_tabs(
 ) -> (Option<usize>, Option<UiSfx>) {
     let mut picked = None;
     let mut sfx = None;
-    if let (Some(first), Some(last)) = (rects.first(), rects.last()) {
+    if !rects.is_empty() {
+        let min_x = rects.iter().map(|r| r.x).fold(f32::INFINITY, f32::min);
+        let min_y = rects.iter().map(|r| r.y).fold(f32::INFINITY, f32::min);
+        let max_r = rects.iter().map(|r| r.right()).fold(f32::NEG_INFINITY, f32::max);
+        let max_b = rects.iter().map(|r| r.bottom()).fold(f32::NEG_INFINITY, f32::max);
         let trough = Rect::new(
-            first.x - 1.5,
-            first.y - 1.5,
-            (last.right() - first.x) + 3.0,
-            first.h + 3.0,
+            min_x - 1.5,
+            min_y - 1.5,
+            (max_r - min_x) + 3.0,
+            (max_b - min_y) + 3.0,
         );
         draw_rectangle(trough.x, trough.y, trough.w, trough.h, WELL_BG);
         draw_hairline_rect(trough, HAIRLINE);

@@ -381,13 +381,13 @@ impl FogRenderer {
         let grid = crate::editor::fog::GRID as u16;
         let image = Image::gen_image_color(grid, grid, FOG_UNEXPLORED);
         let texture = Texture2D::from_image(&image);
-        texture.set_filter(FilterMode::Linear);
+        texture.set_filter(FilterMode::Nearest);
 
         let scene_w = 120u16;
         let scene_h = 68u16;
         let scene_image = Image::gen_image_color(scene_w, scene_h, FOG_UNEXPLORED);
         let scene_texture = Texture2D::from_image(&scene_image);
-        scene_texture.set_filter(FilterMode::Linear);
+        scene_texture.set_filter(FilterMode::Nearest);
         Self {
             image,
             texture,
@@ -403,7 +403,7 @@ impl FogRenderer {
         if self.image.width!=n {
             self.image=Image::gen_image_color(n,n,FOG_UNEXPLORED);
             self.texture=Texture2D::from_image(&self.image);
-            self.texture.set_filter(FilterMode::Linear);
+            self.texture.set_filter(FilterMode::Nearest);
         }
         let (pixels, _) = self.image.bytes.as_chunks_mut::<4>();
         for (cell, pixel) in pixels.iter_mut().enumerate() {
@@ -432,7 +432,7 @@ impl FogRenderer {
         if self.scene_size != target_size {
             self.scene_image = Image::gen_image_color(target_size.0, target_size.1, FOG_UNEXPLORED);
             self.scene_texture = Texture2D::from_image(&self.scene_image);
-            self.scene_texture.set_filter(FilterMode::Linear);
+            self.scene_texture.set_filter(FilterMode::Nearest);
             self.scene_size = target_size;
         }
         let (pixels, _) = self.scene_image.bytes.as_chunks_mut::<4>();
@@ -1129,7 +1129,9 @@ pub fn draw_world(
             rect(pos.x - w * 0.5 - 2., pos.y - 18., w + 4., 10., INK);
             label(text, pos.x - w * 0.5, pos.y - 16., 0.7, GOLD);
         } else {
-            pickup_hint(pos - Vec2::Y * 18.0);
+            let pulse = 0.45 + 0.35 * (game.time * 5.0).sin();
+            draw_circle_lines(pos.x, pos.y, 8.0 + pulse * 1.5, 1.0, with_alpha(GOLD, pulse));
+            pickup_hint(pos + vec2(12.0, -24.0));
         }
     } else if let Some((pos, _)) = game
         .training
@@ -1873,26 +1875,46 @@ pub fn draw_ui(
         if let Some(b) = &game.battle {
             atlas::marks(b, Vec2::ZERO, 0., Some(world_view));
             if let Some(t) = b.interact_door(game.player.pos) {
-                label_shadow(
-                    &format!(
-                        "[{}] {}",
-                        keybinds.get(BindAction::Interact).label(language),
-                        if b.board.wall(t) { "开门" } else { "关门" }
-                    ),
-                    216.,
-                    176.,
-                    0.85,
-                    GOLD,
+                let dtxt = format!(
+                    "[{}] {}",
+                    keybinds.get(BindAction::Interact).label(language),
+                    if b.board.wall(t) {
+                        language.text("Open Door", "开门")
+                    } else {
+                        language.text("Close Door", "关门")
+                    }
                 );
+                let dw = width(&dtxt, 0.85);
+                let pill = Rect::new(240. - dw * 0.5 - 6., 173., dw + 12., 15.);
+                draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(10, 16, 24, 215));
+                draw_hairline_rect(pill, with_alpha(GOLD, 0.72));
+                label_shadow(&dtxt, 240. - dw * 0.5, 176., 0.85, GOLD);
             }
             if b.board.deep(game.player.pos) || game.player.oxygen < 1. {
                 let o=game.player.oxygen;
+                if game.player.diving {
+                    // Subtle underwater aqua tint + low-oxygen red heartbeat edge pulse.
+                    draw_rectangle(0., 0., WIDTH, HEIGHT, Color::new(0.06, 0.30, 0.42, 0.14));
+                    if o < 0.30 {
+                        let pulse = 0.5 + 0.5 * (game.time * 9.0).sin();
+                        let red = Color::new(0.85, 0.12, 0.14, (0.14 + 0.16 * pulse) * (1.0 - o / 0.30));
+                        draw_rectangle_lines(0., 0., WIDTH, HEIGHT, 12., red);
+                    }
+                }
                 let c=if o<0.2 { RED } else { AQUA };
-                draw_rectangle(190.,203.,100.,5.,INK);
-                draw_rectangle(191.,204.,98.*o,3.,c);
                 let key=keybinds.get(BindAction::Dive).label(language);
-                let msg=if o<=0. {"溺水！松开上浮".to_string()} else {format!("氧气 {:.0}%  ·  按住 {} 潜水",100.*o,key)};
-                label_shadow(&msg,179.,195.,0.76,c);
+                let msg=if o<=0. {
+                    language.text("DROWNING! Release to surface", "溺水！松开上浮").to_string()
+                } else {
+                    format!("{} {:.0}%  ·  {} {}", language.text("O2", "氧气"), 100.*o, language.text("Hold", "按住"), key)
+                };
+                let mw = width(&msg, 0.76).max(102.);
+                let pill = Rect::new(240. - mw * 0.5 - 8., 191., mw + 16., 21.);
+                draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(10, 16, 24, 220));
+                draw_hairline_rect(pill, with_alpha(c, 0.75));
+                label_shadow(&msg, 240. - width(&msg, 0.76) * 0.5, 194., 0.76, c);
+                draw_rectangle(190.,204.,100.,5.,INK);
+                draw_rectangle(191.,205.,98.*o,3.,c);
             }
         }
         draw_sound_prints(game, world_view);
@@ -1999,12 +2021,23 @@ pub fn draw_ui(
                 let treatment=&game.player.inventory.treatment;
                 if let Some((_,m,left,total))=treatment.using {
                     let p=1.-left as f32/total.max(1) as f32;
+                    let pill = Rect::new(184., 145., 112., 28.);
+                    draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(10, 16, 24, 224));
+                    draw_hairline_rect(pill, with_alpha(AQUA, 0.75));
                     crate::inventory_ui::medical_icon(vec2(195.,153.),m);
-                    label_shadow(&format!("{}  {:.1}s",m.localized(language),left as f32/60.),207.,151.,0.8,IVORY);
-                    draw_rectangle(200.,162.,80.,3.,INK);
-                    draw_rectangle(200.,162.,80.*p,3.,AQUA);
+                    label_shadow(&format!("{}  {:.1}s",m.localized(language),left as f32/60.),207.,149.,0.78,IVORY);
+                    draw_rectangle(192.,160.,96.,3.,INK);
+                    draw_rectangle(192.,160.,96.*p,3.,AQUA);
+                    let cancel_hint = language.text("Fire / Swap to cancel", "开火 / 切枪可取消");
+                    let cw = width(cancel_hint, 0.56);
+                    label(cancel_hint, 240. - cw * 0.5, 165., 0.56, MUTED);
                 }else if treatment.boost>0 {
-                    label_shadow(&format!("{} {}s",language.text("Healing","恢复中"),treatment.boost.div_ceil(60)),208.,162.,0.7,AQUA);
+                    let btxt = format!("{} {}s",language.text("Healing","恢复中"),treatment.boost.div_ceil(60));
+                    let bw = width(&btxt, 0.7);
+                    let pill = Rect::new(240. - bw * 0.5 - 6., 159., bw + 12., 13.);
+                    draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(10, 16, 24, 200));
+                    draw_hairline_rect(pill, with_alpha(AQUA, 0.55));
+                    label_shadow(&btxt, 240. - bw * 0.5, 161., 0.7, AQUA);
                 }
             }
             if !game.has_live_player()
@@ -2735,12 +2768,21 @@ fn draw_wood_damage(x: f32, top: f32, w: f32, hp: u16, max_hp: u16) {
         return;
     }
     let ratio = f32::from(hp) / f32::from(max_hp);
-    draw_line(x + 6., top + 7., x + 15., top + 14., 1.5, INK);
+    // Pixel-snapped notch cracks and light wood splinters instead of smooth vector lines.
+    for (dx, dy) in [(6., 8.), (8., 9.), (10., 11.), (12., 12.)] {
+        rect(x + dx, top + dy, 2., 2., INK);
+        rect(x + dx, top + dy + 2., 1., 1., color_u8!(214, 174, 114, 220));
+    }
     if ratio < 0.65 {
-        draw_line(x + 15., top + 14., x + 24., top + 9., 1.5, INK);
+        for (dx, dy) in [(16., 11.), (18., 9.), (21., 8.), (23., 9.)] {
+            rect(x + dx, top + dy, 2., 2., INK);
+        }
     }
     if ratio < 0.35 {
-        draw_line(x + 12., top + 12., x + 22., top + 22., 1.5, INK);
+        for (dx, dy) in [(11., 15.), (14., 17.), (17., 19.), (20., 21.)] {
+            rect(x + dx, top + dy, 2., 2., INK);
+            rect(x + dx + 2., top + dy, 1., 1., color_u8!(228, 192, 132, 230));
+        }
     }
     let bar_w = w - 8.;
     rect(x + 4., top + 2., bar_w, 3., INK);
@@ -3485,6 +3527,62 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
         };
         rect(status_x + 1.0, bar_y + 2.0, 2.0, 5.0, bcol);
         rect(status_x + 2.0, bar_y + 1.0, 1.0, 2.0, GOLD);
+    }
+
+    if game.player.inventory.survival {
+        let mut mx = status_x + 10.0;
+        let my = bar_y - 3.0;
+        for (idx, med) in crate::inventory::Medicine::ALL.into_iter().enumerate() {
+            let count: u16 = game
+                .player
+                .inventory
+                .items
+                .iter()
+                .filter_map(|e| match e.kind {
+                    crate::inventory::InvItemKind::Med(k, n) if k == med => Some(u16::from(n)),
+                    _ => None,
+                })
+                .sum();
+            let slot = Rect::new(mx, my, 30.0, 15.0);
+            let active_med = game
+                .player
+                .inventory
+                .treatment
+                .using
+                .is_some_and(|(_, m, _, _)| m == med);
+            draw_rectangle(
+                slot.x,
+                slot.y,
+                slot.w,
+                slot.h,
+                if count > 0 {
+                    color_u8!(12, 20, 32, 232)
+                } else {
+                    color_u8!(10, 16, 24, 195)
+                },
+            );
+            draw_hairline_rect(
+                slot,
+                if active_med {
+                    GOLD
+                } else if count > 0 {
+                    with_alpha(AQUA, 0.72)
+                } else {
+                    with_alpha(EDGE, 0.7)
+                },
+            );
+            label(&format!("{}", 5 + idx), slot.x + 2.0, slot.y + 1.5, 0.54, if count > 0 { GOLD } else { IVORY });
+            crate::inventory_ui::medical_icon(vec2(slot.x + 14.5, slot.y + 8.0), med);
+            let cs = format!("{count}");
+            label(
+                &cs,
+                slot.right() - width(&cs, 0.60) - 2.0,
+                slot.bottom() - 7.5,
+                0.60,
+                if count > 0 { IVORY } else { MUTED },
+            );
+            mx += 32.0;
+        }
     }
 
     draw_loadout_hud(game, weapons, language, y);
@@ -6199,11 +6297,19 @@ fn match_result(
     };
     let dm = b.is_deathmatch();
     let is_cp = b.rules.play_mode == PlayMode::ControlPoint;
-    let title = if b.survival.is_some()
+    let solo_defeat = b.survival.is_some()
         && b.survivors() == 0
-        && b.survival.as_ref().unwrap().players == 1
-    {
-        "生存结束".to_owned()
+        && b.survival.as_ref().unwrap().players == 1;
+    let title = if solo_defeat {
+        let reason = b
+            .stats
+            .first()
+            .and_then(|s| s.environment)
+            .and_then(|(cause, _)| environment_label(cause, lang));
+        match reason {
+            Some(r) => format!("{} · {r}", tr("Survival Failed", "生存失败")),
+            None => tr("Survival Failed", "生存失败").to_owned(),
+        }
     } else {
         match win_team.and_then(|wt| teams.iter().find(|t| t.team == wt)) {
             Some(wt) if wt.members.len() > 1 => {
@@ -6346,13 +6452,23 @@ fn match_result(
             );
         }
         rect(r.x + 1., r.y + 2., 2.5, r.h - 4., team_col);
-        let rank_str = format!("#{}", rank_idx + 1);
+        let rank_str = if solo_defeat {
+            tr("KIA", "阵亡").to_owned()
+        } else {
+            format!("#{}", rank_idx + 1)
+        };
         label_shadow(
             &rank_str,
             r.x + 6.,
             r.y + 4.,
             0.78,
-            if rank_idx == 0 { GOLD } else { team_col },
+            if solo_defeat {
+                CORAL
+            } else if rank_idx == 0 {
+                GOLD
+            } else {
+                team_col
+            },
         );
         let team_lbl = if t.members.len() > 1 {
             format!(

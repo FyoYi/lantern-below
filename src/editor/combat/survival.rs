@@ -221,6 +221,7 @@ impl Battle {
                 WeaponKind::Shotgun,
                 WeaponKind::Rifle,
                 WeaponKind::Crossbow,
+                WeaponKind::Catalog2,
             ]);
             let caliber = AmmoCaliber::for_weapon(gun).unwrap();
             let pool = [
@@ -247,7 +248,7 @@ impl Battle {
                 extra,
                 DropItem::Attachment(r.pick(&AttachmentKind::ALL)),
                 DropItem::Slot(SlotEntry::throwable(
-                    r.pick(&[GrenadeKind::Frag, GrenadeKind::Smoke]),
+                    r.pick(&[GrenadeKind::Frag, GrenadeKind::Smoke, GrenadeKind::Incendiary]),
                     1,
                 )),
             ];

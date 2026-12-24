@@ -354,6 +354,7 @@ pub struct Patrol {
     cooldown: f32,
     progress: [f32; FIRST],
     memory: [f32; FIRST],
+    return_fire: [f32; FIRST],
     search: Option<(Vec2, f32)>,
     pub(super) stops: Vec<IVec2>,
     pub(super) depart: f32,
@@ -368,6 +369,7 @@ impl Patrol {
     pub(super) fn provoke(&mut self, i: usize) {
         self.progress[i] = 4.;
         self.memory[i] = 8.;
+        self.return_fire[i] = 6.;
     }
     pub(super) fn hear(&mut self, event: SoundEvent, pos: Vec2) {
         self.search = Some((event.pos, 4.));
@@ -384,13 +386,21 @@ impl Patrol {
             self.provoke(i);
         }
     }
+    #[cfg(test)]
     fn observe(&mut self, target: Option<usize>, dt: f32) {
+        self.observe_at(target.map(|i| (i, 120.)), dt);
+    }
+
+    fn observe_at(&mut self, target: Option<(usize, f32)>, dt: f32) {
         self.alert = 0;
-        self.target = target;
+        self.target = target.map(|t| t.0);
         self.cooldown = (self.cooldown - dt).max(0.);
         for i in 0..FIRST {
-            if target == Some(i) {
-                self.progress[i] = (self.progress[i] + dt).min(4.);
+            self.return_fire[i] = (self.return_fire[i] - dt).max(0.);
+            if let Some((_, dist)) = target.filter(|t| t.0 == i) {
+                // Point-blank intrusions escalate faster while mid/far distances preserve standard warning pacing.
+                let rate = if dist < 75. { 2.4 } else { 1.0 };
+                self.progress[i] = (self.progress[i] + dt * rate).min(4.);
                 self.percent = (self.progress[i] * 25.) as u8;
                 self.memory[i] = 4.;
                 self.alert = if self.progress[i] >= 4. {
@@ -498,15 +508,20 @@ impl Battle {
                     let g = &f.patrol;
                     previous = previous.or(g.last[j]);
                     let d = v.0 - f.pos;
+                    // Unprovoked guards only watch their post; once actively attacked (return_fire > 0),
+                    // they return fire up to 420px even if the attacker kites outside the leash.
+                    let returning = g.return_fire[j] > 0.;
+                    let max_range = if returning { 420. } else { 305. };
                     let sight = !v.1
-                        && d.length() < 305.
-                        && post.allows(v.0)
-                        && (d.length() < 80. || d.normalize_or_zero().dot(f.facing) > -0.1)
+                        && d.length() < max_range
+                        && (returning || post.allows(v.0))
+                        && (returning || d.length() < 80. || d.normalize_or_zero().dot(f.facing) > -0.1)
                         && fog::has_los_with_smoke(&self.board, f.pos, v.0, false, &smoke);
                     if sight {
                         seen = Some(v.0);
                     }
-                    if g.memory[j] == 8. || sight && g.progress[j] + dt >= 4. && g.progress[j] > 0.
+                    let rate = if d.length() < 75. { 2.4 } else { 1.0 };
+                    if g.memory[j] == 8. || sight && g.progress[j] + dt * rate >= 4. && g.progress[j] > 0.
                     {
                         report = Some((
                             i,
@@ -566,11 +581,15 @@ impl Battle {
                 .filter_map(|(j, v)| {
                     let v = v.as_ref()?;
                     let delta = v.pos - pos;
+                    let returning = f.patrol.return_fire[j] > 0.;
+                    let max_range = if returning { 420. } else { 305. };
                     (v.alive()
                         && !v.concealed()
-                        && delta.length() < 305.
-                        && post.allows(v.pos)
-                        && (delta.length() < 80. || delta.normalize_or_zero().dot(f.facing) > -0.1)
+                        && delta.length() < max_range
+                        && (returning || post.allows(v.pos))
+                        && (returning
+                            || delta.length() < 80.
+                            || delta.normalize_or_zero().dot(f.facing) > -0.1)
                         && fog::has_los_with_smoke(&self.board, pos, v.pos, false, &smoke))
                     .then_some((j, v.pos, v.velocity))
                 })
@@ -625,7 +644,7 @@ impl Battle {
             if brake || f.inventory.treatment.using.is_some() {
                 continue;
             }
-            g.observe(target.map(|t| t.0), dt);
+            g.observe_at(target.map(|t| (t.0, pos.distance(t.1))), dt);
             let cmd = &mut out[i];
             cmd.reload = low && f.arm.rounds().is_some();
             if let Some((j, p, v)) = target {

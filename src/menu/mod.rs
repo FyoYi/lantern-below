@@ -709,7 +709,7 @@ impl MenuSystem {
                 center(
                     Rect::new(r.x + 29., r.y + 18., 49., 13.),
                     ["DeepSeek", "Gemini", "Gemini", "GPT", "MiniMax"][i],
-                    AQUA,
+                    if on { IVORY } else { AQUA },
                     0.52,
                 );
                 if click && r.contains(pointer) {
@@ -834,28 +834,44 @@ impl MenuSystem {
             }
         }
         if self.multi {
+            let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+            if ctrl && is_key_pressed(KeyCode::V) {
+                if let Some(clip) = macroquad::miniquad::window::clipboard_get() {
+                    let clean: String = clip
+                        .chars()
+                        .filter(char::is_ascii_alphanumeric)
+                        .take(4)
+                        .map(|c| c.to_ascii_uppercase())
+                        .collect();
+                    if !clean.is_empty() {
+                        self.code = clean;
+                    }
+                }
+            }
             while let Some(c) = get_char_pressed() {
-                if c.is_ascii_alphanumeric() && self.code.len() < 4 {
+                if !ctrl && c.is_ascii_alphanumeric() && self.code.len() < 4 {
                     self.code.push(c.to_ascii_uppercase());
                 }
             }
             if is_key_pressed(KeyCode::Backspace) {
                 self.code.pop();
             }
+            let caret = if self.code.len() < 4 && (get_time() * 2.0) as u32 % 2 == 0 {
+                "_"
+            } else {
+                ""
+            };
+            let code_disp = if self.code.is_empty() {
+                format!("----{caret}")
+            } else {
+                format!("{}{caret}", self.code)
+            };
             let join = btn(
                 13.,
                 139.,
                 128.,
                 20.,
-                &format!(
-                    "{}    {}   >",
-                    tr("Join", "房号加入"),
-                    if self.code.is_empty() {
-                        "----"
-                    } else {
-                        &self.code
-                    }
-                ),
+                &format!("{}  {code_disp}  >", tr("Join", "房号加入")),
                 self.code.len() == 4,
                 18,
             );
@@ -908,7 +924,11 @@ impl MenuSystem {
                 center(
                     Rect::new(r.x + 45., r.bottom() - 14., r.w - 48., 12.),
                     if id == 16 {
-                        tr("Switch  ^", "切换  ^")
+                        if expanded {
+                            tr("Hide  v", "收起  v")
+                        } else {
+                            tr("Switch  ^", "切换  ^")
+                        }
                     } else {
                         [
                             tr("Survival", "生存演练"),

@@ -208,7 +208,7 @@ impl SettingsState {
                     r2,
                     &mut settings.muted,
                     lang.text("MUTE ALL AUDIO", "全局静音"),
-                    lang.text("UNMUTED", "开启"),
+                    lang.text("UNMUTED", "未静音"),
                     lang.text("MUTED", "已静音"),
                     pointer,
                     row_click,

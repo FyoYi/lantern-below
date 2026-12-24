@@ -29,6 +29,8 @@ pub struct Draft {
     map: Texture2D,
     art: HeroArt,
     pub notice: &'static str,
+    confirm_clear: bool,
+    confirm_delete: Option<usize>,
 }
 impl Draft {
     pub fn new() -> Self {
@@ -49,6 +51,8 @@ impl Draft {
             map: crate::menu::survey(0),
             art: HeroArt::load(),
             notice: "",
+            confirm_clear: false,
+            confirm_delete: None,
         }
     }
     pub fn focus(&mut self) {
@@ -267,9 +271,19 @@ impl Draft {
         if left {
             let row = self.group_rows().find(|(_, r)| r.contains(p));
             if let Some((k, _)) = row {
+                self.confirm_clear = false;
                 if p.x >= 204. {
-                    self.posts.remove(k);
-                    self.scroll = self.scroll.min(self.posts.len().saturating_sub(3));
+                    if self.confirm_delete == Some(k) {
+                        self.posts.remove(k);
+                        self.scroll = self.scroll.min(self.posts.len().saturating_sub(3));
+                        self.confirm_delete = None;
+                    } else {
+                        self.confirm_delete = Some(k);
+                        self.notice = "再点一次 × 确认删除该守卫组";
+                        return Event::None;
+                    }
+                } else {
+                    self.confirm_delete = None;
                 }
                 self.group = k.min(self.posts.len().saturating_sub(1));
                 self.member = 0;
@@ -279,6 +293,8 @@ impl Draft {
             }
             let member = self.members().find(|(_, r)| r.contains(p));
             if let Some((k, _)) = member {
+                self.confirm_clear = false;
+                self.confirm_delete = None;
                 self.member = k;
                 return Event::None;
             }
@@ -378,18 +394,31 @@ impl Draft {
                     self.renaming = Some(self.posts[self.group].name.clone());
                 }
                 16 => {
+                    self.confirm_clear = false;
+                    self.confirm_delete = None;
                     self.posts = guards::defaults(board, crate::editor::combat::survival::seed());
                     self.group = 0;
                     self.scroll = 0;
                     self.member = 0;
                 }
                 17 => {
-                    self.posts.clear();
-                    self.group = 0;
-                    self.scroll = 0;
-                    self.member = 0;
+                    self.confirm_delete = None;
+                    if self.posts.is_empty() {
+                        self.confirm_clear = false;
+                    } else if self.confirm_clear {
+                        self.posts.clear();
+                        self.group = 0;
+                        self.scroll = 0;
+                        self.member = 0;
+                        self.confirm_clear = false;
+                    } else {
+                        self.confirm_clear = true;
+                        self.notice = "再点一次「清空守卫」确认清空";
+                    }
                 }
                 18 => {
+                    self.confirm_clear = false;
+                    self.confirm_delete = None;
                     if guards::valid_plan(&self.posts) {
                         return Event::Guards(self.posts.clone());
                     } else {
@@ -685,7 +714,12 @@ impl Draft {
             }
         }
         if self.posts != crate::profile::local() {
-            draw_circle(79., 249., 1.8, INK);
+            text(
+                Rect::new(72., 242., 14., 12.),
+                "*",
+                CORAL,
+                0.92,
+            );
         }
         for (k, r) in self.group_rows() {
             let q = &self.posts[k];

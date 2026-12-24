@@ -7,8 +7,8 @@ use crate::{
 };
 pub(crate) const VICINITY_RECT: Rect = Rect::new(8.0, 14.0, 128.0, 250.0);
 pub(crate) const BAG_RECT: Rect = Rect::new(140.0, 14.0, 168.0, 250.0);
-pub(crate) const ARMOR_RECT: Rect = Rect::new(366.0, 14.0, 51.0, 56.0);
-pub(crate) const PACK_GEAR_RECT: Rect = Rect::new(420.0, 14.0, 52.0, 56.0);
+pub(crate) const ARMOR_RECT: Rect = Rect::new(312.0, 14.0, 78.0, 56.0);
+pub(crate) const PACK_GEAR_RECT: Rect = Rect::new(394.0, 14.0, 78.0, 56.0);
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum PendingOrigin {
     BagItem(u32),
@@ -225,29 +225,34 @@ pub(crate) fn execute_drop(game: &mut Game, drag: DragState, pointer: Vec2) {
             }
         }
         DropTarget::ArmorSlot { valid: true } => {
-            if matches!(drag.origin, DragOrigin::Vicinity(_)) && game.player.armor.is_intact()
-                && !game.player.inventory.can_fit(InvItemKind::Armor(game.player.armor)) {
-                game.report_bag_full();
-                return;
-            }
+            let from_vicinity = matches!(drag.origin, DragOrigin::Vicinity(_));
             let Some(item) = take_drag_item(game, drag) else {
                 return;
             };
             if let InvItemKind::Armor(vest) = item {
                 if let Some(prev) = game.inv_equip_armor(vest) {
-                    return_leftover(game, drag.origin, InvItemKind::Armor(prev));
+                    if from_vicinity {
+                        game.inv_drop_to_ground(InvItemKind::Armor(prev));
+                    } else {
+                        return_leftover(game, drag.origin, InvItemKind::Armor(prev));
+                    }
                 }
             } else {
                 restore_drag_with_item(game, drag.origin, item);
             }
         }
         DropTarget::BackpackSlot { valid: true } => {
+            let from_vicinity = matches!(drag.origin, DragOrigin::Vicinity(_));
             let Some(item) = take_drag_item(game, drag) else {
                 return;
             };
             if let InvItemKind::Backpack(kind) = item {
                 if let Some(prev) = game.inv_equip_backpack(kind) {
-                    return_leftover(game, drag.origin, InvItemKind::Backpack(prev));
+                    if from_vicinity {
+                        game.inv_drop_to_ground(InvItemKind::Backpack(prev));
+                    } else {
+                        return_leftover(game, drag.origin, InvItemKind::Backpack(prev));
+                    }
                 }
             } else {
                 restore_drag_with_item(game, drag.origin, item);

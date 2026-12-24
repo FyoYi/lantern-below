@@ -26,9 +26,7 @@ const VICINITY_LIST_RECT: Rect = Rect::new(12.0, 33.0, 120.0, 214.0);
 
 const BAG_LIST_RECT: Rect = Rect::new(144.0, 52.0, 160.0, 8.0 * ROW_PITCH - ROW_GAP);
 
-const HELMET_RECT: Rect = Rect::new(312.0, 14.0, 51.0, 56.0);
-
-const BACKDROP: Color = Color::new(0.03, 0.05, 0.08, 0.72);
+const BACKDROP: Color = Color::new(0.03, 0.05, 0.08, 0.88);
 const INK: Color = color_u8!(10, 15, 22, 238);
 const PANEL: Color = color_u8!(18, 25, 34, 224);
 const SLOT_BG: Color = color_u8!(14, 20, 28, 235);
@@ -62,6 +60,7 @@ pub struct InventoryUi {
     source: Option<PendingOrigin>,
     cache: Option<Option<(u64,u64)>>,
     cache_title: String,
+    cache_multi: bool,
     vicinity_scroll: f32,
     bag_scroll: f32,
     pending: Option<PendingPress>,
@@ -119,6 +118,7 @@ impl InventoryUi {
 
         let mut vicinity = game.vicinity_items();
         self.cache_title.clear();
+        self.cache_multi = false;
         if let Some(b) = &game.battle {
             let caches: std::collections::HashMap<_, _> = b
                 .drops
@@ -143,7 +143,9 @@ impl InventoryUi {
                     .iter()
                     .position(|k| Some(*k) == self.cache)
                     .unwrap_or_else(|| groups.iter().position(|k| *k == nearest).unwrap());
+                self.cache_multi = groups.len() > 1;
                 if !suppress_input
+                    && self.cache_multi
                     && self.drag.is_none()
                     && VICINITY_RECT.contains(pointer)
                     && pointer.y < VICINITY_LIST_RECT.y
@@ -161,7 +163,11 @@ impl InventoryUi {
                 } else {
                     language.text("FLOOR", "地面")
                 };
-                self.cache_title = format!("{}  {}/{}  >", name, idx + 1, groups.len());
+                self.cache_title = if self.cache_multi {
+                    format!("{} {}/{} >", name, idx + 1, groups.len())
+                } else {
+                    name.to_owned()
+                };
                 vicinity.retain(|e| group(e) == groups[idx]);
                 vicinity.sort_by_key(|e| match e.reference {
                     crate::game::VicinityRef::SkirmishDrop(id) => id,
@@ -455,19 +461,29 @@ impl InventoryUi {
         let border = if drop_hovered { GOLD } else { EDGE };
         draw_box(VICINITY_RECT, PANEL, border);
 
-        label(
-            if self.cache_title.is_empty() { language.text("VICINITY", "地面物资") } else { &self.cache_title },
-            VICINITY_RECT.x + 5.0,
-            VICINITY_RECT.y + 4.0,
-            0.85,
-            AQUA,
-        );
-        let count_s = vicinity.len().to_string();
+        let header_title = if self.cache_title.is_empty() {
+            language.text("VICINITY", "地面物资")
+        } else {
+            &self.cache_title
+        };
+        if self.cache_multi {
+            let pill = Rect::new(VICINITY_RECT.x + 3.0, VICINITY_RECT.y + 2.0, 86.0, 12.0);
+            let hot = pill.contains(pointer) && self.drag.is_none();
+            draw_box(pill, SLOT_BG, if hot { GOLD } else { AQUA });
+            label(header_title, pill.x + 3.0, pill.y + 2.0, 0.72, if hot { GOLD } else { AQUA });
+        } else {
+            label(header_title, VICINITY_RECT.x + 5.0, VICINITY_RECT.y + 4.0, 0.85, AQUA);
+        }
+        let count_s = if self.cache_multi {
+            format!("{}{}", vicinity.len(), language.text("", "件"))
+        } else {
+            format!("{} {} · {}", vicinity.len(), language.text("ITEMS", "件"), language.text("WT", "重"))
+        };
         label(
             &count_s,
-            VICINITY_RECT.right() - 5.0 - width(&count_s, 0.78),
+            VICINITY_RECT.right() - 5.0 - width(&count_s, 0.62),
             VICINITY_RECT.y + 5.0,
-            0.78,
+            0.62,
             MUTED,
         );
         draw_line(
@@ -484,11 +500,20 @@ impl InventoryUi {
             if y < VICINITY_LIST_RECT.y || y + ROW_H > VICINITY_LIST_RECT.bottom() {
                 continue;
             }
-            let row = Rect::new(VICINITY_LIST_RECT.x, y, VICINITY_LIST_RECT.w, ROW_H);
+            let row = Rect::new(VICINITY_LIST_RECT.x, y, VICINITY_LIST_RECT.w - 3.0, ROW_H);
             let hovered =
                 self.drag.is_none() && row.contains(pointer) && VICINITY_LIST_RECT.contains(pointer);
             draw_box(row, SLOT_BG, if hovered { EDGE_HI } else { CELL_LINE });
             draw_list_row_content(game, (weapons, gear), language, row, entry.display);
+        }
+        let max_vscroll = list_max_scroll(vicinity.len(), VICINITY_LIST_RECT.h);
+        if max_vscroll > 0.5 {
+            let track = Rect::new(VICINITY_LIST_RECT.right() - 2.0, VICINITY_LIST_RECT.y, 2.0, VICINITY_LIST_RECT.h);
+            draw_rectangle(track.x, track.y, track.w, track.h, SLOT_BG);
+            let total_h = vicinity.len() as f32 * ROW_PITCH;
+            let thumb_h = (track.h * (VICINITY_LIST_RECT.h / total_h.max(1.0))).clamp(14.0, track.h);
+            let thumb_y = track.y + (track.h - thumb_h) * (self.vicinity_scroll / max_vscroll).clamp(0.0, 1.0);
+            draw_rectangle(track.x, thumb_y, track.w, thumb_h, AQUA);
         }
 
         if vicinity.is_empty() && !drop_hovered {
@@ -526,15 +551,22 @@ impl InventoryUi {
         } else {
             let tip = if game.player.inventory.pickup_blocked_until > game.battle.as_ref().map_or(game.time, |b| b.time) {
                 language.text("BAG FULL", "背包空间不足")
-            } else if !self.cache_title.is_empty() {
-                language.text("HEADER NEXT · RMB TAKE", "点标题切换 · 右键拾取")
+            } else if max_vscroll > 0.5 && self.vicinity_scroll + 1.0 < max_vscroll {
+                language.text("SCROLL FOR MORE · RMB LOOT", "滚轮查看更多 · 右键拾取")
+            } else if self.cache_multi {
+                language.text("HEADER NEXT · RMB TAKE", "点标题切箱 · 右键拾取")
             } else { language.text("DRAG DROP · RMB LOOT", "拖入丢弃 · 右键拾取") };
+            let tip_col = if max_vscroll > 0.5 && self.vicinity_scroll + 1.0 < max_vscroll {
+                GOLD
+            } else {
+                MUTED
+            };
             label(
                 tip,
                 VICINITY_RECT.x + 5.0,
                 VICINITY_RECT.bottom() - 11.0,
                 0.68,
-                MUTED,
+                tip_col,
             );
         }
     }
@@ -624,7 +656,7 @@ impl InventoryUi {
             if y < BAG_LIST_RECT.y || y + ROW_H > BAG_LIST_RECT.bottom() {
                 continue;
             }
-            let row = Rect::new(BAG_LIST_RECT.x, y, BAG_LIST_RECT.w, ROW_H);
+            let row = Rect::new(BAG_LIST_RECT.x, y, BAG_LIST_RECT.w - 3.0, ROW_H);
             let hovered =
                 self.drag.is_none() && row.contains(pointer) && BAG_LIST_RECT.contains(pointer);
             draw_box(row, SLOT_BG, if hovered { EDGE_HI } else { CELL_LINE });
@@ -635,6 +667,21 @@ impl InventoryUi {
                 row,
                 VicinityDisplay::Item(entry.kind),
             );
+        }
+        let max_bscroll = list_max_scroll(game.player.inventory.items.len(), BAG_LIST_RECT.h);
+        if max_bscroll > 0.5 {
+            let track = Rect::new(BAG_LIST_RECT.right() - 2.0, BAG_LIST_RECT.y, 2.0, BAG_LIST_RECT.h);
+            draw_rectangle(track.x, track.y, track.w, track.h, SLOT_BG);
+            let total_h = game.player.inventory.items.len() as f32 * ROW_PITCH;
+            let thumb_h = (track.h * (BAG_LIST_RECT.h / total_h.max(1.0))).clamp(14.0, track.h);
+            let thumb_y = track.y + (track.h - thumb_h) * (self.bag_scroll / max_bscroll).clamp(0.0, 1.0);
+            draw_rectangle(track.x, thumb_y, track.w, thumb_h, AQUA);
+            if self.bag_scroll + 1.0 < max_bscroll {
+                let more = language.text("v SCROLL FOR MORE", "v 滚轮查看更多");
+                let mw = width(more, 0.62);
+                draw_rectangle(BAG_LIST_RECT.x, BAG_LIST_RECT.bottom() - 10.0, BAG_LIST_RECT.w - 3.0, 10.0, Color::new(0.04, 0.06, 0.10, 0.82));
+                label(more, BAG_LIST_RECT.x + (BAG_LIST_RECT.w - mw) * 0.5, BAG_LIST_RECT.bottom() - 9.0, 0.62, GOLD);
+            }
         }
 
         if game.player.inventory.items.is_empty() {
@@ -678,29 +725,7 @@ impl InventoryUi {
         pointer: Vec2,
         drop_target: Option<DropTarget>,
     ) {
-        // Top gear row: Helmet (placeholder) | Armor | Backpack
-        draw_box(HELMET_RECT, PANEL, EDGE);
-        label(
-            language.text("HELMET", "头盔"),
-            HELMET_RECT.x + 4.0,
-            HELMET_RECT.y + 4.0,
-            0.72,
-            MUTED,
-        );
-        draw_helmet_placeholder(vec2(HELMET_RECT.x + 12.0, HELMET_RECT.y + 20.0));
-        label(
-            language.text("RES", "预留"),
-            HELMET_RECT.x + 12.0,
-            HELMET_RECT.bottom() - 11.0,
-            0.66,
-            MUTED,
-        );
-        draw_vertical_durability_bar(
-            Rect::new(HELMET_RECT.right() - 7.0, HELMET_RECT.y + 6.0, 4.0, HELMET_RECT.h - 12.0),
-            0.0,
-            MUTED,
-        );
-
+        // Top gear row: Armor | Backpack (expanded cleanly; helmet hidden until implemented)
         let armor_border = match drop_target {
             Some(DropTarget::ArmorSlot { valid: true }) => VALID_EDGE,
             Some(DropTarget::ArmorSlot { valid: false }) => CORAL,
@@ -710,9 +735,9 @@ impl InventoryUi {
         draw_box(ARMOR_RECT, PANEL, armor_border);
         label(
             language.text("ARMOR", "防弹衣"),
-            ARMOR_RECT.x + 4.0,
+            ARMOR_RECT.x + 5.0,
             ARMOR_RECT.y + 4.0,
-            0.72,
+            0.76,
             if game.player.armor.is_intact() {
                 AQUA
             } else {
@@ -724,15 +749,16 @@ impl InventoryUi {
         if game.player.armor.is_intact() {
             gear.draw_armor(
                 game.player.armor.level,
-                vec2(ARMOR_RECT.x + 22.0, ARMOR_RECT.y + 28.0),
-                vec2(24.0, 24.0),
+                vec2(ARMOR_RECT.x + 22.0, ARMOR_RECT.y + 30.0),
+                vec2(26.0, 26.0),
                 WHITE,
             );
             let dur_pts =
                 (game.player.armor.durability_units as f32 / f32::from(HEALTH_UNITS_PER_POINT))
                     .ceil() as u32;
-            let info = format!("L{} {}", game.player.armor.level.tier(), dur_pts);
-            label(&info, ARMOR_RECT.x + 4.0, ARMOR_RECT.bottom() - 11.0, 0.68, GOLD);
+            let pct = crate::balance::combat_balance().armor_bullet_reduction_pct[game.player.armor.level.tier() as usize];
+            label(&format!("L{} -{}%", game.player.armor.level.tier(), pct), ARMOR_RECT.x + 38.0, ARMOR_RECT.y + 20.0, 0.66, GOLD);
+            label(&format!("{dur_pts}"), ARMOR_RECT.x + 38.0, ARMOR_RECT.y + 33.0, 0.68, IVORY);
             draw_vertical_durability_bar(
                 armor_bar,
                 game.player.armor.durability_ratio(),
@@ -740,13 +766,13 @@ impl InventoryUi {
             );
         } else {
             draw_box(
-                Rect::new(ARMOR_RECT.x + 11.0, ARMOR_RECT.y + 18.0, 20.0, 20.0),
+                Rect::new(ARMOR_RECT.x + 25.0, ARMOR_RECT.y + 18.0, 22.0, 22.0),
                 SLOT_BG,
                 CELL_LINE,
             );
             label(
-                language.text("NONE", "无"),
-                ARMOR_RECT.x + 17.0,
+                language.text("NONE", "未装备"),
+                ARMOR_RECT.x + 22.0,
                 ARMOR_RECT.bottom() - 11.0,
                 0.66,
                 MUTED,
@@ -762,10 +788,10 @@ impl InventoryUi {
         };
         draw_box(PACK_GEAR_RECT, PANEL, pack_border);
         label(
-            language.text("PACK", "背包位"),
-            PACK_GEAR_RECT.x + 4.0,
+            language.text("PACK", "战术背包"),
+            PACK_GEAR_RECT.x + 5.0,
             PACK_GEAR_RECT.y + 4.0,
-            0.72,
+            0.76,
             if game.player.inventory.backpack.is_some() {
                 AQUA
             } else {
@@ -780,21 +806,21 @@ impl InventoryUi {
             };
             gear.draw_backpack(
                 kind,
-                vec2(PACK_GEAR_RECT.x + 26.0, PACK_GEAR_RECT.y + 28.0),
-                vec2(24.0, 24.0),
+                vec2(PACK_GEAR_RECT.x + 22.0, PACK_GEAR_RECT.y + 30.0),
+                vec2(26.0, 26.0),
                 tint,
             );
-            let s = format!("L{}+{}", kind.tier(), kind.capacity_bonus());
-            label(&s, PACK_GEAR_RECT.x + 4.0, PACK_GEAR_RECT.bottom() - 11.0, 0.65, GOLD);
+            label(&format!("L{}", kind.tier()), PACK_GEAR_RECT.x + 40.0, PACK_GEAR_RECT.y + 20.0, 0.70, GOLD);
+            label(&format!("+{}", kind.capacity_bonus()), PACK_GEAR_RECT.x + 40.0, PACK_GEAR_RECT.y + 33.0, 0.68, AQUA);
         } else {
             draw_box(
-                Rect::new(PACK_GEAR_RECT.x + 16.0, PACK_GEAR_RECT.y + 18.0, 20.0, 20.0),
+                Rect::new(PACK_GEAR_RECT.x + 28.0, PACK_GEAR_RECT.y + 18.0, 22.0, 22.0),
                 SLOT_BG,
                 CELL_LINE,
             );
             label(
-                language.text("NONE", "无"),
-                PACK_GEAR_RECT.x + 21.0,
+                language.text("NONE", "未装备"),
+                PACK_GEAR_RECT.x + 25.0,
                 PACK_GEAR_RECT.bottom() - 11.0,
                 0.66,
                 MUTED,
@@ -976,6 +1002,20 @@ impl InventoryUi {
                 .iter()
                 .find(|it| it.id == bag_id)
                 .map(|e| describe_item(game, language, e.kind))
+        } else if let Some((slot_idx, mod_slot)) = (0..3).find_map(|i| hit_mod_slot(i, pointer).map(|m| (i, m))) {
+            game.player.loadout.slot(slot_idx).map(|entry| {
+                if let Some(att) = entry.attachments.get(mod_slot) {
+                    (
+                        att.name(language),
+                        format!("{} · {}", att.stat_hint(language), language.text("RMB REMOVE", "右键卸下")),
+                    )
+                } else {
+                    (
+                        mod_slot.label(language),
+                        language.text("EMPTY MOD SLOT", "空配件槽").to_owned(),
+                    )
+                }
+            })
         } else if let Some(slot_idx) = (0..4).find(|&i| combat_slot_hit_rect(i).contains(pointer)) {
             game.player
                 .loadout
@@ -1349,6 +1389,7 @@ fn draw_vertical_durability_bar(bar: Rect, ratio: f32, fill: Color) {
     draw_rectangle_lines(bar.x, bar.y, bar.w, bar.h, 1.0, EDGE);
 }
 
+#[allow(dead_code)]
 fn draw_helmet_placeholder(pos: Vec2) {
     let w = 18.0;
     let h = 15.0;

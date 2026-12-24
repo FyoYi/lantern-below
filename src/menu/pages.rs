@@ -831,49 +831,49 @@ impl GuideState {
             }
             label(
                 lang.text(
-                    "ESC: Pause · TAB: Backpack · Scroll/1-4: Slots · LMB: Throw · RMB: Pull Pin",
-                    "ESC：暂停 · TAB：背包 · 滚轮/1-4：切槽位 · 左键：投掷 · 右键：拔环",
+                    "ESC: Pause · TAB: Bag/Loot · 5/6/7: Meds · C: Dive · F: Door/Loot · LMB/RMB: Throw/Pin",
+                    "ESC：暂停 · TAB：背包/开箱 · 5/6/7：快捷用药 · C：潜水 · F：开门/拾取",
                 ),
                 body.x + 10.0,
                 body.bottom() - 12.0,
-                0.95,
+                0.86,
                 GOLD,
             );
         } else {
             let notes = [
                 (
-                    lang.text("VISION & FOG", "视野与战争迷雾"),
+                    lang.text("VALLEY SURVIVAL & LOOT", "雾汀河谷生存与搜刮"),
                     lang.text(
-                        "120 deg cone vision; jumping peers over low cover while stone walls hold.",
-                        "全场景 120 度扇形视野；跳起可越过低矮木/石掩体观察并射击，高墙不可透视。",
+                        "F opens doors or loots; TAB opens chests & auto-upgrades armor/packs.\nRed drop zones hold high-tier gear & guards; watch for Frost airdrops.",
+                        "按 F 开关门/拾取，TAB 开箱并自动升级护甲/背包与替换旧装备。\n红区高物资高守卫，中后期安全区内会刷新含「霜降」与3级防具的空投。",
                     ),
                 ),
                 (
-                    lang.text("TACTICAL THROWABLES", "战术投掷物（手雷 / 烟雾弹 / 火焰弹）"),
+                    lang.text("STEALTH, WATER & MEDS", "草丛隐蔽、潜水与快捷用药"),
                     lang.text(
-                        "Carry 3 per slot. LMB throws over walls. RMB primes frag or smoke.\nFire spreads along terrain and keeps burning after you leave.",
-                        "每槽可放 3 枚同类投掷物。左键越墙抛投，右键给手雷或烟雾弹拔环。\n火焰弹沿地形蔓延，离开火区后仍会持续灼烧。",
+                        "Stay still 2s in tall grass to conceal; hold C in deep water to dive (watch O2).\nPress 5 Bandage / 6 First Aid / 7 Drink (slow-walk OK; fire/swap interrupts).",
+                        "高草丛静止 2 秒隐蔽；深水按住 C 潜入水底避弹（注意氧气，仅可用副武器）。\n5 绷带 / 6 急救包 / 7 饮料：用药可慢走，开火或切枪会立刻打断。",
                     ),
                 ),
                 (
-                    lang.text("SOUND-PRINTS", "方向性声纹"),
+                    lang.text("VISION, SOUND & ATTACHMENTS", "视野、声学与武器配件"),
                     lang.text(
-                        "Footsteps, jumps, reloads, and gunfire emit directional ripples through fog.",
-                        "脚步、跳跃、换弹、投掷与爆裂均按距离产生方向声纹提示，穿透迷雾。",
+                        "120 deg vision; jump to peer over low cover. Sound penetrates & diffracts.\n6-slot attachments boost recoil, spread, reload, mag size, zoom & stealth.",
+                        "120° 扇形视野，跳起可越低矮掩体观察；声音支持透墙衰减与绕射定位。\n6 槽配件提供真实后坐、散布、消音、换弹、扩容与开镜视野加成。",
                     ),
                 ),
                 (
-                    lang.text("DEATHMATCH MODES", "团竞模式（空投 / 自选）"),
+                    lang.text("THROWABLES & DESTRUCTION", "战术投掷物与可破坏掩体"),
                     lang.text(
-                        "First to target kills ends round; 5s respawn, 3s shield (breaks on fire), 10s drops.",
-                        "总击杀达上限结算；5秒安全复活带3秒无敌（开火即解除），武器掉落10秒消失。",
+                        "LMB throws over walls; RMB primes frag/smoke; Molotov spreads & burns.\nWood crates and house furniture shatter under gunfire & explosions.",
+                        "左键越墙抛投，右键拔环定爆；燃烧瓶沿地面蔓延灼烧。\n木箱与室内木质家具可被枪弹与爆炸击碎。",
                     ),
                 ),
                 (
-                    lang.text("OUT-OF-COMBAT REGEN", "脱战缓回与掩体破坏"),
+                    lang.text("TDM / CUSTOM REGEN", "团竞与自定义模式规则"),
                     lang.text(
-                        "Avoid hits for 5s to slowly heal; wood crates & barricades break under fire.",
-                        "受伤后脱离攻击 5 秒开始缓慢回复生命；木质障碍物可被枪弹与爆炸击碎。",
+                        "TDM/CP: 5s respawn + 3s shield + 5s out-of-combat regen (Valley uses meds).\nDev Mode (Settings -> Gameplay) customizes guns, balance & Valley guards.",
+                        "团竞/占点：5秒复活带3秒无敌，脱战5秒缓回（河谷生存靠药品恢复）。\n可在「设置 → 游戏性 → 开发者模式」自定义枪械参数与河谷守卫布防。",
                     ),
                 ),
             ];

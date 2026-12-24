@@ -3024,8 +3024,8 @@ impl Battle {
     pub fn interact_door(&self, pos: Vec2) -> Option<IVec2> {
         let t = self.board.door_near(pos)?;
         let distance = center(t).distance(pos);
-        // At the threshold F must work even when loot sits on the inner tile.
-        let loot_first = distance > 26.
+        // Yield to closer ground/chest loot so doorway caches can be looted reliably.
+        let loot_first = distance > 18.
             && self.drops.iter().any(|d| {
                 d.landing.is_none()
                     && self.loot_reachable(pos, d.pos)
@@ -3121,6 +3121,19 @@ impl Battle {
 
     pub(crate) fn roll_airdrop_loot(&mut self, opener_weapon: WeaponKind) -> Vec<DropItem> {
         let mut items = Vec::new();
+        if self.survival.is_some() {
+            // Valley survival supply drops guarantee high-value Frost + .300 + Lv3 gear + Molotov.
+            let pick = AIRDROP_WEAPONS[(self.next_u64() as usize) % AIRDROP_WEAPONS.len()];
+            items.push(DropItem::Slot(SlotEntry::weapon(pick)));
+            if let Some(cal) = AmmoCaliber::for_weapon(pick) {
+                let count = AmmoCaliber::reserve(pick).max(10);
+                items.push(DropItem::Ammo { caliber: cal, count });
+            }
+            items.push(DropItem::Armor(ArmorState::from_level(ArmorLevel::Lv3)));
+            items.push(DropItem::Backpack(BackpackKind::Lv3));
+            items.push(DropItem::Slot(SlotEntry::throwable(GrenadeKind::Incendiary, 2)));
+            return items;
+        }
         // 1. Sequential armor check (55% chance: Lv2 65%, Lv3 35%).
         if (self.next_u64() % 100) < 55 {
             let lv = if (self.next_u64() % 100) < 65 {
@@ -3682,7 +3695,7 @@ impl Battle {
         {
             let cr = self.crates.swap_remove(crate_idx);
             self.notify_sound_event(SoundEvent::new(Some(human_slot), f_pos, SoundKind::Crate));
-            if self.rules.play_mode == PlayMode::TeamDeathmatch {
+            if self.rules.play_mode == PlayMode::TeamDeathmatch || self.survival.is_some() {
                 let held_w = self.fighters[human_slot]
                     .as_ref()
                     .and_then(|f| f.loadout.active_weapon().or(Some(f.slot.weapon)))
@@ -4899,7 +4912,15 @@ impl Battle {
                 self.step_control_points(dt);
             }
             PlayMode::Legacy | PlayMode::Survival => {
-                if self.config.mode == MatchMode::LootDeathmatch {
+                if self.survival.is_some() && self.prep_timer <= 0.0 {
+                    // Timed Valley supply drops in stages 2..4 inside the active safe zone.
+                    if self.crate_timer <= 0.0 && self.time >= 90.0 && self.crates.len() < 3 {
+                        self.spawn_crates(1);
+                        self.crate_timer = 115.0;
+                    } else if self.time >= 90.0 {
+                        self.crate_timer -= dt;
+                    }
+                } else if self.config.mode == MatchMode::LootDeathmatch {
                     self.crate_timer -= dt;
                     if self.crate_timer <= 0.0 {
                         let active_players = self.fighters.iter().flatten().count();
@@ -9307,8 +9328,8 @@ mod tests {
         let f = battle.fighters[0].as_ref().unwrap();
         assert_eq!(f.arm.rounds(), Some(before - 1));
         let Arm::Magazine(g) = &f.arm else { panic!("expected magazine") };
-        assert!((g.recoil_mult - 1.0).abs() < 0.0001);
-        assert!((g.spread_mult - 1.0).abs() < 0.0001);
+        assert!(g.recoil_mult < 1.0);
+        assert!(g.spread_mult < 1.0);
         assert_eq!(impacts.len(), 1);
         let (attacker, victim, damage) = impacts[0];
         assert_eq!((attacker, victim), (0, 1));
@@ -9565,7 +9586,6 @@ mod tests {
     fn cache_pickup_two_humans() {
         use crate::{
             game::{Game, VicinityRef},
-            inventory::InvItemKind as I,
             inventory_action::{InventoryAction, PendingOrigin},
         };
         let mut b = network_duel();
@@ -9602,22 +9622,36 @@ mod tests {
         let b = game.battle.as_mut().unwrap();
         let f = b.fighters[0].as_ref().unwrap();
         assert_eq!(f.armor, better);
-        assert_eq!(f.inventory.items[0].kind, I::Armor(worn));
+        // Replaced armor is returned to chest/ground rather than occupying bag space.
+        assert!(f.inventory.items.is_empty());
+        assert_eq!(b.drops.len(), 1);
+        assert_eq!(b.drops[0].item, DropItem::Armor(worn));
         let best = ArmorState::from_level(ArmorLevel::Lv3);
         let take = insert(&mut game, DropItem::Armor(best));
         game.slot_inventory(0, Some(take));
         let b = game.battle.as_mut().unwrap();
-        assert_eq!(b.fighters[0].as_ref().unwrap().armor, better);
-        assert_eq!(b.drops.len(), 1);
-        assert_eq!(b.drops[0].death, Some((90, 1)));
-        b.fighters[1].as_mut().unwrap().pos += Vec2::X * 100.;
-        game.slot_inventory(1, Some(take));
-        assert_eq!(game.battle.as_ref().unwrap().drops.len(), 1);
-        game.battle.as_mut().unwrap().fighters[1]
+        assert_eq!(b.fighters[0].as_ref().unwrap().armor, best);
+        assert!(b.drops.iter().any(|d| d.item == DropItem::Armor(better)));
+        b.drops.clear();
+        // Lv2 -> Lv3 backpack auto-upgrade swaps directly and returns Lv2.
+        b.fighters[0]
             .as_mut()
             .unwrap()
-            .pos = pos;
-        game.slot_inventory(1, Some(take));
+            .inventory
+            .equip_backpack(BackpackKind::Lv2);
+        let take_pack = insert(&mut game, DropItem::Backpack(BackpackKind::Lv3));
+        game.slot_inventory(0, Some(take_pack));
+        let b = game.battle.as_mut().unwrap();
+        assert_eq!(
+            b.fighters[0].as_ref().unwrap().inventory.backpack,
+            Some(BackpackKind::Lv3)
+        );
+        assert!(
+            b.drops
+                .iter()
+                .any(|d| d.item == DropItem::Backpack(BackpackKind::Lv2))
+        );
+        b.drops.clear();
         let att = AttachmentKind::MuzzleBrake;
         for item in [
             DropItem::Attachment(att),
@@ -9650,18 +9684,18 @@ mod tests {
         }
         let b = game.battle.as_mut().unwrap();
         let f = b.fighters[0].as_mut().unwrap();
-        assert_eq!(f.inventory.items.len(), 4);
+        assert_eq!(f.inventory.items.len(), 3);
         assert_eq!(f.loadout.active_attachments().get(att.slot()), Some(att));
         assert_eq!(
             f.loadout.slots[3],
             Some(SlotEntry::throwable(GrenadeKind::Smoke, 1))
         );
-        assert_eq!(f.armor, better);
+        assert_eq!(f.armor, best);
         f.loadout.active = 3;
         let take = insert(&mut game, DropItem::Attachment(AttachmentKind::RedDot));
         game.slot_inventory(0, Some(take));
         let b = game.battle.as_mut().unwrap();
-        assert_eq!(b.fighters[0].as_ref().unwrap().inventory.items.len(), 5);
+        assert_eq!(b.fighters[0].as_ref().unwrap().inventory.items.len(), 4);
         b.board.set_cell(ivec2(10, 9), CellKind::StoneHigh);
         assert!(!b.loot_reachable(pos, pos + Vec2::X * 30.));
     }

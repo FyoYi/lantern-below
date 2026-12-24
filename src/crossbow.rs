@@ -28,6 +28,8 @@ pub struct Crossbow {
     recoil_hold: f32,
     pub recoil_mult: f32,
     pub spread_mult: f32,
+    pub reload_mult: f32,
+    pub extra_rounds: u8,
 }
 
 impl Default for Crossbow {
@@ -53,6 +55,8 @@ impl Crossbow {
             recoil_hold: 0.,
             recoil_mult: 1.0,
             spread_mult: 1.0,
+            reload_mult: 1.0,
+            extra_rounds: 0,
         }
     }
 
@@ -64,8 +68,13 @@ impl Crossbow {
         Self::new(settings, reserve, ammo)
     }
 
+    pub fn effective_capacity(&self) -> u8 {
+        self.settings.capacity().max(1).saturating_add(self.extra_rounds)
+    }
+
     pub fn apply_settings(&mut self, settings: GunSettings) {
-        let excess = self.rounds.saturating_sub(settings.capacity());
+        let cap = settings.capacity().max(1).saturating_add(self.extra_rounds);
+        let excess = self.rounds.saturating_sub(cap);
         self.rounds -= excess;
         if let Some(reserve) = &mut self.reserve {
             *reserve += u16::from(excess);
@@ -84,7 +93,7 @@ impl Crossbow {
     }
 
     pub fn reload_progress(&self) -> Option<f32> {
-        let dur = self.settings[Field::ReloadTime].max(0.05);
+        let dur = (self.settings[Field::ReloadTime] * self.reload_mult).max(0.05);
         self.reload_elapsed.map(|t| (t / dur).clamp(0.0, 1.0))
     }
 
@@ -139,7 +148,7 @@ impl Crossbow {
     }
 
     pub fn begin_reload(&mut self) -> bool {
-        let cap = self.settings.capacity().max(1);
+        let cap = self.effective_capacity();
         if self.rounds >= cap || self.reload_elapsed.is_some() || !self.has_reserve() {
             return false;
         }
@@ -171,10 +180,10 @@ impl Crossbow {
                 sounds.push(CrossbowSound::Draw);
             }
             *elapsed += dt;
-            let reload_time = self.settings[Field::ReloadTime].max(0.05);
+            let reload_time = (self.settings[Field::ReloadTime] * self.reload_mult).max(0.05);
             if *elapsed >= reload_time {
                 self.reload_elapsed = None;
-                let cap = self.settings.capacity().max(1);
+                let cap = self.effective_capacity();
                 let space = cap.saturating_sub(self.rounds);
                 let loaded = self
                     .reserve
@@ -190,7 +199,7 @@ impl Crossbow {
             return (None, sounds);
         }
 
-        if reload_pressed && self.rounds < self.settings.capacity().max(1) {
+        if reload_pressed && self.rounds < self.effective_capacity() {
             if self.begin_reload() {
                 self.draw_cued = true;
                 sounds.push(CrossbowSound::Draw);

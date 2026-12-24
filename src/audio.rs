@@ -1321,7 +1321,8 @@ impl GameAudio {
                 let t=crate::editor::board::cell(e.pos);
                 let surface=if board.water(e.pos){2}else{match crate::editor::delta::material(384,t.x,t.y){
                     b'='|b'i'|b'A'|b'B'|b'b'|b'c'|b'd'|b'l'=>3,
-                    b'P'|b'S'|b'r'|b'p'|b's'|b'o'|b'k'=>1,
+                    // Keep stone/cobble on hard boots; route snow (S/P) & sand (s) to soft terrain steps.
+                    b'r'|b'p'|b'o'|b'k'=>1,
                     _=>0,
                 }};
                 let index=&mut self.step_index[e.source.unwrap_or(0).min(31)][surface];

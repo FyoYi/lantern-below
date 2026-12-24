@@ -155,6 +155,11 @@ impl Actions {
             }
         }
         let next = if enabled {
+            if t.using.is_some() && (input.attack || input.attack_pressed) {
+                // Firing immediately breaks healing and clears queued actions instead of locking the player out.
+                self.pending.clear();
+                return None;
+            }
             let slot = input.switch_slot.take().or_else(|| {
                 let dir = std::mem::take(&mut input.scroll_slot);
                 (dir != 0 && p.scroll_cooldown <= 0.)

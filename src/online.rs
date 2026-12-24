@@ -1329,7 +1329,7 @@ pub struct OnlineController {
     preset: usize,
     match_state: Option<OnlineMatchState>,
     browser_page: RoomPage,
-    pub drawer:bool,seats_open:bool,seat_scroll:usize,copied_until:f32,
+    pub drawer:bool,seats_open:bool,seat_scroll:usize,copied_until:f32,kick_confirm:Option<(u8,f32)>,
     pending_code:Option<(String,f32)>,
 }
 
@@ -1421,7 +1421,7 @@ impl OnlineController {
             map_editor: None,
             preset: 0,
             match_state: None,
-            browser_page: RoomPage::default(),drawer:false,seats_open:false,seat_scroll:0,copied_until:0.,pending_code:None,
+            browser_page: RoomPage::default(),drawer:false,seats_open:false,seat_scroll:0,copied_until:0.,kick_confirm:None,pending_code:None,
         }
     }
 
@@ -1485,7 +1485,7 @@ impl OnlineController {
         let mut lan=crate::net::lan::Lan::new();lan.nickname=sanitize_nickname(&self.nickname_text);self.lan=Some(lan);
     }
 
-    pub fn leave_all(&mut self) {self.pending_code=None;self.drawer=false;self.seats_open=false;self.seat_scroll=0;
+    pub fn leave_all(&mut self) {self.pending_code=None;self.drawer=false;self.seats_open=false;self.seat_scroll=0;self.kick_confirm=None;
         if let Some(c) = self.client.as_mut() {
             c.leave_room();
         }
@@ -1528,7 +1528,31 @@ impl OnlineController {
             TextField::RoomCode => if local{4}else{6},
             TextField::None => 0,
         };
+        let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+        if ctrl && is_key_pressed(KeyCode::V) {
+            if let Some(clip) = macroquad::miniquad::window::clipboard_get() {
+                for ch in clip.chars() {
+                    if target.chars().count() >= max_len {
+                        break;
+                    }
+                    match self.editing {
+                        TextField::RoomCode if ch.is_ascii_alphanumeric() => {
+                            target.push(ch.to_ascii_uppercase());
+                        }
+                        TextField::LanAddr if ch.is_ascii_digit() || matches!(ch, '.' | ':') => {
+                            target.push(ch);
+                        }
+                        TextField::ServerAddr if ch.is_ascii_graphic() => target.push(ch),
+                        TextField::Nickname if !ch.is_control() => target.push(ch),
+                        _ => {}
+                    }
+                }
+            }
+        }
         while let Some(ch) = get_char_pressed() {
+            if ctrl {
+                continue;
+            }
             if ch == '\x08' {
                 target.pop();
             } else if ch == '\r' || ch == '\n' {
@@ -1973,8 +1997,23 @@ impl OnlineController {
                         }
                         label(if s.is_host{lang.text("Host","房主")}else if s.spectator{lang.text("Watch","观战")}else if s.ready{lang.text("Ready","已准备")}else{lang.text("Wait","等待")},416.,y+5.,0.56,if s.ready{AQUA}else{MUTED});
                         if lobby.is_host&&!s.is_host{
-                            label("×",455.,y+3.,0.75,CORAL);
-                            if click&&Rect::new(450.,y,16.,18.).contains(pointer)&&let Some(c)=&self.client{c.host_remove_slot(slot);}
+                            let armed = self.kick_confirm.is_some_and(|(k, until)| k == slot && now < until);
+                            let kick_r = if armed { Rect::new(432., y + 1., 26., 16.) } else { Rect::new(444., y + 1., 14., 16.) };
+                            if armed {
+                                draw_rectangle(kick_r.x, kick_r.y, kick_r.w, kick_r.h, color_u8!(128, 32, 38, 240));
+                                draw_hairline_rect(kick_r, CORAL);
+                                label(lang.text("OK?", "确认"), kick_r.x + 2., y + 5., 0.56, IVORY);
+                            } else {
+                                label("×", 448., y + 3., 0.75, CORAL);
+                            }
+                            if click && kick_r.contains(pointer) {
+                                if armed {
+                                    if let Some(c) = &self.client { c.host_remove_slot(slot); }
+                                    self.kick_confirm = None;
+                                } else {
+                                    self.kick_confirm = Some((slot, now + 2.5));
+                                }
+                            }
                         }
                     }else if lobby.is_host&&!lobby.config.survival{
                         label("+ AI",336.,y+2.,0.55,AQUA);
@@ -1986,7 +2025,7 @@ impl OnlineController {
                 if let Some(lan)=&mut self.lan{lan.cancel(&mut self.client,"");}else if let Some(c)=&mut self.client{c.leave_room();c.request_room_list();}
                 return OnlineOutcome::Stay
             }
-            if hit(Rect::new(234.,6.,44.,20.),lang.text("Copy","复制"),9123,ButtonStyle::Ghost){macroquad::miniquad::window::clipboard_set(&lobby.code);self.copied_until=now+1.6;}
+            if hit(Rect::new(234.,6.,44.,20.),lang.text("Copy","复制"),9123,ButtonStyle::Normal){macroquad::miniquad::window::clipboard_set(&lobby.code);self.copied_until=now+1.6;}
             if hit(Rect::new(12.,188.,125.,24.),if lobby.config.survival{lang.text("Valley / Rules","雾汀河谷生存 / 规则")}else if lobby.config.control_point{lang.text("Control / Maps","占点 / 选择地图")}else{lang.text("Custom / Maps","自定义 / 选择地图")},9124,ButtonStyle::Primary){self.drawer=true;}
             if hit(Rect::new(12.,217.,125.,34.),if lobby.is_host{lang.text("Start","开始游戏")}else if ready{lang.text("Unready","取消准备")}else{lang.text("Ready","准备")},9125,ButtonStyle::Hero)&& let Some(c)=&self.client{
                 if lobby.is_host{c.host_start_match();}else{c.update_player(skin_to_u8(self.selected_skin),None,!ready);}
@@ -4059,11 +4098,12 @@ pub fn room_stage(lobby:&crate::net::protocol::LobbySnapshot,hero:&HeroArt,anim:
  let team=seats.iter().find(|s|s.slot==lobby.your_slot).map(|s|s.team);
  seats.sort_by_key(|s|(s.slot!=lobby.your_slot,!s.is_host,!s.is_human,Some(s.team)!=team));
  for (i,s) in seats.iter().take(4).enumerate().rev(){
- let (x,y,z)=if compact{[(211.,215.,1.85),(151.,188.,1.55),(272.,194.,1.5),(88.,185.,1.4)][i]}
- else{[(237.,218.,2.2),(164.,195.,1.85),(310.,201.,1.9),(383.,193.,1.65)][i]};
- let z=z*(1.+(t*3.+i as f32*1.37).sin()*0.013);
- let h=y-z*32.-14.;
- actor(hero,skin_from_u8(s.skin),anim,vec2(x,y),z);
+ // Anchor all squad slots firmly on solid ground in valley.png (avoiding lake water and radio crates).
+ let (x,y,z)=if compact{[(208.,216.,2.0),(148.,202.,1.5),(266.,206.,1.5),(102.,212.,1.5)][i]}
+ else{[(236.,218.,2.0),(164.,206.,2.0),(304.,208.,2.0),(364.,212.,1.5)][i]};
+ let bob = ((t * 2.4 + i as f32 * 1.37).sin() * 0.6).round();
+ let h=y-z*32.-14.+bob;
+ actor(hero,skin_from_u8(s.skin),anim,vec2(x,y+bob),z);
  let w=if compact{57.}else{67.};
  draw_rectangle(x-w/2.,h,w,12.,color_u8!(9,15,26,223));draw_rectangle(x-w/2.,h,2.,12.,team_color(s.team));
  if s.is_host{for dx in [-4.,0.,4.]{draw_triangle(vec2(x+dx-3.,h-2.),vec2(x+dx+3.,h-2.),vec2(x+dx,h-8.),GOLD);}draw_rectangle(x-6.,h-3.,12.,2.,GOLD);}

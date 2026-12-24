@@ -84,6 +84,47 @@ pub enum AttachmentKind {
 }
 #[derive(Clone, Copy, Default)]
 pub struct AttachmentProperties {}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AttachmentEffects {
+    pub recoil_mult: f32,
+    pub spread_mult: f32,
+    pub sound_mult: f32,
+    pub reload_mult: f32,
+    pub aim_time_mult: f32,
+    pub aim_look_bonus: f32,
+    pub extended_mag: bool,
+}
+
+impl Default for AttachmentEffects {
+    fn default() -> Self {
+        Self {
+            recoil_mult: 1.0,
+            spread_mult: 1.0,
+            sound_mult: 1.0,
+            reload_mult: 1.0,
+            aim_time_mult: 1.0,
+            aim_look_bonus: 0.0,
+            extended_mag: false,
+        }
+    }
+}
+
+impl AttachmentEffects {
+    pub fn extra_rounds(self, base_cap: u8) -> u8 {
+        if !self.extended_mag || base_cap == 0 {
+            return 0;
+        }
+        if base_cap <= 2 {
+            1
+        } else if base_cap <= 8 {
+            2
+        } else {
+            ((f32::from(base_cap) * 0.30).round() as u8).clamp(3, 10)
+        }
+    }
+}
+
 impl AttachmentKind {
     pub const ALL: [Self; 10] = [
         Self::MuzzleBrake,
@@ -145,13 +186,102 @@ impl AttachmentKind {
         }
     }
     pub const fn short_name(self, lang: Language) -> &'static str {
-        self.name(lang)
+        match (self, lang) {
+            (Self::MuzzleBrake, Language::English) => "BRAKE",
+            (Self::MuzzleBrake, Language::SimplifiedChinese) => "制退",
+            (Self::VerticalGrip, Language::English) => "GRIP",
+            (Self::VerticalGrip, Language::SimplifiedChinese) => "握把",
+            (Self::Suppressor, Language::English) => "SUPP",
+            (Self::Suppressor, Language::SimplifiedChinese) => "消音",
+            (Self::RedDot, Language::English) => "DOT",
+            (Self::RedDot, Language::SimplifiedChinese) => "红点",
+            (Self::Scope4, Language::English) => "4X",
+            (Self::Scope4, Language::SimplifiedChinese) => "4倍",
+            (Self::Scope8, Language::English) => "8X",
+            (Self::Scope8, Language::SimplifiedChinese) => "8倍",
+            (Self::Extended, Language::English) => "EXT",
+            (Self::Extended, Language::SimplifiedChinese) => "扩容",
+            (Self::Quick, Language::English) => "QUICK",
+            (Self::Quick, Language::SimplifiedChinese) => "快扩",
+            (Self::Stock, Language::English) => "STOCK",
+            (Self::Stock, Language::SimplifiedChinese) => "枪托",
+            (Self::Laser, Language::English) => "LASER",
+            (Self::Laser, Language::SimplifiedChinese) => "镭射",
+        }
     }
     pub const fn stat_hint(self, lang: Language) -> &'static str {
-        match lang {
-            Language::English => "COSMETIC ONLY",
-            _ => "仅外观 · 暂无属性",
+        match (self, lang) {
+            (Self::MuzzleBrake, Language::English) => "-15% RECOIL · -8% SPREAD",
+            (Self::MuzzleBrake, Language::SimplifiedChinese) => "-15% 后坐 · -8% 散布",
+            (Self::VerticalGrip, Language::English) => "-18% RECOIL · -10% SPREAD",
+            (Self::VerticalGrip, Language::SimplifiedChinese) => "-18% 后坐 · -10% 散布",
+            (Self::Suppressor, Language::English) => "-55% SOUND · -6% SPREAD",
+            (Self::Suppressor, Language::SimplifiedChinese) => "-55% 枪声 · -6% 散布",
+            (Self::RedDot, Language::English) => "-15% ADS · +24PX LOOK",
+            (Self::RedDot, Language::SimplifiedChinese) => "-15% 举镜 · +24px 视野",
+            (Self::Scope4, Language::English) => "+72PX ADS LOOK",
+            (Self::Scope4, Language::SimplifiedChinese) => "+72px 开镜视野",
+            (Self::Scope8, Language::English) => "+135PX ADS LOOK",
+            (Self::Scope8, Language::SimplifiedChinese) => "+135px 开镜视野",
+            (Self::Extended, Language::English) => "+30% MAG · +12% RELOAD",
+            (Self::Extended, Language::SimplifiedChinese) => "+30% 弹容 · +12% 换弹",
+            (Self::Quick, Language::English) => "-22% RELOAD TIME",
+            (Self::Quick, Language::SimplifiedChinese) => "-22% 换弹时间",
+            (Self::Stock, Language::English) => "-12% RECOIL · -12% ADS",
+            (Self::Stock, Language::SimplifiedChinese) => "-12% 后坐 · -12% 举镜",
+            (Self::Laser, Language::English) => "-15% SPREAD",
+            (Self::Laser, Language::SimplifiedChinese) => "-15% 枪口散布",
         }
+    }
+    pub const fn effects(self) -> AttachmentEffects {
+        let mut e = AttachmentEffects {
+            recoil_mult: 1.0,
+            spread_mult: 1.0,
+            sound_mult: 1.0,
+            reload_mult: 1.0,
+            aim_time_mult: 1.0,
+            aim_look_bonus: 0.0,
+            extended_mag: false,
+        };
+        match self {
+            Self::MuzzleBrake => {
+                e.recoil_mult = 0.85;
+                e.spread_mult = 0.92;
+            }
+            Self::VerticalGrip => {
+                e.recoil_mult = 0.82;
+                e.spread_mult = 0.90;
+            }
+            Self::Suppressor => {
+                e.sound_mult = 0.45;
+                e.spread_mult = 0.94;
+            }
+            Self::RedDot => {
+                e.aim_time_mult = 0.85;
+                e.aim_look_bonus = 24.0;
+            }
+            Self::Scope4 => {
+                e.aim_look_bonus = 72.0;
+            }
+            Self::Scope8 => {
+                e.aim_look_bonus = 135.0;
+            }
+            Self::Extended => {
+                e.extended_mag = true;
+                e.reload_mult = 1.12;
+            }
+            Self::Quick => {
+                e.reload_mult = 0.78;
+            }
+            Self::Stock => {
+                e.recoil_mult = 0.88;
+                e.aim_time_mult = 0.88;
+            }
+            Self::Laser => {
+                e.spread_mult = 0.85;
+            }
+        }
+        e
     }
     pub const fn weight(self) -> u16 {
         if matches!(self, Self::VerticalGrip) {
@@ -183,6 +313,26 @@ impl WeaponAttachments {
 
     pub const fn get(&self, slot: AttachmentSlot) -> Option<AttachmentKind> {
         self.slots[slot.index()]
+    }
+
+    pub fn effects(&self) -> AttachmentEffects {
+        let mut out = AttachmentEffects::default();
+        for a in self.slots.into_iter().flatten() {
+            let e = a.effects();
+            out.recoil_mult *= e.recoil_mult;
+            out.spread_mult *= e.spread_mult;
+            out.sound_mult *= e.sound_mult;
+            out.reload_mult *= e.reload_mult;
+            out.aim_time_mult *= e.aim_time_mult;
+            out.aim_look_bonus += e.aim_look_bonus;
+            out.extended_mag |= e.extended_mag;
+        }
+        out.recoil_mult = out.recoil_mult.clamp(0.45, 1.5);
+        out.spread_mult = out.spread_mult.clamp(0.45, 1.5);
+        out.sound_mult = out.sound_mult.clamp(0.35, 1.0);
+        out.reload_mult = out.reload_mult.clamp(0.55, 1.5);
+        out.aim_time_mult = out.aim_time_mult.clamp(0.60, 1.5);
+        out
     }
 
     pub(crate) fn detach_invalid(

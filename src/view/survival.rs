@@ -42,24 +42,36 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
         1.05,
         AQUA,
     );
+    let (ready, total) = b.prep_ready_counts();
+    let guards_n = crate::editor::combat::guards::total(&round.posts);
+    label_shadow(
+        &format!(
+            "{} {ready}/{total}  ·  {} {guards_n}",
+            lang.text("Ready", "已确认"),
+            lang.text("Guards", "守卫")
+        ),
+        23.,
+        154.,
+        0.68,
+        if guards_n > 0 { AQUA } else { GOLD },
+    );
     label_shadow(
         if round.online_alive.is_none() {
-            lang.text("Choose a dot and confirm","点击圆点选择落点，确认后出发")
+            lang.text("Pick dot & confirm (auto-drop on timeout)", "点击圆点选点，超时自动随机落点")
         } else {
-            lang.text("Choose a dot, confirm and wait","点击落点，确认后等待其他玩家")
+            lang.text("Choose a dot, confirm and wait", "点击落点，确认后等待其他玩家")
         },
         23.,
         171.,
-        0.68,
+        0.64,
         MUTED,
     );
-    let (ready, total) = b.prep_ready_counts();
     label_shadow(
-        &format!("{} {ready}/{total}    {}",lang.text("Ready","已确认"),lang.text("Red = rich","红色为富区")),
+        lang.text("Red = high loot & guards", "红点 = 高级物资与高危区域"),
         23.,
         188.,
-        0.7,
-        GOLD,
+        0.68,
+        CORAL,
     );
     let mine = b.human_selected_spawn();
     let msg = if b.human().is_none() {
@@ -319,7 +331,7 @@ pub(super) fn debug_button(b: &Battle) {
         button(
             DEBUG,
             if r.debug_routes {
-                "[开] 卫兵路线 · 白点为当前位置"
+                "[开] 卫兵路线 · 橙点为当前位置"
             } else {
                 "[关] 显示卫兵点位与巡逻路线"
             },
@@ -351,8 +363,8 @@ pub(super) fn routes(b: &Battle, origin: Vec2, extent: f32, live: bool) {
         };
         for q in positions {
             let p = project(Vec2::from_array(q));
-            draw_circle(p.x, p.y, 2.8, INK);
-            draw_circle(p.x, p.y, 1.8, WHITE);
+            draw_circle(p.x, p.y, 2.6, INK);
+            draw_circle(p.x, p.y, 1.7, color_u8!(255, 138, 48, 255));
         }
     }
 }

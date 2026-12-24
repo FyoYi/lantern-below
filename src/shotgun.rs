@@ -24,6 +24,8 @@ pub struct Shotgun {
     pub reserve: Option<u16>,
     pub recoil_mult: f32,
     pub spread_mult: f32,
+    pub reload_mult: f32,
+    pub extra_rounds: u8,
     kick_age: f32,
     action: Action,
     cooldown: ShotClock,
@@ -41,6 +43,8 @@ impl Shotgun {
             reserve,
             recoil_mult: 1.0,
             spread_mult: 1.0,
+            reload_mult: 1.0,
+            extra_rounds: 0,
             kick_age: f32::INFINITY,
             action: Action::Ready,
             cooldown: ShotClock::default(),
@@ -50,13 +54,18 @@ impl Shotgun {
         }
     }
 
+    pub fn effective_capacity(&self) -> u8 {
+        self.settings.capacity().saturating_add(self.extra_rounds)
+    }
+
     pub fn apply_settings(&mut self, settings: GunSettings) {
-        let excess = self.rounds.saturating_sub(settings.capacity());
+        let cap = settings.capacity().saturating_add(self.extra_rounds);
+        let excess = self.rounds.saturating_sub(cap);
         self.rounds -= excess;
         if let Some(reserve) = &mut self.reserve {
             *reserve += u16::from(excess);
         }
-        if self.loading() && self.rounds == settings.capacity() {
+        if self.loading() && self.rounds == cap {
             self.action = Action::Ready;
         }
         self.settings = settings;
@@ -85,7 +94,7 @@ impl Shotgun {
                 if let Some(reserve) = &mut self.reserve {
                     *reserve -= 1;
                 }
-                self.action = if self.rounds < self.settings.capacity() && self.reserve != Some(0) {
+                self.action = if self.rounds < self.effective_capacity() && self.reserve != Some(0) {
                     self.load_shell(dt - remaining)
                 } else {
                     Action::Ready
@@ -120,7 +129,7 @@ impl Shotgun {
     }
 
     pub fn start_reload(&mut self) {
-        if self.rounds < self.settings.capacity()
+        if self.rounds < self.effective_capacity()
             && self.reserve != Some(0)
             && matches!(self.action, Action::Ready)
         {
@@ -129,7 +138,7 @@ impl Shotgun {
     }
 
     fn load_shell(&self, elapsed: f32) -> Action {
-        let duration = self.settings[Field::ReloadTime];
+        let duration = (self.settings[Field::ReloadTime] * self.reload_mult).max(0.12);
         Action::Loading {
             remaining: (duration - elapsed).max(0.0),
             duration,
@@ -175,7 +184,7 @@ impl Shotgun {
     }
 
     pub fn set_rounds(&mut self, rounds: u8) {
-        self.rounds = rounds.min(self.settings.capacity());
+        self.rounds = rounds.min(self.effective_capacity());
     }
 
     pub fn set_reserve(&mut self, reserve: Option<u16>) {

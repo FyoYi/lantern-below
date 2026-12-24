@@ -1941,7 +1941,8 @@ pub(crate) fn follow_player(
             _ => game.player.carbine.aim.pose_progress(),
         };
         camera.zoom = 1. + progress * (settings[Field::Zoom] - 1.);
-        let reach = settings[Field::AimLook];
+        let reach = settings[Field::AimLook]
+            + game.player.loadout.active_attachments().effects().aim_look_bonus;
         let lead = ((pointer - vec2(WIDTH, HEIGHT) * 0.5) * 0.8).clamp_length_max(reach)
             * progress
             * balance::combat_balance().ads_view;

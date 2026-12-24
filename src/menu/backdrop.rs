@@ -158,23 +158,25 @@ pub fn stage(
                 r.w,
                 r.h,
                 if skin == m.skin {
-                    color_u8!(110, 77, 40, 178)
+                    color_u8!(76, 53, 28, 214)
                 } else {
-                    color_u8!(44, 66, 79, 142)
+                    color_u8!(38, 56, 70, 152)
                 },
             );
             hero.stage(
                 skin,
                 &Default::default(),
-                vec2(r.x + 15., r.bottom() - 3.),
-                0.92,
+                vec2(r.x + 17., r.bottom() - 4.),
+                0.85,
             );
         }
     }
     let x = if m.character { 163. } else { 245. };
     let y = 198.;
-    draw_radial_glow(vec2(x, y - 18.), 56., color_u8!(255, 193, 94, 54), 32);
-    actor(hero, m.skin, &m.anim, vec2(x, y), 2.25);
+    let glow_col = Color::from_hex([0xffc15e, 0xff7838, 0x76e0f5][mode]);
+    draw_radial_glow(vec2(x, y - 16.), 52., with_alpha(glow_col, 0.22), 32);
+    // Crisp 2x integer pixel scale avoids non-integer nearest-neighbor shimmer.
+    actor(hero, m.skin, &m.anim, vec2(x, y), 2.0);
     if !m.character || m.pose == 2 {
         let kind = if m.character {
             crate::weapon::WeaponKind::ALL[m.weapon]
@@ -183,8 +185,8 @@ pub fn stage(
         };
         weapons.draw_sprite_box(
             kind,
-            vec2(x + 12., y - 16.),
-            vec2(48., 12.),
+            vec2(x + 11., y - 15.),
+            vec2(44., 11.),
             2.,
             false,
             WHITE,

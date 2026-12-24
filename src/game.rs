@@ -716,8 +716,11 @@ impl Player {
                 - bal.burden / 100. * self.inventory.used_capacity() as f32
                     / self.inventory.max_capacity() as f32)
                 .max(0.1);
-        let running = run && movement != Vec2::ZERO && !aiming;
-        let speed = if running {
+        let healing = self.inventory.treatment.using.is_some();
+        let running = run && movement != Vec2::ZERO && !aiming && !healing;
+        let speed = if healing {
+            bal.walk_speed * 0.30
+        } else if running {
             if self.spear.is_braced() {
                 bal.run_speed * self.profiles.spear.value(MeleeField::ChargeSpeed) / 100.0
             } else {
@@ -2091,7 +2094,9 @@ impl Game {
                     f.diving = self.player.diving;
                     f.oxygen = self.player.oxygen;
                     f.cover.sample(&self.player, combat_controls, matches!(attack,Some(Attack::FireCarbine(_) | Attack::FireShotgun(_) | Attack::FireCrossbow(_))));
-                    if attack.is_some(){self.player.inventory.treatment.using=None;}
+                    if attack.is_some() || combat_controls.switch_slot.is_some() {
+                        self.player.inventory.treatment.using = None;
+                    }
                     f.inventory.clone_from(&self.player.inventory);
                 }
                 self.player.save_active_ammo();
@@ -2121,8 +2126,10 @@ impl Game {
             );
             b.advance_cover(dt);
             if b.survival.is_some() && dt>0. {
+                let max_creep = (crate::balance::combat_balance().walk_speed * 0.48 * dt).max(0.65);
+                let max_creep_sq = max_creep * max_creep;
                 for f in b.fighters[..crate::editor::combat::guards::FIRST].iter_mut().flatten() {
-                    let interrupt=f.previous.distance_squared(f.pos)>0.01 || f.lift()>0.;
+                    let interrupt=f.previous.distance_squared(f.pos)>max_creep_sq || f.lift()>0. || f.diving;
                     f.inventory.tick_med(&mut f.hp,interrupt);
                     if !dedicated && f.slot.role==crate::editor::Role::Human && f.hp>0. {
                         self.player.inventory.clone_from(&f.inventory);
@@ -2366,7 +2373,8 @@ impl Game {
                     ));
                 };
                 if let Some(kind) = attack_sound {
-                    push_human(kind, self.player.profiles.attack_sound(active_weapon));
+                    let sound_mult = self.player.loadout.active_attachments().effects().sound_mult;
+                    push_human(kind, self.player.profiles.attack_sound(active_weapon) * sound_mult);
                 }
                 if self
                     .carbine_effects
@@ -2454,7 +2462,8 @@ impl Game {
                 );
             };
             if let Some(kind) = attack_sound {
-                spawn_player_wave(kind, self.player.profiles.attack_sound(active_weapon));
+                let sound_mult = self.player.loadout.active_attachments().effects().sound_mult;
+                spawn_player_wave(kind, self.player.profiles.attack_sound(active_weapon) * sound_mult);
             }
             if self
                 .carbine_effects
@@ -2841,9 +2850,10 @@ impl Game {
         let crossbow_request = player.weapon == Some(WeaponKind::Crossbow)
             && controls.charge
             && player.crossbow.reload_progress().is_none();
-        let carbine_time = player.carbine.settings[Field::AimTime];
-        let shotgun_time = player.shotgun.settings[Field::AimTime];
-        let crossbow_time = player.crossbow.settings[Field::AimTime];
+        let att_fx = player.loadout.active_attachments().effects();
+        let carbine_time = (player.carbine.settings[Field::AimTime] * att_fx.aim_time_mult).max(0.05);
+        let shotgun_time = (player.shotgun.settings[Field::AimTime] * att_fx.aim_time_mult).max(0.05);
+        let crossbow_time = (player.crossbow.settings[Field::AimTime] * att_fx.aim_time_mult).max(0.05);
         let was_aiming = player.carbine.is_aiming();
         player
             .carbine
@@ -2877,14 +2887,20 @@ impl Game {
         }
         let moving = step.length_squared() > 0.0001;
 
-        let recoil_mult = 1.0;
-        let spread_mult = 1.0;
+        let recoil_mult = att_fx.recoil_mult;
+        let spread_mult = att_fx.spread_mult;
         player.carbine.recoil_mult = recoil_mult;
         player.carbine.spread_mult = spread_mult;
+        player.carbine.reload_mult = att_fx.reload_mult;
+        player.carbine.extra_rounds = att_fx.extra_rounds(player.carbine.settings.capacity());
         player.shotgun.recoil_mult = recoil_mult;
         player.shotgun.spread_mult = spread_mult;
+        player.shotgun.reload_mult = att_fx.reload_mult;
+        player.shotgun.extra_rounds = att_fx.extra_rounds(player.shotgun.settings.capacity());
         player.crossbow.recoil_mult = recoil_mult;
         player.crossbow.spread_mult = spread_mult;
+        player.crossbow.reload_mult = att_fx.reload_mult;
+        player.crossbow.extra_rounds = att_fx.extra_rounds(player.crossbow.settings.capacity());
 
         let inv_before = (map != Map::Combat)
             .then(|| player.sync_inventory_reserve())
@@ -4461,13 +4477,32 @@ impl Game {
                 self.player.inventory.add_item(item)
             }
             Armor(a) if a.is_upgrade_over(self.player.armor) => {
-                let old = self.player.armor;
-                if old.is_intact() && self.player.inventory.add_item(Armor(old)).is_some() {
-                    Some(item)
-                } else {
-                    self.inv_equip_armor(a);
-                    return true;
+                if let Some(old) = self.inv_equip_armor(a)
+                    && old.is_intact()
+                {
+                    if let Some(b) = &mut self.battle {
+                        b.restore_human_drop(at, crate::editor::combat::DropItem::Armor(old));
+                    } else {
+                        self.inv_drop_to_ground(Armor(old));
+                    }
                 }
+                return true;
+            }
+            Backpack(kind)
+                if self
+                    .player
+                    .inventory
+                    .backpack
+                    .is_none_or(|cur| kind.tier() > cur.tier()) =>
+            {
+                if let Some(old) = self.inv_equip_backpack(kind) {
+                    if let Some(b) = &mut self.battle {
+                        b.restore_human_drop(at, crate::editor::combat::DropItem::Backpack(old));
+                    } else {
+                        self.inv_drop_to_ground(Backpack(old));
+                    }
+                }
+                return true;
             }
             Attachment(a)
                 if !self.player.diving
@@ -4525,8 +4560,20 @@ impl Game {
                     }
                 }
             }
-            InvItemKind::Backpack(kind) if self.player.inventory.backpack.is_none() => {
-                self.inv_equip_backpack(kind);
+            InvItemKind::Backpack(kind)
+                if self
+                    .player
+                    .inventory
+                    .backpack
+                    .is_none_or(|cur| kind.tier() > cur.tier()) =>
+            {
+                if let Some(old) = self.inv_equip_backpack(kind) {
+                    if let Some(b) = &mut self.battle {
+                        b.restore_human_drop(self.player.pos, crate::editor::combat::DropItem::Backpack(old));
+                    } else {
+                        self.inv_drop_to_ground(InvItemKind::Backpack(old));
+                    }
+                }
                 return true;
             }
             InvItemKind::Armor(_)
@@ -6089,8 +6136,8 @@ mod tests {
         assert_eq!(kit.install(AttachmentKind::VerticalGrip, open), Ok(None));
         assert_eq!(kit.install(AttachmentKind::MuzzleBrake, open), Ok(None));
         game.update(dt, Controls::default());
-        assert!((game.player.carbine.recoil_mult - 1.0).abs() < 1e-5);
-        assert!((game.player.carbine.spread_mult - 1.0).abs() < 1e-5);
+        assert!(game.player.carbine.recoil_mult < 0.75);
+        assert!(game.player.carbine.spread_mult < 0.88);
     }
 
     #[test]

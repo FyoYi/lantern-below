@@ -59,6 +59,33 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                 r(u, v + 2., 12., 2., if path { 0x728998 } else { 0x9cbac8 });
                 r(u + 2., v, 9., 2., if path { 0xa7bbc0 } else { 0xdce6df });
             }
+            // Soft pixel-stepped drift transitions wherever snow meets non-snow terrain.
+            let is_snow = |dx: i32, dy: i32| matches!(material(side, p.x + dx, p.y + dy), b'S' | b'P');
+            let edge_col = 0x7c978e;
+            if !is_snow(0, -1) {
+                for i in (0..32).step_by(4) {
+                    let h = if (i + p.x * 3) % 8 == 0 { 3. } else { 1. };
+                    r(i as f32, 0., 4., h, edge_col);
+                }
+            }
+            if !is_snow(0, 1) {
+                for i in (0..32).step_by(4) {
+                    let h = if (i + p.x * 5) % 8 == 0 { 3. } else { 1. };
+                    r(i as f32, 32. - h, 4., h, edge_col);
+                }
+            }
+            if !is_snow(-1, 0) {
+                for i in (0..32).step_by(4) {
+                    let w = if (i + p.y * 3) % 8 == 0 { 3. } else { 1. };
+                    r(0., i as f32, w, 4., edge_col);
+                }
+            }
+            if !is_snow(1, 0) {
+                for i in (0..32).step_by(4) {
+                    let w = if (i + p.y * 5) % 8 == 0 { 3. } else { 1. };
+                    r(32. - w, i as f32, w, 4., edge_col);
+                }
+            }
         }
         b'W' | b'~' => {
             let deep = a == b'W';
@@ -79,6 +106,18 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                 let wave = rand(15);
                 r(wave, 8., 12., 1., 0xa4e6d2);
                 r(wave+9., 9., 6., 1., 0x8fcfc0);
+                // Coastal pixel foam along non-water banks.
+                let is_water = |dx: i32, dy: i32| matches!(material(side, p.x + dx, p.y + dy), b'W' | b'~' | b'D');
+                if !is_water(0, -1) { r(0., 0., 32., 2., 0x8fd2c8); }
+                if !is_water(0, 1) { r(0., 30., 32., 2., 0x8fd2c8); }
+                if !is_water(-1, 0) { r(0., 0., 2., 32., 0x8fd2c8); }
+                if !is_water(1, 0) { r(30., 0., 2., 32., 0x8fd2c8); }
+            } else {
+                // Depth transition step where deep water meets shallow shoals.
+                if material(side, p.x, p.y - 1) == b'~' { r(0., 0., 32., 3., 0x276e88); }
+                if material(side, p.x, p.y + 1) == b'~' { r(0., 29., 32., 3., 0x276e88); }
+                if material(side, p.x - 1, p.y) == b'~' { r(0., 0., 3., 32., 0x276e88); }
+                if material(side, p.x + 1, p.y) == b'~' { r(29., 0., 3., 32., 0x276e88); }
             }
         }
         b'=' => {
@@ -486,6 +525,10 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 r(12., top, 1., h, 0xe8b175);
             }
             if lamp_site([n, e, s, w], at(-1, 0), at(1, 0)) && (p.x + p.y) % 3 == 0 {
+                // Warm lantern halo casts atmospheric amber glow onto adjacent walls & floor.
+                let pulse = 0.88 + 0.12 * (b.time * 3.2 + (p.x + p.y) as f32).sin();
+                draw_circle(x + 16., y + 18., 28., Color::new(1.0, 0.72, 0.28, 0.08 * pulse));
+                draw_circle(x + 16., y + 18., 16., Color::new(1.0, 0.80, 0.38, 0.14 * pulse));
                 r(10., 10., 12., 16., 0x572f24);
                 r(11., 12., 10., 11., 0xdf6d28);
                 r(13., 13., 6., 8., 0xffdb79);

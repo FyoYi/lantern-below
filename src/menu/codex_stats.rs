@@ -15,13 +15,18 @@ pub(super) struct Changes {
     pub reload: f32,
     pub range: f32,
     pub spread: f32,
+    pub aim_time: f32,
+    pub aim_look: f32,
+    pub use_live_effects: bool,
 }
 
 pub(super) type Lookup = fn(AttachmentKind, &AttachmentProperties) -> Changes;
 
 pub(super) fn live_changes(_: AttachmentKind, _: &AttachmentProperties) -> Changes {
-    // Current attachment properties are cosmetic only.
-    Changes::default()
+    Changes {
+        use_live_effects: true,
+        ..Default::default()
+    }
 }
 
 pub(super) struct Row {
@@ -96,14 +101,31 @@ pub(super) fn rows(
         },
     };
     let mut sum = Changes::default();
+    let mut active_kit = WeaponAttachments::new();
+    let mut use_live = false;
     for a in kit.slots.into_iter().flatten().filter(|&a| p.allows(w, a)) {
+        active_kit.slots[a.slot().index()] = Some(a);
         let m = lookup(a, &p.properties[a.index()]);
-        sum.damage += m.damage;
-        sum.rpm += m.rpm;
-        sum.rounds += m.rounds;
-        sum.reload += m.reload;
-        sum.range += m.range;
-        sum.spread += m.spread;
+        if m.use_live_effects {
+            use_live = true;
+        } else {
+            sum.damage += m.damage;
+            sum.rpm += m.rpm;
+            sum.rounds += m.rounds;
+            sum.reload += m.reload;
+            sum.range += m.range;
+            sum.spread += m.spread;
+            sum.aim_time += m.aim_time;
+            sum.aim_look += m.aim_look;
+        }
+    }
+    if use_live {
+        let fx = active_kit.effects();
+        sum.rounds += i16::from(fx.extra_rounds(gun.capacity()));
+        sum.reload += gun[Field::ReloadTime] * (fx.reload_mult - 1.0);
+        sum.spread += gun[Field::MuzzleSpread] * (fx.spread_mult - 1.0);
+        sum.aim_time += gun[Field::AimTime] * (fx.aim_time_mult - 1.0);
+        sum.aim_look += fx.aim_look_bonus;
     }
     let bow = w == WeaponKind::Crossbow;
     let shotgun = w == WeaponKind::Shotgun;
@@ -198,13 +220,21 @@ pub(super) fn rows(
             10.,
         ));
     }
-    out.push(Row::plain(
+    out.push(Row::compare(
         text("ADS", "举镜时间"),
-        format!("{:.2} s", gun[Field::AimTime]),
+        gun[Field::AimTime],
+        sum.aim_time,
+        " s",
+        true,
+        1.2,
     ));
-    out.push(Row::plain(
+    out.push(Row::compare(
         text("LOOK", "开镜探视野"),
-        format!("{:.0} px", gun[Field::AimLook]),
+        gun[Field::AimLook],
+        sum.aim_look,
+        " px",
+        false,
+        260.,
     ));
     out.push(Row::plain(
         text("MOVE", "持枪移速"),

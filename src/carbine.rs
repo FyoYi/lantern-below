@@ -40,6 +40,8 @@ pub struct Carbine {
     pub reserve: Option<u16>,
     pub recoil_mult: f32,
     pub spread_mult: f32,
+    pub reload_mult: f32,
+    pub extra_rounds: u8,
     reload_remaining: f32,
     pub loading_singly: bool,
     pub settings: GunSettings,
@@ -119,6 +121,8 @@ impl Carbine {
             reserve,
             recoil_mult: 1.0,
             spread_mult: 1.0,
+            reload_mult: 1.0,
+            extra_rounds: 0,
             reload_remaining: 0.0,
             loading_singly: false,
             aim: Aim::default(),
@@ -128,8 +132,13 @@ impl Carbine {
         }
     }
 
+    pub fn effective_capacity(&self) -> u8 {
+        self.settings.capacity().saturating_add(self.extra_rounds)
+    }
+
     pub fn apply_settings(&mut self, settings: GunSettings) {
-        let excess = self.rounds.saturating_sub(settings.capacity());
+        let cap = settings.capacity().saturating_add(self.extra_rounds);
+        let excess = self.rounds.saturating_sub(cap);
         self.rounds -= excess;
         if let Some(reserve) = &mut self.reserve {
             *reserve += u16::from(excess);
@@ -156,14 +165,14 @@ impl Carbine {
         if self.loading_singly {
             self.reload_remaining -= dt;
             while self.reload_remaining <= 0.0 {
-                if self.rounds < self.settings.capacity() && self.reserve != Some(0) {
+                if self.rounds < self.effective_capacity() && self.reserve != Some(0) {
                     self.rounds += 1;
                     if let Some(reserve) = &mut self.reserve {
                         *reserve -= 1;
                     }
                     rounds_inserted += 1;
                 }
-                if self.rounds >= self.settings.capacity() || self.reserve == Some(0) {
+                if self.rounds >= self.effective_capacity() || self.reserve == Some(0) {
                     self.cancel_reload();
                     break;
                 }
@@ -176,7 +185,7 @@ impl Carbine {
             magazine_inserting = before < MAGAZINE_INSERT_START && after >= MAGAZINE_INSERT_START;
             magazine_seated = before < MAGAZINE_SEATED && after >= MAGAZINE_SEATED;
             if self.reload_remaining == 0.0 {
-                let space = self.settings.capacity() - self.rounds;
+                let space = self.effective_capacity().saturating_sub(self.rounds);
                 let loaded = self
                     .reserve
                     .map_or(space, |reserve| reserve.min(u16::from(space)) as u8);
@@ -223,7 +232,7 @@ impl Carbine {
     }
 
     pub fn set_rounds(&mut self, rounds: u8) {
-        self.rounds = rounds.min(self.settings.capacity());
+        self.rounds = rounds.min(self.effective_capacity());
     }
 
     pub fn set_reserve(&mut self, reserve: Option<u16>) {
@@ -263,7 +272,7 @@ impl Carbine {
     }
 
     pub fn start_reload(&mut self) -> bool {
-        if self.rounds < self.settings.capacity()
+        if self.rounds < self.effective_capacity()
             && self.reload_remaining == 0.0
             && self.reserve != Some(0)
         {
@@ -273,11 +282,12 @@ impl Carbine {
                 return false;
             }
             self.loading_singly = self.group == "snipers" && self.rounds > 0;
-            self.reload_duration = self.settings[if self.loading_singly {
+            self.reload_duration = (self.settings[if self.loading_singly {
                 Field::RoundLoadTime
             } else {
                 Field::ReloadTime
-            }];
+            }] * self.reload_mult)
+                .max(0.15);
             self.reload_remaining = self.reload_duration;
             self.fire_control.cancel_burst();
             return true;

@@ -62,7 +62,8 @@ struct Picker {
 
 impl Picker {
     fn new(detail: Rect, slot: AttachmentSlot, allowed: u16) -> Self {
-        let bounds = Rect::new(detail.right() - 157., detail.y + 79., 152., 57.);
+        // Place picker over the upper weapon preview box so all stat comparison bars stay unobstructed.
+        let bounds = Rect::new(detail.x + 6., detail.y + 6., 180., 66.);
         let items = || {
             AttachmentKind::category(slot)
                 .filter(|a| allowed & a.bit() != 0)
@@ -70,11 +71,12 @@ impl Picker {
                 .chain([None])
         };
         let count = items().count();
+        let step = 38.0f32.min((bounds.w - 10.) / count.max(1) as f32);
         let options = items()
             .enumerate()
             .map(|(i, a)| {
-                let x = bounds.center().x - (count as f32 * 35. - 4.) / 2. + i as f32 * 35.;
-                (a, Rect::new(x, bounds.y + 19., 31., 31.))
+                let x = bounds.center().x - (count as f32 * step - 4.) / 2. + i as f32 * step;
+                (a, Rect::new(x, bounds.y + 18., (step - 4.).min(32.), 30.))
             })
             .collect();
         Self {
@@ -82,6 +84,13 @@ impl Picker {
             bounds,
             options,
         }
+    }
+
+    fn preview_kit(&self, mut kit: WeaponAttachments, pointer: Vec2) -> WeaponAttachments {
+        if let Some(&(item, _)) = self.options.iter().find(|(_, r)| r.contains(pointer)) {
+            kit.slots[self.slot.index()] = item;
+        }
+        kit
     }
 }
 
@@ -206,11 +215,15 @@ impl Preview {
         {
             self.popup = Some((w, slot, allowed));
         }
+        let preview_kit = self
+            .popup
+            .as_ref()
+            .map_or(*kit, |(_, slot, _)| Picker::new(detail, *slot, allowed).preview_kit(*kit, ui.pointer));
         Frame {
             weapon: w,
             detail,
             active,
-            kit: *kit,
+            kit: preview_kit,
             toggle,
             reset,
             allowed,
@@ -455,21 +468,31 @@ impl Picker {
                 },
             );
             if let Some(a) = item {
-                gear.draw_attachment(a, r.center(), vec2(27., 27.), WHITE);
+                gear.draw_attachment(a, r.center(), vec2(26., 26.), WHITE);
             } else {
                 let c = r.center();
                 let red = color_u8!(199, 57, 65, 255);
-                draw_rectangle(c.x - 11., c.y - 8., 22., 16., red);
-                draw_rectangle(c.x - 8., c.y - 11., 16., 22., red);
-                for x in [-8., 8.] {
-                    for y in [-8., 8.] {
-                        draw_circle(c.x + x, c.y + y, 3., red);
+                draw_rectangle(c.x - 10., c.y - 7., 20., 14., red);
+                draw_rectangle(c.x - 7., c.y - 10., 14., 20., red);
+                for x in [-7., 7.] {
+                    for y in [-7., 7.] {
+                        draw_circle(c.x + x, c.y + y, 2.5, red);
                     }
                 }
-                draw_line(c.x - 6., c.y + 6., c.x + 6., c.y - 6., 2.3, WHITE);
+                draw_line(c.x - 5., c.y + 5., c.x + 5., c.y - 5., 2.2, WHITE);
             }
+            let tag = item.map_or(lang.text("NONE", "卸下"), |a| a.short_name(lang));
+            let tc = if hot {
+                AQUA
+            } else if selected {
+                GOLD
+            } else {
+                IVORY
+            };
+            let s = ((r.w + 4.) / width(tag, 1.).max(1.)).min(0.68);
+            label(tag, r.center().x - width(tag, s) * 0.5, r.bottom() + 2., s, tc);
         }
-        fit(title, b.x + 7., b.y + 9., b.w - 14., 1., GOLD);
+        fit(title, b.x + 7., b.y + 9., b.w - 14., 0.92, GOLD);
     }
 }
 
@@ -673,12 +696,9 @@ mod tests {
             Language::SimplifiedChinese,
             codex_stats::live_changes,
         );
-        assert!(
-            live.iter()
-                .zip(&base)
-                .all(|(a, b)| a.value == b.value && a.better.is_none())
-        );
-        assert!(live.iter().filter_map(|r| r.gauge).all(|(b, c, _)| b == c));
+        // Live attachment effects now produce real capacity, spread, reload, and ADS look deltas.
+        assert_eq!(live[2].better, Some(true));
+        assert_eq!(live[5].better, Some(true));
         assert_eq!(live[0].gauge, Some((10., 10., 100.)));
         assert_eq!(r[0].gauge, Some((10., 11., 100.)));
         for _ in 0..20 {
@@ -879,8 +899,8 @@ mod tests {
                     );
                 }
                 assert!(
-                    r.y > f.art().bottom()
-                        && r.bottom() < f.detail.bottom()
+                    r.y >= f.detail.y
+                        && r.bottom() <= f.art().bottom() + 2.
                         && r.right() < f.detail.right()
                 );
                 for lang in [Language::English, Language::SimplifiedChinese] {
