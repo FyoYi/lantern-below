@@ -6176,7 +6176,8 @@ impl Battle {
                     walk_speed * 0.45
                 } else {
                     walk_speed
-                } * weight_scale;
+                } * weight_scale
+                    * f.inventory.treatment.boost_speed_scale();
 
                 let old = f.pos;
                 f.previous = old;

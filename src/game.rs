@@ -718,6 +718,11 @@ impl Player {
                 .max(0.1);
         let healing = self.inventory.treatment.using.is_some();
         let running = run && movement != Vec2::ZERO && !aiming && !healing;
+        let boost_scale = if healing {
+            1.0
+        } else {
+            self.inventory.treatment.boost_speed_scale()
+        };
         let speed = if healing {
             bal.walk_speed * 0.30
         } else if running {
@@ -730,7 +735,8 @@ impl Player {
             bal.walk_speed * bal.aim_walk_scale * self.active_stat(Field::AdsMove, 1.)
         } else {
             bal.walk_speed
-        } * movement_scale;
+        } * movement_scale
+            * boost_scale;
         (speed, running)
     }
 

@@ -3539,72 +3539,146 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
     let y = HEIGHT - 26.0;
     let ratio = game.player_health_ratio();
     let trail = game.health_trail.clamp(ratio, 1.0);
-    let hp_rect = Rect::new(10.0, HEIGHT - 20.0, 100.0, 12.0);
+    let boost_frac = game.player.inventory.treatment.boost_fraction();
+    let has_boost = game.player.inventory.treatment.boost > 0;
+
+    // Classic sleek bottom-left HP bar (104x9, segmented notches, no numeric text inside),
+    // cleanly framed in flat charcoal, with PUBG 4-segment Energy/Boost bar directly below when active.
+    let bar_x = 14.0;
+    let bar_y = HEIGHT - 22.0;
+    let bar_w = 104.0;
+    let bar_h = 9.0;
     let burning = game.is_player_burning();
 
-    // Flat dark charcoal Player HP bar container (no permanent 5/6/7 medical slots).
-    draw_flat_panel(
-        hp_rect,
-        SURFACE_1,
-        if burning { SEMANTIC_DANGER } else { BORDER_SUBTLE },
+    let tray_extra_h = if has_boost { 5.0 } else { 0.0 };
+    let tray = Rect::new(
+        bar_x - 3.0,
+        bar_y - 3.0,
+        bar_w + 6.0,
+        bar_h + 6.0 + tray_extra_h,
     );
-
-    let inner_x = hp_rect.x + 1.0;
-    let inner_y = hp_rect.y + 1.0;
-    let inner_w = hp_rect.w - 2.0;
-    let inner_h = hp_rect.h - 2.0;
-
-    if trail > ratio {
-        let tx = inner_x + (inner_w * ratio).floor();
-        let tw = (inner_w * trail - (inner_w * ratio).floor()).max(1.0);
-        rect(
-            tx,
-            inner_y,
-            tw.min(inner_x + inner_w - tx),
-            inner_h,
-            with_alpha(SEMANTIC_DANGER, 0.72),
+    draw_flat_panel(tray, with_alpha(SURFACE_1, 0.90), BORDER_SUBTLE);
+    if burning {
+        let flame = if ((game.time * 12.0) as u32).is_multiple_of(2) {
+            color_u8!(255, 118, 36, 235)
+        } else {
+            color_u8!(235, 68, 32, 235)
+        };
+        draw_hairline_rect(
+            Rect::new(bar_x - 1.0, bar_y - 1.0, bar_w + 2.0, bar_h + 2.0),
+            flame,
         );
     }
 
-    let low = ratio < 0.30;
-    let fill_col = if low { SEMANTIC_DANGER } else { TEXT_PRIMARY };
-    let fill_w = (inner_w * ratio).round().clamp(0.0, inner_w);
-    if fill_w > 0.0 {
-        rect(inner_x, inner_y, fill_w, inner_h, fill_col);
+    let hp_rect = Rect::new(bar_x, bar_y, bar_w, bar_h);
+    rect(bar_x, bar_y, bar_w, bar_h, SURFACE_0);
+    draw_hairline_rect(hp_rect, BORDER_SUBTLE);
+
+    if trail > ratio {
+        let trail_x = bar_x + (bar_w * ratio).floor();
+        let trail_w = (bar_w * trail - (bar_w * ratio).floor()).max(1.0);
+        rect(
+            trail_x,
+            bar_y + 1.0,
+            trail_w.min(bar_x + bar_w - trail_x),
+            bar_h - 2.0,
+            color_u8!(220, 68, 70, 220),
+        );
     }
 
-    // Crisp numeric HP value cleanly aligned inside the bar.
-    let hp_val = (ratio * crate::editor::combat::max_hp()).ceil().max(0.0) as u32;
-    let hp_str = format!("{hp_val}");
-    let hp_sc = 0.72;
-    let hp_tw = width(&hp_str, hp_sc);
-    let hp_th = crate::pixel_text::height(&hp_str, hp_sc);
-    let tx = (hp_rect.right() - hp_tw - 4.0).round();
-    let ty = (hp_rect.y + (hp_rect.h - hp_th) * 0.5).round();
-    // Choose high-contrast ink based on whether the fill extends under the text.
-    let covered = fill_w > (tx - inner_x) + hp_tw * 0.35;
-    let hp_txt_col = if covered && !low {
-        SURFACE_0
-    } else if covered && low {
-        TEXT_PRIMARY
+    let low = ratio > 0.0 && ratio <= 0.28;
+    let fill_col = if low {
+        if ((game.time * 8.0) as u32).is_multiple_of(2) {
+            color_u8!(248, 92, 92, 255)
+        } else {
+            color_u8!(214, 62, 66, 255)
+        }
     } else {
-        TEXT_PRIMARY
+        color_u8!(242, 240, 232, 255)
     };
-    label(&hp_str, tx, ty, hp_sc, hp_txt_col);
+    let fill_w = (bar_w * ratio).round().clamp(0.0, bar_w);
+    if fill_w > 0.0 {
+        rect(bar_x, bar_y + 1.0, fill_w, bar_h - 2.0, fill_col);
+        rect(
+            bar_x,
+            bar_y + 1.0,
+            fill_w,
+            1.0,
+            if low {
+                color_u8!(255, 148, 148, 255)
+            } else {
+                WHITE
+            },
+        );
+    }
 
-    // Thin 2px armor durability bar directly above HP bar if wearing armor.
-    let mut stack_bottom = hp_rect.y - 3.0;
+    // Prominent 70% medical healing cap notch (Bandage / First Aid limit) + subtle 25% / 50% ticks.
+    let notch70 = bar_x + (bar_w * crate::inventory::Treatment::HEAL_CAP_RATIO).round();
+    rect(notch70, bar_y + 1.0, 1.0, bar_h - 2.0, color_u8!(14, 19, 28, 205));
+    for frac in [0.25f32, 0.50] {
+        rect(
+            bar_x + (bar_w * frac).round(),
+            bar_y + bar_h - 3.0,
+            1.0,
+            2.0,
+            color_u8!(14, 19, 28, 155),
+        );
+    }
+
+    // PUBG 4-stage Energy/Boost Bar directly BELOW the HP bar (only shown while boost > 0).
+    // Stages: [0..20% Gold] [20..60% Amber] [60..90% Tangerine +2.5% Spd] [90..100% Ember +6.2% Spd].
+    if has_boost {
+        let boost_y = bar_y + bar_h + 2.0;
+        let boost_h = 3.0;
+        rect(bar_x, boost_y, bar_w, boost_h, SURFACE_0);
+        let segs: [(f32, f32, Color); 4] = [
+            (0.00, 0.20, color_u8!(230, 180, 80, 255)),
+            (0.20, 0.60, color_u8!(242, 164, 56, 255)),
+            (0.60, 0.90, color_u8!(246, 130, 36, 255)),
+            (0.90, 1.00, color_u8!(255, 94, 36, 255)),
+        ];
+        for (start, end, col) in segs {
+            if boost_frac <= start {
+                break;
+            }
+            let filled_end = boost_frac.min(end);
+            let x0 = bar_x + (bar_w * start).round();
+            let x1 = bar_x + (bar_w * filled_end).round();
+            if x1 > x0 {
+                rect(x0, boost_y, x1 - x0, boost_h, col);
+            }
+        }
+        // Crisp 1px PUBG segment dividers at 20%, 60%, and 90%.
+        for split in [0.20f32, 0.60, 0.90] {
+            rect(
+                bar_x + (bar_w * split).round(),
+                boost_y,
+                1.0,
+                boost_h,
+                SURFACE_0,
+            );
+        }
+    }
+
+    // Armor strip cleanly above HP bar + classic armor vest icon on the right.
+    let mut stack_bottom = tray.y - 3.0;
+    let mut right_cursor = tray.right() + 3.0;
     if game.player.armor.is_intact() {
-        let armor_y = hp_rect.y - 4.0;
-        armor_strip(game.player.armor, hp_rect.x, armor_y, hp_rect.w, 2.0);
+        let armor_y = tray.y - 4.0;
+        armor_strip(game.player.armor, bar_x, armor_y, bar_w, 2.0);
+        draw_armor_vest_icon(
+            vec2(right_cursor, bar_y - 1.0),
+            bar_h + 2.0,
+            game.player.armor,
+        );
+        right_cursor += 13.0;
         stack_bottom = armor_y - 3.0;
     }
 
-    // Dynamic vertical oxygen bar: exact same height as Player HP bar, hidden at 100%.
-    let mut right_cursor = hp_rect.right() + 4.0;
+    // Dynamic vertical oxygen bar: exact same height as HP bar, hidden at 100%, visible when < 100%.
     if game.player.oxygen < 0.999 {
         let o = game.player.oxygen.clamp(0.0, 1.0);
-        let ox_rect = Rect::new(right_cursor, hp_rect.y, 4.0, hp_rect.h);
+        let ox_rect = Rect::new(right_cursor, bar_y, 4.0, bar_h);
         draw_flat_panel(ox_rect, SURFACE_0, BORDER_SUBTLE);
         let fill_h = ((ox_rect.h - 2.0) * o).round().clamp(0.0, ox_rect.h - 2.0);
         if fill_h > 0.0 {
@@ -3621,25 +3695,6 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
                 ox_col,
             );
         }
-        right_cursor = ox_rect.right() + 4.0;
-    }
-
-    // Subtle compact boost pill directly beside HP/oxygen bar when energy drink is active.
-    let boost = game.player.inventory.treatment.boost;
-    if boost > 0 {
-        let btxt = format!("+{}s", boost.div_ceil(60));
-        let bsc = 0.58;
-        let bw = width(&btxt, bsc);
-        let br = Rect::new(right_cursor, hp_rect.y + 1.0, (bw + 6.0).round(), 10.0);
-        draw_flat_panel(br, with_alpha(SURFACE_1, 0.90), BORDER_SUBTLE);
-        let bth = crate::pixel_text::height(&btxt, bsc);
-        label(
-            &btxt,
-            (br.x + 3.0).round(),
-            (br.y + (br.h - bth) * 0.5).round(),
-            bsc,
-            SEMANTIC_OK,
-        );
     }
 
     // Teammate mini HP bars stacked upward above Player HP bar:

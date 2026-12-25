@@ -224,11 +224,11 @@ impl Actions {
                                 lang.text("Already at full health", "生命已满，无需用药")
                             }
                             MedBlock::KitLimit => lang.text(
-                                "First aid requires HP below 70%",
-                                "生命低于 70% 才能使用急救包",
+                                "Bandage/First aid cap at 70% — use Energy Drink",
+                                "绷带与急救包最高补至 70%，请用能量饮料回满",
                             ),
                             MedBlock::Boosted => {
-                                lang.text("Energy drink still active", "能量饮料仍在生效")
+                                lang.text("Boost bar is full", "能量条已满")
                             }
                         });
                         return None;

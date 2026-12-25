@@ -88,11 +88,15 @@ impl Medicine {
     pub(crate) fn blocked(self, hp: f32, max_hp: f32, boost: u16) -> Option<MedBlock> {
         if hp <= 0. {
             Some(MedBlock::Dead)
-        } else if hp >= max_hp {
-            Some(MedBlock::Full)
-        } else if self == Self::Kit && hp >= max_hp * 0.7 {
-            Some(MedBlock::KitLimit)
-        } else if self == Self::Drink && boost > 0 {
+        } else if matches!(self, Self::Bandage | Self::Kit) {
+            if hp >= max_hp {
+                Some(MedBlock::Full)
+            } else if hp >= max_hp * Treatment::HEAL_CAP_RATIO {
+                Some(MedBlock::KitLimit)
+            } else {
+                None
+            }
+        } else if self == Self::Drink && boost >= Treatment::BOOST_MAX {
             Some(MedBlock::Boosted)
         } else {
             None
@@ -114,12 +118,13 @@ impl Medicine {
     pub fn localized_effect(self, language: Language) -> String {
         let b = crate::balance::combat_balance();
         match self {
-            Self::Bandage => format!("+{} HP", b.bandage_hp),
+            Self::Bandage => format!(
+                "+{} ({})",
+                b.bandage_hp,
+                language.text("cap 70%", "上限70%")
+            ),
             Self::Kit => language.text("To 70%", "补至70%").into(),
-            Self::Drink => {
-                let sec = language.text("s", "秒");
-                format!("+{}/{sec} ×{}{sec}", b.drink_rate, b.drink_duration)
-            }
+            Self::Drink => language.text("+40% Boost (to 100%)", "+40%能量 · 回满加速").into(),
         }
     }
 }
@@ -127,6 +132,52 @@ impl Medicine {
 pub struct Treatment {
     pub using: Option<(u32, Medicine, u16, u16)>,
     pub boost: u16,
+}
+
+impl Treatment {
+    /// Full PUBG-style energy bar capacity (0..=10_000 maps to 0.0%..=100.0%).
+    pub const BOOST_MAX: u16 = 10_000;
+    /// One energy drink fills 40% of the boost bar (exact PUBG Energy Drink gain).
+    pub const DRINK_BOOST_GAIN: u16 = 4_000;
+    /// Bandages and First Aid Kits can only restore HP up to 70% of max HP.
+    pub const HEAL_CAP_RATIO: f32 = 0.70;
+
+    pub fn boost_fraction(&self) -> f32 {
+        (f32::from(self.boost) / f32::from(Self::BOOST_MAX)).clamp(0.0, 1.0)
+    }
+
+    /// PUBG 4-stage boost tiers:
+    /// - Tier 1 (0..=20%): 0.5x regen
+    /// - Tier 2 (20..=60%): 1.0x regen
+    /// - Tier 3 (60..=90%): 1.5x regen + 2.5% move speed
+    /// - Tier 4 (90..=100%): 2.0x regen + 6.2% move speed
+    pub fn boost_tier(&self) -> u8 {
+        match self.boost {
+            0 => 0,
+            1..=2_000 => 1,
+            2_001..=6_000 => 2,
+            6_001..=9_000 => 3,
+            _ => 4,
+        }
+    }
+
+    pub fn boost_regen_multiplier(&self) -> f32 {
+        match self.boost_tier() {
+            0 => 0.0,
+            1 => 0.5,
+            2 => 1.0,
+            3 => 1.5,
+            _ => 2.0,
+        }
+    }
+
+    pub fn boost_speed_scale(&self) -> f32 {
+        match self.boost_tier() {
+            3 => 1.025,
+            4 => 1.062,
+            _ => 1.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -757,15 +808,22 @@ impl PlayerInventory {
         let b = crate::balance::combat_balance();
         let t = &mut self.treatment;
         if t.boost > 0 {
-            t.boost -= 1;
-            if t.boost % 60 == 0 {
-                *hp = (*hp + b.drink_rate).min(max_hp);
-            }
+            let regen_per_sec = b.drink_rate * t.boost_regen_multiplier();
+            *hp = (*hp + regen_per_sec / 60.0).min(max_hp);
+            let drain = (f32::from(Treatment::DRINK_BOOST_GAIN)
+                / (b.drink_duration.max(5.0) * 60.0))
+                .round()
+                .max(1.0) as u16;
+            t.boost = t.boost.saturating_sub(drain);
         }
         let Some((id, m, left, total)) = t.using.take() else {
             return;
         };
-        if interrupt || *hp >= max_hp || m == Medicine::Kit && *hp >= max_hp * 0.7 {
+        let cap70 = max_hp * Treatment::HEAL_CAP_RATIO;
+        if interrupt
+            || (matches!(m, Medicine::Bandage | Medicine::Kit) && *hp >= cap70)
+            || (m == Medicine::Drink && t.boost >= Treatment::BOOST_MAX)
+        {
             return;
         }
         let Some(i) = self
@@ -786,9 +844,14 @@ impl PlayerInventory {
             }
         }
         match m {
-            Medicine::Bandage => *hp = (*hp + b.bandage_hp).min(max_hp),
-            Medicine::Kit => *hp = max_hp * 0.7,
-            Medicine::Drink => t.boost = (b.drink_duration * 60.) as u16,
+            Medicine::Bandage => *hp = (*hp + b.bandage_hp).min(cap70),
+            Medicine::Kit => *hp = (*hp).max(cap70),
+            Medicine::Drink => {
+                t.boost = t
+                    .boost
+                    .saturating_add(Treatment::DRINK_BOOST_GAIN)
+                    .min(Treatment::BOOST_MAX);
+            }
         }
     }
 }
@@ -797,26 +860,59 @@ impl PlayerInventory {
 fn valley_medical_limits() {
     use Medicine::*;
     let mut inv = PlayerInventory::new();
-    for m in [Kit, Bandage, Drink] {
-        assert_eq!(inv.add_item(InvItemKind::Med(m, 2)), None);
-    }
+    assert_eq!(inv.add_item(InvItemKind::Med(Kit, 2)), None);
+    assert_eq!(inv.add_item(InvItemKind::Med(Bandage, 3)), None);
+    assert_eq!(inv.add_item(InvItemKind::Med(Drink, 4)), None);
+
+    // Both Kit and Bandage cap at 70% HP.
     let mut hp = 70.;
     assert!(!inv.start_med(1, Kit, hp));
+    assert!(!inv.start_med(2, Bandage, hp));
     assert!(!inv.start_med(2, Bandage, 100.));
+
+    // Bandage near cap clamps cleanly to 70 HP.
+    let mut near = 65.;
+    assert!(inv.start_med(2, Bandage, near));
+    for _ in 0..300 {
+        inv.tick_med(&mut near, false);
+    }
+    assert!((near - 70.).abs() < 0.01);
+
+    // Energy drink works at 70% AND stacks up to 100% PUBG boost bar (40% -> 80% -> 100%).
     assert!(inv.start_med(3, Drink, hp));
-    for _ in 0..240 {
+    for _ in 0..300 {
         inv.tick_med(&mut hp, false);
     }
-    assert!(!inv.start_med(3, Drink, hp));
-    assert!(inv.start_med(2, Bandage, hp));
-    inv.tick_med(&mut hp, true);
-    assert!(inv.treatment.using.is_none());
-    for _ in 0..1900 {
+    assert!(inv.treatment.boost > 2_000 && inv.treatment.boost <= 4_000);
+    assert_eq!(inv.treatment.boost_tier(), 2);
+
+    // Stack a second drink to enter Tier 3 (+2.5% move speed).
+    assert!(inv.start_med(3, Drink, hp));
+    for _ in 0..300 {
+        inv.tick_med(&mut hp, false);
+    }
+    assert!(inv.treatment.boost_tier() >= 3);
+    assert!(inv.treatment.boost_speed_scale() > 1.02);
+
+    // Stack a third drink to hit full 100% boost bar (Tier 4, +6.2% move speed).
+    assert!(inv.start_med(3, Drink, hp));
+    for _ in 0..300 {
+        inv.tick_med(&mut hp, false);
+    }
+    assert_eq!(inv.treatment.boost_tier(), 4);
+    assert!((inv.treatment.boost_speed_scale() - 1.062).abs() < 0.001);
+
+    // Let boost tick until full HP 100 and eventually drain to 0.
+    for _ in 0..6000 {
         inv.tick_med(&mut hp, false);
     }
     assert_eq!(hp, 100.);
-    assert_eq!(inv.used_capacity(), 25);
-    assert!(inv.start_med(1, Kit, 30.));
-    inv.tick_med(&mut hp, false);
-    assert_eq!(inv.used_capacity(), 25);
+    assert_eq!(inv.treatment.boost, 0);
+
+    // Energy drink can also be used at 100% HP (PUBG pre-boost), blocked only when bar is full.
+    assert!(inv.start_med(3, Drink, 100.));
+    inv.tick_med(&mut hp, true);
+    assert!(inv.treatment.using.is_none());
+    inv.treatment.boost = Treatment::BOOST_MAX;
+    assert_eq!(Drink.blocked(100., 100., inv.treatment.boost), Some(MedBlock::Boosted));
 }

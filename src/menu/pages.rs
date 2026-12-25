@@ -771,10 +771,10 @@ fn guide_notes(lang: Language) -> [(&'static str, &'static str); 5] {
             ),
         ),
         (
-            lang.text("STEALTH, WATER & MEDS", "草丛隐蔽、潜水与快捷用药"),
+            lang.text("STEALTH, WATER & MEDS", "草丛隐蔽、潜水与药品机制"),
             lang.text(
-                "Stay still 2s in tall grass to conceal; hold C in deep water to dive (watch O2).\nPress 5 Bandage / 6 First Aid / 7 Drink (slow-walk OK; fire/swap interrupts).",
-                "高草丛静止 2 秒隐蔽；深水按住 C 潜入水底避弹（注意氧气，仅可用副武器）。\n5 绷带 / 6 急救包 / 7 饮料：用药可慢走，开火或切枪会立刻打断。",
+                "Stay still 2s in grass to conceal; hold C in deep water to dive (watch O2).\n5 Bandage / 6 First Aid cap at 70% HP; 7 Energy Drink stacks PUBG boost to 100%.",
+                "高草丛静止 2 秒隐蔽；深水按住 C 潜入水底避弹（注意氧气，仅可用副武器）。\n5 绷带 / 6 急救包最高补至 70% 血；7 能量饮料叠加四段能量条回满血并加速。",
             ),
         ),
         (
