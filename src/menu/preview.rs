@@ -1,7 +1,9 @@
 use super::codex_stats::{self, Row};
 use super::widgets::{
-    AQUA, BORDER_DIM, BORDER_GOLD, ButtonStyle, GOLD, IVORY, MUTED, UiHoverTracker, UiInput,
-    rpg_button,
+    ACCENT_GOLD, ACCENT_GOLD_HI, BORDER_ACTIVE, BORDER_SUBTLE, ButtonStyle, SEMANTIC_DANGER,
+    SEMANTIC_DANGER_BG, SEMANTIC_OK, SURFACE_0, SURFACE_1, SURFACE_2, SURFACE_HOVER,
+    TEXT_DISABLED, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, UiHoverTracker, UiInput,
+    draw_flat_panel, rpg_button, with_alpha,
 };
 use crate::{
     attachments::{AttachmentKind, AttachmentSlot, WeaponAttachments},
@@ -47,7 +49,7 @@ fn enabled(slot: AttachmentSlot, allowed: u16) -> bool {
 fn cell(detail: Rect, slot: AttachmentSlot) -> Rect {
     let i = slot.display_index();
     Rect::new(
-        detail.right() - 123. + (i % 2) as f32 * 60.,
+        detail.x + 181. + (i % 2) as f32 * 68.,
         detail.y + 5. + (i / 2) as f32 * 24.,
         22.,
         22.,
@@ -62,8 +64,9 @@ struct Picker {
 
 impl Picker {
     fn new(detail: Rect, slot: AttachmentSlot, allowed: u16) -> Self {
-        // Place picker over the upper weapon preview box so all stat comparison bars stay unobstructed.
-        let bounds = Rect::new(detail.x + 6., detail.y + 6., 180., 66.);
+        // Place picker inside the right-side mod bay beside the weapon preview so
+        // BOTH the weapon visual preview AND all stat comparison bars stay fully visible.
+        let bounds = Rect::new(detail.x + 178., detail.y + 4., 138., 74.);
         let items = || {
             AttachmentKind::category(slot)
                 .filter(|a| allowed & a.bit() != 0)
@@ -71,12 +74,12 @@ impl Picker {
                 .chain([None])
         };
         let count = items().count();
-        let step = 38.0f32.min((bounds.w - 10.) / count.max(1) as f32);
+        let step = 32.0f32.min((bounds.w - 10.) / count.max(1) as f32);
         let options = items()
             .enumerate()
             .map(|(i, a)| {
                 let x = bounds.center().x - (count as f32 * step - 4.) / 2. + i as f32 * step;
-                (a, Rect::new(x, bounds.y + 18., (step - 4.).min(32.), 30.))
+                (a, Rect::new(x, bounds.y + 15., (step - 4.).min(28.), 26.))
             })
             .collect();
         Self {
@@ -237,7 +240,7 @@ impl Preview {
 impl Frame {
     fn art(&self) -> Rect {
         let d = self.detail;
-        Rect::new(d.x + 5., d.y + 4., d.w - 134., 72.)
+        Rect::new(d.x + 5., d.y + 4., 169., 74.)
     }
 
     pub(super) fn rows(
@@ -293,7 +296,7 @@ impl Frame {
             WHITE,
         );
         let d = self.detail;
-        fit(name, d.x + 8., d.y + 88., 96., 1.03, GOLD);
+        fit(name, d.x + 8., d.y + 88., 96., 1.03, ACCENT_GOLD);
         let count = self.kit.slots.iter().flatten().count();
         let slots = AttachmentSlot::ALL
             .into_iter()
@@ -302,36 +305,18 @@ impl Frame {
         let summary = if slots == 0 {
             lang.text("ALL SLOTS OFF", "配件槽全部关闭").to_owned()
         } else {
-            format!("{}  {count} / {slots}", lang.text("EQUIPPED", "已装配件"))
+            format!("{} {count}/{slots}", lang.text("MODS", "已装"))
         };
-        fit(&summary, d.x + 109., d.y + 88., 86., 0.72, IVORY);
-        let key = if rows.iter().any(|r| r.better.is_some()) {
-            lang.text("Kit", "装配")
-        } else {
-            lang.text("Kit = stock", "装配无变化")
-        };
-        for (x, t, c) in [
-            (d.x + 202., lang.text("Stock", "原厂"), GOLD),
-            (d.x + 249., key, AQUA),
+        fit(&summary, d.x + 109., d.y + 88., 78., 0.72, TEXT_PRIMARY);
+        for (x, t, c, w) in [
+            (d.x + 194., lang.text("Stock", "原厂"), ACCENT_GOLD, 28.),
+            (d.x + 234., lang.text("Gain", "提升"), SEMANTIC_OK, 26.),
+            (d.x + 272., lang.text("Loss", "削弱"), SEMANTIC_DANGER, 28.),
         ] {
-            draw_rectangle(x, d.y + 87., 7., 1.7, c);
-            fit(
-                t,
-                x + 10.,
-                d.y + 88.,
-                if x > d.x + 240. { 52. } else { 34. },
-                0.6,
-                c,
-            );
+            draw_rectangle(x, d.y + 87., 7., 2., c);
+            fit(t, x + 9., d.y + 88., w, 0.62, c);
         }
-        draw_line(
-            d.x + 7.,
-            d.y + 99.,
-            d.right() - 7.,
-            d.y + 99.,
-            1.,
-            BORDER_DIM,
-        );
+        draw_rectangle(d.x + 7., d.y + 99., d.w - 14., 1., BORDER_SUBTLE);
         for (i, row) in rows.iter().enumerate() {
             let x = d.x + 8. + (i % 2) as f32 * 155.;
             let y = d.y + 102. + (i / 2) as f32 * 18.;
@@ -355,73 +340,75 @@ impl Frame {
             );
             sfx = sfx.or(action.1);
         }
-        for slot in AttachmentSlot::ALL {
-            let r = cell(d, slot);
-            let on = enabled(slot, self.allowed);
-            let installed = self.kit.get(slot);
-            let hot = self.popup.is_none() && r.contains(ui.pointer);
-            let focus = self.popup.as_ref().is_some_and(|m| m.slot == slot);
-            if hot {
-                hint = if !on {
-                    lang.text("OFF", "已关闭")
-                } else {
-                    installed.map_or(slot.label(lang), |a| a.name(lang))
-                };
-                if on {
-                    sfx = sfx.or(hover.mark_hover(540 + slot.index() as u64));
-                }
-            }
-            let border = if !on {
-                Color::new(0.45, 0.24, 0.24, 0.85)
-            } else if focus || hot {
-                GOLD
-            } else if installed.is_some() {
-                color_u8!(102, 198, 228, 255)
-            } else {
-                color_u8!(44, 56, 72, 185)
-            };
-            let bg = if on {
-                color_u8!(14, 20, 28, 210)
-            } else {
-                color_u8!(18, 12, 16, 220)
-            };
-            draw_rectangle(r.x, r.y, r.w, r.h, bg);
-            draw_rectangle_lines(r.x, r.y, r.w, r.h, 1., border);
-            if let Some(a) = installed {
-                gear.draw_attachment(a, r.center(), r.size() - vec2(2., 2.), WHITE);
-            } else {
-                let mark = if on { slot.short_label(lang) } else { "x" };
-                let scale = if on { 0.91 } else { 1.12 };
-                label(
-                    mark,
-                    r.center().x - width(mark, scale) / 2.,
-                    r.center().y - height(mark, scale) / 2.,
-                    scale,
-                    if on {
-                        MUTED
+        if self.popup.is_none() {
+            for slot in AttachmentSlot::ALL {
+                let r = cell(d, slot);
+                let on = enabled(slot, self.allowed);
+                let installed = self.kit.get(slot);
+                let hot = r.contains(ui.pointer);
+                if hot {
+                    hint = if !on {
+                        lang.text("OFF", "已关闭")
                     } else {
-                        color_u8!(210, 100, 100, 255)
+                        installed.map_or(slot.label(lang), |a| a.name(lang))
+                    };
+                    if on {
+                        sfx = sfx.or(hover.mark_hover(540 + slot.index() as u64));
+                    }
+                }
+                let border = if !on {
+                    with_alpha(BORDER_SUBTLE, 0.45)
+                } else if hot {
+                    ACCENT_GOLD_HI
+                } else if installed.is_some() {
+                    ACCENT_GOLD
+                } else {
+                    BORDER_SUBTLE
+                };
+                let bg = if !on {
+                    with_alpha(SURFACE_0, 0.55)
+                } else if hot {
+                    SURFACE_HOVER
+                } else if installed.is_some() {
+                    SURFACE_2
+                } else {
+                    SURFACE_0
+                };
+                draw_flat_panel(r, bg, border);
+                if let Some(a) = installed {
+                    gear.draw_attachment(a, r.center(), r.size() - vec2(2., 2.), WHITE);
+                } else {
+                    let mark = if on { slot.short_label(lang) } else { "-" };
+                    let scale = if on { 0.88 } else { 0.95 };
+                    label(
+                        mark,
+                        (r.center().x - width(mark, scale) / 2.).round(),
+                        (r.center().y - height(mark, scale) / 2.).round(),
+                        scale,
+                        if on {
+                            TEXT_MUTED
+                        } else {
+                            with_alpha(TEXT_DISABLED, 0.7)
+                        },
+                    );
+                }
+                fit(
+                    slot.label(lang),
+                    r.right() + 3.,
+                    r.center().y,
+                    38.,
+                    0.76,
+                    if !on {
+                        TEXT_DISABLED
+                    } else if hot || installed.is_some() {
+                        ACCENT_GOLD
+                    } else {
+                        TEXT_PRIMARY
                     },
                 );
             }
-            fit(
-                slot.label(lang),
-                r.right() + 3.,
-                r.center().y,
-                32.,
-                0.76,
-                if !on {
-                    MUTED
-                } else if focus {
-                    GOLD
-                } else if installed.is_some() {
-                    AQUA
-                } else {
-                    IVORY
-                },
-            );
+            fit(hint, toggle.x - 126., toggle.y + 10., 116., 1., TEXT_MUTED);
         }
-        fit(hint, toggle.x - 126., toggle.y + 10., 116., 1., MUTED);
         if let Some(picker) = &self.popup {
             picker.draw(lang, gear, self.kit, popup_pointer);
         }
@@ -432,67 +419,103 @@ impl Frame {
 impl Picker {
     fn draw(&self, lang: Language, gear: &GearSprites, kit: WeaponAttachments, pointer: Vec2) {
         let b = self.bounds;
-        draw_rectangle(b.x + 2., b.y + 2., b.w, b.h, color_u8!(0, 0, 0, 150));
-        draw_rectangle(b.x, b.y, b.w, b.h, color_u8!(22, 32, 47, 255));
-        draw_rectangle_lines(b.x, b.y, b.w, b.h, 1., BORDER_GOLD);
+        draw_flat_panel(b, SURFACE_1, ACCENT_GOLD);
         let mut title = self.slot.label(lang);
+        let mut hovered_item: Option<Option<AttachmentKind>> = None;
         for &(item, r) in &self.options {
             let selected = kit.get(self.slot) == item;
             let hot = r.contains(pointer);
             if hot {
-                title = item.map_or(lang.text("NONE", "不装"), |a| a.name(lang));
+                hovered_item = Some(item);
+                title = item.map_or(lang.text("UNEQUIP", "卸下配件"), |a| a.name(lang));
             }
-            draw_rectangle(
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                if selected {
-                    color_u8!(24, 76, 82, 255)
+            let is_unequip = item.is_none();
+            let fill = if is_unequip {
+                if hot {
+                    color_u8!(88, 34, 40, 252)
                 } else {
-                    color_u8!(12, 19, 28, 255)
-                },
-            );
-            draw_rectangle_lines(
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                if selected { 2. } else { 1. },
-                if selected {
-                    GOLD
-                } else if hot {
-                    AQUA
-                } else {
-                    BORDER_DIM
-                },
-            );
-            if let Some(a) = item {
-                gear.draw_attachment(a, r.center(), vec2(26., 26.), WHITE);
-            } else {
-                let c = r.center();
-                let red = color_u8!(199, 57, 65, 255);
-                draw_rectangle(c.x - 10., c.y - 7., 20., 14., red);
-                draw_rectangle(c.x - 7., c.y - 10., 14., 20., red);
-                for x in [-7., 7.] {
-                    for y in [-7., 7.] {
-                        draw_circle(c.x + x, c.y + y, 2.5, red);
-                    }
+                    SEMANTIC_DANGER_BG
                 }
-                draw_line(c.x - 5., c.y + 5., c.x + 5., c.y - 5., 2.2, WHITE);
-            }
-            let tag = item.map_or(lang.text("NONE", "卸下"), |a| a.short_name(lang));
-            let tc = if hot {
-                AQUA
             } else if selected {
-                GOLD
+                SURFACE_2
+            } else if hot {
+                SURFACE_HOVER
             } else {
-                IVORY
+                SURFACE_0
             };
-            let s = ((r.w + 4.) / width(tag, 1.).max(1.)).min(0.68);
-            label(tag, r.center().x - width(tag, s) * 0.5, r.bottom() + 2., s, tc);
+            let border = if is_unequip {
+                if hot {
+                    SEMANTIC_DANGER
+                } else {
+                    with_alpha(SEMANTIC_DANGER, 0.72)
+                }
+            } else if selected {
+                ACCENT_GOLD
+            } else if hot {
+                ACCENT_GOLD_HI
+            } else {
+                BORDER_SUBTLE
+            };
+            draw_flat_panel(r, fill, border);
+            if let Some(a) = item {
+                gear.draw_attachment(a, r.center(), vec2(22., 22.), WHITE);
+            } else {
+                draw_pixel_unequip_icon(r.center(), if hot { TEXT_PRIMARY } else { SEMANTIC_DANGER });
+            }
+            let tag = item.map_or(lang.text("OFF", "卸下"), |a| a.short_name(lang));
+            let tc = if is_unequip && hot {
+                SEMANTIC_DANGER
+            } else if hot || selected {
+                ACCENT_GOLD
+            } else {
+                TEXT_SECONDARY
+            };
+            let s = ((r.w + 4.) / width(tag, 1.).max(1.)).min(0.64);
+            label(
+                tag,
+                (r.center().x - width(tag, s) * 0.5).round(),
+                (r.bottom() + 2.).round(),
+                s,
+                tc,
+            );
         }
-        fit(title, b.x + 7., b.y + 9., b.w - 14., 0.92, GOLD);
+        fit(title, b.x + 6., b.y + 8., b.w - 12., 0.86, ACCENT_GOLD);
+
+        // Bottom 1-line real stat hint strip inside picker.
+        let hint_bar = Rect::new(b.x + 1., b.bottom() - 16., b.w - 2., 15.);
+        draw_rectangle(hint_bar.x, hint_bar.y, hint_bar.w, hint_bar.h, SURFACE_0);
+        draw_rectangle(hint_bar.x, hint_bar.y, hint_bar.w, 1., BORDER_SUBTLE);
+        let active_item = hovered_item.unwrap_or_else(|| kit.get(self.slot));
+        let (stat_line, stat_col) = match (hovered_item, active_item) {
+            (Some(None), _) => (
+                lang.text("REMOVE EQUIPPED MOD", "卸下当前槽位配件"),
+                SEMANTIC_DANGER,
+            ),
+            (_, Some(a)) => (a.stat_hint(lang), SEMANTIC_OK),
+            _ => (
+                lang.text("HOVER TO PREVIEW", "悬停预览属性变化"),
+                TEXT_MUTED,
+            ),
+        };
+        fit(
+            stat_line,
+            hint_bar.x + 4.,
+            hint_bar.y + 8.,
+            hint_bar.w - 8.,
+            0.66,
+            stat_col,
+        );
+    }
+}
+
+/// Crisp pixel-art dark-red unequip cross icon snapped to integer pixels.
+fn draw_pixel_unequip_icon(center: Vec2, color: Color) {
+    let cx = center.x.round() - 1.0;
+    let cy = center.y.round() - 1.0;
+    for i in -3i32..=3 {
+        let fi = i as f32;
+        draw_rectangle(cx + fi, cy + fi, 2.0, 2.0, color);
+        draw_rectangle(cx + fi, cy - fi, 2.0, 2.0, color);
     }
 }
 
@@ -502,42 +525,54 @@ pub(super) fn fit(text: &str, x: f32, cy: f32, limit: f32, max: f32, color: Colo
 }
 
 pub(super) fn lightbox(r: Rect) {
-    use super::widgets::*;
-    draw_vgrad_rect(r, color_u8!(12, 27, 40, 255), color_u8!(29, 56, 70, 255));
-    for i in 0..16 {
-        let t = 1. - i as f32 / 17.;
-        draw_ellipse(
-            r.center().x,
-            r.center().y,
-            r.w * t * 0.49,
-            r.h * t * 0.49,
-            0.,
-            color_u8!(127, 226, 222, 10),
-        );
-    }
-    draw_accent_divider(r.x + 9., r.bottom() - 5., r.w - 18., with_alpha(AQUA, 0.35));
-    draw_corner_ticks(r, 4., with_alpha(GOLD, 0.64));
+    draw_flat_panel(r, SURFACE_0, BORDER_SUBTLE);
+    draw_rectangle(
+        (r.x + 8.).round(),
+        (r.bottom() - 4.).round(),
+        (r.w - 16.).max(0.).round(),
+        1.,
+        with_alpha(BORDER_ACTIVE, 0.55),
+    );
 }
 pub(super) fn draw_row(row: &Row, r: Rect) {
     let mut r = r;
     if let Some((base, current, scale)) = row.gauge {
-        let span = scale.max(base).max(current);
-        for (y, v, c) in [
-            (r.bottom() - 4.5, base, GOLD),
-            (r.bottom() - 2., current, AQUA),
-        ] {
-            draw_rectangle(r.x, y, r.w, 1.45, BORDER_DIM);
-            draw_rectangle(r.x, y, r.w * v.max(0.) / span, 1.45, c);
+        let span = scale.max(base).max(current).max(1.0);
+        let gy = (r.bottom() - 4.0).round();
+        let gw = r.w.round();
+        draw_rectangle(r.x.round(), gy, gw, 3.0, SURFACE_0);
+        let base_w = (gw * (base.max(0.) / span)).round().min(gw);
+        let cur_w = (gw * (current.max(0.) / span)).round().min(gw);
+        match row.better {
+            Some(good) if cur_w > base_w => {
+                if base_w > 0.0 {
+                    draw_rectangle(r.x.round(), gy, base_w, 3.0, ACCENT_GOLD);
+                }
+                let seg_col = if good { SEMANTIC_OK } else { SEMANTIC_DANGER };
+                draw_rectangle(r.x.round() + base_w, gy, cur_w - base_w, 3.0, seg_col);
+            }
+            Some(good) if cur_w < base_w => {
+                if cur_w > 0.0 {
+                    draw_rectangle(r.x.round(), gy, cur_w, 3.0, ACCENT_GOLD);
+                }
+                let seg_col = if good { SEMANTIC_OK } else { SEMANTIC_DANGER };
+                draw_rectangle(r.x.round() + cur_w, gy, base_w - cur_w, 3.0, seg_col);
+            }
+            _ => {
+                if base_w > 0.0 {
+                    draw_rectangle(r.x.round(), gy, base_w, 3.0, with_alpha(ACCENT_GOLD, 0.88));
+                }
+            }
         }
         r.h -= 5.;
     }
     let color = match row.better {
-        Some(true) => AQUA,
-        Some(false) => color_u8!(255, 147, 123, 255),
-        None => IVORY,
+        Some(true) => SEMANTIC_OK,
+        Some(false) => SEMANTIC_DANGER,
+        None => TEXT_PRIMARY,
     };
     let split = width(row.title, 0.78).min(r.w * 0.4) + 5.;
-    fit(row.title, r.x, r.center().y, split - 5., 0.78, MUTED);
+    fit(row.title, r.x, r.center().y, split - 5., 0.78, TEXT_SECONDARY);
     let s = ((r.w - split) / width(&row.value, 1.).max(1.)).min(0.82);
     label(
         &row.value,
@@ -889,6 +924,13 @@ mod tests {
                     .unwrap()
                     .1;
                 assert!(
+                    picker.bounds.x >= f.art().right()
+                        && picker.bounds.bottom() <= f.detail.y + 99.,
+                    "picker {:?} must not overlap weapon preview {:?} or stat rows",
+                    picker.bounds,
+                    f.art()
+                );
+                assert!(
                     picker.bounds.right() < f.detail.right()
                         && picker.bounds.bottom() < f.detail.bottom()
                 );
@@ -913,6 +955,9 @@ mod tests {
                         })
                         .sum::<f32>();
                     assert!(size < picker.bounds.w - 14.);
+                    for c in a.stat_hint(lang).chars() {
+                        assert_ne!(font.lookup_glyph_index(c), 0, "{c}");
+                    }
                 }
                 for screen in [vec2(360., 640.), vec2(640., 360.), vec2(1280., 720.)] {
                     let (origin, scale) = crate::client_app::fit_viewport(

@@ -115,15 +115,20 @@ pub fn activate(game: &mut Game, nav: bool, i: usize, open: &mut bool) -> bool {
     moved
 }
 fn chip(r: Rect, s: &str, c: Color, p: Vec2) {
-    draw_vgrad_rect(r, if r.contains(p) { EDGE } else { PANEL }, INK);
-    draw_hairline_rect(r, c);
-    let scale = ((r.w - 6.) / width(s, 1.).max(1.)).min(if r.h > 20. { 0.95 } else { 0.69 });
+    let hover = r.contains(p);
+    draw_flat_panel(
+        r,
+        if hover { SURFACE_HOVER } else { SURFACE_2 },
+        if hover { c } else { BORDER_SUBTLE },
+    );
+    let scale = ((r.w - 6.) / width(s, 1.).max(1.)).min(if r.h > 20. { 0.90 } else { 0.68 });
+    let th = crate::pixel_text::height(s, scale);
     label(
         s,
-        r.x + (r.w - width(s, scale)) * 0.5,
-        r.y + r.h * 0.5 - 4.,
+        (r.x + (r.w - width(s, scale)) * 0.5).round(),
+        (r.y + (r.h - th) * 0.5).round(),
         scale,
-        c,
+        if hover { TEXT_PRIMARY } else { c },
     );
 }
 pub(super) fn seen(game: &Game, pos: Vec2) -> bool {
@@ -159,9 +164,9 @@ fn plan(game: &Game, map: bool) {
         r.w,
         r.h,
         if map {
-            WELL_BG
+            SURFACE_0
         } else {
-            with_alpha(WELL_BG, 0.78)
+            with_alpha(SURFACE_0, 0.78)
         },
     );
     for i in 0..5 {
@@ -249,11 +254,10 @@ fn plan(game: &Game, map: bool) {
     }
     let p = at(game.player.pos);
     let tip = p + game.player.aim * 6.;
-    draw_line(p.x, p.y, tip.x, tip.y, 1.5, IVORY);
-    draw_circle(p.x, p.y, 3., INK);
-    draw_circle(p.x, p.y, 2., AQUA);
-    draw_hairline_rect(r, BORDER_GOLD);
-    draw_corner_ticks(r, 3., GOLD);
+    draw_line(p.x, p.y, tip.x, tip.y, 1.5, TEXT_PRIMARY);
+    draw_circle(p.x, p.y, 3., SURFACE_0);
+    draw_circle(p.x, p.y, 2., ACCENT_GOLD);
+    draw_hairline_rect(r, BORDER_SUBTLE);
     atlas::marks(b, r.point(), r.w, None);
     if map {
         atlas::clip(None);
@@ -262,28 +266,28 @@ fn plan(game: &Game, map: bool) {
 }
 pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView) {
     if map {
-        rect(0., 0., WIDTH, HEIGHT, color_u8!(5, 12, 20, 239));
+        rect(0., 0., WIDTH, HEIGHT, color_u8!(10, 14, 20, 238));
         plan(game, true);
-        label("区域传送", 13., 18., 0.86, GOLD);
+        label("区域传送", 13., 18., 0.84, ACCENT_GOLD);
         for i in 0..5 {
             chip(nav(i, false), NAMES[i], COLORS[i], p);
         }
-        label(NAMES[d.room], 344., 18., 0.86, COLORS[d.room]);
+        label(NAMES[d.room], 344., 18., 0.84, COLORS[d.room]);
         for (i, s) in choices(d).iter().enumerate() {
             chip(option(i), s, COLORS[d.room], p);
         }
-        label("训练辅助", 344., 164., 0.8, GOLD);
+        label("训练辅助", 344., 164., 0.78, ACCENT_GOLD);
         for (i, on, name) in [(6, d.ammo, "无限子弹"), (7, d.throws, "无限投掷物")] {
             let r = option(i);
             chip(
                 r,
                 &format!("{}   {}", name, if on { "开" } else { "关" }),
-                if on { AQUA } else { IVORY },
+                if on { ACCENT_GOLD } else { TEXT_SECONDARY },
                 p,
             );
         }
         if d.room != 0 {
-            center_label("按地图键设置  ·  点击区域直达", 248., 0.72, IVORY);
+            center_label("按地图键设置  ·  点击区域直达", 248., 0.72, TEXT_SECONDARY);
         }
         return;
     }

@@ -3,6 +3,11 @@ use crate::attachments::{AttachmentKind, AttachmentSlot};
 use crate::balance::{BalanceField, CombatBalance, combat_balance};
 use crate::gun_settings::{Field, FireMode, Gun, GunSettings, Tuning};
 use crate::localization::Language;
+use crate::menu::widgets::{
+    ACCENT_GOLD, ACCENT_GOLD_HI, ACCENT_GOLD_PRESS, BG_SCRIM, BORDER_ACTIVE, BORDER_SUBTLE,
+    SEMANTIC_DANGER, SEMANTIC_DANGER_BG, SEMANTIC_DANGER_HOVER, SURFACE_0, SURFACE_1, SURFACE_2,
+    SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, draw_flat_panel, with_alpha,
+};
 use crate::pixel_text::{height, label, width};
 use crate::training::{TargetField, TargetSettings};
 use crate::weapon::WeaponKind;
@@ -12,15 +17,6 @@ use crate::weapon_settings::{
     WeaponProfiles,
 };
 use macroquad::prelude::*;
-
-const PANEL: Color = color_u8!(21, 29, 42, 255);
-const INK: Color = color_u8!(11, 15, 24, 255);
-const EDGE: Color = color_u8!(48, 64, 78, 255);
-const MUTED: Color = color_u8!(142, 165, 176, 255);
-const IVORY: Color = color_u8!(237, 233, 215, 255);
-const AQUA: Color = color_u8!(117, 224, 205, 255);
-const GOLD: Color = color_u8!(255, 201, 124, 255);
-const CORAL: Color = color_u8!(251, 119, 122, 255);
 
 const RESUME: Rect = Rect::new(158.0, 99.0, 164.0, 20.0);
 const DEVELOPER: Rect = Rect::new(158.0, 125.0, 164.0, 20.0);
@@ -1590,11 +1586,11 @@ impl Menu {
         if !self.open() {
             return;
         }
-        draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, color_u8!(7, 11, 19, 185));
+        draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, BG_SCRIM);
         let tr = |en, zh| self.language.text(en, zh);
         if matches!(self.page, Page::Language) {
             surface(Rect::new(140.0, 73.0, 200.0, 129.0));
-            centered(tr("LANGUAGE", "界面语言"), 240.0, 88.0, 1.0, IVORY);
+            centered(tr("LANGUAGE", "界面语言"), 240.0, 88.0, 1.0, TEXT_PRIMARY);
             button(
                 CHINESE,
                 "简体中文",
@@ -1613,7 +1609,7 @@ impl Menu {
                     240.0,
                     159.0,
                     1.0,
-                    GOLD,
+                    SEMANTIC_DANGER,
                 );
             }
             button(LANGUAGE_BACK, tr("BACK", "返回"), pointer, false);
@@ -1621,9 +1617,9 @@ impl Menu {
         }
         if !self.developer() {
             surface(Rect::new(140.0, 66.0, 200.0, 186.0));
-            centered(tr("PAUSED", "已暂停"), 240.0, 80.0, 1.0, IVORY);
+            centered(tr("PAUSED", "已暂停"), 240.0, 80.0, 1.0, TEXT_PRIMARY);
             button(RESUME, tr("RESUME", "继续游戏"), pointer, false);
-            button(DEVELOPER, tr("DEVELOPER MODE", "开发者模式"), pointer, true);
+            hero_button(DEVELOPER, tr("DEVELOPER MODE", "开发者模式"), pointer);
             button(LANGUAGE, "语言 / LANGUAGE", pointer, false);
             button(
                 HOME,
@@ -1641,18 +1637,16 @@ impl Menu {
                 158.,
                 235.,
                 1.,
-                IVORY,
+                TEXT_PRIMARY,
             );
-            draw_rectangle(VOLUME.x, VOLUME.y + 5., VOLUME.w, 4., EDGE);
-            let fill = VOLUME.w * f32::from(volume) / 100.;
-            draw_rectangle(VOLUME.x, VOLUME.y + 5., fill, 4., AQUA);
-            draw_rectangle(
-                (VOLUME.x + fill - 1.).clamp(VOLUME.x, VOLUME.right() - 2.),
-                VOLUME.y + 2.,
-                2.,
-                10.,
-                IVORY,
-            );
+            let vol_track = Rect::new(VOLUME.x, VOLUME.y + 5., VOLUME.w, 4.);
+            draw_flat_panel(vol_track, SURFACE_0, BORDER_SUBTLE);
+            let fill = ((VOLUME.w - 2.) * f32::from(volume) / 100.).round();
+            if fill > 0. {
+                draw_rectangle(VOLUME.x + 1., VOLUME.y + 6., fill, 2., ACCENT_GOLD);
+            }
+            let knob_x = (VOLUME.x + (VOLUME.w - 4.) * f32::from(volume) / 100.).round();
+            draw_flat_panel(Rect::new(knob_x, VOLUME.y + 2., 4., 10.), TEXT_PRIMARY, ACCENT_GOLD);
             return;
         }
 
@@ -1663,7 +1657,7 @@ impl Menu {
             tr("DEVELOPER MODE", "开发者模式")
         };
         if let Some(d)=&self.guards{d.draw(pointer,self.language);return}
-        label(heading,24.,27.,0.75,IVORY);
+        label(heading, 24., 27., 0.75, TEXT_PRIMARY);
         if self.developer(){button(crate::guard_editor::TAB,tr("Guards","河谷布防"),pointer,false);}
         draw_dev_toggle(
             DEV_OPT_SOUND_WAVES,
@@ -1686,21 +1680,7 @@ impl Menu {
 
         if !self.from_console {
             // Region 1: Category bar box (Weapon categories + scrollable System tabs)
-            draw_rectangle(
-                REGION1_RECT.x,
-                REGION1_RECT.y,
-                REGION1_RECT.w,
-                REGION1_RECT.h,
-                INK,
-            );
-            draw_rectangle_lines(
-                REGION1_RECT.x,
-                REGION1_RECT.y,
-                REGION1_RECT.w,
-                REGION1_RECT.h,
-                1.0,
-                EDGE,
-            );
+            draw_flat_panel(REGION1_RECT, SURFACE_0, BORDER_SUBTLE);
             for index in 0..Self::total_categories() {
                 let r = self.category_button(index);
                 if r.x >= REGION1_RECT.x - 1.0 && r.right() <= REGION1_RECT.right() + 1.0 {
@@ -1709,7 +1689,7 @@ impl Menu {
                     } else {
                         SystemTab::ALL[index - CATEGORIES.len()].label(self.language)
                     };
-                    button(r, tab_label, pointer, self.category == index);
+                    tab_button(r, tab_label, pointer, self.category == index);
                 }
             }
             draw_h_scrollbar(
@@ -1724,7 +1704,7 @@ impl Menu {
             );
 
             if let Some(sys_tab) = self.system_tab() {
-                draw_line(150.0, 66.0, 150.0, 218.0, 1.0, EDGE);
+                draw_line(150.0, 66.0, 150.0, 218.0, 1.0, BORDER_SUBTLE);
                 for (idx, &grp) in sys_tab.groups().iter().enumerate() {
                     let cell = self.system_group_button(idx);
                     if cell.y < SYSTEM_GROUPS_RECT.y - 1.0
@@ -1739,7 +1719,7 @@ impl Menu {
                     156.0,
                     70.0,
                     1.05,
-                    AQUA,
+                    ACCENT_GOLD,
                 );
                 let hint_right = tr("WHEEL TO SWITCH TABS", "顶部栏可滚轮/拖动滑动");
                 label(
@@ -1747,9 +1727,9 @@ impl Menu {
                     454.0 - width(hint_right, 0.8),
                     71.5,
                     0.8,
-                    MUTED,
+                    TEXT_SECONDARY,
                 );
-                draw_line(154.0, 84.0, 456.0, 84.0, 1.0, EDGE);
+                draw_line(154.0, 84.0, 456.0, 84.0, 1.0, BORDER_SUBTLE);
                 draw_v_scrollbar(
                     Rect::new(REGION4_VIEW.right() - 2.0, REGION4_VIEW.y, 2.0, REGION4_VIEW.h),
                     self.scroll_detail,
@@ -1757,8 +1737,8 @@ impl Menu {
                 );
             } else {
                 // Dividers separating Regions 2 / 3 / 4
-                draw_line(80.0, 66.0, 80.0, 218.0, 1.0, EDGE);
-                draw_line(150.0, 66.0, 150.0, 218.0, 1.0, EDGE);
+                draw_line(80.0, 66.0, 80.0, 218.0, 1.0, BORDER_SUBTLE);
+                draw_line(150.0, 66.0, 150.0, 218.0, 1.0, BORDER_SUBTLE);
 
                 // Region 2: Bare weapon icons (51x23 cards + scrollbar)
                 for (index, &weapon) in CATEGORIES[self.category].2.iter().enumerate() {
@@ -1766,17 +1746,19 @@ impl Menu {
                     if cell.y < REGION2_RECT.y - 1.0 || cell.bottom() > REGION2_RECT.bottom() + 1.0 {
                         continue;
                     }
-                    surface(cell);
-                    if weapon == self.weapon || cell.contains(pointer) {
-                        draw_rectangle_lines(
-                            cell.x,
-                            cell.y,
-                            cell.w,
-                            cell.h,
-                            1.0,
-                            if weapon == self.weapon { AQUA } else { GOLD },
-                        );
-                    }
+                    let selected = weapon == self.weapon;
+                    let hovered = cell.contains(pointer);
+                    draw_flat_panel(
+                        cell,
+                        if selected || hovered { SURFACE_HOVER } else { SURFACE_2 },
+                        if selected {
+                            ACCENT_GOLD
+                        } else if hovered {
+                            BORDER_ACTIVE
+                        } else {
+                            BORDER_SUBTLE
+                        },
+                    );
                     weapons.draw_selector(weapon, cell);
                 }
                 draw_v_scrollbar(
@@ -1806,7 +1788,7 @@ impl Menu {
                             tx,
                             (cell.y + (cell.h - height(text, sc)) * 0.5).round(),
                             sc,
-                            if active { INK } else { IVORY },
+                            if active { ACCENT_GOLD } else { TEXT_PRIMARY },
                         );
                     } else {
                         button(cell, sec.label(self.weapon, self.language), pointer, active);
@@ -1824,7 +1806,7 @@ impl Menu {
                     155.0,
                     71.0,
                     0.9,
-                    IVORY,
+                    TEXT_SECONDARY,
                 );
                 let current = self.profiles.name(self.weapon, self.language);
                 if let Some(edit) = self
@@ -1833,9 +1815,9 @@ impl Menu {
                     .filter(|edit| edit.field == Setting::Name)
                 {
                     let value = format!("{}_", edit.input);
-                    button(REGION4_NAME_RECT, &value, pointer, true);
+                    input_cell(REGION4_NAME_RECT, &value, pointer, true);
                 } else {
-                    button(REGION4_NAME_RECT, current, pointer, false);
+                    input_cell(REGION4_NAME_RECT, current, pointer, false);
                 }
 
                 // Region 4 Main Scrollable Body
@@ -1870,7 +1852,7 @@ impl Menu {
                 158.,
                 182.,
                 0.9,
-                AQUA,
+                ACCENT_GOLD,
             );
         }
         // Shared field parameter rows (Target console OR Region 4 parameters/sound/modes/spread/melee/system)
@@ -1933,7 +1915,7 @@ impl Menu {
                 origin.x,
                 origin.y + ((cell.h - height(title, sc)) * 0.5).round(),
                 sc,
-                IVORY,
+                TEXT_PRIMARY,
             );
             button(minus, "-", pointer, false);
             button(plus, "+", pointer, false);
@@ -1948,7 +1930,7 @@ impl Menu {
                         .to_owned()
                 }
             };
-            button(cell, &value, pointer, edit.is_some());
+            input_cell(cell, &value, pointer, edit.is_some());
         }
 
         if self.from_console {
@@ -1957,7 +1939,7 @@ impl Menu {
                 28.0,
                 160.0,
                 1.0,
-                IVORY,
+                TEXT_SECONDARY,
             );
         }
 
@@ -2031,12 +2013,17 @@ impl Menu {
         };
         let notice_text = range_hint.as_deref().unwrap_or(notice_text);
         let scale = (294. / width(notice_text, 1.).max(1.)).min(0.9);
+        let notice_col = if !self.notice.is_empty() || range_hint.is_some() {
+            ACCENT_GOLD
+        } else {
+            TEXT_SECONDARY
+        };
         label(
             notice_text,
             if self.from_console { 28.0 } else { 155.0 },
             207.0,
             scale,
-            AQUA,
+            notice_col,
         );
 
         // Region 5 Bottom Buttons
@@ -2046,25 +2033,23 @@ impl Menu {
             button(RULES, tr("Rules", "对局规则"), pointer, false);
         }
         if !self.from_console && self.system_tab().is_some() {
-            button(
+            danger_button(
                 WEAPON_DEFAULTS,
                 tr("Reset all", "全部恢复默认"),
                 pointer,
-                false,
             );
-            button(DEFAULTS, tr("Reset tab", "本页恢复默认"), pointer, false);
+            danger_button(DEFAULTS, tr("Reset tab", "本页恢复默认"), pointer);
         } else if !self.from_console && self.gun().is_some() {
-            button(
+            danger_button(
                 WEAPON_DEFAULTS,
                 tr("Reset weapon", "整把恢复默认"),
                 pointer,
-                false,
             );
-            button(DEFAULTS, tr("Reset tab", "本页恢复默认"), pointer, false);
+            danger_button(DEFAULTS, tr("Reset tab", "本页恢复默认"), pointer);
         } else {
-            button(DEFAULTS, tr("DEFAULTS", "恢复默认"), pointer, false);
+            danger_button(DEFAULTS, tr("DEFAULTS", "恢复默认"), pointer);
         }
-        button(APPLY, tr("APPLY", "应用并保存"), pointer, true);
+        hero_button(APPLY, tr("APPLY", "应用并保存"), pointer);
     }
 
     fn draw_region4_body(&self, pointer: Vec2) {
@@ -2075,42 +2060,42 @@ impl Menu {
                     return;
                 };
                 let settings = self.gun_settings(gun);
-                surface(PLOT);
+                draw_flat_panel(PLOT, SURFACE_0, BORDER_SUBTLE);
                 for row in 0..=2 {
                     let y = PLOT.y + row as f32 * PLOT.h * 0.5;
-                    draw_line(PLOT.x, y, PLOT.right(), y, 1., EDGE);
-                    label(&format!("{}%", 100 - 50 * row), 156.0, y - 4.0, 0.78, IVORY);
+                    draw_line(PLOT.x, y, PLOT.right(), y, 1., BORDER_SUBTLE);
+                    label(&format!("{}%", 100 - 50 * row), 156.0, y - 4.0, 0.78, TEXT_SECONDARY);
                 }
                 let curve = settings.curve;
                 let mut prev = plot_point(curve.points[0]);
                 for px in 1..=PLOT.w as usize {
                     let x = px as f32 / PLOT.w;
                     let next = plot_point(vec2(x, curve.sample(x)));
-                    draw_line(prev.x, prev.y, next.x, next.y, 1.4, AQUA);
+                    draw_line(prev.x, prev.y, next.x, next.y, 1.5, ACCENT_GOLD);
                     prev = next;
                 }
                 for (i, p) in curve.points.into_iter().enumerate() {
                     let at = plot_point(p);
-                    draw_circle(at.x, at.y, 3.4, INK);
+                    draw_circle(at.x, at.y, 3.4, SURFACE_0);
                     draw_circle(
                         at.x,
                         at.y,
                         2.4,
                         if self.dragged == Some(i) || at.distance(pointer) < 5. {
-                            GOLD
+                            ACCENT_GOLD_HI
                         } else {
-                            IVORY
+                            TEXT_PRIMARY
                         },
                     );
                 }
-                label("0", PLOT.x, PLOT.bottom() + 3., 0.85, IVORY);
+                label("0", PLOT.x, PLOT.bottom() + 3., 0.85, TEXT_SECONDARY);
                 let end = format!("{} {}", tr("RANGE", "射程"), settings[Field::Range]);
                 label(
                     &end,
                     PLOT.right() - width(&end, 0.85),
                     PLOT.bottom() + 3.,
                     0.85,
-                    IVORY,
+                    TEXT_SECONDARY,
                 );
                 if let Some(i) = self.dragged {
                     let p = curve.points[i];
@@ -2122,7 +2107,7 @@ impl Menu {
                         p.y * 100.,
                         p.y * settings[Field::Damage]
                     );
-                    label(&value, PLOT.x, PLOT.bottom() + 16.0, 0.88, GOLD);
+                    label(&value, PLOT.x, PLOT.bottom() + 16.0, 0.88, ACCENT_GOLD);
                 }
             }
             Section::Modes => {
@@ -2146,8 +2131,8 @@ impl Menu {
                         cell.x + 22.0,
                         cell.y + 3.0,
                         mode,
-                        if checked { INK } else { IVORY },
-                        if checked { AQUA } else { INK },
+                        if checked { ACCENT_GOLD } else { TEXT_SECONDARY },
+                        if checked { SURFACE_HOVER } else { SURFACE_0 },
                     );
                     checkbox(cell.x + 4.0, cell.y + 3.5, checked);
                     if checked {
@@ -2164,7 +2149,7 @@ impl Menu {
                             cell.x + 56.0,
                             cell.y + 4.0,
                             0.85,
-                            if checked { INK } else { AQUA },
+                            if checked { ACCENT_GOLD } else { TEXT_SECONDARY },
                         );
                     }
                 }
@@ -2177,7 +2162,7 @@ impl Menu {
                         158.0,
                         REGION4_VIEW.y + 38.0,
                         0.95,
-                        CORAL,
+                        SEMANTIC_DANGER,
                     );
                 }
             }
@@ -2188,15 +2173,15 @@ impl Menu {
                         158.0,
                         REGION4_VIEW.y + 24.0,
                         0.95,
-                        GOLD,
+                        ACCENT_GOLD,
                     );
                 }
             }
             Section::Sound => {
                 // Visual acoustic propagation gauges below each slider
                 for (idx, (val, max_val, col)) in [
-                    (self.profiles.attack_sound(self.weapon), MAX_ATTACK_SOUND, CORAL),
-                    (self.profiles.reload_sound(self.weapon), MAX_RELOAD_SOUND, GOLD),
+                    (self.profiles.attack_sound(self.weapon), MAX_ATTACK_SOUND, SEMANTIC_DANGER),
+                    (self.profiles.reload_sound(self.weapon), MAX_RELOAD_SOUND, ACCENT_GOLD),
                 ]
                 .into_iter()
                 .enumerate()
@@ -2204,12 +2189,13 @@ impl Menu {
                     let bar_y = REGION4_VIEW.y + 26.0 + idx as f32 * 40.0 - self.scroll_detail;
                     if bar_y >= REGION4_VIEW.y && bar_y + 6.0 <= REGION4_VIEW.bottom() {
                         let bar = Rect::new(158.0, bar_y, 286.0, 5.0);
-                        draw_rectangle(bar.x, bar.y, bar.w, bar.h, INK);
-                        let fill_w = (bar.w * (val / max_val).clamp(0.0, 1.0)).round();
-                        draw_rectangle(bar.x, bar.y, fill_w, bar.h, col);
-                        draw_rectangle_lines(bar.x, bar.y, bar.w, bar.h, 1.0, EDGE);
+                        draw_flat_panel(bar, SURFACE_0, BORDER_SUBTLE);
+                        let fill_w = ((bar.w - 2.0) * (val / max_val).clamp(0.0, 1.0)).round();
+                        if fill_w > 0.0 {
+                            draw_rectangle(bar.x + 1.0, bar.y + 1.0, fill_w, bar.h - 2.0, col);
+                        }
                         let hint = format!("{:.0} / {:.0} px", val, max_val);
-                        label(&hint, 344.0, bar_y - 17.0, 0.85, MUTED);
+                        label(&hint, 344.0, bar_y - 17.0, 0.85, TEXT_SECONDARY);
                     }
                 }
             }
@@ -2233,7 +2219,7 @@ impl Menu {
                         160.,
                         120.,
                         1.,
-                        AQUA,
+                        ACCENT_GOLD,
                     );
                     button(
                         Self::part_cell(6),
@@ -2242,7 +2228,7 @@ impl Menu {
                         bits == 0,
                     );
                     button(Self::part_cell(7), tr("CANCEL", "取消"), pointer, false);
-                    button(Self::part_cell(8), tr("APPLY", "应用选择"), pointer, true);
+                    hero_button(Self::part_cell(8), tr("APPLY", "应用选择"), pointer);
                     return;
                 }
                 let title_y = REGION4_VIEW.y + 5.0 - self.scroll_detail;
@@ -2255,7 +2241,7 @@ impl Menu {
                         160.0,
                         title_y,
                         0.92,
-                        IVORY,
+                        TEXT_PRIMARY,
                     );
                 }
                 for slot in AttachmentSlot::ALL {
@@ -2274,20 +2260,29 @@ impl Menu {
                     let open = self.profiles.attachment_slot_enabled(self.weapon, slot);
                     let hovered = cell.contains(pointer);
                     let border = if hovered {
-                        GOLD
+                        BORDER_ACTIVE
                     } else if open {
-                        AQUA
+                        ACCENT_GOLD
                     } else {
-                        CORAL
+                        SEMANTIC_DANGER
                     };
-                    draw_rectangle(cell.x, cell.y, cell.w, cell.h, if open { EDGE } else { INK });
-                    draw_rectangle_lines(cell.x, cell.y, cell.w, cell.h, 1.0, border);
+                    draw_flat_panel(
+                        cell,
+                        if hovered {
+                            SURFACE_HOVER
+                        } else if open {
+                            SURFACE_2
+                        } else {
+                            SURFACE_0
+                        },
+                        border,
+                    );
                     centered(
                         slot.label(self.language),
                         cell.x + cell.w * 0.5,
                         cell.y + 6.0,
                         0.95,
-                        if open { IVORY } else { MUTED },
+                        if open { TEXT_PRIMARY } else { TEXT_MUTED },
                     );
                     centered(
                         if open {
@@ -2298,7 +2293,7 @@ impl Menu {
                         cell.x + cell.w * 0.5,
                         cell.y + 21.0,
                         0.82,
-                        if open { AQUA } else { CORAL },
+                        if open { ACCENT_GOLD } else { SEMANTIC_DANGER },
                     );
                 }
             }
@@ -2311,24 +2306,24 @@ fn draw_v_scrollbar(track: Rect, scroll: f32, max_scroll: f32) {
     if max_scroll <= 0.5 {
         return;
     }
-    draw_rectangle(track.x, track.y, track.w, track.h, INK);
+    draw_flat_panel(track, SURFACE_0, BORDER_SUBTLE);
     let view_ratio = (track.h / (track.h + max_scroll)).clamp(0.18, 1.0);
     let thumb_h = (track.h * view_ratio).max(8.0);
     let pos_ratio = (scroll / max_scroll).clamp(0.0, 1.0);
     let thumb_y = track.y + (track.h - thumb_h) * pos_ratio;
-    draw_rectangle(track.x, thumb_y, track.w, thumb_h, AQUA);
+    draw_rectangle(track.x, thumb_y, track.w, thumb_h, with_alpha(ACCENT_GOLD, 0.82));
 }
 
 fn draw_h_scrollbar(track: Rect, scroll: f32, max_scroll: f32) {
     if max_scroll <= 0.5 {
         return;
     }
-    draw_rectangle(track.x, track.y, track.w, track.h, INK);
+    draw_flat_panel(track, SURFACE_0, BORDER_SUBTLE);
     let view_ratio = (track.w / (track.w + max_scroll)).clamp(0.18, 1.0);
     let thumb_w = (track.w * view_ratio).max(12.0);
     let pos_ratio = (scroll / max_scroll).clamp(0.0, 1.0);
     let thumb_x = track.x + (track.w - thumb_w) * pos_ratio;
-    draw_rectangle(thumb_x, track.y, thumb_w, track.h, AQUA);
+    draw_rectangle(thumb_x, track.y, thumb_w, track.h, with_alpha(ACCENT_GOLD, 0.82));
 }
 
 fn handling_fields(gun: Gun) -> &'static [Field] {
@@ -2374,25 +2369,35 @@ fn plot_point(p: Vec2) -> Vec2 {
 }
 
 fn checkbox(x: f32, y: f32, checked: bool) {
-    draw_rectangle(x, y, 11.0, 11.0, INK);
-    draw_rectangle_lines(x, y, 11.0, 11.0, 1.0, AQUA);
+    draw_flat_panel(
+        Rect::new(x, y, 11.0, 11.0),
+        SURFACE_0,
+        if checked { ACCENT_GOLD } else { BORDER_ACTIVE },
+    );
     if checked {
-        draw_line(x + 2.0, y + 5.0, x + 5.0, y + 8.0, 1.0, AQUA);
-        draw_line(x + 5.0, y + 8.0, x + 9.0, y + 2.0, 1.0, AQUA);
+        draw_line(x + 2.0, y + 5.0, x + 5.0, y + 8.0, 1.0, ACCENT_GOLD);
+        draw_line(x + 5.0, y + 8.0, x + 9.0, y + 2.0, 1.0, ACCENT_GOLD);
     }
 }
 
 fn draw_dev_toggle(rect: Rect, text: &str, pointer: Vec2, checked: bool) {
     let hovered = rect.contains(pointer);
     let border = if hovered {
-        GOLD
+        BORDER_ACTIVE
     } else if checked {
-        AQUA
+        ACCENT_GOLD
     } else {
-        EDGE
+        BORDER_SUBTLE
     };
-    draw_rectangle(rect.x, rect.y, rect.w, rect.h, INK);
-    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, border);
+    draw_flat_panel(
+        rect,
+        if hovered || checked {
+            SURFACE_HOVER
+        } else {
+            SURFACE_0
+        },
+        border,
+    );
     checkbox(rect.x + 2.0, rect.y + 2.0, checked);
     let tx = rect.x + 16.0;
     let max_w = (rect.w - 19.0).max(8.0);
@@ -2402,32 +2407,32 @@ fn draw_dev_toggle(rect: Rect, text: &str, pointer: Vec2, checked: bool) {
         tx,
         (rect.y + (rect.h - height(text, sc)) * 0.5).round(),
         sc,
-        if checked { AQUA } else { IVORY },
+        if checked { ACCENT_GOLD } else { TEXT_SECONDARY },
     );
 }
 
 fn surface(rect: Rect) {
-    draw_rectangle(rect.x, rect.y, rect.w, rect.h, PANEL);
-    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, EDGE);
+    draw_flat_panel(rect, SURFACE_1, BORDER_SUBTLE);
 }
 
 fn button(rect: Rect, name: &str, pointer: Vec2, active: bool) {
     let hovered = rect.contains(pointer);
-    let color = if hovered {
-        GOLD
-    } else if active {
-        AQUA
+    let pressed = hovered && is_mouse_button_down(MouseButton::Left);
+    let fill = if pressed {
+        SURFACE_1
+    } else if active || hovered {
+        SURFACE_HOVER
     } else {
-        EDGE
+        SURFACE_2
     };
-    draw_rectangle(
-        rect.x,
-        rect.y,
-        rect.w,
-        rect.h,
-        if active { color } else { INK },
-    );
-    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, color);
+    let border = if active {
+        ACCENT_GOLD
+    } else if hovered {
+        BORDER_ACTIVE
+    } else {
+        BORDER_SUBTLE
+    };
+    draw_flat_panel(rect, fill, border);
     if !name.is_empty() {
         let scale = ((rect.w - 4.0) / width(name, 1.0).max(1.0)).min(1.0);
         centered(
@@ -2435,7 +2440,117 @@ fn button(rect: Rect, name: &str, pointer: Vec2, active: bool) {
             rect.x + rect.w * 0.5,
             rect.y + (rect.h - height(name, scale)) * 0.5,
             scale,
-            if active { INK } else { IVORY },
+            if active { ACCENT_GOLD } else { TEXT_PRIMARY },
+        );
+    }
+}
+
+fn tab_button(rect: Rect, name: &str, pointer: Vec2, active: bool) {
+    let hovered = rect.contains(pointer);
+    if active {
+        draw_flat_panel(rect, SURFACE_2, BORDER_ACTIVE);
+        draw_rectangle(
+            rect.x + 1.0,
+            rect.bottom() - 2.0,
+            (rect.w - 2.0).max(0.0),
+            2.0,
+            ACCENT_GOLD,
+        );
+    } else if hovered {
+        draw_rectangle(rect.x, rect.y, rect.w, rect.h, SURFACE_HOVER);
+    }
+    if !name.is_empty() {
+        let scale = ((rect.w - 4.0) / width(name, 1.0).max(1.0)).min(1.0);
+        centered(
+            name,
+            rect.x + rect.w * 0.5,
+            rect.y + (rect.h - height(name, scale)) * 0.5,
+            scale,
+            if active || hovered {
+                TEXT_PRIMARY
+            } else {
+                TEXT_SECONDARY
+            },
+        );
+    }
+}
+
+fn input_cell(rect: Rect, value: &str, pointer: Vec2, editing: bool) {
+    let hovered = rect.contains(pointer);
+    draw_flat_panel(
+        rect,
+        SURFACE_0,
+        if editing {
+            ACCENT_GOLD
+        } else if hovered {
+            BORDER_ACTIVE
+        } else {
+            BORDER_SUBTLE
+        },
+    );
+    if !value.is_empty() {
+        let scale = ((rect.w - 4.0) / width(value, 1.0).max(1.0)).min(1.0);
+        centered(
+            value,
+            rect.x + rect.w * 0.5,
+            rect.y + (rect.h - height(value, scale)) * 0.5,
+            scale,
+            if editing { ACCENT_GOLD } else { TEXT_PRIMARY },
+        );
+    }
+}
+
+fn danger_button(rect: Rect, name: &str, pointer: Vec2) {
+    let hovered = rect.contains(pointer);
+    let pressed = hovered && is_mouse_button_down(MouseButton::Left);
+    let fill = if pressed {
+        color_u8!(46, 20, 24, 248)
+    } else if hovered {
+        SEMANTIC_DANGER_HOVER
+    } else {
+        SEMANTIC_DANGER_BG
+    };
+    let border = if hovered {
+        SEMANTIC_DANGER
+    } else {
+        with_alpha(SEMANTIC_DANGER, 0.72)
+    };
+    draw_flat_panel(rect, fill, border);
+    if !name.is_empty() {
+        let scale = ((rect.w - 4.0) / width(name, 1.0).max(1.0)).min(1.0);
+        centered(
+            name,
+            rect.x + rect.w * 0.5,
+            rect.y + (rect.h - height(name, scale)) * 0.5,
+            scale,
+            if hovered {
+                TEXT_PRIMARY
+            } else {
+                color_u8!(236, 176, 176, 255)
+            },
+        );
+    }
+}
+
+fn hero_button(rect: Rect, name: &str, pointer: Vec2) {
+    let hovered = rect.contains(pointer);
+    let pressed = hovered && is_mouse_button_down(MouseButton::Left);
+    let fill = if pressed {
+        ACCENT_GOLD_PRESS
+    } else if hovered {
+        ACCENT_GOLD_HI
+    } else {
+        ACCENT_GOLD
+    };
+    draw_flat_panel(rect, fill, fill);
+    if !name.is_empty() {
+        let scale = ((rect.w - 4.0) / width(name, 1.0).max(1.0)).min(1.0);
+        centered(
+            name,
+            rect.x + rect.w * 0.5,
+            rect.y + (rect.h - height(name, scale)) * 0.5,
+            scale,
+            SURFACE_0,
         );
     }
 }

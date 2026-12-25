@@ -24,9 +24,11 @@ use crate::{
     menu::{
         config::{AppSettings, BindAction},
         widgets::{
-            AQUA, BORDER_GOLD, ButtonStyle, CORAL, GOLD, HAIRLINE, IVORY, MUTED, UiHoverTracker,
-            draw_accent_divider, draw_hairline_rect,
-            draw_vgrad_rect, rpg_button, with_alpha,
+            ACCENT_GOLD, AQUA, BORDER_ACTIVE, BORDER_GOLD, BORDER_SUBTLE, ButtonStyle, CORAL, GOLD,
+            HAIRLINE, IVORY, MUTED, SEMANTIC_DANGER, SURFACE_0, SURFACE_1, SURFACE_2,
+            SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, UiHoverTracker,
+            draw_accent_divider, draw_flat_panel, draw_hairline_rect, rpg_button, rpg_scrollbar,
+            with_alpha,
         },
     },
     net::{
@@ -93,7 +95,6 @@ enum TextField {
     None,
     LanAddr,
     ServerAddr,
-    Nickname,
     RoomCode,
 }
 
@@ -1517,14 +1518,12 @@ impl OnlineController {
         let target = match self.editing {
             TextField::LanAddr => &mut self.lan.as_mut().unwrap().input,
             TextField::ServerAddr => &mut self.server_addr_text,
-            TextField::Nickname => &mut self.nickname_text,
             TextField::RoomCode => &mut self.room_code_text,
             TextField::None => return,
         };
         let max_len = match self.editing {
             TextField::LanAddr => 21,
             TextField::ServerAddr => 36,
-            TextField::Nickname => 16,
             TextField::RoomCode => if local{4}else{6},
             TextField::None => 0,
         };
@@ -1543,7 +1542,6 @@ impl OnlineController {
                             target.push(ch);
                         }
                         TextField::ServerAddr if ch.is_ascii_graphic() => target.push(ch),
-                        TextField::Nickname if !ch.is_control() => target.push(ch),
                         _ => {}
                     }
                 }
@@ -1573,7 +1571,6 @@ impl OnlineController {
                             target.push(ch);
                         }
                     }
-                    TextField::Nickname => target.push(ch),
                     TextField::None => {}
                 }
             }
@@ -1647,19 +1644,16 @@ impl OnlineController {
                     self.loading_match = Some(init.match_id);
                 }
                 set_camera(canvas_camera);
-                clear_background(color_u8!(9, 14, 22, 255));
-                label_shadow(
-                    if remote.is_some() {
-                        "正在初始化地图…"
-                    } else {
-                        "正在同步房主配置…"
-                    },
-                    157.,
-                    119.,
-                    0.85,
-                    GOLD,
-                );
-                draw_rectangle(157., 145., 82. + 58. * (now * 5.).sin(), 2., GOLD);
+                clear_background(SURFACE_0);
+                let msg = if remote.is_some() {
+                    "正在初始化地图…"
+                } else {
+                    "正在同步房主配置…"
+                };
+                draw_flat_panel(Rect::new(142., 106., 196., 54.), SURFACE_1, BORDER_SUBTLE);
+                label_shadow(msg, 158., 118., 0.85, ACCENT_GOLD);
+                draw_rectangle(158., 142., 164., 3., SURFACE_0);
+                draw_rectangle(158., 142., (82. + 58. * (now * 5.).sin()).clamp(12., 164.), 3., ACCENT_GOLD);
                 self.hover.end_frame();
                 return OnlineOutcome::Stay;
             }
@@ -1753,7 +1747,7 @@ impl OnlineController {
         pointer: Vec2,
         now: f32,
         lang: Language,
-        hero: &HeroArt,
+        _hero: &HeroArt,
         audio: &mut GameAudio,
     ) -> OnlineOutcome {
         let click = is_mouse_button_pressed(MouseButton::Left);
@@ -1812,17 +1806,15 @@ impl OnlineController {
         if hit_back {
             return OnlineOutcome::ExitToMainMenu;
         }
-        let lx=302.;let lw=160.;
-        // Server input
-        label(lang.text("Server (UDP)","服务器地址 (UDP)"), lx, panel.y + 37.0, 0.58, MUTED);
-        let srv_box = Rect::new(lx, panel.y + 47.0, lw - 44.0, 16.0);
-        let nick_box = Rect::new(lx, panel.y + 76.0, lw, 16.0);
-        let code_box = Rect::new(lx, panel.y + 204.0, 96.0, 18.0);
+        let lx = 302.;
+        let lw = 160.;
+        // Server input (duplicate nickname & skin picker removed — configured in Lobby/Hero!)
+        label(lang.text("Server (UDP)", "服务器地址 (UDP)"), lx, panel.y + 40.0, 0.58, TEXT_SECONDARY);
+        let srv_box = Rect::new(lx, panel.y + 52.0, lw - 44.0, 18.0);
+        let code_box = Rect::new(lx, panel.y + 92.0, 96.0, 19.0);
         if click {
             if srv_box.contains(pointer) {
                 self.editing = TextField::ServerAddr;
-            } else if nick_box.contains(pointer) {
-                self.editing = TextField::Nickname;
             } else if code_box.contains(pointer) {
                 self.editing = TextField::RoomCode;
             } else {
@@ -1830,52 +1822,54 @@ impl OnlineController {
             }
         }
         draw_text_input_box(srv_box, &self.server_addr_text, self.editing == TextField::ServerAddr, now);
-        let conn_btn = Rect::new(srv_box.right() + 4.0, srv_box.y, 40.0, 16.0);
-        let (hit_conn, _) = rpg_button(conn_btn, lang.text("Connect","连接"), ButtonStyle::Primary, false, pointer, click, &mut self.hover, 9002);
+        let conn_btn = Rect::new(srv_box.right() + 4.0, srv_box.y, 40.0, 18.0);
+        let (hit_conn, _) = rpg_button(conn_btn, lang.text("Connect", "连接"), ButtonStyle::Primary, false, pointer, click, &mut self.hover, 9002);
         if hit_conn {
             self.editing = TextField::None;
             self.reconnect();
             audio.play_ui_sfx(UiSfx::Click, now);
         }
 
-        // Nickname input
-        label(lang.text("Nickname","我的昵称"), lx, panel.y + 65.0, 0.58, MUTED);
-        draw_text_input_box(nick_box, &self.nickname_text, self.editing == TextField::Nickname, now);
+        draw_accent_divider(lx, panel.y + 77.0, lw, BORDER_SUBTLE);
 
-        // Skin preview card
-        let skin_card = Rect::new(lx, panel.y + 98.0, lw, 56.0);
-        draw_vgrad_rect(skin_card, color_u8!(18, 27, 42, 230), color_u8!(12, 18, 30, 240));
-        draw_hairline_rect(skin_card, HAIRLINE);
-        hero.draw_skin(
-            self.selected_skin,
-            &self.preview_anim,
-            vec2(skin_card.x + 28.0, skin_card.bottom() - 8.0),
+        // Join by room code
+        label(lang.text("Quick join · 4 characters", "快速加入 · 四位房号"), lx, panel.y + 82.0, 0.58, TEXT_SECONDARY);
+        draw_text_input_box(code_box, &self.room_code_text, self.editing == TextField::RoomCode, now);
+        let join_r = Rect::new(code_box.right() + 6.0, code_box.y, lw - 102.0, 19.0);
+        let (hit_join, sfx) = rpg_button(
+            join_r,
+            lang.text("JOIN", "加入房间"),
+            if busy || self.client.is_none() || self.room_code_text.trim().is_empty() { ButtonStyle::Disabled } else { ButtonStyle::Primary },
             false,
-            WHITE,
+            pointer,
+            click,
+            &mut self.hover,
+            9006,
         );
-        label(lang.text("Hero","出战形象"), skin_card.x + 56.0, skin_card.y + 6.0, 0.56, MUTED);
-        label_shadow(
-            self.selected_skin.label(lang),
-            skin_card.x + 56.0,
-            skin_card.y + 18.0,
-            (99./width(self.selected_skin.label(lang),1.)).min(0.62),
-            IVORY,
+        if let Some(s) = sfx {
+            audio.play_ui_sfx(s, now);
+        }
+        if hit_join && !busy && !self.room_code_text.trim().is_empty() {
+            self.editing = TextField::None;
+            let code = sanitize_room_code(&self.room_code_text);
+            let nick = sanitize_nickname(&self.nickname_text);
+            let skin = skin_to_u8(self.selected_skin);
+            if let Some(c) = self.client.as_mut() {
+                c.join_room(code, nick, skin);
+            }
+        }
+
+        draw_accent_divider(lx, panel.y + 121.0, lw, BORDER_SUBTLE);
+        label(
+            lang.text("Profile & skin live in Hero tab", "昵称与形象请在「角色」页签修改"),
+            lx,
+            panel.y + 129.0,
+            0.54,
+            TEXT_MUTED,
         );
-        let prev_s = Rect::new(skin_card.x + 56.0, skin_card.y + 34.0, 26.0, 15.0);
-        let next_s = Rect::new(skin_card.x + 86.0, skin_card.y + 34.0, 26.0, 15.0);
-        let (hp, _) = rpg_button(prev_s, "<", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9003);
-        let (hn, _) = rpg_button(next_s, ">", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9004);
-        if hp {
-            self.selected_skin = self.selected_skin.prev();
-            audio.play_ui_sfx(UiSfx::Click, now);
-        }
-        if hn {
-            self.selected_skin = self.selected_skin.next();
-            audio.play_ui_sfx(UiSfx::Click, now);
-        }
 
         // Create room button
-        let create_r = Rect::new(lx, panel.y + 162.0, lw, 24.0);
+        let create_r = Rect::new(lx, panel.y + 206.0, lw, 26.0);
         let (hit_create, sfx) = rpg_button(
             create_r,
             lang.text("CREATE ROOM", "创建开黑房间"),
@@ -1897,33 +1891,6 @@ impl OnlineController {
             let cfg = self.room_config;
             if let Some(c) = self.client.as_mut() {
                 c.create_room(nick, skin, cfg);
-            }
-        }
-
-        // Join by room code
-        label(lang.text("Quick join · 4 characters","快速加入 · 四位房号"), lx, panel.y + 193.0, 0.58, MUTED);
-        draw_text_input_box(code_box, &self.room_code_text, self.editing == TextField::RoomCode, now);
-        let join_r = Rect::new(code_box.right() + 6.0, code_box.y, lw - 102.0, 18.0);
-        let (hit_join, sfx) = rpg_button(
-            join_r,
-            lang.text("JOIN", "加入房间"),
-            if busy || self.client.is_none() || self.room_code_text.trim().is_empty() { ButtonStyle::Disabled } else { ButtonStyle::Primary },
-            false,
-            pointer,
-            click,
-            &mut self.hover,
-            9006,
-        );
-        if let Some(s) = sfx {
-            audio.play_ui_sfx(s, now);
-        }
-        if hit_join && !busy && !self.room_code_text.trim().is_empty() {
-            self.editing = TextField::None;
-            let code = sanitize_room_code(&self.room_code_text);
-            let nick = sanitize_nickname(&self.nickname_text);
-            let skin = skin_to_u8(self.selected_skin);
-            if let Some(c) = self.client.as_mut() {
-                c.join_room(code, nick, skin);
             }
         }
 
@@ -1975,36 +1942,50 @@ impl OnlineController {
             if hit(Rect::new(365.,36.,105.,20.),&seats,9121,ButtonStyle::Primary){self.seats_open=!self.seats_open;}
             if self.seats_open{
                 if is_key_pressed(KeyCode::Escape){self.seats_open=false;return OnlineOutcome::Stay}
-                draw_rectangle(315.,59.,155.,205.,color_u8!(7,15,23,249));
-                draw_hairline_rect(Rect::new(315.,59.,155.,205.),BORDER_GOLD);
-                if Rect::new(315.,59.,155.,205.).contains(pointer)&&mouse_wheel().1!=0.{self.seat_scroll=(self.seat_scroll as i32-mouse_wheel().1.signum() as i32).clamp(0,6) as usize;}
-                draw_rectangle(467.,61.+self.seat_scroll as f32*12.,1.,124.,AQUA);
-                for row in 0..10{
-                    let slot=(self.seat_scroll+row)as u8;
-                    let y=62.+row as f32*20.;
-                    let s=lobby.slots.iter().find(|s|s.slot==slot);
-                    draw_rectangle(318.,y,147.,18.,if slot==lobby.your_slot{color_u8!(50,72,79,255)}else{color_u8!(23,34,42,255)});
-                    label(&format!("{:02}",slot+1),321.,y+5.,0.55,GOLD);
-                    if let Some(s)=s{
-                        draw_rectangle(318.,y,1.6,18.,team_color(s.team));
-                        hero.stage(skin_from_u8(s.skin),&self.preview_anim,vec2(342.,y+17.),0.5);
-                        let name=s.name.chars().take(8).collect::<String>();
-                        label(&name,352.,y+5.,(42./width(&name,1.)).min(0.57),IVORY);
-                        if !lobby.config.survival{
-                            let team=Rect::new(396.,y,19.,11.);
-                            label(&format!("T{}",s.team+1),team.x,y+2.,0.5,team_color(s.team));
-                            if click&&lobby.is_host&&team.contains(pointer)&&let Some(c)=&self.client{c.send(&crate::net::protocol::ClientPacket::HostTeam{slot,team:(s.team+1)%8});}
+                let drawer_r = Rect::new(315., 59., 155., 205.);
+                draw_flat_panel(drawer_r, SURFACE_1, BORDER_SUBTLE);
+                if drawer_r.contains(pointer) && mouse_wheel().1 != 0. {
+                    self.seat_scroll = (self.seat_scroll as i32 - mouse_wheel().1.signum() as i32).clamp(0, 6) as usize;
+                }
+                rpg_scrollbar(Rect::new(464., 62., 4., 188.), self.seat_scroll, 10, 16);
+                for row in 0..10 {
+                    let slot = (self.seat_scroll + row) as u8;
+                    let y = 62. + row as f32 * 19.;
+                    let s = lobby.slots.iter().find(|s| s.slot == slot);
+                    let row_r = Rect::new(318., y, 144., 17.);
+                    draw_flat_panel(
+                        row_r,
+                        if slot == lobby.your_slot { SURFACE_HOVER } else { SURFACE_2 },
+                        if slot == lobby.your_slot { ACCENT_GOLD } else { BORDER_SUBTLE },
+                    );
+                    label(&format!("{:02}", slot + 1), 321., y + 4.5, 0.54, ACCENT_GOLD);
+                    if let Some(s) = s {
+                        draw_rectangle(318., y + 1., 2., 15., team_color(s.team));
+                        hero.stage(skin_from_u8(s.skin), &self.preview_anim, vec2(340., y + 16.), 0.48);
+                        let name = s.name.chars().take(8).collect::<String>();
+                        label(&name, 349., y + 4.5, (41. / width(&name, 1.)).min(0.56), TEXT_PRIMARY);
+                        if !lobby.config.survival {
+                            let team = Rect::new(392., y + 2., 19., 13.);
+                            label(&format!("T{}", s.team + 1), team.x, y + 4.5, 0.5, team_color(s.team));
+                            if click && lobby.is_host && team.contains(pointer) && let Some(c) = &self.client {
+                                c.send(&crate::net::protocol::ClientPacket::HostTeam { slot, team: (s.team + 1) % 8 });
+                            }
                         }
-                        label(if s.is_host{lang.text("Host","房主")}else if s.spectator{lang.text("Watch","观战")}else if s.ready{lang.text("Ready","已准备")}else{lang.text("Wait","等待")},416.,y+5.,0.56,if s.ready{AQUA}else{MUTED});
-                        if lobby.is_host&&!s.is_host{
+                        label(
+                            if s.is_host { lang.text("Host", "房主") } else if s.spectator { lang.text("Watch", "观战") } else if s.ready { lang.text("Ready", "已准备") } else { lang.text("Wait", "等待") },
+                            412.,
+                            y + 4.5,
+                            0.54,
+                            if s.ready { ACCENT_GOLD } else { TEXT_MUTED },
+                        );
+                        if lobby.is_host && !s.is_host {
                             let armed = self.kick_confirm.is_some_and(|(k, until)| k == slot && now < until);
-                            let kick_r = if armed { Rect::new(432., y + 1., 26., 16.) } else { Rect::new(444., y + 1., 14., 16.) };
+                            let kick_r = if armed { Rect::new(432., y + 1., 26., 15.) } else { Rect::new(444., y + 1., 14., 15.) };
                             if armed {
-                                draw_rectangle(kick_r.x, kick_r.y, kick_r.w, kick_r.h, color_u8!(128, 32, 38, 240));
-                                draw_hairline_rect(kick_r, CORAL);
-                                label(lang.text("OK?", "确认"), kick_r.x + 2., y + 5., 0.56, IVORY);
+                                draw_flat_panel(kick_r, color_u8!(88, 34, 40, 250), SEMANTIC_DANGER);
+                                label(lang.text("OK?", "确认"), kick_r.x + 2., y + 4.5, 0.54, TEXT_PRIMARY);
                             } else {
-                                label("×", 448., y + 3., 0.75, CORAL);
+                                label("×", 448., y + 2.5, 0.72, SEMANTIC_DANGER);
                             }
                             if click && kick_r.contains(pointer) {
                                 if armed {
@@ -2015,11 +1996,21 @@ impl OnlineController {
                                 }
                             }
                         }
-                    }else if lobby.is_host&&!lobby.config.survival{
-                        label("+ AI",336.,y+2.,0.55,AQUA);
-                        if click&&Rect::new(332.,y,60.,11.).contains(pointer)&&let Some(c)=&self.client{c.host_add_bot(self.selected_bot_preset,slot%4);}
-                    }else{label("—",336.,y+2.,0.55,MUTED);}
+                    } else if lobby.is_host && !lobby.config.survival {
+                        label("+ AI", 336., y + 4.5, 0.54, TEXT_SECONDARY);
+                        if click && Rect::new(332., y, 60., 16.).contains(pointer) && let Some(c) = &self.client {
+                            c.host_add_bot(self.selected_bot_preset, slot % 4);
+                        }
+                    } else {
+                        label("-", 336., y + 4.5, 0.54, TEXT_MUTED);
+                    }
                 }
+                let hint = if self.seat_scroll < 6 {
+                    lang.text("Scroll for more seats v", "滚轮查看更多席位 v")
+                } else {
+                    lang.text("Showing seats 07-16 ^", "当前显示 07-16 号席位 ^")
+                };
+                label(hint, 320., 254., 0.50, TEXT_MUTED);
             }
             if hit(Rect::new(10.,6.,76.,20.),lang.text("Leave","离开房间"),9122,ButtonStyle::Danger)||is_key_pressed(KeyCode::Escape){
                 if let Some(lan)=&mut self.lan{lan.cancel(&mut self.client,"");}else if let Some(c)=&mut self.client{c.leave_room();c.request_room_list();}
@@ -2034,8 +2025,9 @@ impl OnlineController {
             return OnlineOutcome::Stay
         }
         crate::menu::backdrop::landscape(0,now);
-        draw_rectangle(0.,0.,480.,270.,color_u8!(10,17,24,209));
+        draw_rectangle(0.,0.,480.,270.,with_alpha(SURFACE_0, 0.85));
         let panel = Rect::new(14.0, 12.0, WIDTH - 28.0, HEIGHT - 24.0);
+        draw_flat_panel(panel, SURFACE_1, BORDER_SUBTLE);
         // Room header
         if let Some(lan) = &mut self.lan {
             let addr = if lobby.is_host { lan.address() } else { self.client.as_ref().unwrap().server_label.clone() };
@@ -2159,8 +2151,7 @@ impl OnlineController {
 
         // Bottom-left: My skin & team
         let me_box = Rect::new(panel.x + 10.0, map_box.bottom() + 6.0, map_col_w, panel.bottom() - map_box.bottom() - 16.0);
-        draw_vgrad_rect(me_box, color_u8!(17, 25, 40, 235), color_u8!(11, 17, 28, 245));
-        draw_hairline_rect(me_box, HAIRLINE);
+        draw_flat_panel(me_box, SURFACE_2, BORDER_SUBTLE);
         let my_slot_info = lobby.slots.iter().find(|s| s.slot == lobby.your_slot);
         let my_team = my_slot_info.map_or(0, |s| s.team);
         let ready = my_slot_info.is_some_and(|s| s.ready);
@@ -2209,13 +2200,12 @@ impl OnlineController {
 
         // Middle: Participant Roster
         let roster = Rect::new(map_box.right() + 8.0, panel.y + 34.0, 154.0, panel.h - 44.0);
-        draw_vgrad_rect(roster, color_u8!(12, 18, 29, 235), color_u8!(8, 12, 20, 245));
-        draw_hairline_rect(roster, HAIRLINE);
+        draw_flat_panel(roster, SURFACE_0, BORDER_SUBTLE);
         let hdr = format!(
             "{} ({})",lang.text("Roster","参战列表"),
             lobby.slots.iter().filter(|s| !s.spectator).count()
         );
-        label_shadow(&hdr, roster.x + 7.0, roster.y + 5.0, 0.58, IVORY);
+        label_shadow(&hdr, roster.x + 7.0, roster.y + 5.0, 0.58, TEXT_PRIMARY);
 
         let mut remove_bot_slot: Option<u8> = None;
         for (idx, s) in lobby.slots.iter().take(16).enumerate() {
@@ -2231,14 +2221,10 @@ impl OnlineController {
                 row.y,
                 row.w,
                 row.h,
-                if is_me {
-                    color_u8!(26, 44, 58, 220)
-                } else {
-                    color_u8!(15, 22, 34, 200)
-                },
+                if is_me { SURFACE_HOVER } else { SURFACE_2 },
             );
-            let tc = if s.spectator { MUTED } else { team_color(s.team) };
-            draw_rectangle(row.x, row.y, 3.0, row.h, tc);
+            let tc = if s.spectator { TEXT_MUTED } else { team_color(s.team) };
+            draw_rectangle(row.x, row.y, 2.5, row.h, tc);
             let badge = if s.spectator {
                 lang.text("[S]","[观]")
             } else if s.is_host {
@@ -2258,17 +2244,41 @@ impl OnlineController {
             } else {
                 format!("{badge}{disp_name}·T{}", s.team + 1)
             };
-            label(&line, row.x + 5.0, row.y + 4.0, 0.46, if s.is_human { IVORY } else { MUTED });
+            let max_name_w = if lobby.is_host && !s.is_host { 64. } else { 88. };
+            let name_sc = (max_name_w / width(&line, 1.).max(1.)).min(0.46);
+            label(&line, row.x + 5.0, row.y + 3.0, name_sc, if s.is_human { TEXT_PRIMARY } else { TEXT_MUTED });
 
+            // Ready status shifted cleanly LEFT of the close/kick `×` button (zero overlap!)
             if s.is_human && !s.spectator {
-                let (state, color) = if s.ready { (lang.text("Ready","已准备"), AQUA) } else { (lang.text("Wait","未准备"), GOLD) };
-                label(state, row.right() - 32., row.y + 4., 0.48, color);
+                let (state, color) = if s.ready { (lang.text("Ready","已准备"), ACCENT_GOLD) } else { (lang.text("Wait","未准备"), TEXT_MUTED) };
+                let right_edge = if lobby.is_host && !s.is_host { row.right() - 28. } else { row.right() - 4. };
+                let sw = width(state, 0.46);
+                label(state, right_edge - sw, row.y + 3.0, 0.46, color);
             }
             if lobby.is_host && !s.is_host {
-                let del_r = Rect::new(row.right() - 18.0, row.y, 16.0, 10.5);
-                let (hdel, _) = rpg_button(del_r, "×", ButtonStyle::Danger, false, pointer, click, &mut self.hover, 9200 + u64::from(s.slot));
+                let armed = self.kick_confirm.is_some_and(|(k, until)| k == s.slot && now < until);
+                let del_r = if armed {
+                    Rect::new(row.right() - 25.0, row.y, 24.0, 10.5)
+                } else {
+                    Rect::new(row.right() - 16.0, row.y, 15.0, 10.5)
+                };
+                let (hdel, _) = rpg_button(
+                    del_r,
+                    if armed { lang.text("OK?", "确认") } else { "×" },
+                    ButtonStyle::Danger,
+                    armed,
+                    pointer,
+                    click,
+                    &mut self.hover,
+                    9200 + u64::from(s.slot),
+                );
                 if hdel {
-                    remove_bot_slot = Some(s.slot);
+                    if armed {
+                        remove_bot_slot = Some(s.slot);
+                        self.kick_confirm = None;
+                    } else {
+                        self.kick_confirm = Some((s.slot, now + 2.5));
+                    }
                 }
             }
         }
@@ -2283,8 +2293,7 @@ impl OnlineController {
         let rx = roster.right() + 8.0;
         let rw = panel.right() - rx - 10.0;
         let cfg_box = Rect::new(rx, panel.y + 34.0, rw, 152.0);
-        draw_vgrad_rect(cfg_box, color_u8!(14, 21, 33, 235), color_u8!(10, 15, 24, 245));
-        draw_hairline_rect(cfg_box, HAIRLINE);
+        draw_flat_panel(cfg_box, SURFACE_2, BORDER_SUBTLE);
         let mut cfg = lobby.config;
         let mut cfg_changed = false;
 
@@ -2301,18 +2310,23 @@ impl OnlineController {
         } else {
             format!("{} · {preset_name}",lang.text("TDM","团竞"))
         };
-        if rpg_button(
-            Rect::new(rx + 4., cfg_box.y + 3., rw - 60., 16.),
-            &mode,
-            ButtonStyle::Ghost,
-            false,
-            pointer,
-            click,
-            &mut self.hover,
-            9150,
-        )
-        .0 && lobby.is_host
-        {
+        let mode_btn_r = Rect::new(rx + 4., cfg_box.y + 3., rw - 60., 17.);
+        let mode_hot = lobby.is_host && mode_btn_r.contains(pointer);
+        draw_flat_panel(
+            mode_btn_r,
+            if mode_hot { SURFACE_HOVER } else { SURFACE_0 },
+            if mode_hot { ACCENT_GOLD } else { BORDER_ACTIVE },
+        );
+        let mode_disp = format!("{mode} v");
+        let ms = ((mode_btn_r.w - 8.) / width(&mode_disp, 1.).max(1.)).min(0.58);
+        label_shadow(
+            &mode_disp,
+            mode_btn_r.x + 5.,
+            (mode_btn_r.y + (mode_btn_r.h - height(&mode_disp, ms)) * 0.5).round(),
+            ms,
+            if lobby.is_host { TEXT_PRIMARY } else { TEXT_SECONDARY },
+        );
+        if mode_hot && click {
             let cp = cfg.control_point;
             cfg.control_point = !cp && !cfg.survival;
             cfg.survival = cp;
@@ -2576,9 +2590,8 @@ impl OnlineController {
                 c.update_player(skin_to_u8(self.selected_skin), None, !ready);
             }
         } else {
-            draw_vgrad_rect(start_r, color_u8!(18, 26, 38, 200), color_u8!(12, 18, 28, 220));
-            draw_hairline_rect(start_r, HAIRLINE);
-            label(lang.text("Waiting for host","等待房主发车..."), start_r.x + 28.0, start_r.y + 8.0, 0.62, AQUA);
+            draw_flat_panel(start_r, SURFACE_2, BORDER_SUBTLE);
+            label(lang.text("Waiting for host","等待房主发车..."), start_r.x + 28.0, start_r.y + 8.0, 0.62, TEXT_SECONDARY);
         }
 
         if let Some(err) = self.client.as_ref().and_then(|c| c.last_error.as_deref()) {
@@ -3351,6 +3364,10 @@ impl OnlineController {
         let bolts = ms.game.crossbow_bolts.len();
         let throws = ms.game.training_throws.len();
         ms.flights.draw_frame(&mut ms.game, dt, ms.init.local_slot);
+        crate::menu::widgets::set_hud_overlay_state(
+            ms.inventory.open && !ms.pause_open && !match_ended && is_alive,
+            show_map,
+        );
         view::draw_match(
             canvas_camera,
             base_zoom,
@@ -3378,9 +3395,8 @@ impl OnlineController {
         let pill_txt = format!("房间 {} · {}ms", ms.init.room_code, ping_ms);
         let pw = width(&pill_txt, 0.52) + 10.0;
         let px = ((WIDTH - pw) * 0.5).round();
-        draw_rectangle(px, 3.0, pw, 11.0, color_u8!(10, 15, 24, 170));
-        draw_hairline_rect(Rect::new(px, 3.0, pw, 11.0), with_alpha(BORDER_GOLD, 0.45));
-        label_shadow(&pill_txt, px + 5.0, 5.0, 0.52, AQUA);
+        draw_flat_panel(Rect::new(px, 3.0, pw, 11.0), SURFACE_1, BORDER_SUBTLE);
+        label_shadow(&pill_txt, px + 5.0, 5.0, 0.52, TEXT_SECONDARY);
 
         ms.inventory.update_and_draw(
             &mut ms.game,
@@ -3557,18 +3573,11 @@ impl OnlineController {
 }
 
 fn draw_text_input_box(rect: Rect, text: &str, active: bool, now: f32) {
-    draw_rectangle(
-        rect.x,
-        rect.y,
-        rect.w,
-        rect.h,
-        if active {
-            color_u8!(22, 34, 52, 255)
-        } else {
-            color_u8!(12, 18, 28, 255)
-        },
+    draw_flat_panel(
+        rect,
+        SURFACE_0,
+        if active { ACCENT_GOLD } else { BORDER_SUBTLE },
     );
-    draw_hairline_rect(rect, if active { GOLD } else { HAIRLINE });
     let cursor = if active && ((now * 2.5) as u32).is_multiple_of(2) {
         "_"
     } else {
@@ -3578,7 +3587,7 @@ fn draw_text_input_box(rect: Rect, text: &str, active: bool, now: f32) {
     while !shown.is_empty() && width(&shown, 0.56) > rect.w - 10.0 {
         shown.remove(0);
     }
-    label(&shown, rect.x + 5.0, rect.y + (rect.h - height("A", 0.56)) * 0.5, 0.56, IVORY);
+    label(&shown, rect.x + 5.0, rect.y + (rect.h - height("A", 0.56)) * 0.5, 0.56, TEXT_PRIMARY);
 }
 
 // A v6 snapshot carries the entire unacknowledged event suffix. Pair each kill
@@ -4085,31 +4094,38 @@ fn training_match_armor_snapshot() {
 pub fn room_stage(lobby:&crate::net::protocol::LobbySnapshot,hero:&HeroArt,anim:&HeroAnimation,t:f32,ping:u32,count:usize,compact:bool,lang:Language){
  use crate::menu::backdrop::*;
  landscape(0,t);
- draw_rectangle(0.,0.,480.,32.,color_u8!(9,17,25,223));
+ draw_rectangle(0.,0.,480.,32.,SURFACE_1);
+ draw_rectangle(0.,31.,480.,1.,BORDER_SUBTLE);
  let badge=format!("{}  ·  {} {}",lang.text("Host profile","房主配置"),lang.text("Guards","守卫"),count);
- label_shadow(&badge,345.,5.,(125./width(&badge,1.)).min(0.65),AQUA);
- label_shadow(&format!("CRC {:08X}",lobby.profile_crc),345.,17.,0.52,IVORY);
- draw_rectangle(151.,4.,181.,24.,color_u8!(25,45,53,220));
- label_shadow(lang.text("Code","房间号"),157.,11.,0.63,IVORY);
- label_shadow(&lobby.code,188.,9.,0.95,GOLD);
+ label_shadow(&badge,345.,5.,(125./width(&badge,1.)).min(0.65),TEXT_SECONDARY);
+ label_shadow(&format!("CRC {:08X}",lobby.profile_crc),345.,17.,0.52,TEXT_MUTED);
+ draw_flat_panel(Rect::new(151.,4.,181.,24.),SURFACE_0,BORDER_SUBTLE);
+ label_shadow(lang.text("Code","房间号"),157.,11.,0.63,TEXT_SECONDARY);
+ label_shadow(&lobby.code,188.,9.,0.95,ACCENT_GOLD);
  let latency=if ping==0{"-- ms".to_owned()}else{format!("{ping} ms")};
- label_shadow(&latency,284.,11.,0.6,AQUA);
+ label_shadow(&latency,284.,11.,0.6,TEXT_SECONDARY);
  let mut seats=lobby.slots.iter().filter(|s|!s.spectator).collect::<Vec<_>>();
  let team=seats.iter().find(|s|s.slot==lobby.your_slot).map(|s|s.team);
  seats.sort_by_key(|s|(s.slot!=lobby.your_slot,!s.is_host,!s.is_human,Some(s.team)!=team));
+ // When player-list drawer is expanded (`x=315..470`), stagger all 4 stage heroes cleanly with zero overlap,
+ // and draw nameplates in a second pass after hero sprites so no sprite ever covers a teammate's nameplate!
+ let mut placed = Vec::with_capacity(4);
  for (i,s) in seats.iter().take(4).enumerate().rev(){
- // Anchor all squad slots firmly on solid ground in valley.png (avoiding lake water and radio crates).
- let (x,y,z)=if compact{[(208.,216.,2.0),(148.,202.,1.5),(266.,206.,1.5),(102.,212.,1.5)][i]}
+ let (x,y,z)=if compact{[(228.,212.,1.85),(168.,196.,1.40),(286.,198.,1.40),(274.,254.,1.30)][i]}
  else{[(236.,218.,2.0),(164.,206.,2.0),(304.,208.,2.0),(364.,212.,1.5)][i]};
  let bob = ((t * 2.4 + i as f32 * 1.37).sin() * 0.6).round();
  let h=y-z*32.-14.+bob;
  actor(hero,skin_from_u8(s.skin),anim,vec2(x,y+bob),z);
- let w=if compact{57.}else{67.};
- draw_rectangle(x-w/2.,h,w,12.,color_u8!(9,15,26,223));draw_rectangle(x-w/2.,h,2.,12.,team_color(s.team));
- if s.is_host{for dx in [-4.,0.,4.]{draw_triangle(vec2(x+dx-3.,h-2.),vec2(x+dx+3.,h-2.),vec2(x+dx,h-8.),GOLD);}draw_rectangle(x-6.,h-3.,12.,2.,GOLD);}
- if s.ready{let u=x+w/2.-8.;draw_line(u,h+6.,u+2.,h+9.,1.5,AQUA);draw_line(u+2.,h+9.,u+6.,h+3.,1.5,AQUA);}
+ placed.push((s,x,h));
+ }
+ for (s,x,h) in placed {
+ let w=if compact{52.}else{67.};
+ draw_flat_panel(Rect::new(x-w/2.,h,w,12.),SURFACE_1,BORDER_SUBTLE);
+ draw_rectangle(x-w/2.+1.,h+1.,2.,10.,team_color(s.team));
+ if s.is_host{for dx in [-4.,0.,4.]{draw_triangle(vec2(x+dx-3.,h-2.),vec2(x+dx+3.,h-2.),vec2(x+dx,h-8.),ACCENT_GOLD);}draw_rectangle(x-6.,h-3.,12.,2.,ACCENT_GOLD);}
+ if s.ready{let u=x+w/2.-8.;draw_line(u,h+6.,u+2.,h+9.,1.5,ACCENT_GOLD);draw_line(u+2.,h+9.,u+6.,h+3.,1.5,ACCENT_GOLD);}
  let name=s.name.chars().take(9).collect::<String>();
- label_shadow(&name,x-w/2.+4.,h+1.,((w-14.)/width(&name,1.)).min(0.67),if s.ready{AQUA}else{IVORY});
+ label_shadow(&name,x-w/2.+4.,h+1.,((w-14.)/width(&name,1.)).min(0.67),if s.ready{ACCENT_GOLD}else{TEXT_PRIMARY});
  }
 }
 

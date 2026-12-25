@@ -39,24 +39,31 @@ impl RulesReturn {
 }
 
 async fn startup_frame(label: &str, progress: f32) {
-    clear_background(color_u8!(9, 14, 22, 255));
+    clear_background(menu::widgets::SURFACE_0);
     let scale = (screen_width() / WIDTH).min(screen_height() / HEIGHT);
+    let px = screen_width() * 0.5 - 98. * scale;
+    let py = screen_height() * 0.5 - 26. * scale;
+    menu::widgets::draw_flat_panel(
+        Rect::new(px, py, 196. * scale, 52. * scale),
+        menu::widgets::SURFACE_1,
+        menu::widgets::BORDER_SUBTLE,
+    );
     let x = screen_width() * 0.5 - 86. * scale;
     let y = screen_height() * 0.5;
-    pixel_text::label_shadow(label, x, y - 18. * scale, scale * 0.85, menu::widgets::GOLD);
+    pixel_text::label_shadow(label, x, y - 16. * scale, scale * 0.85, menu::widgets::ACCENT_GOLD);
     draw_rectangle(
         x,
         y + 9. * scale,
         172. * scale,
-        2. * scale,
-        menu::widgets::HAIRLINE,
+        3. * scale,
+        menu::widgets::SURFACE_0,
     );
     draw_rectangle(
         x,
         y + 9. * scale,
         172. * scale * progress,
-        2. * scale,
-        menu::widgets::GOLD,
+        3. * scale,
+        menu::widgets::ACCENT_GOLD,
     );
     next_frame().await;
 }
@@ -359,10 +366,15 @@ pub async fn run_client() {
                 canvas_camera.target = canvas_center;
                 for step in 0..2 {
                     set_camera(&canvas_camera);
-                    clear_background(color_u8!(9, 14, 22, 255));
-                    pixel_text::label_shadow($msg, 154., 118., 0.85, menu::widgets::GOLD);
-                    draw_rectangle(154., 144., 172., 2., menu::widgets::HAIRLINE);
-                    draw_rectangle(154., 144., 72. + step as f32 * 88., 2., menu::widgets::GOLD);
+                    clear_background(menu::widgets::SURFACE_0);
+                    menu::widgets::draw_flat_panel(
+                        Rect::new(142., 106., 196., 54.),
+                        menu::widgets::SURFACE_1,
+                        menu::widgets::BORDER_SUBTLE,
+                    );
+                    pixel_text::label_shadow($msg, 154., 118., 0.85, menu::widgets::ACCENT_GOLD);
+                    draw_rectangle(154., 143., 172., 3., menu::widgets::SURFACE_0);
+                    draw_rectangle(154., 143., 72. + step as f32 * 88., 3., menu::widgets::ACCENT_GOLD);
                     present(
                         &canvas_camera,
                         origin,
@@ -374,6 +386,8 @@ pub async fn run_client() {
                 }
             }};
         }
+        // Reset HUD overlay state on non-match screens; Playing / Online match sets live state right before draw_match.
+        crate::menu::widgets::set_hud_overlay_state(false, false);
         if screen==AppScreen::MainMenu && menu_sys.stack.top()==Some(MenuPage::Workshop)&&!menu_sys.stack.has_confirm()&&!hub.open {hub.open=true;}
         if hub.open
             || (screen == AppScreen::MainMenu
@@ -391,9 +405,13 @@ pub async fn run_client() {
             hub.poll(&current);
             if hub.blocking() {
                 set_camera(&canvas_camera);
-                clear_background(color_u8!(9, 14, 22, 255));
+                clear_background(menu::widgets::SURFACE_0);
                 let lobby=screen==AppScreen::MainMenu&&menu_sys.stack.top()==Some(MenuPage::Workshop);
                 let change=if lobby{hub.draw_lobby(pointer,&current,&mut menu_sys,settings.language)}else{hub.draw(pointer,&current)};
+                if hub.take_open_dev() {
+                    loading!("正在准备开发者模式…");
+                    gun_menu.open_developer(tuning, &profiles, targets);
+                }
                 if let Some(p) = change {
                     session
                         .game
@@ -544,7 +562,7 @@ pub async fn run_client() {
                 online.poll_overlay();
             }
             set_camera(&canvas_camera);
-            clear_background(color_u8!(9, 14, 22, 255));
+            clear_background(menu::widgets::SURFACE_0);
             let (cmd, _) = menu_sys.draw_and_update(
                 FrameMenuContext {
                     dt,
@@ -940,7 +958,7 @@ pub async fn run_client() {
                     _ => {}
                 }
             } else {
-                draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, color_u8!(7, 10, 17, 255));
+                draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, menu::widgets::SURFACE_0);
                 gun_menu.draw(pointer, &weapons, false, game_audio.volume);
             }
             present(&canvas_camera, origin, scale, &mut capture, settings.language);
@@ -1767,6 +1785,10 @@ pub async fn run_client() {
         show_mouse(cursor.is_none() && !session.ping_wheel.open);
 
         session.game.dev_overlay = gun_menu.overlay_options();
+        crate::menu::widgets::set_hud_overlay_state(
+            inv_open && !paused && !dev_blocking && !finished && session.game.has_live_player(),
+            show_map,
+        );
         session.game.with_render_pose(|render| {
             view::draw_match(
                 &mut canvas_camera,
@@ -1982,7 +2004,7 @@ fn present(
     language: Language,
 ) {
     set_default_camera();
-    clear_background(color_u8!(5, 8, 13, 255));
+    clear_background(menu::widgets::SURFACE_0);
     draw_texture_ex(
         &canvas_camera
             .render_target

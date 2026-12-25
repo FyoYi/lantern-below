@@ -2,9 +2,9 @@ use super::{
     ConfirmAction, MenuCommand,
     config::{AppSettings, BindAction, CareerStats},
     widgets::{
-        AQUA, BORDER_DIM, BORDER_GOLD, ButtonStyle, CARD_BOT, CARD_TOP, GOLD, HAIRLINE, INK, IVORY,
-        MUTED, PANEL_INNER, SPECULAR, UiHoverTracker, UiInput, WELL_BG, draw_hairline_rect,
-        draw_rpg_panel, draw_scrim, draw_vgrad_rect, rpg_button, rpg_scrollbar, rpg_tabs,
+        ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, ButtonStyle, SEMANTIC_DANGER, SEMANTIC_OXYGEN,
+        SURFACE_0, SURFACE_1, SURFACE_2, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, UiHoverTracker,
+        UiInput, draw_flat_panel, draw_rpg_panel, draw_scrim, rpg_button, rpg_scrollbar, rpg_tabs,
         with_alpha,
     },
 };
@@ -17,6 +17,30 @@ use crate::weapon::WeaponKind;
 use crate::weapon_art::WeaponSprites;
 use crate::weapon_settings::WeaponProfiles;
 use macroquad::prelude::*;
+
+/// Shared flat sub-tab bar for the unified Workshop section (`配置商店 | 地图存档 | 战绩 | 参数与布防`).
+/// Active indices: 0=Config Store, 1=Map Saves, 2=Stats, 3=Balance & Guards.
+pub(crate) fn workshop_subtabs(
+    active: usize,
+    pointer: Vec2,
+    click: bool,
+    lang: Language,
+    hover: &mut UiHoverTracker,
+) -> (Option<usize>, Option<UiSfx>) {
+    let labels = [
+        lang.text("Config Store", "配置商店"),
+        lang.text("Map Saves", "地图存档"),
+        lang.text("Stats", "战绩"),
+        lang.text("Balance & Guards", "参数与布防"),
+    ];
+    let rects = [
+        Rect::new(12., 3., 96., 17.),
+        Rect::new(112., 3., 96., 17.),
+        Rect::new(212., 3., 76., 17.),
+        Rect::new(292., 3., 116., 17.),
+    ];
+    rpg_tabs(&rects, &labels, active, pointer, click, hover, 850)
+}
 
 #[derive(Default)]
 pub struct DeploymentsState {
@@ -46,7 +70,7 @@ impl DeploymentsState {
             draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
         }
         let panel = if super::nav::full_page() {
-            Rect::new(4., 2., 472., 266.)
+            Rect::new(4., 22., 472., 244.)
         } else {
             draw_rpg_panel(
                 Rect::new(24.0, 18.0, 432.0, 234.0),
@@ -69,44 +93,37 @@ impl DeploymentsState {
         for slot in 0..preset::COUNT {
             let card = Rect::new(
                 panel.x + 12.0,
-                panel.y + 16.0 + slot as f32 * 30.0,
+                panel.y + 10.0 + slot as f32 * 30.0,
                 panel.w - 24.0,
                 27.0,
             );
             let meta = preset::metadata(slot);
             let has_data = meta.is_some();
-            draw_vgrad_rect(card, CARD_TOP, CARD_BOT);
-            draw_hairline_rect(
+            draw_flat_panel(
                 card,
+                SURFACE_2,
                 if has_data {
-                    with_alpha(BORDER_GOLD, 0.55)
+                    with_alpha(ACCENT_GOLD, 0.55)
                 } else {
-                    HAIRLINE
+                    BORDER_SUBTLE
                 },
-            );
-            draw_rectangle(
-                card.x + 1.0,
-                card.y + 0.6,
-                (card.w - 2.0).max(0.0),
-                0.7,
-                SPECULAR,
             );
             draw_rectangle(
                 card.x + 1.0,
                 card.y + 3.0,
                 2.0,
                 card.h - 6.0,
-                if has_data { GOLD } else { BORDER_DIM },
+                if has_data { ACCENT_GOLD } else { BORDER_SUBTLE },
             );
 
             let badge_r = Rect::new(card.x + 6.0, card.y + 5.5, 17.0, 16.0);
-            draw_rectangle(badge_r.x, badge_r.y, badge_r.w, badge_r.h, WELL_BG);
-            draw_hairline_rect(
+            draw_flat_panel(
                 badge_r,
+                SURFACE_0,
                 if has_data {
-                    with_alpha(BORDER_GOLD, 0.72)
+                    with_alpha(ACCENT_GOLD, 0.72)
                 } else {
-                    HAIRLINE
+                    BORDER_SUBTLE
                 },
             );
             let slot_title = format!("#{}", slot + 1);
@@ -116,7 +133,7 @@ impl DeploymentsState {
                 (badge_r.x + (badge_r.w - stw) * 0.5).round(),
                 badge_r.y + 3.0,
                 0.84,
-                if has_data { GOLD } else { MUTED },
+                if has_data { ACCENT_GOLD } else { TEXT_SECONDARY },
             );
 
             if let Some((setup, stamp)) = &meta {
@@ -132,11 +149,11 @@ impl DeploymentsState {
                     crate::editor::board::tier_label(setup.board.side())
                 );
                 let hs = (178.0 / width(&head_info, 1.0).max(1.0)).min(0.76);
-                label_shadow(&head_info, card.x + 28.0, card.y + 9.0, hs, IVORY);
+                label_shadow(&head_info, card.x + 28.0, card.y + 9.0, hs, TEXT_PRIMARY);
             } else {
                 let empty_txt = language.text("EMPTY SLOT", "空槽位 · 可保存当前布置");
                 let es = (178.0 / width(empty_txt, 1.0).max(1.0)).min(0.74);
-                label_shadow(empty_txt, card.x + 28.0, card.y + 9.0, es, MUTED);
+                label_shadow(empty_txt, card.x + 28.0, card.y + 9.0, es, TEXT_MUTED);
             }
 
             let by = card.y + 4.0;
@@ -216,7 +233,7 @@ impl DeploymentsState {
 
         if let Some((msg, until)) = &self.notice {
             if get_time() < *until {
-                label(msg, panel.x + 14.0, panel.bottom() - 26.0, 1.0, AQUA);
+                label(msg, panel.x + 14.0, panel.bottom() - 26.0, 1.0, SEMANTIC_OXYGEN);
             } else {
                 self.notice = None;
             }
@@ -229,7 +246,7 @@ impl DeploymentsState {
                 panel.x + 14.0,
                 panel.bottom() - 26.0,
                 1.0,
-                MUTED,
+                TEXT_SECONDARY,
             );
         }
 
@@ -325,21 +342,7 @@ impl CodexState {
         let all = WeaponKind::ALL;
         let visible = 8usize;
         let list_rect = Rect::new(panel.x + 8., panel.y + 17., 124., 199.);
-        draw_rectangle(
-            list_rect.x,
-            list_rect.y,
-            list_rect.w,
-            list_rect.h,
-            color_u8!(13, 18, 28, 235),
-        );
-        draw_rectangle_lines(
-            list_rect.x,
-            list_rect.y,
-            list_rect.w,
-            list_rect.h,
-            1.0,
-            BORDER_DIM,
-        );
+        draw_flat_panel(list_rect, SURFACE_0, BORDER_SUBTLE);
 
         let max_scroll = all.len().saturating_sub(visible);
         if list_rect.contains(pointer) {
@@ -391,7 +394,7 @@ impl CodexState {
                 btn.center().y,
                 btn.w - 54.,
                 1.,
-                if self.selected == kind { GOLD } else { IVORY },
+                if self.selected == kind { ACCENT_GOLD } else { TEXT_PRIMARY },
             );
             sfx = sfx.or(bsfx);
             if hit {
@@ -417,8 +420,7 @@ impl CodexState {
             panel.right() - list_rect.right() - 14.,
             list_rect.h,
         );
-        draw_rectangle(detail.x, detail.y, detail.w, detail.h, PANEL_INNER);
-        draw_rectangle_lines(detail.x, detail.y, detail.w, detail.h, 1.0, BORDER_DIM);
+        draw_flat_panel(detail, SURFACE_1, BORDER_SUBTLE);
 
         let frame = self.preview.update(self.selected, profiles, detail, ui);
         let rows = frame.rows(tuning, profiles, language, super::codex_stats::live_changes);
@@ -486,7 +488,7 @@ impl CodexState {
             art_box.y + 17.,
             art_box.w - 139.,
             1.2,
-            GOLD,
+            ACCENT_GOLD,
         );
         super::preview::fit(
             class_label,
@@ -494,7 +496,7 @@ impl CodexState {
             art_box.y + 36.,
             art_box.w - 139.,
             1.,
-            AQUA,
+            SEMANTIC_OXYGEN,
         );
         super::preview::fit(
             desc,
@@ -502,7 +504,7 @@ impl CodexState {
             art_box.bottom() + 14.,
             detail.w - 20.,
             1.,
-            IVORY,
+            TEXT_PRIMARY,
         );
         let cell = (detail.w - 30.) * 0.5;
         for (i, row) in rows.iter().enumerate() {
@@ -623,7 +625,7 @@ pub fn draw_and_update_stats(
         draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
     }
     let panel = if super::nav::full_page() {
-        Rect::new(4., 2., 472., 266.)
+        Rect::new(4., 22., 472., 244.)
     } else {
         draw_rpg_panel(
             Rect::new(42.0, 22.0, 396.0, 226.0),
@@ -651,68 +653,70 @@ pub fn draw_and_update_stats(
         (
             language.text("TOTAL MATCHES", "总游玩局数"),
             stats.matches_played.to_string(),
-            IVORY,
+            TEXT_PRIMARY,
         ),
         (
             language.text("ARENA SKIRMISHES", "混战 / 团竞局数"),
             stats.skirmish_played.to_string(),
-            AQUA,
+            TEXT_SECONDARY,
         ),
         (
             language.text("VICTORIES (WIN RATE)", "胜场（胜率）"),
             format!("{} ({win_rate})", stats.wins),
-            GOLD,
+            ACCENT_GOLD,
         ),
         (
             language.text("TRAINING VISITS", "进入训练场次数"),
             stats.training_visits.to_string(),
-            IVORY,
+            TEXT_PRIMARY,
         ),
         (
             language.text("TOTAL ELIMINATIONS", "累计击败人数"),
             stats.total_kills.to_string(),
-            AQUA,
+            SEMANTIC_OXYGEN,
         ),
         (
             language.text("TOTAL DEATHS", "累计阵亡次数"),
             stats.total_deaths.to_string(),
-            MUTED,
+            TEXT_MUTED,
         ),
         (
             language.text("BEST MATCH DAMAGE", "单局最高伤害"),
             stats.best_match_damage.to_string(),
-            GOLD,
+            ACCENT_GOLD,
         ),
         (
             language.text("PEAK TRAINING DPS", "靶场最高 DPS"),
             format!("{:.1}", stats.best_training_dps),
-            AQUA,
+            SEMANTIC_OXYGEN,
         ),
     ];
 
+    let tile_top = if super::nav::full_page() { 10. } else { 18. };
+    let tile_h = if super::nav::full_page() { 82. } else { 79. };
     for (idx, (caption, value, color)) in entries.into_iter().enumerate() {
         let col = idx % 4;
         let row = idx / 4;
         let w = (panel.w - 44.) / 4.;
         let tile = Rect::new(
             panel.x + 10. + col as f32 * (w + 8.),
-            panel.y + 18. + row as f32 * 87.,
+            panel.y + tile_top + row as f32 * (tile_h + 8.),
             w,
-            79.,
+            tile_h,
         );
-        draw_vgrad_rect(tile, super::widgets::with_alpha(color, 0.16), PANEL_INNER);
-        draw_rectangle(tile.x, tile.y, w, 1., color);
+        draw_flat_panel(tile, SURFACE_2, BORDER_SUBTLE);
+        draw_rectangle(tile.x + 1., tile.y + 1., w - 2., 2., with_alpha(color, 0.85));
         label(
             caption,
             tile.x + 6.,
-            tile.y + 9.,
+            tile.y + 10.,
             ((w - 12.) / crate::pixel_text::width(caption, 1.)).min(0.7),
-            IVORY,
+            TEXT_SECONDARY,
         );
         label(
             &value,
             tile.x + 6.,
-            tile.y + 31.,
+            tile.y + 32.,
             ((w - 12.) / crate::pixel_text::width(&value, 1.)).min(1.85),
             color,
         );
@@ -757,6 +761,46 @@ pub struct GuideState {
     pub tab: usize,
 }
 
+fn guide_notes(lang: Language) -> [(&'static str, &'static str); 5] {
+    [
+        (
+            lang.text("VALLEY SURVIVAL & LOOT", "雾汀河谷生存与搜刮"),
+            lang.text(
+                "F opens doors or loots; TAB opens chests & auto-upgrades armor/packs.\nRed drop zones hold high-tier gear & guards; watch for Frost airdrops.",
+                "按 F 开关门/拾取，TAB 开箱并自动升级护甲/背包与替换旧装备。\n红区高物资高守卫，中后期安全区内会刷新含「霜降」与3级防具的空投。",
+            ),
+        ),
+        (
+            lang.text("STEALTH, WATER & MEDS", "草丛隐蔽、潜水与快捷用药"),
+            lang.text(
+                "Stay still 2s in tall grass to conceal; hold C in deep water to dive (watch O2).\nPress 5 Bandage / 6 First Aid / 7 Drink (slow-walk OK; fire/swap interrupts).",
+                "高草丛静止 2 秒隐蔽；深水按住 C 潜入水底避弹（注意氧气，仅可用副武器）。\n5 绷带 / 6 急救包 / 7 饮料：用药可慢走，开火或切枪会立刻打断。",
+            ),
+        ),
+        (
+            lang.text("VISION, SOUND & ATTACHMENTS", "视野、声学与武器配件"),
+            lang.text(
+                "120 deg vision; jump to peer over low cover. Sound penetrates & diffracts.\n6-slot attachments boost recoil, spread, reload, mag size, zoom & stealth.",
+                "120° 扇形视野，跳起可越低矮掩体观察；声音支持透墙衰减与绕射定位。\n6 槽配件提供真实后坐、散布、消音、换弹、扩容与开镜视野加成。",
+            ),
+        ),
+        (
+            lang.text("THROWABLES & DESTRUCTION", "战术投掷物与可破坏掩体"),
+            lang.text(
+                "LMB throws over walls; RMB primes frag/smoke; Molotov spreads & burns.\nWood crates and house furniture shatter under gunfire & explosions.",
+                "左键越墙抛投，右键拔环定爆；燃烧瓶沿地面蔓延灼烧。\n木箱与室内木质家具可被枪弹与爆炸击碎。",
+            ),
+        ),
+        (
+            lang.text("TDM / CUSTOM REGEN", "团竞与自定义模式规则"),
+            lang.text(
+                "TDM/CP: 5s respawn + 3s shield + 5s out-of-combat regen (Valley uses meds).\nDev Mode (Settings > Gameplay) customizes guns, balance & Valley guards.",
+                "团竞/占点：5秒复活带3秒无敌，脱战5秒缓回（河谷生存靠药品恢复）。\n可在「设置 > 游戏性 > 开发者模式」自定义枪械参数与河谷守卫布防。",
+            ),
+        ),
+    ]
+}
+
 impl GuideState {
     pub fn draw_and_update(
         &mut self,
@@ -772,10 +816,11 @@ impl GuideState {
             ..
         } = ui;
         let lang = settings.language;
-        if !super::nav::full_page() {
+        let full = super::nav::full_page();
+        if !full {
             draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
         }
-        let panel = if super::nav::full_page() {
+        let panel = if full {
             Rect::new(4., 2., 472., 266.)
         } else {
             draw_rpg_panel(
@@ -793,8 +838,8 @@ impl GuideState {
 
         let mut sfx = None;
         let tabs = [
-            Rect::new(panel.x + 14.0, panel.y + 16.0, 140.0, 17.0),
-            Rect::new(panel.x + 160.0, panel.y + 16.0, 140.0, 17.0),
+            Rect::new(panel.x + 14.0, panel.y + 12.0, 140.0, 17.0),
+            Rect::new(panel.x + 160.0, panel.y + 12.0, 140.0, 17.0),
         ];
         let tab_labels = [
             lang.text("KEYBINDINGS", "当前按键表"),
@@ -806,94 +851,71 @@ impl GuideState {
             self.tab = t;
         }
 
+        let body_bottom_pad = if full { 42.0 } else { 68.0 };
         let body = Rect::new(
             panel.x + 14.0,
-            panel.y + 38.0,
+            panel.y + 34.0,
             panel.w - 28.0,
-            panel.h - 78.0,
+            panel.h - body_bottom_pad,
         );
-        draw_rectangle(body.x, body.y, body.w, body.h, color_u8!(13, 18, 28, 230));
-        draw_rectangle_lines(body.x, body.y, body.w, body.h, 1.0, BORDER_DIM);
+        draw_flat_panel(body, SURFACE_0, BORDER_SUBTLE);
 
         if self.tab == 0 {
             let rows = BindAction::ALL.len().div_ceil(2);
+            let col_w = ((body.w - 24.0) * 0.5).floor();
+            let row_step = ((body.h - 24.0) / rows as f32).min(16.0).floor().max(12.0);
             for (idx, action) in BindAction::ALL.into_iter().enumerate() {
                 let col = idx / rows;
                 let row = idx % rows;
-                let x = body.x + 8.0 + col as f32 * 198.0;
-                let y = body.y + 4.0 + row as f32 * 14.0;
-                let cell = Rect::new(x, y, 188.0, 12.5);
-                draw_rectangle(cell.x, cell.y, cell.w, cell.h, PANEL_INNER);
-                label(action.label(lang), cell.x + 5.0, cell.y + 2.0, 0.9, IVORY);
+                let x = body.x + 8.0 + col as f32 * (col_w + 8.0);
+                let y = body.y + 5.0 + row as f32 * row_step;
+                let cell = Rect::new(x, y, col_w, row_step - 1.5);
+                draw_flat_panel(cell, SURFACE_2, with_alpha(BORDER_SUBTLE, 0.7));
+                label(action.label(lang), cell.x + 5.0, cell.y + 2.0, 0.88, TEXT_PRIMARY);
                 let key = settings.keybinds.get(action).label(lang);
-                let kw = width(key, 0.9);
-                label(key, cell.right() - kw - 5.0, cell.y + 2.0, 0.9, AQUA);
+                let kw = width(key, 0.88);
+                label(key, cell.right() - kw - 5.0, cell.y + 2.0, 0.88, SEMANTIC_OXYGEN);
             }
-            label(
-                lang.text(
-                    "ESC: Pause · TAB: Bag/Loot · 5/6/7: Meds · C: Dive · F: Door/Loot · LMB/RMB: Throw/Pin",
-                    "ESC：暂停 · TAB：背包/开箱 · 5/6/7：快捷用药 · C：潜水 · F：开门/拾取",
-                ),
-                body.x + 10.0,
-                body.bottom() - 12.0,
-                0.86,
-                GOLD,
+            let hint = lang.text(
+                "ESC: Pause · TAB: Bag/Loot · 5/6/7: Meds · C: Dive · F: Door/Loot · LMB/RMB: Throw/Pin",
+                "ESC：暂停 · TAB：背包/开箱 · 5/6/7：快捷用药 · C：潜水 · F：开门/拾取",
             );
+            let hs = ((body.w - 16.0) / width(hint, 1.0).max(1.0)).min(0.84);
+            label(hint, body.x + 8.0, body.bottom() - 12.0, hs, ACCENT_GOLD);
         } else {
-            let notes = [
-                (
-                    lang.text("VALLEY SURVIVAL & LOOT", "雾汀河谷生存与搜刮"),
-                    lang.text(
-                        "F opens doors or loots; TAB opens chests & auto-upgrades armor/packs.\nRed drop zones hold high-tier gear & guards; watch for Frost airdrops.",
-                        "按 F 开关门/拾取，TAB 开箱并自动升级护甲/背包与替换旧装备。\n红区高物资高守卫，中后期安全区内会刷新含「霜降」与3级防具的空投。",
-                    ),
-                ),
-                (
-                    lang.text("STEALTH, WATER & MEDS", "草丛隐蔽、潜水与快捷用药"),
-                    lang.text(
-                        "Stay still 2s in tall grass to conceal; hold C in deep water to dive (watch O2).\nPress 5 Bandage / 6 First Aid / 7 Drink (slow-walk OK; fire/swap interrupts).",
-                        "高草丛静止 2 秒隐蔽；深水按住 C 潜入水底避弹（注意氧气，仅可用副武器）。\n5 绷带 / 6 急救包 / 7 饮料：用药可慢走，开火或切枪会立刻打断。",
-                    ),
-                ),
-                (
-                    lang.text("VISION, SOUND & ATTACHMENTS", "视野、声学与武器配件"),
-                    lang.text(
-                        "120 deg vision; jump to peer over low cover. Sound penetrates & diffracts.\n6-slot attachments boost recoil, spread, reload, mag size, zoom & stealth.",
-                        "120° 扇形视野，跳起可越低矮掩体观察；声音支持透墙衰减与绕射定位。\n6 槽配件提供真实后坐、散布、消音、换弹、扩容与开镜视野加成。",
-                    ),
-                ),
-                (
-                    lang.text("THROWABLES & DESTRUCTION", "战术投掷物与可破坏掩体"),
-                    lang.text(
-                        "LMB throws over walls; RMB primes frag/smoke; Molotov spreads & burns.\nWood crates and house furniture shatter under gunfire & explosions.",
-                        "左键越墙抛投，右键拔环定爆；燃烧瓶沿地面蔓延灼烧。\n木箱与室内木质家具可被枪弹与爆炸击碎。",
-                    ),
-                ),
-                (
-                    lang.text("TDM / CUSTOM REGEN", "团竞与自定义模式规则"),
-                    lang.text(
-                        "TDM/CP: 5s respawn + 3s shield + 5s out-of-combat regen (Valley uses meds).\nDev Mode (Settings -> Gameplay) customizes guns, balance & Valley guards.",
-                        "团竞/占点：5秒复活带3秒无敌，脱战5秒缓回（河谷生存靠药品恢复）。\n可在「设置 → 游戏性 → 开发者模式」自定义枪械参数与河谷守卫布防。",
-                    ),
-                ),
-            ];
-            let mut y = body.y + 4.;
-            let gap = if super::nav::full_page() { 5. } else { 2. };
+            let notes = guide_notes(lang);
+            let count = notes.len() as f32;
+            let gap = if full { 4.0 } else { 2.0 };
+            let card_h = ((body.h - 8.0 - gap * (count - 1.0)) / count)
+                .floor()
+                .max(26.0);
+            let mut y = body.y + 4.0;
             for (title, text) in notes {
-                let h = 14. + 10. * text.lines().count() as f32;
-                draw_rectangle(body.x + 8., y, body.w - 16., h, PANEL_INNER);
-                label(title, body.x + 14., y + 1., 0.89, GOLD);
+                let card = Rect::new(body.x + 6.0, y, body.w - 12.0, card_h);
+                draw_flat_panel(card, SURFACE_2, BORDER_SUBTLE);
+                draw_rectangle(card.x + 1.0, card.y + 2.0, 2.0, card.h - 4.0, ACCENT_GOLD);
+                let title_scale = if card_h >= 34.0 { 0.84 } else { 0.74 };
+                label(title, card.x + 7.0, card.y + 2.0, title_scale, ACCENT_GOLD);
+                let line0_y = if card_h >= 34.0 { 13.0 } else { 10.5 };
+                let line_step = if card_h >= 34.0 { 11.0 } else { 9.0 };
+                let max_line_scale = if card_h >= 34.0 { 0.82 } else { 0.72 };
                 for (line, t) in text.lines().enumerate() {
-                    let scale = ((body.w - 30.) / width(t, 1.)).min(0.86);
-                    label(t, body.x + 14., y + 12. + 10. * line as f32, scale, IVORY);
+                    let scale = ((card.w - 14.0) / width(t, 1.0).max(1.0)).min(max_line_scale);
+                    label(
+                        t,
+                        card.x + 7.0,
+                        card.y + line0_y + line_step * line as f32,
+                        scale,
+                        TEXT_PRIMARY,
+                    );
                 }
-                y += h + gap;
+                y += card_h + gap;
             }
         }
 
-        let _ = (INK, height);
-        let back_r = Rect::new(panel.right() - 100.0, panel.bottom() - 32.0, 88.0, 20.0);
-        let (b_hit, sb) = if super::nav::full_page() {
+        let _ = (BORDER_ACTIVE, SURFACE_1, SEMANTIC_DANGER, height);
+        let back_r = Rect::new(panel.right() - 100.0, panel.bottom() - 28.0, 88.0, 20.0);
+        let (b_hit, sb) = if full {
             (false, None)
         } else {
             rpg_button(
@@ -912,5 +934,49 @@ impl GuideState {
             return (Some(UiSfx::Cancel), true);
         }
         (sfx, false)
+    }
+}
+
+#[test]
+fn ui_font_covers_guide_and_menu_glyphs() {
+    let font = fontdue::Font::from_bytes(
+        include_bytes!("../../assets/fonts/lantern-ui-sc.ttf").as_slice(),
+        Default::default(),
+    )
+    .unwrap();
+    let assert_text = |s: &str| {
+        for c in s.chars() {
+            if c == '\n' {
+                continue;
+            }
+            assert!(
+                font.lookup_glyph_index(c) != 0,
+                "Missing glyph U+{:04X} '{c}' in: {s}",
+                c as u32
+            );
+        }
+    };
+    for lang in [Language::English, Language::SimplifiedChinese] {
+        assert_text(lang.text("KEYBINDINGS", "当前按键表"));
+        assert_text(lang.text("GAMEPLAY RULES", "战斗机制说明"));
+        assert_text(lang.text("Config Store", "配置商店"));
+        assert_text(lang.text("Map Saves", "地图存档"));
+        assert_text(lang.text("Stats", "战绩"));
+        assert_text(lang.text("Balance & Guards", "参数与布防"));
+        assert_text(lang.text(
+            "ESC: Pause · TAB: Bag/Loot · 5/6/7: Meds · C: Dive · F: Door/Loot · LMB/RMB: Throw/Pin",
+            "ESC：暂停 · TAB：背包/开箱 · 5/6/7：快捷用药 · C：潜水 · F：开门/拾取",
+        ));
+        for (title, body) in guide_notes(lang) {
+            assert_text(title);
+            assert_text(body);
+        }
+    }
+    for sym in ['>', '<', '^', 'v', '×', '·', '-'] {
+        assert!(
+            font.lookup_glyph_index(sym) != 0,
+            "Missing UI symbol U+{:04X} '{sym}'",
+            sym as u32
+        );
     }
 }

@@ -2,14 +2,15 @@ use super::{
     SettingsTab,
     config::{AppSettings, BindAction, InputBind},
     widgets::{
-        AQUA, BORDER_DIM, ButtonStyle, CORAL, GOLD, INK, IVORY, MUTED, PANEL_INNER, UiHoverTracker,
-        UiInput, draw_rpg_panel, draw_scrim, rpg_button, rpg_cycle, rpg_scrollbar, rpg_slider,
-        rpg_tabs, rpg_toggle,
+        ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, ButtonStyle, SEMANTIC_OXYGEN, SURFACE_0,
+        SURFACE_1, SURFACE_2, SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+        UiHoverTracker, UiInput, draw_flat_panel, draw_rpg_panel, draw_scrim, lerp_color,
+        rpg_button, rpg_cycle, rpg_scrollbar, rpg_slider, rpg_toggle,
     },
 };
 use crate::audio::UiSfx;
 use crate::localization::Language;
-use crate::pixel_text::{height, label};
+use crate::pixel_text::{height, label, label_shadow, width};
 use macroquad::prelude::*;
 
 pub struct SettingsState {
@@ -64,14 +65,15 @@ impl SettingsState {
         let mut out = SettingsOutcome::default();
         let lang = settings.language;
 
-        if !super::nav::full_page() {
+        let full = super::nav::full_page();
+        if !full {
             draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
         }
-        let panel = if super::nav::full_page() {
+        let panel = if full {
             Rect::new(4., 2., 472., 266.)
         } else {
             draw_rpg_panel(
-                Rect::new(34.0, 20.0, 412.0, 230.0),
+                Rect::new(22.0, 16.0, 436.0, 238.0),
                 open_t,
                 Some(lang.text("SETTINGS", "系统设置")),
             )
@@ -127,47 +129,51 @@ impl SettingsState {
             lang.text("KEYBINDS", "按键"),
             lang.text("GAMEPLAY", "游戏性"),
         ];
-        let tab_w = 74.0;
-        let gap = 4.0;
-        let tab_x0 = panel.x + 12.0;
-        let tab_y = panel.y + 16.0;
-        let tab_rects: [Rect; 5] = std::array::from_fn(|i| {
-            if super::nav::full_page() {
-                Rect::new(tab_x0, tab_y + i as f32 * 32., 74., 26.)
-            } else {
-                Rect::new(tab_x0 + i as f32 * (tab_w + gap), tab_y, tab_w, 17.0)
+        // Unified flat left-sidebar vertical tabs for both full-page and in-match Pause Settings.
+        let side_w = 78.0;
+        let side_top = if full { panel.y + 8.0 } else { panel.y + 14.0 };
+        let body = if full {
+            Rect::new(panel.x + side_w + 16.0, side_top, panel.w - side_w - 26.0, panel.h - 48.0)
+        } else {
+            Rect::new(panel.x + side_w + 16.0, side_top, panel.w - side_w - 26.0, panel.h - 54.0)
+        };
+        let sidebar = Rect::new(panel.x + 10.0, side_top, side_w, body.h);
+        draw_flat_panel(sidebar, SURFACE_0, BORDER_SUBTLE);
+        for (idx, &tlabel) in tab_labels.iter().enumerate() {
+            let r = Rect::new(sidebar.x + 3.0, sidebar.y + 4.0 + idx as f32 * 30.0, sidebar.w - 6.0, 26.0);
+            let is_active = self.tab as usize == idx;
+            let hovered = self.listening.is_none() && r.contains(pointer);
+            if hovered && let Some(h) = hover.mark_hover(100 + idx as u64) {
+                out.sfx = out.sfx.or(Some(h));
             }
-        });
-        let (picked_tab, tab_sfx) = rpg_tabs(
-            &tab_rects,
-            &tab_labels,
-            self.tab as usize,
-            pointer,
-            click && self.listening.is_none(),
-            hover,
-            100,
-        );
-        if let Some(sfx) = tab_sfx {
-            out.sfx = Some(sfx);
-        }
-        if let Some(idx) = picked_tab {
-            self.tab = SettingsTab::ALL[idx];
-            self.dragged = None;
-            self.listening = None;
+            let ht = hover.hover_t(100 + idx as u64, hovered);
+            if is_active {
+                draw_flat_panel(r, SURFACE_2, BORDER_ACTIVE);
+                draw_rectangle(r.x + 1.0, r.y + 3.0, 2.0, r.h - 6.0, ACCENT_GOLD);
+            } else if ht > 0.02 {
+                draw_rectangle(r.x, r.y, r.w, r.h, lerp_color(SURFACE_0, SURFACE_HOVER, ht));
+            }
+            let sc = ((r.w - 14.0) / width(tlabel, 1.0).max(1.0)).min(0.86);
+            label_shadow(
+                tlabel,
+                (r.x + 10.0).round(),
+                (r.y + (r.h - height(tlabel, sc)) * 0.5).round(),
+                sc,
+                if is_active {
+                    ACCENT_GOLD
+                } else {
+                    lerp_color(TEXT_SECONDARY, TEXT_PRIMARY, ht)
+                },
+            );
+            if hovered && click && !is_active {
+                self.tab = SettingsTab::ALL[idx];
+                self.dragged = None;
+                self.listening = None;
+                out.sfx = Some(UiSfx::Tab);
+            }
         }
 
-        let body = if super::nav::full_page() {
-            Rect::new(99., 18., 365., 200.)
-        } else {
-            Rect::new(
-                panel.x + 14.0,
-                panel.y + 40.0,
-                panel.w - 28.0,
-                panel.h - 82.0,
-            )
-        };
-        draw_rectangle(body.x, body.y, body.w, body.h, color_u8!(13, 18, 28, 225));
-        draw_rectangle_lines(body.x, body.y, body.w, body.h, 1.0, BORDER_DIM);
+        draw_flat_panel(body, SURFACE_1, BORDER_SUBTLE);
 
         let block_input = self.listening.is_some();
         let row_click = click && !block_input;
@@ -227,7 +233,7 @@ impl SettingsState {
                     "Applies immediately across combat & menus.",
                     "主音量与音效增益实时作用于菜单与战斗音效。",
                 );
-                label(hint, body.x + 14.0, body.bottom() - 22.0, 1.0, MUTED);
+                label(hint, body.x + 14.0, body.bottom() - 22.0, 1.0, TEXT_MUTED);
             }
             SettingsTab::Display => {
                 let r0 = Rect::new(body.x + 14.0, body.y + 16.0, body.w - 28.0, 22.0);
@@ -285,12 +291,13 @@ impl SettingsState {
                     body.x + 14.0,
                     body.bottom() - 22.0,
                     1.0,
-                    MUTED,
+                    TEXT_MUTED,
                 );
             }
             SettingsTab::Language => {
-                let c_zh = Rect::new(body.x + 42.0, body.y + 28.0, 140.0, 32.0);
-                let c_en = Rect::new(body.x + 202.0, body.y + 28.0, 140.0, 32.0);
+                let half_w = ((body.w - 40.0) * 0.5).floor();
+                let c_zh = Rect::new(body.x + 14.0, body.y + 24.0, half_w, 32.0);
+                let c_en = Rect::new(c_zh.right() + 12.0, body.y + 24.0, half_w, 32.0);
                 let (zh_hit, s0) = rpg_button(
                     c_zh,
                     "简体中文",
@@ -333,10 +340,10 @@ impl SettingsState {
                     "Switches all menus, tooltips, codex, and HUD labels immediately.",
                     "切换后立即应用于主菜单、设置、武器图鉴与战斗界面文本。",
                 );
-                label(hint, body.x + 18.0, body.bottom() - 32.0, 1.0, MUTED);
+                label(hint, body.x + 14.0, body.bottom() - 28.0, 0.88, TEXT_MUTED);
             }
             SettingsTab::Keybinds => {
-                let visible = 5usize;
+                let visible = (((body.h - 28.0) / 22.0).floor() as usize).max(5);
                 let actions = BindAction::ALL;
                 let max_scroll = actions.len().saturating_sub(visible);
                 if body.contains(pointer) && !block_input {
@@ -355,14 +362,14 @@ impl SettingsState {
                         break;
                     };
                     let ry = body.y + 8.0 + row as f32 * 22.0;
-                    let row_bg = Rect::new(body.x + 8.0, ry, body.w - 30.0, 19.0);
-                    draw_rectangle(row_bg.x, row_bg.y, row_bg.w, row_bg.h, PANEL_INNER);
+                    let row_bg = Rect::new(body.x + 8.0, ry, row_w(body.w), 19.0);
+                    draw_flat_panel(row_bg, SURFACE_2, BORDER_SUBTLE);
                     label(
                         action.label(lang),
                         row_bg.x + 8.0,
                         row_bg.y + 4.0,
-                        1.0,
-                        IVORY,
+                        0.92,
+                        TEXT_PRIMARY,
                     );
 
                     let btn = Rect::new(row_bg.right() - 102.0, ry + 1.0, 98.0, 17.0);
@@ -400,10 +407,10 @@ impl SettingsState {
                     }
                 }
 
-                let track = Rect::new(body.right() - 14.0, body.y + 22.0, 8.0, body.h - 46.0);
+                let track = Rect::new(body.right() - 12.0, body.y + 22.0, 6.0, body.h - 46.0);
                 rpg_scrollbar(track, self.bind_scroll, visible, actions.len());
-                let up_r = Rect::new(body.right() - 16.0, body.y + 7.0, 12.0, 13.0);
-                let dn_r = Rect::new(body.right() - 16.0, body.bottom() - 22.0, 12.0, 13.0);
+                let up_r = Rect::new(body.right() - 15.0, body.y + 7.0, 12.0, 13.0);
+                let dn_r = Rect::new(body.right() - 15.0, body.bottom() - 22.0, 12.0, 13.0);
                 let (u_hit, su) = rpg_button(
                     up_r,
                     "^",
@@ -434,7 +441,7 @@ impl SettingsState {
 
                 if let Some((msg, until)) = &self.notice {
                     if get_time() < *until {
-                        label(msg, body.x + 8.0, body.bottom() - 16.0, 1.0, AQUA);
+                        label(msg, body.x + 8.0, body.bottom() - 15.0, 0.88, SEMANTIC_OXYGEN);
                     } else {
                         self.notice = None;
                     }
@@ -445,9 +452,9 @@ impl SettingsState {
                             "按键冲突时自动与原绑定互换",
                         ),
                         body.x + 8.0,
-                        body.bottom() - 16.0,
-                        1.0,
-                        MUTED,
+                        body.bottom() - 15.0,
+                        0.88,
+                        TEXT_MUTED,
                     );
                 }
             }
@@ -474,8 +481,8 @@ impl SettingsState {
                     ),
                     body.x + 14.0,
                     body.y + 48.0,
-                    1.0,
-                    MUTED,
+                    0.88,
+                    TEXT_MUTED,
                 );
 
                 let (changed, sound) = rpg_toggle(
@@ -494,11 +501,11 @@ impl SettingsState {
                     lang.text("Custom keys first · RMB for meds · Clear in bag with Backspace",
                         "自定义键优先 · 背包右键用药 · 背包内退格清空（最多 5 项）")
                 };
-                label(queue_help, r0.x, body.y + 99., 0.82, MUTED);
+                label(queue_help, r0.x, body.y + 99., 0.80, TEXT_MUTED);
                 let dev_r = Rect::new(body.x + 14.0, body.y + 118.0, 148.0, 24.0);
                 if !self.online {
                     out.open_hub = rpg_button(
-                        Rect::new(dev_r.right() + 4., dev_r.y, body.w - 180., 24.),
+                        Rect::new(dev_r.right() + 6., dev_r.y, (body.w - 182.).max(60.), 24.),
                         lang.text("PROFILES", "配置中心"),
                         ButtonStyle::Normal,
                         false,
@@ -530,11 +537,8 @@ impl SettingsState {
             }
         }
 
-        // Suppress unused warning on INK/CORAL/GOLD/height if compiler checks per-tab branches
-        let _ = (INK, CORAL, GOLD, height);
-
-        let reset_r = Rect::new(panel.x + 14.0, panel.bottom() - 32.0, 134.0, 20.0);
-        let back_r = Rect::new(panel.right() - 110.0, panel.bottom() - 32.0, 96.0, 20.0);
+        let reset_r = Rect::new(panel.x + 10.0, panel.bottom() - 30.0, 128.0, 20.0);
+        let back_r = Rect::new(panel.right() - 106.0, panel.bottom() - 30.0, 96.0, 20.0);
         let (reset_hit, s_reset) = rpg_button(
             reset_r,
             lang.text("RESET TAB", "恢复本页默认"),
@@ -545,7 +549,7 @@ impl SettingsState {
             hover,
             290,
         );
-        let (back_hit, s_back) = if super::nav::full_page() {
+        let (back_hit, s_back) = if full {
             (false, None)
         } else {
             rpg_button(
@@ -570,4 +574,8 @@ impl SettingsState {
 
         out
     }
+}
+
+fn row_w(body_w: f32) -> f32 {
+    (body_w - 28.0).max(120.0)
 }

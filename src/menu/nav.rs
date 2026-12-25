@@ -1,28 +1,50 @@
-//! Shared lobby navigation. The same transform is used for drawing and hit testing.
+//! Shared flat top navigation bar and uniform-aspect-ratio page container.
+use super::widgets::{
+    ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, SEMANTIC_DANGER, SURFACE_0, SURFACE_1, SURFACE_2,
+    SURFACE_HOVER, TEXT_PRIMARY, TEXT_SECONDARY, draw_flat_panel, with_alpha,
+};
 use super::*;
+
+pub const NAV_TABS: [(&str, &str, f32); 4] = [
+    ("Lobby", "大厅", 46.),
+    ("Hero", "角色", 46.),
+    ("Armory", "武器图鉴", 62.),
+    ("Workshop", "工坊", 52.),
+];
+
+pub const NAV_BAR_H: f32 = 30.0;
+
 thread_local! {
- static IN_PAGE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
- static MARK:std::cell::Cell<f32>=const{std::cell::Cell::new(-1.)};
+    static IN_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MARK: std::cell::Cell<f32> = const { std::cell::Cell::new(-1.) };
 }
+
 pub fn full_page() -> bool {
     IN_PAGE.get()
 }
+
+/// Uniform aspect-ratio page transform (`scale = 240/270` on BOTH X and Y, horizontally centered)
+/// so circles, pixel-art sprites, and CJK typography render with 1:1 square pixels and zero squash.
 pub fn body(pointer: Vec2) -> Vec2 {
     IN_PAGE.set(true);
+    draw_rectangle(0., NAV_BAR_H, 480., 240., with_alpha(SURFACE_0, 0.78));
     let scale = 240. / 270.;
+    let x_off = (480. - 480. * scale) * 0.5;
     let transform =
-        Mat4::from_translation(vec3(0., 30., 0.)) * Mat4::from_scale(vec3(1., scale, 1.));
+        Mat4::from_translation(vec3(x_off, NAV_BAR_H, 0.)) * Mat4::from_scale(vec3(scale, scale, 1.));
     unsafe {
         get_internal_gl().quad_gl.push_model_matrix(transform);
     }
-    vec2(pointer.x, (pointer.y - 30.) / scale)
+    vec2((pointer.x - x_off) / scale, (pointer.y - NAV_BAR_H) / scale)
 }
+
 pub fn end() {
     IN_PAGE.set(false);
     unsafe {
         get_internal_gl().quad_gl.pop_model_matrix();
     }
 }
+
 fn lantern() {
     let art = [
         "    aaa    ",
@@ -45,49 +67,86 @@ fn lantern() {
     for (j, line) in art.iter().enumerate() {
         for (i, c) in line.chars().enumerate() {
             let color = match c {
-                'a' => GOLD,
-                'o' => color_u8!(233, 114, 44, 255),
-                'g' => color_u8!(255, 211, 82, 255),
-                'w' => IVORY,
+                'a' => ACCENT_GOLD,
+                'o' => color_u8!(224, 128, 56, 255),
+                'g' => color_u8!(245, 206, 102, 255),
+                'w' => TEXT_PRIMARY,
                 _ => continue,
             };
-            draw_rectangle(8. + i as f32 * 1.3, 4. + j as f32 * 1.3, 1.4, 1.4, color);
+            draw_rectangle(8. + i as f32 * 1.25, 4. + j as f32 * 1.25, 1.3, 1.3, color);
         }
     }
 }
-fn icon(i: usize, c: Vec2, color: Color) {
-    if i == 6 {
-        draw_circle_lines(c.x, c.y, 6.6, 0.85, color);
-        label_shadow(
-            "?",
-            c.x - width("?", 0.7) / 2.,
-            c.y - height("?", 0.7) / 2.,
-            0.7,
-            color,
-        );
-    } else if i == 7 {
-        draw_circle_lines(c.x, c.y, 5., 1., color);
-        draw_circle_lines(c.x, c.y, 2., 1., color);
-        for j in 0..8 {
-            let d = Vec2::from_angle(j as f32 * std::f32::consts::FRAC_PI_4);
-            let a = c + d * 4.5;
-            let b = c + d * 6.7;
-            draw_line(a.x, a.y, b.x, b.y, 1.35, color);
+
+fn draw_bitmap_icon(bits: &[&str], origin: Vec2, color: Color) {
+    let ox = origin.x.round();
+    let oy = origin.y.round();
+    for (row, line) in bits.iter().enumerate() {
+        for (col, ch) in line.bytes().enumerate() {
+            if ch == b'X' {
+                draw_rectangle(ox + col as f32, oy + row as f32, 1.0, 1.0, color);
+            }
         }
-    } else {
-        for j in 0..24 {
-            let at = |k: f32| c + Vec2::from_angle(-1. + k * 5.14 / 24.) * 5.8;
-            let a = at(j as f32);
-            let b = at(j as f32 + 1.);
-            draw_line(a.x, a.y, b.x, b.y, 1.1, color);
-        }
-        draw_line(c.x, c.y - 7., c.x, c.y, 1.2, color);
     }
 }
+
+fn draw_utility_icon(idx: usize, rect: Rect, color: Color) {
+    let bits: &[&str] = match idx {
+        // Guide `?` (11x11)
+        4 => &[
+            "   XXXXX   ",
+            "  XX   XX  ",
+            " XX     XX ",
+            "       XX  ",
+            "      XX   ",
+            "     XX    ",
+            "     XX    ",
+            "           ",
+            "     XX    ",
+            "     XX    ",
+            "           ",
+        ],
+        // Settings gear (11x11)
+        5 => &[
+            "    XXX    ",
+            "  X XXX X  ",
+            " XXX   XXX ",
+            "  XX   XX  ",
+            "XXX     XXX",
+            "XXX     XXX",
+            "XXX     XXX",
+            "  XX   XX  ",
+            " XXX   XXX ",
+            "  X XXX X  ",
+            "    XXX    ",
+        ],
+        // Power / Quit (11x11)
+        _ => &[
+            "     X     ",
+            "     X     ",
+            "  X  X  X  ",
+            " XX  X  XX ",
+            "XX   X   XX",
+            "XX       XX",
+            "XX       XX",
+            "XX       XX",
+            " XX     XX ",
+            "  XX   XX  ",
+            "   XXXXX   ",
+        ],
+    };
+    let origin = vec2(
+        (rect.x + (rect.w - 11.0) * 0.5).round(),
+        (rect.y + (rect.h - 11.0) * 0.5).round(),
+    );
+    draw_bitmap_icon(bits, origin, color);
+}
+
 impl MenuStack {
     pub fn from_lobby(&self) -> bool {
         self.pages.first() == Some(&MenuPage::MainMenu)
     }
+
     pub fn navigate(&mut self, page: MenuPage) {
         if self.top() == Some(page) {
             return;
@@ -99,86 +158,147 @@ impl MenuStack {
         }
     }
 }
+
+/// Renders the flat 4-tab + 3-icon global top bar.
+/// Return indices: 0=Lobby, 1=Hero, 2=Armory, 3=Workshop, 4=Guide(?), 5=Settings(gear), 6=Quit(power).
 pub fn header(page: MenuPage, p: Vec2, lang: Language, click: bool) -> Option<usize> {
-    draw_rectangle(0., 0., 480., 30., color_u8!(6, 15, 24, 228));
-    draw_rectangle(0., 29., 480., 1., color_u8!(180, 205, 220, 36));
+    draw_rectangle(0., 0., 480., NAV_BAR_H, SURFACE_1);
+    draw_rectangle(0., NAV_BAR_H - 1., 480., 1., BORDER_SUBTLE);
     lantern();
+
     let title = lang.text("LANTERN BELOW", "灯下遗迹");
-    label_shadow(title, 27., 9., (81. / width(title, 1.)).min(0.85), GOLD);
-    let mut x = 114.;
+    let title_scale = (82. / width(title, 1.).max(1.)).min(0.86);
+    label_shadow(
+        title,
+        26.,
+        ((NAV_BAR_H - height(title, title_scale)) * 0.5).round(),
+        title_scale,
+        ACCENT_GOLD,
+    );
+
+    // Subtle vertical divider between brand and primary tabs.
+    draw_rectangle(113., 7., 1., 16., BORDER_SUBTLE);
+
+    let mut x = 122.;
     let mut hit = None;
-    let pages = [
+    let tab_pages = [
         MenuPage::MainMenu,
         MenuPage::Character,
         MenuPage::Codex,
         MenuPage::Workshop,
-        MenuPage::Deployments,
-        MenuPage::Stats,
-        MenuPage::Guide,
-        MenuPage::Settings,
     ];
-    for (i, (en, zh, w)) in NAV_ITEMS.into_iter().enumerate() {
-        let rect = Rect::new(x, 2., w, 26.);
-        let active = pages.get(i) == Some(&page)
-            || i == 0 && matches!(page, MenuPage::Solo | MenuPage::Multiplayer);
+
+    for (i, (en, zh, w)) in NAV_TABS.into_iter().enumerate() {
+        let rect = Rect::new(x, 3., w, 24.);
+        let active = tab_pages[i] == page
+            || (i == 0 && matches!(page, MenuPage::Solo | MenuPage::Multiplayer))
+            || (i == 3 && matches!(page, MenuPage::Deployments | MenuPage::Stats));
         let over = rect.contains(p);
+        if over && !active {
+            draw_flat_panel(rect, SURFACE_HOVER, BORDER_SUBTLE);
+        }
         let col = if active {
-            GOLD
+            ACCENT_GOLD
         } else if over {
-            AQUA
+            TEXT_PRIMARY
         } else {
-            IVORY
+            TEXT_SECONDARY
         };
         if active {
             let target = rect.center().x;
-            let x = if MARK.get() < 0. || cfg!(feature = "review") {
+            let cur = if MARK.get() < 0. || cfg!(feature = "review") {
                 target
             } else {
                 MARK.get() + (target - MARK.get()) * (get_frame_time() * 19.).min(1.)
             };
-            MARK.set(x);
-            draw_radial_glow(vec2(x, 26.), 18., with_alpha(GOLD, 0.12), 20);
-            draw_rectangle(x - w * 0.4, 27., w * 0.8, 1., GOLD);
-        } else if over {
-            draw_rectangle(x + 4., 27., w - 8., 0.7, AQUA);
+            MARK.set(cur);
+            let bar_w = (w - 8.).max(16.).round();
+            draw_rectangle((cur - bar_w * 0.5).round(), NAV_BAR_H - 2., bar_w, 2., ACCENT_GOLD);
         }
-        if i >= 6 {
-            icon(i, rect.center(), col)
-        } else {
-            let text = lang.text(en, zh);
-            let a = ((w - 5.) / width(text, 1.)).min(0.74);
-            label_shadow(
-                text,
-                x + (w - width(text, a)) / 2.,
-                (30. - height(text, a)) / 2.,
-                a,
-                col,
-            );
-        }
+        let text = lang.text(en, zh);
+        let a = ((w - 8.) / width(text, 1.).max(1.)).min(0.80);
+        label_shadow(
+            text,
+            (x + (w - width(text, a)) * 0.5).round(),
+            ((NAV_BAR_H - height(text, a)) * 0.5).round(),
+            a,
+            col,
+        );
         if click && over {
             hit = Some(i);
         }
-        x += w + 1.;
+        x += w + 6.;
     }
+
+    // Right utility icon cluster: ? (Guide), gear (Settings), power (Quit).
+    let icon_pages = [Some(MenuPage::Guide), Some(MenuPage::Settings), None];
+    for (offset, icon_page) in icon_pages.into_iter().enumerate() {
+        let i = 4 + offset;
+        let ix = 400. + offset as f32 * 25.;
+        let rect = Rect::new(ix, 4., 21., 21.);
+        let active = icon_page.is_some_and(|pg| pg == page);
+        let over = rect.contains(p);
+        let is_quit = i == 6;
+
+        let fill = if active {
+            SURFACE_2
+        } else if over {
+            SURFACE_HOVER
+        } else {
+            SURFACE_1
+        };
+        let border = if active {
+            ACCENT_GOLD
+        } else if over {
+            if is_quit {
+                SEMANTIC_DANGER
+            } else {
+                BORDER_ACTIVE
+            }
+        } else {
+            BORDER_SUBTLE
+        };
+        draw_flat_panel(rect, fill, border);
+        if active {
+            draw_rectangle(rect.x + 1., NAV_BAR_H - 2., rect.w - 2., 2., ACCENT_GOLD);
+        }
+
+        let col = if active {
+            ACCENT_GOLD
+        } else if over {
+            if is_quit {
+                SEMANTIC_DANGER
+            } else {
+                TEXT_PRIMARY
+            }
+        } else {
+            TEXT_SECONDARY
+        };
+        draw_utility_icon(i, rect, col);
+        if click && over {
+            hit = Some(i);
+        }
+    }
+
     hit
 }
+
 impl MenuSystem {
     pub fn go(&mut self, i: usize) -> MenuCommand {
         self.naming = false;
-        if i == 8 {
+        if i == 6 {
             self.stack.open_confirm(ConfirmAction::QuitGame);
             return MenuCommand::None;
         }
-        let page = [
-            MenuPage::MainMenu,
-            MenuPage::Character,
-            MenuPage::Codex,
-            MenuPage::Workshop,
-            MenuPage::Deployments,
-            MenuPage::Stats,
-            MenuPage::Guide,
-            MenuPage::Settings,
-        ][i];
+        let page = match i {
+            0 => MenuPage::MainMenu,
+            1 => MenuPage::Character,
+            2 => MenuPage::Codex,
+            3 => MenuPage::Workshop,
+            4 => MenuPage::Guide,
+            5 => MenuPage::Settings,
+            _ => MenuPage::MainMenu,
+        };
         self.stack.navigate(page);
         self.character = page == MenuPage::Character;
         if page == MenuPage::Workshop {

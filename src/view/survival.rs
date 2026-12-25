@@ -4,9 +4,16 @@ const ORIGIN: Vec2 = Vec2::new(222., 13.);
 pub(super) const SIDE: f32 = 244.;
 pub(super) const DEBUG: Rect = Rect::new(28., 174., 176., 22.);
 fn button(r: Rect, title: &str) {
-    draw_vgrad_rect(r, PANEL_TOP, PANEL_BOT);
-    draw_hairline_rect(r, GOLD);
-    label_shadow(title, r.x + 6., r.y + 4., 0.76, GOLD);
+    draw_flat_panel(r, SURFACE_2, BORDER_SUBTLE);
+    let sc = ((r.w - 10.) / width(title, 1.).max(1.)).min(0.68);
+    let th = crate::pixel_text::height(title, sc);
+    label(
+        title,
+        (r.x + 6.).round(),
+        (r.y + (r.h - th) * 0.5).round(),
+        sc,
+        ACCENT_GOLD,
+    );
 }
 const CONFIRM: Rect = Rect::new(22., 211., 174., 28.);
 pub(super) fn confirm(p: Vec2) -> bool {
@@ -27,59 +34,61 @@ pub(super) fn point(b: &Battle, p: Vec2) -> Option<SpawnChoice> {
 }
 pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,lang:Language) {
     let round = b.survival.as_ref().unwrap();
-    rect(0., 0., WIDTH, HEIGHT, color_u8!(5, 11, 19, 246));
+    rect(0., 0., WIDTH, HEIGHT, color_u8!(10, 14, 20, 240));
     let panel = Rect::new(10., 12., 198., 246.);
-    draw_vgrad_rect(panel, PANEL_TOP, PANEL_BOT);
-    draw_hairline_rect(panel, BORDER_GOLD);
-    draw_corner_ticks(panel, 5., GOLD);
-    label_shadow(lang.text("Mist Valley","雾汀河谷"), 22., 26., 1.45, IVORY);
-    label_shadow(lang.text("Survival  /  Solo","生存模式    /    个人单排"), 23., 51., 0.82, GOLD);
-    draw_accent_divider(22., 72., 174., BORDER_GOLD);
-    label_shadow(
-        &format!("{}    {:02} s",lang.text("Drop in","部署倒计时"), b.prep_timer.ceil()),
+    draw_flat_panel(panel, SURFACE_1, BORDER_SUBTLE);
+    label(lang.text("Mist Valley","雾汀河谷"), 22., 26., 1.45, TEXT_PRIMARY);
+    label(lang.text("Survival  /  Solo","生存模式  /  个人单排"), 23., 51., 0.78, ACCENT_GOLD);
+    rect(22., 69., 174., 1., BORDER_SUBTLE);
+    let countdown_col = if b.prep_timer <= 5.0 { SEMANTIC_DANGER } else { ACCENT_GOLD };
+    label(
+        &format!("{}  {:02}s",lang.text("Drop in","部署倒计时"), b.prep_timer.ceil()),
         23.,
-        84.,
-        1.05,
-        AQUA,
+        82.,
+        1.0,
+        countdown_col,
     );
     let (ready, total) = b.prep_ready_counts();
     let guards_n = crate::editor::combat::guards::total(&round.posts);
-    label_shadow(
+    label(
         &format!(
             "{} {ready}/{total}  ·  {} {guards_n}",
             lang.text("Ready", "已确认"),
             lang.text("Guards", "守卫")
         ),
         23.,
-        154.,
-        0.68,
-        if guards_n > 0 { AQUA } else { GOLD },
+        152.,
+        0.66,
+        TEXT_SECONDARY,
     );
-    label_shadow(
+    label(
         if round.online_alive.is_none() {
             lang.text("Pick dot & confirm (auto-drop on timeout)", "点击圆点选点，超时自动随机落点")
         } else {
             lang.text("Choose a dot, confirm and wait", "点击落点，确认后等待其他玩家")
         },
         23.,
-        171.,
-        0.64,
-        MUTED,
+        169.,
+        0.62,
+        TEXT_MUTED,
     );
-    label_shadow(
+    label(
         lang.text("Red = high loot & guards", "红点 = 高级物资与高危区域"),
         23.,
-        188.,
-        0.68,
-        CORAL,
+        186.,
+        0.64,
+        SEMANTIC_DANGER,
     );
     let mine = b.human_selected_spawn();
-    let msg = if b.human().is_none() {
+    let is_spectator = b.human().is_none();
+    let has_pick = matches!(mine, Some(SpawnChoice::Point(_)));
+    let is_ready = b.is_human_prep_ready();
+    let msg = if is_spectator {
         lang.text("Spectator","观战席").into()
     } else if let Some(SpawnChoice::Point(i)) = mine {
         format!(
-            "{}    {:02}",
-            if b.is_human_prep_ready() {
+            "{}  {:02}",
+            if is_ready {
                 lang.text("Ready","已确认")
             } else {
                 lang.text("Confirm","确认出生点")
@@ -89,17 +98,32 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
     } else {
         lang.text("Pick a drop point","请点击地图上的圆点").into()
     };
-    draw_vgrad_rect(
-        CONFIRM,
-        if CONFIRM.contains(p) {
-            BORDER_GOLD
-        } else {
-            PANEL_TOP
-        },
-        PANEL_BOT,
+    let enabled = !is_spectator && has_pick;
+    let hover = enabled && CONFIRM.contains(p);
+    let (btn_fill, btn_border, btn_text) = if !enabled {
+        (SURFACE_0, BORDER_SUBTLE, TEXT_DISABLED)
+    } else if is_ready {
+        (SURFACE_2, ACCENT_GOLD, ACCENT_GOLD)
+    } else if hover {
+        (ACCENT_GOLD_HI, ACCENT_GOLD_HI, SURFACE_0)
+    } else {
+        (ACCENT_GOLD, ACCENT_GOLD, SURFACE_0)
+    };
+    draw_flat_panel(CONFIRM, btn_fill, btn_border);
+    let ms = ((CONFIRM.w - 12.) / width(&msg, 1.).max(1.)).min(0.86);
+    let th = crate::pixel_text::height(&msg, ms);
+    label(
+        &msg,
+        (CONFIRM.x + (CONFIRM.w - width(&msg, ms)) * 0.5).round(),
+        (CONFIRM.y + (CONFIRM.h - th) * 0.5).round(),
+        ms,
+        btn_text,
     );
-    draw_hairline_rect(CONFIRM, AQUA);
-    label_shadow(&msg, 109. - width(&msg, 0.9) * 0.5, 218., 0.9, AQUA);
+    draw_flat_panel(
+        Rect::new(ORIGIN.x - 1., ORIGIN.y - 1., SIDE + 2., SIDE + 2.),
+        SURFACE_0,
+        BORDER_SUBTLE,
+    );
     cache.draw_terrain(game, b, ORIGIN, SIDE, true);
 
     let hover = point(b, p);
@@ -107,23 +131,23 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
         let at = project(b, i);
         let k = Some(SpawnChoice::Point(i));
         let color = if mine == k {
-            GOLD
+            ACCENT_GOLD
         } else if round.rich.contains(&center(b.spawn_points[i])) {
-            CORAL
+            SEMANTIC_DANGER
         } else {
-            AQUA
+            TEXT_PRIMARY
         };
         if mine == k || hover == k {
-            draw_circle_lines(at.x, at.y, 4.5, 1., IVORY);
+            draw_circle_lines(at.x, at.y, 4.5, 1., TEXT_PRIMARY);
         }
-        draw_circle(at.x, at.y, 3.3, INK);
+        draw_circle(at.x, at.y, 3.3, SURFACE_0);
         draw_circle(at.x, at.y, 2.3, color);
     }
 }
 pub(super) fn circles(b: &Battle, map: Option<(Vec2, f32)>) {
     let Some(r) = &b.survival else { return };
     let z = r.zone(b.time);
-    for (c, radius, color) in [(z.center, z.radius, AQUA), (z.target, z.next, GOLD)] {
+    for (c, radius, color) in [(z.center, z.radius, SEMANTIC_OXYGEN), (z.target, z.next, ACCENT_GOLD)] {
         if let Some((origin, extent)) = map
             && radius * extent < 1.5 * b.board.size()
         {
@@ -155,127 +179,129 @@ pub(super) fn circles(b: &Battle, map: Option<(Vec2, f32)>) {
         }
     }
 }
-pub(super) fn compact(b: &Battle, pos: Vec2, c: Vec2) {
+pub(super) fn zone_bar(b: &Battle, pos: Vec2, r: Rect, lang: Language) {
     let z = b.survival.as_ref().unwrap().zone(b.time);
     let outside = pos.distance(z.center) > z.radius;
-    let tone = if z.moving { GOLD } else { AQUA };
-    draw_circle(
-        c.x,
-        c.y,
-        3.2,
+    let r = Rect::new(r.x.round(), r.y.round(), r.w.round(), r.h.round());
+    draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 188));
+    draw_hairline_rect(
+        r,
         if outside {
-            color_u8!(187, 38, 25, 255)
+            SEMANTIC_DANGER
         } else {
-            WELL_BG
+            BORDER_SUBTLE
         },
     );
-    let point = |i: usize| Vec2::from_angle((i as f32 / 32. - 0.25) * std::f32::consts::TAU);
-    for i in 0..32 {
-        let a = point(i);
-        let d = point(i + 1);
-        let color = if (i as f32) < 32. * z.progress {
-            tone
-        } else {
-            with_alpha(tone, 0.35)
-        };
-        draw_triangle(c + a * 2.35, c + a * 3.12, c + d * 3.12, color);
-        draw_triangle(c + a * 2.35, c + d * 3.12, c + d * 2.35, color);
-    }
+    // Ultra-thin line-style progress track (no filled bar) + protruding 2x6 gold tick cursor.
+    let pad = 3.0;
+    let track_x = r.x + pad;
+    let track_w = (r.w - pad * 2.0 - if outside { 9.0 } else { 0.0 }).max(12.0);
+    let track_y = r.y + 3.0;
+    draw_rectangle(track_x, track_y, track_w, 2.0, BORDER_SUBTLE);
+    let tick_x = (track_x + (track_w - 2.0) * z.progress.clamp(0.0, 1.0)).round();
+    draw_rectangle(tick_x, track_y - 2.0, 2.0, 6.0, ACCENT_GOLD);
+
     if outside {
-        let d = (z.center - pos).normalize_or_zero();
-        for sign in [-1., 1.] {
-            draw_triangle(
-                c + d * 2.2,
-                c - d * 1.5 + d.perp() * sign * 1.55,
-                c - d * 0.6,
-                WHITE,
-            );
-        }
-    } else if z.moving {
-        for sign in [-1., 1.] {
-            let d = Vec2::X * sign;
-            draw_triangle(
-                c + d * 0.2,
-                c + d * 1.65 + Vec2::Y,
-                c + d * 1.65 - Vec2::Y,
-                tone,
-            );
-        }
-    } else {
-        for dx in [-1.2, 0.4] {
-            draw_rectangle(c.x + dx, c.y - 1.22, 0.8, 2.44, tone);
-        }
+        let dir = (z.center - pos).normalize_or_zero();
+        let c = vec2(r.right() - 5.5, r.y + 4.0);
+        draw_triangle(
+            c + dir * 3.0,
+            c - dir * 2.2 + dir.perp() * 2.0,
+            c - dir * 2.2 - dir.perp() * 2.0,
+            SEMANTIC_DANGER,
+        );
     }
+
+    let secs = z.seconds.ceil().max(0.0) as u32;
+    let stage_txt = match lang {
+        Language::English => format!("P{}", z.stage),
+        Language::SimplifiedChinese => format!("阶段{}", z.stage),
+    };
+    let time_txt = format!("{:02}:{:02}", secs / 60, secs % 60);
+    let sc = 0.56;
+    let text_y = (r.y + 8.5).round();
+    label(&stage_txt, (r.x + pad).round(), text_y, sc, TEXT_PRIMARY);
+    let tw = width(&time_txt, sc);
+    label(
+        &time_txt,
+        (r.right() - pad - tw).round(),
+        text_y,
+        sc,
+        if z.moving { ACCENT_GOLD } else { TEXT_SECONDARY },
+    );
 }
 
-pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2) {
+pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2, lang: Language) {
     let z = b.survival.as_ref().unwrap().zone(b.time);
     let outside = pos.distance(z.center) > z.radius;
-    let (x, y) = (origin.x, origin.y);
-    rect(
-        x,
-        y,
-        64.,
-        if outside { 51. } else { 36. },
-        color_u8!(8, 13, 22, 211),
+    let (x, y) = (origin.x.round(), origin.y.round());
+    let h = if outside { 54. } else { 40. };
+    draw_flat_panel(
+        Rect::new(x, y, 176., h),
+        SURFACE_0,
+        if outside { SEMANTIC_DANGER } else { BORDER_SUBTLE },
     );
-    label_shadow(
-        &format!("存活 {}  第{}圈", b.survivors(), z.stage),
-        x + 4.,
-        y + 3.,
-        0.62,
-        IVORY,
+    let stage_txt = match lang {
+        Language::English => format!("ALIVE {}  ·  ZONE {}", b.survivors(), z.stage),
+        Language::SimplifiedChinese => format!("存活 {}  ·  第{}阶段", b.survivors(), z.stage),
+    };
+    label(&stage_txt, x + 6., y + 6., 0.66, TEXT_PRIMARY);
+    let secs = z.seconds.ceil().max(0.0) as u32;
+    let time_txt = format!(
+        "{} {:02}:{:02}",
+        if z.moving {
+            lang.text("SHRINK", "收缩")
+        } else {
+            lang.text("WAIT", "等待")
+        },
+        secs / 60,
+        secs % 60
     );
-    label_shadow(
-        &format!(
-            "{} {:02}:{:02}",
-            if z.moving { "收缩" } else { "等待" },
-            z.seconds.ceil() as u32 / 60,
-            z.seconds.ceil() as u32 % 60
-        ),
-        x + 4.,
-        y + 16.,
-        0.62,
-        AQUA,
+    let tw = width(&time_txt, 0.66);
+    label(
+        &time_txt,
+        x + 170. - tw,
+        y + 6.,
+        0.66,
+        if z.moving { ACCENT_GOLD } else { TEXT_SECONDARY },
     );
-    for i in 0..56 {
-        let t = i as f32 / 56.;
-        rect(
-            x + 4. + i as f32,
-            y + 29.,
-            1.,
-            3.,
-            if t < z.progress {
-                Color::new(0.2 + t * 0.6, 0.75, 1. - t * 0.5, 1.)
-            } else {
-                MUTED
-            },
-        );
-    }
-    let mark = x + 4. + 56. * (pos.distance(z.center) / z.radius.max(1.)).min(1.);
-    rect(mark, y + 27., 2., 7., IVORY);
+    // Thin line-style track with protruding gold cursor.
+    let track_x = x + 6.;
+    let track_w = 164.;
+    let track_y = y + 23.;
+    rect(track_x, track_y, track_w, 2., BORDER_SUBTLE);
+    let tick_x = (track_x + (track_w - 2.) * z.progress.clamp(0., 1.)).round();
+    rect(tick_x, track_y - 2., 2., 6., ACCENT_GOLD);
+    let dist_m = (pos.distance(z.center) / z.radius.max(1.)).min(1.);
+    let player_x = (track_x + (track_w - 2.) * dist_m).round();
+    rect(player_x, track_y + 1., 2., 4., TEXT_PRIMARY);
+    label(
+        lang.text("Gold = phase · White = position", "金标 = 阶段进度 · 白标 = 距圈心"),
+        x + 6.,
+        y + 30.,
+        0.52,
+        TEXT_MUTED,
+    );
     if outside {
-        draw_hairline_rect(
-            Rect::new(x, y, 64., 51.),
-            Color::new(1., 0.2, 0.12, 0.65 + 0.35 * (b.time * 7.).sin()),
-        );
         let dir = (z.center - pos).normalize_or_zero();
-        let a = origin + vec2(56., 42.);
+        let a = vec2(x + 162., y + 45.);
         draw_triangle(
-            a + dir * 7.,
-            a - dir * 5. + dir.perp() * 4.,
-            a - dir * 5. - dir.perp() * 4.,
-            CORAL,
+            a + dir * 4.5,
+            a - dir * 3.5 + dir.perp() * 2.8,
+            a - dir * 3.5 - dir.perp() * 2.8,
+            SEMANTIC_DANGER,
         );
-        label_shadow(
+        label(
             &format!(
-                "{:.0} 格",
-                (pos.distance(z.center) - z.radius) / crate::editor::board::TILE
+                "{} {:.0} {}",
+                lang.text("OUTSIDE ZONE", "安全区外"),
+                (pos.distance(z.center) - z.radius) / crate::editor::board::TILE,
+                lang.text("tiles", "格")
             ),
-            x + 4.,
-            y + 36.,
-            0.62,
-            CORAL,
+            x + 6.,
+            y + 42.,
+            0.58,
+            SEMANTIC_DANGER,
         );
     }
 }
@@ -377,29 +403,50 @@ pub(super) fn warning_hud(b: &Battle, view: MapView, time: f32) {
         let d = (view.screen_at(me.pos + dir * 100.) - view.screen_at(me.pos)).normalize_or_zero();
         let lane = &mut stack[sector as usize];
         let extent = 1. / (d.abs() / vec2(214., 102.)).max_element().max(0.001);
-        let p = vec2(240., 135.) + d * (extent - (*lane as f32 * 23.).min(69.));
+        let p = vec2(240., 135.) + d * (extent - (*lane as f32 * 20.).min(60.));
         *lane += 1;
         warning(p, percent, time);
-        let tip = p + d * 17.;
+        let c = if percent > 66 {
+            SEMANTIC_DANGER
+        } else {
+            ACCENT_GOLD
+        };
+        let tip = p + d * 13.5;
         draw_triangle(
             tip,
-            tip - d * 6. + d.perp() * 4.,
-            tip - d * 6. - d.perp() * 4.,
-            IVORY,
+            tip - d * 5. + d.perp() * 3.2,
+            tip - d * 5. - d.perp() * 3.2,
+            c,
         );
     }
 }
 pub(super) fn warning(p: Vec2, percent: u8, time: f32) {
-    let c = match percent {
-        0..=33 => GOLD,
-        34..=66 => color_u8!(255, 135, 32, 255),
-        _ => CORAL,
+    let c = if percent > 66 {
+        SEMANTIC_DANGER
+    } else {
+        ACCENT_GOLD
     };
-    let pulse = (time * if percent > 66 { 26. } else { 10. }).sin();
-    draw_circle(p.x, p.y, 9. + pulse, INK);
-    draw_circle_lines(p.x, p.y, 9. + pulse, 1.5, c);
-    rect(p.x - 1.5, p.y - 6., 3., 7., c);
-    rect(p.x - 1.5, p.y + 3., 3., 3., c);
-    rect(p.x - 12., p.y + 10., 24., 4., INK);
-    rect(p.x - 11., p.y + 11., 22. * percent as f32 / 100., 2., c);
+    let pulse = if percent > 66 {
+        0.72 + 0.28 * (time * 18.).sin().abs()
+    } else {
+        0.88
+    };
+    let col = with_alpha(c, pulse);
+    let r = 8.0;
+    // Lightweight backing ring + thin alert progress arc + crisp '!' marker.
+    draw_circle_lines(p.x, p.y, r, 1.0, with_alpha(BORDER_SUBTLE, 0.75));
+    let frac = (percent as f32 / 100.).clamp(0.0, 1.0);
+    let segs = (frac * 24.).ceil() as usize;
+    let mut prev = p - Vec2::Y * r;
+    for i in 1..=segs {
+        let ang = std::f32::consts::TAU * (frac * i as f32 / segs.max(1) as f32)
+            - std::f32::consts::FRAC_PI_2;
+        let next = p + Vec2::from_angle(ang) * r;
+        if next.distance_squared(prev) > 0.0001 {
+            draw_line(prev.x, prev.y, next.x, next.y, 1.6, col);
+        }
+        prev = next;
+    }
+    rect(p.x - 1., p.y - 4.5, 2., 5.5, col);
+    rect(p.x - 1., p.y + 2.5, 2., 2., col);
 }

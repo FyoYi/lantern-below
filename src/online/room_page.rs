@@ -1,5 +1,8 @@
 use super::*;
-use crate::menu::widgets::BORDER_DIM;
+use crate::menu::widgets::{
+    ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, SEMANTIC_DANGER, SURFACE_0, SURFACE_1, SURFACE_2,
+    SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, draw_flat_panel,
+};
 use crate::net::directory::{Entry, State};
 
 const ROWS: usize = 5;
@@ -17,27 +20,29 @@ pub(super) const REFRESH: Rect = Rect::new(415., 9., 54., 20.);
 pub(super) const BACK: Rect = Rect::new(10., 9., 60., 20.);
 pub(super) fn browser_frame(lang: Language, local: bool, p: Vec2, now: f32) {
     crate::menu::backdrop::landscape(0, now);
-    draw_rectangle(0., 0., 480., 270., color_u8!(10, 17, 24, 181));
-    draw_rectangle(0., 0., 480., 34., color_u8!(6, 14, 24, 209));
+    draw_rectangle(0., 0., 480., 270., with_alpha(SURFACE_0, 0.82));
+    draw_rectangle(0., 0., 480., 34., SURFACE_1);
+    draw_rectangle(0., 33., 480., 1., BORDER_SUBTLE);
     for (r, t, active) in [
         (PUBLIC, lang.text("Public", "公网服务器"), !local),
         (LOCAL, lang.text("LAN", "局域网"), local),
     ] {
         let color = if active {
-            GOLD
+            ACCENT_GOLD
         } else if r.contains(p) {
-            AQUA
+            TEXT_PRIMARY
         } else {
-            IVORY
+            TEXT_SECONDARY
         };
         label_shadow(t, r.center().x - width(t, 0.76) / 2., 14., 0.76, color);
-        if active || r.contains(p) {
-            draw_rectangle(r.x + 3., 29., r.w - 6., 1.2, color);
+        if active {
+            draw_rectangle(r.x + 3., 30., r.w - 6., 2., ACCENT_GOLD);
+        } else if r.contains(p) {
+            draw_rectangle(r.x + 3., 30., r.w - 6., 1., BORDER_ACTIVE);
         }
     }
     for r in [LIST, Rect::new(294., 38., 176., 216.)] {
-        draw_vgrad_rect(r, color_u8!(22, 40, 53, 226), color_u8!(8, 17, 28, 236));
-        draw_hairline_rect(r, HAIRLINE);
+        draw_flat_panel(r, SURFACE_1, BORDER_SUBTLE);
     }
     label_shadow(
         if local {
@@ -48,9 +53,9 @@ pub(super) fn browser_frame(lang: Language, local: bool, p: Vec2, now: f32) {
         19.,
         45.,
         0.82,
-        IVORY,
+        TEXT_PRIMARY,
     );
-    draw_accent_divider(18., 59., 260., HAIRLINE);
+    draw_accent_divider(18., 59., 260., BORDER_SUBTLE);
 }
 pub(super) fn row(panel: Rect, i: usize) -> Rect {
     let step = (panel.h - 60.) / ROWS as f32;
@@ -74,62 +79,78 @@ pub(super) struct RoomCard<'a> {
 impl RoomCard<'_> {
     pub fn draw(&self, r: Rect, p: Vec2, lang: Language) {
         let hot = self.enabled && r.contains(p);
-        let c = if !self.enabled {
-            CORAL
+        let accent = if !self.enabled {
+            SEMANTIC_DANGER
         } else if hot {
-            GOLD
+            ACCENT_GOLD
         } else {
-            AQUA
+            BORDER_ACTIVE
         };
         let x = r.x + 6.;
         let y = r.y;
-        draw_rectangle(
-            r.x,
-            y,
-            r.w,
-            r.h,
+        draw_flat_panel(
+            r,
+            if hot { SURFACE_HOVER } else { SURFACE_2 },
             if hot {
-                color_u8!(36, 69, 78, 245)
+                ACCENT_GOLD
+            } else if !self.enabled {
+                with_alpha(SEMANTIC_DANGER, 0.55)
             } else {
-                color_u8!(12, 25, 37, 226)
+                BORDER_SUBTLE
             },
         );
-        draw_rectangle(r.x, y, 1.4, r.h, c);
-        fit(self.code, x, y + 7., 44., 1.13, GOLD);
-        fit(self.owner, x + 48., y + 3., 92., 0.72, IVORY);
-        fit(self.subtitle, x + 48., y + 16., 92., 0.54, MUTED);
+        if hot || !self.enabled {
+            draw_rectangle(r.x + 1., y + 2., 2., r.h - 4., accent);
+        }
+        fit(self.code, x, y + 7., 44., 1.13, ACCENT_GOLD);
+        fit(self.owner, x + 48., y + 3., 92., 0.72, TEXT_PRIMARY);
+        fit(self.subtitle, x + 48., y + 16., 92., 0.54, TEXT_SECONDARY);
         let sx = r.right() - 110.;
         let count = format!("{}/{}", self.count, self.capacity);
-        fit(&count, sx, y + 4., 34., 0.66, IVORY);
+        fit(&count, sx, y + 4., 34., 0.66, TEXT_PRIMARY);
         let ping = self.ping.filter(|&ms| ms > 0).map_or_else(
             || lang.text("RTT --", "延迟 --").into(),
             |ms| format!("{ms} ms"),
         );
-        fit(&ping, sx + 32., y + 5., 29., 0.5, MUTED);
-        draw_rectangle(sx, y + 19., 58., 2.4, BORDER_DIM);
+        fit(&ping, sx + 32., y + 5., 29., 0.5, TEXT_MUTED);
+        draw_rectangle(sx, y + 19., 58., 3., SURFACE_0);
         draw_rectangle(
             sx,
             y + 19.,
             58. * (self.count as f32 / self.capacity.max(1) as f32).min(1.),
-            2.4,
-            c,
+            3.,
+            if !self.enabled { SEMANTIC_DANGER } else { ACCENT_GOLD },
         );
         let b = Rect::new(r.right() - 46., y + 4., 42., r.h - 8.);
-        draw_rectangle(
-            b.x,
-            b.y,
-            b.w,
-            b.h,
-            with_alpha(c, if hot { 0.24 } else { 0.1 }),
+        let btn_col = if !self.enabled {
+            SEMANTIC_DANGER
+        } else if hot {
+            ACCENT_GOLD
+        } else {
+            TEXT_PRIMARY
+        };
+        draw_flat_panel(
+            b,
+            if hot {
+                with_alpha(ACCENT_GOLD, 0.16)
+            } else {
+                SURFACE_0
+            },
+            if hot {
+                ACCENT_GOLD
+            } else if !self.enabled {
+                with_alpha(SEMANTIC_DANGER, 0.55)
+            } else {
+                BORDER_SUBTLE
+            },
         );
-        draw_hairline_rect(b, with_alpha(c, 0.4));
         let a = (37. / width(self.action, 1.).max(1.)).min(0.69);
         label_shadow(
             self.action,
-            b.center().x - width(self.action, a) / 2.,
-            b.center().y - height(self.action, a) / 2.,
+            (b.center().x - width(self.action, a) / 2.).round(),
+            (b.center().y - height(self.action, a) / 2.).round(),
             a,
-            c,
+            btn_col,
         );
     }
 }

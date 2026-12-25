@@ -19,9 +19,10 @@ use crate::localization::Language;
 use crate::menu::{
     config::{BindAction, KeyBindings},
     widgets::{
-        BORDER_GOLD, CARD_BOT, CARD_TOP, HAIRLINE, PANEL_BOT, PANEL_TOP, SPECULAR, WELL_BG,
-        draw_accent_divider, draw_corner_ticks, draw_hairline_rect, draw_hgrad_rect,
-        draw_soft_shadow, draw_vgrad_rect, platform_accent, with_alpha,
+        ACCENT_GOLD, ACCENT_GOLD_HI, BG_SCRIM, BORDER_ACTIVE, BORDER_SUBTLE, SEMANTIC_DANGER,
+        SEMANTIC_OK, SEMANTIC_OXYGEN, SURFACE_0, SURFACE_1, SURFACE_2, SURFACE_HOVER,
+        TEXT_DISABLED, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, draw_flat_panel,
+        draw_hairline_rect, draw_hgrad_rect, hud_overlay_state, platform_accent, with_alpha,
     },
 };
 use crate::pixel_text::{label, label_shadow, width};
@@ -199,14 +200,27 @@ impl MinimapCache {
             let unit=extent/side as f32;
             for y in crate::editor::delta::CROSS{
                 let (x,w)=crate::editor::delta::channel(y);
-                let col=if crate::editor::delta::art(x,y)==b'~'{AQUA}else{GOLD};
+                let (x,w,y)=(x*3/2+1,w*3/2,y*3/2+1);
+                let col=if crate::editor::delta::art(x,y)==b'~'{SEMANTIC_OXYGEN}else{ACCENT_GOLD};
                 draw_rectangle(origin.x+(x-w-1)as f32*unit,origin.y+y as f32*unit,(w*2+3)as f32*unit,1.5,col);
             }
 
             for (x,y,name) in crate::editor::delta::TOWNS{
                 let at=origin+vec2(x as f32,y as f32)*unit;
-                if extent>=140. {label_shadow(name,at.x-width(name,0.39)/2.,at.y-2.,0.39,IVORY);}
-                else {draw_rectangle(at.x-1.,at.y-1.,2.,2.,IVORY);}
+                if extent>=140. {
+                    let tw = width(name, 0.42);
+                    let th = crate::pixel_text::height(name, 0.42);
+                    let pill = Rect::new(
+                        (at.x - tw * 0.5 - 2.5).round(),
+                        (at.y - th * 0.5 - 1.5).round(),
+                        (tw + 5.0).round(),
+                        (th + 3.0).round(),
+                    );
+                    draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 178));
+                    label(name, (at.x - tw * 0.5).round(), (at.y - th * 0.5).round(), 0.42, TEXT_PRIMARY);
+                } else {
+                    draw_rectangle(at.x-1.,at.y-1.,2.,2.,TEXT_PRIMARY);
+                }
             }
         }
     }
@@ -1114,20 +1128,24 @@ pub fn draw_world(
             let hint = if player.inventory.pickup_blocked_until > b.time {
                 language.text("BAG FULL", "背包空间不足")
             } else { language.text("TAB LOOT", "TAB 搜刮") };
-            let w = width(hint,0.7);
-            rect(pos.x-w*0.5-3.,pos.y-28.,w+6.,10.,INK);
-            label(hint,pos.x-w*0.5,pos.y-26.,0.7,GOLD);
+            let w = width(hint, 0.68);
+            let pill = Rect::new((pos.x - w * 0.5 - 4.).round(), (pos.y - 29.).round(), (w + 8.).round(), 11.);
+            draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 188));
+            draw_hairline_rect(pill, BORDER_SUBTLE);
+            label(hint, (pos.x - w * 0.5).round(), (pos.y - 26.5).round(), 0.68, ACCENT_GOLD);
         } else if let Some(text) = game.online_interact {
-            let w = width(text, 0.7);
+            let w = width(text, 0.68);
             draw_circle_lines(
                 pos.x,
                 pos.y,
                 crate::editor::combat::INTERACT_RADIUS,
                 0.7,
-                with_alpha(GOLD, 0.6),
+                with_alpha(ACCENT_GOLD, 0.6),
             );
-            rect(pos.x - w * 0.5 - 2., pos.y - 18., w + 4., 10., INK);
-            label(text, pos.x - w * 0.5, pos.y - 16., 0.7, GOLD);
+            let pill = Rect::new((pos.x - w * 0.5 - 3.5).round(), (pos.y - 19.).round(), (w + 7.).round(), 11.);
+            draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 188));
+            draw_hairline_rect(pill, BORDER_SUBTLE);
+            label(text, (pos.x - w * 0.5).round(), (pos.y - 16.5).round(), 0.68, ACCENT_GOLD);
         } else {
             let pulse = 0.45 + 0.35 * (game.time * 5.0).sin();
             draw_circle_lines(pos.x, pos.y, 8.0 + pulse * 1.5, 1.0, with_alpha(GOLD, pulse));
@@ -1188,15 +1206,29 @@ fn draw_player(
 ) {
     let player = &game.player;
     let feet = player.pos.round();
+    let hidden = game.battle.as_ref().and_then(|b|b.human()).is_some_and(|f|!f.diving && f.concealed());
     if include_base
         && !game
             .battle
             .as_ref()
             .is_some_and(|b| b.board.deep(player.pos))
     {
-        shadow(player.pos, 12.0 - player.height * 0.1);
-        draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 3.0, INK);
-        draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 1.0, ring_color);
+        if hidden {
+            // Minimal subtle dashed foot ring when concealed in tall grass.
+            let segs = 12usize;
+            let ring_col = with_alpha(TEXT_PRIMARY, 0.45);
+            for i in 0..segs {
+                let a0 = i as f32 * std::f32::consts::TAU / segs as f32;
+                let a1 = a0 + std::f32::consts::TAU / (segs as f32 * 2.1);
+                let p0 = vec2(feet.x + a0.cos() * AIM_RING.x, feet.y + a0.sin() * AIM_RING.y);
+                let p1 = vec2(feet.x + a1.cos() * AIM_RING.x, feet.y + a1.sin() * AIM_RING.y);
+                draw_line(p0.x, p0.y, p1.x, p1.y, 1.0, ring_col);
+            }
+        } else {
+            shadow(player.pos, 12.0 - player.height * 0.1);
+            draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 3.0, INK);
+            draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 1.0, ring_color);
+        }
     }
     let origin = player.render_grip_origin();
     if player.weapon == Some(WeaponKind::Saber) {
@@ -1214,7 +1246,6 @@ fn draw_player(
             player.profiles.dagger.value(MeleeField::Reach),
         );
     }
-    let hidden = game.battle.as_ref().and_then(|b|b.human()).is_some_and(|f|!f.diving && f.concealed());
     let tint = if hidden { ghost_tint() } else if player.diving {color_u8!(104,204,222,105)} else if player.invulnerable > 0.0 && (player.invulnerable * 16.0) as u32 % 2 == 1 {
         color_u8!(255, 173, 180, 148)
     } else {
@@ -1505,7 +1536,6 @@ fn draw_rival(
     };
     let wet = game.battle.as_ref().is_some_and(|b| b.board.deep(f.pos));
     let tint=if !is_enemy && !f.diving && f.concealed() {
-        label_shadow("已隐蔽",feet.x-13.,feet.y-58.,0.65,AQUA);
         ghost_tint()
     } else if f.diving {color_u8!(104,204,222,105)}else{tint};
     if is_enemy && !wet && !game.battle.as_ref().is_some_and(|b|b.survival.is_some()) {
@@ -1745,8 +1775,10 @@ fn draw_crossbow_rig(
 
 fn pickup_hint(pos: Vec2) {
     let Vec2 { x, y } = pos.round();
-    rect(x - 5.0, y, 11.0, 12.0, INK);
-    label("F", x - 2.0, y + 2.0, 1.0, GOLD);
+    let r = Rect::new(x - 5.0, y, 11.0, 12.0);
+    draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 188));
+    draw_hairline_rect(r, BORDER_SUBTLE);
+    label("F", x - 2.0, y + 2.0, 0.92, ACCENT_GOLD);
 }
 
 pub fn draw_ui(
@@ -1765,6 +1797,7 @@ pub fn draw_ui(
     let (cursor, pointer) = pointer_ui;
     let (show_map, keybinds) = hud_binds;
     let (free_cam, spec_zoom) = spectator_ui;
+    let (bag_open, map_open) = hud_overlay_state();
     let map_key_label = keybinds.get(BindAction::Map).label(language);
     let picking_respawn_overlay = game
         .battle
@@ -1778,100 +1811,129 @@ pub fn draw_ui(
             draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, Color::new(0.74, 0.78, 0.83, alpha));
         }
     }
-    if let Some(point) = cursor {
-        let player = &game.player;
-        let firearm = match player.weapon {
-            Some(kind) if kind.magazine_fed() => Some((
-                player.carbine.reload_progress(),
-                player.carbine.spread_angle(),
-                &player.carbine.aim,
-            )),
-            Some(WeaponKind::Shotgun) => Some((
-                player.shotgun.reload_progress(),
-                player.shotgun.spread_angle(),
-                &player.shotgun.aim,
-            )),
-            Some(WeaponKind::Crossbow) => Some((
-                player.crossbow.reload_progress(),
-                player.crossbow.spread_angle(),
-                &player.crossbow.aim,
-            )),
-            _ => None,
-        };
-        match firearm {
-            Some((reload, angle, aim)) => {
-                let color = if aim.raising() {
-                    GOLD
-                } else if aim.ready() {
-                    IVORY
-                } else {
-                    AQUA
-                };
-                firearm_crosshair(point);
-                if let Some(progress) = reload {
-                    reload_reticle(point, progress);
-                } else {
-                    let center = world_view.screen_at(player.render_grip_origin());
-                    let to_mouse = point - center;
-                    let distance = to_mouse.length();
-                    let direction = world_view.screen_direction(player.aim);
-                    let alignment = direction.dot(to_mouse.normalize_or_zero());
-                    // Keep a badly lagging arc close to the character until the gun catches up.
-                    let blend = ((alignment - 0.42) / (0.97 - 0.42)).clamp(0.0, 1.0);
-                    let blend = blend * blend * (3.0 - 2.0 * blend);
-                    let close_radius = distance.min(27.0);
-                    let radius = close_radius + (distance - close_radius) * blend;
-                    spread_arc(center, direction * radius, angle, color);
+    let treatment_using = game.player.inventory.treatment.using;
+    if !paused && !bag_open && !show_map && !picking_respawn_overlay && !matches!(game.phase, Phase::Won | Phase::Lost) {
+        let mut action_drawn = false;
+        if let Some(point) = cursor {
+            let player = &game.player;
+            let firearm = match player.weapon {
+                Some(kind) if kind.magazine_fed() => Some((
+                    player.carbine.reload_progress(),
+                    player.carbine.spread_angle(),
+                    &player.carbine.aim,
+                )),
+                Some(WeaponKind::Shotgun) => Some((
+                    player.shotgun.reload_progress(),
+                    player.shotgun.spread_angle(),
+                    &player.shotgun.aim,
+                )),
+                Some(WeaponKind::Crossbow) => Some((
+                    player.crossbow.reload_progress(),
+                    player.crossbow.spread_angle(),
+                    &player.crossbow.aim,
+                )),
+                _ => None,
+            };
+            match firearm {
+                Some((reload, angle, aim)) => {
+                    let color = if aim.raising() {
+                        ACCENT_GOLD
+                    } else if aim.ready() {
+                        TEXT_PRIMARY
+                    } else {
+                        SEMANTIC_OXYGEN
+                    };
+                    firearm_crosshair(point);
+                    if let Some((_, med, left, total)) = treatment_using {
+                        let frac = (1.0 - left as f32 / total.max(1) as f32).clamp(0.0, 1.0);
+                        reticle_arc(point, frac, SEMANTIC_OK);
+                        draw_reticle_action_badge(point, SEMANTIC_OK, ReticleActionIcon::Med(med), game.time);
+                        action_drawn = true;
+                    } else if let Some(progress) = reload {
+                        reticle_arc(point, progress, ACCENT_GOLD);
+                        draw_reticle_action_badge(point, ACCENT_GOLD, ReticleActionIcon::Reload, game.time);
+                        action_drawn = true;
+                    } else {
+                        let center = world_view.screen_at(player.render_grip_origin());
+                        let to_mouse = point - center;
+                        let distance = to_mouse.length();
+                        let direction = world_view.screen_direction(player.aim);
+                        let alignment = direction.dot(to_mouse.normalize_or_zero());
+                        // Keep a badly lagging arc close to the character until the gun catches up.
+                        let blend = ((alignment - 0.42) / (0.97 - 0.42)).clamp(0.0, 1.0);
+                        let blend = blend * blend * (3.0 - 2.0 * blend);
+                        let close_radius = distance.min(27.0);
+                        let radius = close_radius + (distance - close_radius) * blend;
+                        spread_arc(center, direction * radius, angle, color);
+                    }
                 }
-            }
-            None => {
-                crosshair(point);
-                if let Some((gkind, _)) = player.active_throwable() {
-                    if player.grenade_hand.pulling_pin {
-                        let frac = (player.grenade_hand.pin_progress
-                            / crate::balance::combat_balance().pin_pull_time)
-                            .clamp(0.0, 1.0);
-                        reticle_arc(point, frac, AQUA);
-                    } else if player.grenade_hand.pin_pulled {
-                        let frac = 1.0 - player.grenade_hand.cook_fraction(gkind);
-                        let cook_color = if player.grenade_hand.fuse_remaining < 0.85
-                            && ((game.time * 14.0) as u32).is_multiple_of(2)
-                        {
-                            CORAL
-                        } else {
-                            GOLD
-                        };
-                        reticle_arc(point, frac, cook_color);
+                None => {
+                    crosshair(point);
+                    if let Some((_, med, left, total)) = treatment_using {
+                        let frac = (1.0 - left as f32 / total.max(1) as f32).clamp(0.0, 1.0);
+                        reticle_arc(point, frac, SEMANTIC_OK);
+                        draw_reticle_action_badge(point, SEMANTIC_OK, ReticleActionIcon::Med(med), game.time);
+                        action_drawn = true;
+                    } else if let Some((gkind, _)) = player.active_throwable() {
+                        if player.grenade_hand.pulling_pin {
+                            let frac = (player.grenade_hand.pin_progress
+                                / crate::balance::combat_balance().pin_pull_time)
+                                .clamp(0.0, 1.0);
+                            reticle_arc(point, frac, ACCENT_GOLD);
+                            draw_reticle_action_badge(point, ACCENT_GOLD, ReticleActionIcon::Grenade(gkind), game.time);
+                            action_drawn = true;
+                        } else if player.grenade_hand.pin_pulled {
+                            let frac = 1.0 - player.grenade_hand.cook_fraction(gkind);
+                            let cook_color = if player.grenade_hand.fuse_remaining < 0.85
+                                && ((game.time * 14.0) as u32).is_multiple_of(2)
+                            {
+                                SEMANTIC_DANGER
+                            } else {
+                                ACCENT_GOLD
+                            };
+                            reticle_arc(point, frac, cook_color);
+                            draw_reticle_action_badge(point, cook_color, ReticleActionIcon::Grenade(gkind), game.time);
+                            action_drawn = true;
+                        }
                     }
                 }
             }
-        }
-        if let Some(marker) = game.hit_marker {
-            draw_hit_marker(point, marker);
-        }
-        if game.dev_overlay.show_crosshair_distance {
-            let origin = if game.has_live_player() {
-                Some(game.player.pos)
-            } else {
-                game.battle
-                    .as_ref()
-                    .and_then(|b| b.observed().map(|(_, f)| f.pos))
-            };
-            if let Some(origin) = origin {
-                let dist = origin.distance(world_view.world_at(point));
-                let text = format!("{dist:.0}px");
-                let tx = (point.x + 10.0)
-                    .min(WIDTH - width(&text, 0.9) - 4.0)
-                    .max(2.0);
-                let ty = (point.y + 8.0).min(HEIGHT - 12.0).max(2.0);
-                outlined_label(&text, tx, ty, 0.9, IVORY);
+            if let Some(marker) = game.hit_marker {
+                draw_hit_marker(point, marker);
+            }
+            if game.dev_overlay.show_crosshair_distance {
+                let origin = if game.has_live_player() {
+                    Some(game.player.pos)
+                } else {
+                    game.battle
+                        .as_ref()
+                        .and_then(|b| b.observed().map(|(_, f)| f.pos))
+                };
+                if let Some(origin) = origin {
+                    let dist = origin.distance(world_view.world_at(point));
+                    let text = format!("{dist:.0}px");
+                    let tx = (point.x + 10.0)
+                        .min(WIDTH - width(&text, 0.9) - 4.0)
+                        .max(2.0);
+                    let ty = (point.y + 8.0).min(HEIGHT - 12.0).max(2.0);
+                    outlined_label(&text, tx, ty, 0.9, TEXT_PRIMARY);
+                }
             }
         }
+        // Fallback when cursor is None while channeling a medical item.
+        if !action_drawn
+            && let Some((_, med, left, total)) = treatment_using
+        {
+            let anchor = pointer.clamp(vec2(14.0, 14.0), vec2(WIDTH - 14.0, HEIGHT - 14.0));
+            let frac = (1.0 - left as f32 / total.max(1) as f32).clamp(0.0, 1.0);
+            reticle_arc(anchor, frac, SEMANTIC_OK);
+            draw_reticle_action_badge(anchor, SEMANTIC_OK, ReticleActionIcon::Med(med), game.time);
+        }
     }
-    if game.has_live_player() {
+    if game.has_live_player() && !bag_open && !show_map {
         hud(game, weapons, language);
     }
-    if !paused && !matches!(game.phase, Phase::Won | Phase::Lost) && !show_map {
+    if !paused && !matches!(game.phase, Phase::Won | Phase::Lost) && !show_map && !bag_open {
         if let Some(b) = &game.battle {
             atlas::marks(b, Vec2::ZERO, 0., Some(world_view));
             if let Some(t) = b.interact_door(game.player.pos) {
@@ -1884,16 +1946,16 @@ pub fn draw_ui(
                         language.text("Close Door", "关门")
                     }
                 );
-                let dw = width(&dtxt, 0.85);
-                let pill = Rect::new(240. - dw * 0.5 - 6., 173., dw + 12., 15.);
-                draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(10, 16, 24, 215));
-                draw_hairline_rect(pill, with_alpha(GOLD, 0.72));
-                label_shadow(&dtxt, 240. - dw * 0.5, 176., 0.85, GOLD);
+                let dw = width(&dtxt, 0.80);
+                let pill = Rect::new((240. - dw * 0.5 - 5.).round(), 174., (dw + 10.).round(), 14.);
+                draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 188));
+                draw_hairline_rect(pill, BORDER_SUBTLE);
+                label(&dtxt, (240. - dw * 0.5).round(), 177., 0.80, ACCENT_GOLD);
             }
             if b.board.deep(game.player.pos) || game.player.oxygen < 1. {
-                let o=game.player.oxygen;
+                let o = game.player.oxygen;
                 if game.player.diving {
-                    // Subtle underwater aqua tint + low-oxygen red heartbeat edge pulse.
+                    // Subtle underwater aqua edge tint + low-oxygen pulsing red edge vignette.
                     draw_rectangle(0., 0., WIDTH, HEIGHT, Color::new(0.06, 0.30, 0.42, 0.14));
                     if o < 0.30 {
                         let pulse = 0.5 + 0.5 * (game.time * 9.0).sin();
@@ -1901,20 +1963,15 @@ pub fn draw_ui(
                         draw_rectangle_lines(0., 0., WIDTH, HEIGHT, 12., red);
                     }
                 }
-                let c=if o<0.2 { RED } else { AQUA };
-                let key=keybinds.get(BindAction::Dive).label(language);
-                let msg=if o<=0. {
-                    language.text("DROWNING! Release to surface", "溺水！松开上浮").to_string()
-                } else {
-                    format!("{} {:.0}%  ·  {} {}", language.text("O2", "氧气"), 100.*o, language.text("Hold", "按住"), key)
-                };
-                let mw = width(&msg, 0.76).max(102.);
-                let pill = Rect::new(240. - mw * 0.5 - 8., 191., mw + 16., 21.);
-                draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(10, 16, 24, 220));
-                draw_hairline_rect(pill, with_alpha(c, 0.75));
-                label_shadow(&msg, 240. - width(&msg, 0.76) * 0.5, 194., 0.76, c);
-                draw_rectangle(190.,204.,100.,5.,INK);
-                draw_rectangle(191.,205.,98.*o,3.,c);
+                if o <= 0.0 {
+                    let key = keybinds.get(BindAction::Dive).label(language);
+                    let msg = format!("[{key}] {}", language.text("DROWNING", "溺水"));
+                    let mw = width(&msg, 0.72);
+                    let pill = Rect::new((240. - mw * 0.5 - 5.).round(), 196., (mw + 10.).round(), 13.);
+                    draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 200));
+                    draw_hairline_rect(pill, SEMANTIC_DANGER);
+                    label(&msg, (240. - mw * 0.5).round(), 199., 0.72, SEMANTIC_DANGER);
+                }
             }
         }
         draw_sound_prints(game, world_view);
@@ -1935,6 +1992,7 @@ pub fn draw_ui(
         if !paused {
             let respawn_rem = b.human_respawn_remaining();
             let draw_mini = !show_map
+                && !bag_open
                 && !matches!(game.phase, Phase::Won | Phase::Lost)
                 && respawn_rem.is_none();
             if draw_mini
@@ -1949,10 +2007,16 @@ pub fn draw_ui(
                 );
             }
 
-            let score_x = 2.0;
-            let score_top = if draw_mini { 66.5 } else { 4.0 };
+            let score_x = 1.0;
+            let mut score_top = if draw_mini { 66.0 } else { 4.0 };
             let mut kb_bottom = score_top;
+            if draw_mini && b.survival.is_some() {
+                survival::zone_bar(b, game.camera_subject(), Rect::new(1.0, 66.0, 64.0, 16.0), language);
+                score_top = 84.0;
+                kb_bottom = score_top;
+            }
             if !show_map
+                && !bag_open
                 && respawn_rem.is_none()
                 && !matches!(game.phase, Phase::Won | Phase::Lost)
             {
@@ -1966,22 +2030,21 @@ pub fn draw_ui(
                     let has_gold = matches!(game.map, Map::Skirmish(s) if s.human().is_some());
                     let box_h = 20.0 + b.zones.len() as f32 * 9.0 + if has_gold { 10.0 } else { 2.0 };
                     let cp_card = Rect::new(score_x, score_top, 136.0, box_h);
-                    draw_vgrad_rect(cp_card, color_u8!(12, 18, 28, 200), color_u8!(8, 12, 20, 178));
-                    draw_hairline_rect(cp_card, HAIRLINE);
+                    draw_flat_panel(cp_card, with_alpha(SURFACE_1, 0.88), BORDER_SUBTLE);
                     let head0 = format!("{}1 {:.0}/{:.0}", language.text("T", "阵营"), s0, target);
                     let head1 = format!("{}2 {:.0}/{:.0}", language.text("T", "阵营"), s1, target);
-                    label_shadow(&head0, score_x + 3.0, score_top + 1.5, 0.72, t1c);
-                    label_shadow(&head1, score_x + 70.0, score_top + 1.5, 0.72, t2c);
-                    rect(score_x + 3.0, score_top + 10.5, 60.0, 2.5, WELL_BG);
+                    label(&head0, score_x + 3.0, score_top + 1.5, 0.72, t1c);
+                    label(&head1, score_x + 70.0, score_top + 1.5, 0.72, t2c);
+                    rect(score_x + 3.0, score_top + 10.5, 60.0, 2.5, SURFACE_0);
                     rect(score_x + 3.0, score_top + 10.5, 60.0 * (s0 / target).clamp(0., 1.), 2.0, t1c);
-                    rect(score_x + 70.0, score_top + 10.5, 60.0, 2.5, WELL_BG);
+                    rect(score_x + 70.0, score_top + 10.5, 60.0, 2.5, SURFACE_0);
                     rect(score_x + 70.0, score_top + 10.5, 60.0 * (s1 / target).clamp(0., 1.), 2.0, t2c);
                     let mut ly = score_top + 15.5;
                     for (idx, z) in b.zones.iter().enumerate() {
                         let zc = match z.owner {
                             Some(t) if !z.contested => crate::editor::team_color(t),
-                            _ if z.contested => GOLD,
-                            _ => MUTED,
+                            _ if z.contested => ACCENT_GOLD,
+                            _ => TEXT_SECONDARY,
                         };
                         let ztxt = format!(
                             "{}{} {:.0}s  {}:{}",
@@ -1991,56 +2054,29 @@ pub fn draw_ui(
                             z.team_counts[0],
                             z.team_counts[1]
                         );
-                        label_shadow(&ztxt, score_x + 3.0, ly, 0.64, zc);
+                        label(&ztxt, score_x + 3.0, ly, 0.64, zc);
                         ly += 8.5;
                     }
                     if let Map::Skirmish(s) = game.map
                         && let Some(hi) = s.human()
                     {
                         let gtxt = format!("{}: {}", language.text("GOLD", "金币"), b.gold[hi]);
-                        label_shadow(&gtxt, score_x + 3.0, ly, 0.68, GOLD);
+                        label(&gtxt, score_x + 3.0, ly, 0.68, ACCENT_GOLD);
                         ly += 9.0;
                     }
                     kb_top = (score_top + box_h + 2.5).max(ly + 1.0);
                 }
-                if b.survival.is_some() {
-                    survival::compact(b, game.camera_subject(), vec2(33., kb_top + 3.5));
-                    kb_bottom = kb_top + 7.;
-                } else {
+                if b.survival.is_none() {
                     kb_bottom = draw_compact_team_killboard(b, language, score_x, kb_top, 241.0);
                 }
             }
 
-            if matches!(game.phase, Phase::Fighting) && !show_map {
+            if matches!(game.phase, Phase::Fighting) && !show_map && !bag_open {
                 draw_kill_feed(b, game.map, weapons, language);
-                if b.human().is_some_and(|f|!f.diving && f.concealed()) {
-                    rect(215.,179.,50.,16.,INK);
-                    label_shadow("已隐蔽",225.,181.,0.84,AQUA);
-                }
-                survival::warning_hud(b,world_view,game.time);
-                let treatment=&game.player.inventory.treatment;
-                if let Some((_,m,left,total))=treatment.using {
-                    let p=1.-left as f32/total.max(1) as f32;
-                    let pill = Rect::new(184., 145., 112., 28.);
-                    draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(10, 16, 24, 224));
-                    draw_hairline_rect(pill, with_alpha(AQUA, 0.75));
-                    crate::inventory_ui::medical_icon(vec2(195.,153.),m);
-                    label_shadow(&format!("{}  {:.1}s",m.localized(language),left as f32/60.),207.,149.,0.78,IVORY);
-                    draw_rectangle(192.,160.,96.,3.,INK);
-                    draw_rectangle(192.,160.,96.*p,3.,AQUA);
-                    let cancel_hint = language.text("Fire / Swap to cancel", "开火 / 切枪可取消");
-                    let cw = width(cancel_hint, 0.56);
-                    label(cancel_hint, 240. - cw * 0.5, 165., 0.56, MUTED);
-                }else if treatment.boost>0 {
-                    let btxt = format!("{} {}s",language.text("Healing","恢复中"),treatment.boost.div_ceil(60));
-                    let bw = width(&btxt, 0.7);
-                    let pill = Rect::new(240. - bw * 0.5 - 6., 159., bw + 12., 13.);
-                    draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(10, 16, 24, 200));
-                    draw_hairline_rect(pill, with_alpha(AQUA, 0.55));
-                    label_shadow(&btxt, 240. - bw * 0.5, 161., 0.7, AQUA);
-                }
+                survival::warning_hud(b, world_view, game.time);
             }
             if !game.has_live_player()
+                && !bag_open
                 && !matches!(game.phase, Phase::Won | Phase::Lost)
                 && respawn_rem.is_none()
             {
@@ -2121,6 +2157,7 @@ pub fn draw_ui(
                     );
                 }
                 if !show_map
+                    && !bag_open
                     && !free_cam
                     && respawn_rem.is_none()
                     && b.rules.play_mode != PlayMode::Legacy
@@ -2128,12 +2165,13 @@ pub fn draw_ui(
                     draw_team_pings_hud(game, b, setup, world_view, language);
                     draw_ping_notifications(game, b, setup, language);
                 }
-                if ping_wheel.open && !show_map && respawn_rem.is_none() {
+                if ping_wheel.open && !show_map && !bag_open && respawn_rem.is_none() {
                     draw_ping_wheel(ping_wheel, pointer, language);
                 }
                 if show_map {
                     deployment_map(game, b, setup, language, free_cam, minimap_cache);
-                } else if b.survival.is_some()
+                } else if !bag_open
+                    && b.survival.is_some()
                     && b.time < 10.
                     && respawn_rem.is_none()
                     && game.has_live_player()
@@ -2143,9 +2181,9 @@ pub fn draw_ui(
                         score_x,
                         kb_bottom + 3.,
                         0.62,
-                        IVORY,
+                        TEXT_PRIMARY,
                     );
-                } else if b.time < 5. && respawn_rem.is_none() && game.has_live_player() {
+                } else if !bag_open && b.time < 5. && respawn_rem.is_none() && game.has_live_player() {
                     let hint_y = (kb_bottom + 3.0).min(234.0);
                     let radio_hint = if b.rules.play_mode != PlayMode::Legacy {
                         language.text(
@@ -2157,8 +2195,13 @@ pub fn draw_ui(
                     };
                     let hint = format!("{map_key_label} {}  {radio_hint}", language.text("MAP", "大地图"));
                     let hint_scale = (140.0 / width(&hint, 1.).max(1.)).clamp(0.42, 0.54);
-                    outlined_label(&hint, score_x, hint_y, hint_scale, MUTED);
+                    outlined_label(&hint, score_x, hint_y, hint_scale, TEXT_SECONDARY);
                 }
+            }
+            if !bag_open && !matches!(game.phase, Phase::Won | Phase::Lost) && respawn_rem.is_none() {
+                let reveal = show_map || map_open;
+                let (ax, ay) = if show_map { (16.0, 2.0) } else { (68.0, 1.0) };
+                draw_alive_kills_boxes(game, b, language, ax, ay, reveal);
             }
         }
         return;
@@ -2213,33 +2256,23 @@ fn draw_training_skin_picker(
     language: Language,
 ) {
     let (panel, prev, next) = training_skin_picker_rects();
-    draw_soft_shadow(panel, 2.0, 0.30);
-    draw_vgrad_rect(panel, color_u8!(18, 26, 40, 225), color_u8!(10, 15, 24, 236));
-    draw_hairline_rect(
+    draw_flat_panel(
         panel,
+        SURFACE_1,
         if panel.contains(pointer) {
-            BORDER_GOLD
+            BORDER_ACTIVE
         } else {
-            HAIRLINE
+            BORDER_SUBTLE
         },
     );
 
     for (btn, glyph) in [(prev, "<"), (next, ">")] {
         let hover = btn.contains(pointer);
-        draw_vgrad_rect(
+        draw_flat_panel(
             btn,
-            if hover {
-                color_u8!(56, 72, 98, 245)
-            } else {
-                color_u8!(24, 34, 52, 220)
-            },
-            if hover {
-                color_u8!(38, 52, 74, 245)
-            } else {
-                color_u8!(15, 22, 34, 228)
-            },
+            if hover { SURFACE_HOVER } else { SURFACE_2 },
+            if hover { ACCENT_GOLD } else { BORDER_SUBTLE },
         );
-        draw_hairline_rect(btn, if hover { GOLD } else { HAIRLINE });
         let gw = width(glyph, 0.72);
         let gh = crate::pixel_text::height(glyph, 0.72);
         label(
@@ -2247,7 +2280,7 @@ fn draw_training_skin_picker(
             (btn.x + (btn.w - gw) * 0.5).round(),
             (btn.y + (btn.h - gh) * 0.5).round(),
             0.72,
-            if hover { GOLD } else { IVORY },
+            if hover { ACCENT_GOLD } else { TEXT_PRIMARY },
         );
     }
 
@@ -3420,168 +3453,253 @@ fn damage_text(units: u64) -> String {
     }
 }
 
+/// Renders crisp `存活` + faded-in `击杀` boxes on top of the open backpack header.
+pub fn draw_alive_kills_on_bag(game: &Game, language: Language) {
+    if let Some(b) = &game.battle
+        && !matches!(game.phase, Phase::Won | Phase::Lost)
+        && b.human_respawn_remaining().is_none()
+    {
+        draw_alive_kills_boxes(game, b, language, 68.0, 2.0, true);
+    }
+}
+
+fn draw_alive_kills_boxes(
+    game: &Game,
+    b: &Battle,
+    language: Language,
+    x: f32,
+    y: f32,
+    reveal: bool,
+) {
+    thread_local! {
+        static KILLS_FADE: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    }
+    let dt = get_frame_time().clamp(0.0, 0.1);
+    let (mut alpha, mut hold) = KILLS_FADE.get();
+    if reveal {
+        hold = 2.0;
+        if cfg!(feature = "review") {
+            alpha = 1.0;
+        } else {
+            alpha = (alpha + dt / 0.18).min(1.0);
+        }
+    } else if hold > 0.0 {
+        hold = (hold - dt).max(0.0);
+    } else {
+        alpha = (alpha - dt / 0.35).max(0.0);
+    }
+    KILLS_FADE.set((alpha, hold));
+
+    let alive_txt = format!("{} {}", language.text("ALIVE", "存活"), b.survivors());
+    let sc = 0.64;
+    let alive_w = (width(&alive_txt, sc) + 10.0).ceil();
+    let box_h = 14.0;
+    let alive_r = Rect::new(x.round(), y.round(), alive_w, box_h);
+    draw_flat_panel(alive_r, with_alpha(SURFACE_1, 0.88), BORDER_SUBTLE);
+    let th = crate::pixel_text::height(&alive_txt, sc);
+    label(
+        &alive_txt,
+        (alive_r.x + 5.0).round(),
+        (alive_r.y + (alive_r.h - th) * 0.5).round(),
+        sc,
+        TEXT_PRIMARY,
+    );
+
+    if alpha > 0.01 {
+        let human_idx = match game.map {
+            Map::Skirmish(setup) => setup.human(),
+            _ => None,
+        }
+        .or_else(|| {
+            b.fighters.iter().position(|s| {
+                s.as_ref()
+                    .is_some_and(|f| f.slot.role == crate::editor::combat::Role::Human)
+            })
+        });
+        let kills = human_idx.map_or(0, |i| b.stats[i].eliminations);
+        let kills_txt = format!("{} {}", language.text("KILLS", "击杀"), kills);
+        let kills_w = (width(&kills_txt, sc) + 10.0).ceil();
+        let kills_r = Rect::new((alive_r.right() + 4.0).round(), y.round(), kills_w, box_h);
+        draw_flat_panel(
+            kills_r,
+            with_alpha(SURFACE_1, 0.88 * alpha),
+            with_alpha(BORDER_SUBTLE, alpha),
+        );
+        label(
+            &kills_txt,
+            (kills_r.x + 5.0).round(),
+            (kills_r.y + (kills_r.h - th) * 0.5).round(),
+            sc,
+            with_alpha(ACCENT_GOLD, alpha),
+        );
+    }
+}
+
 fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
     let y = HEIGHT - 26.0;
-    let regen_pulse =
-        game.is_player_regenerating() && ((game.time * 4.0) as u32).is_multiple_of(2);
     let ratio = game.player_health_ratio();
     let trail = game.health_trail.clamp(ratio, 1.0);
-    let bar_x = 14.0;
-    let bar_y = HEIGHT - 20.0;
-    let bar_w = 104.0;
-    let bar_h = 9.0;
+    let hp_rect = Rect::new(10.0, HEIGHT - 20.0, 100.0, 12.0);
     let burning = game.is_player_burning();
-    let tray = Rect::new(bar_x - 3.0, bar_y - 3.0, bar_w + 6.0, bar_h + 6.0);
-    draw_soft_shadow(tray, 1.8, 0.28);
-    draw_vgrad_rect(tray, color_u8!(14, 21, 33, 210), color_u8!(9, 13, 22, 224));
-    draw_hairline_rect(tray, HAIRLINE);
-    if burning {
-        let flame = if ((game.time * 12.0) as u32).is_multiple_of(2) {
-            color_u8!(255, 118, 36, 225)
-        } else {
-            color_u8!(235, 68, 32, 225)
-        };
-        draw_hairline_rect(Rect::new(bar_x - 1.5, bar_y - 1.5, bar_w + 3.0, bar_h + 3.0), flame);
-    }
-    rect(bar_x, bar_y, bar_w, bar_h, WELL_BG);
-    draw_hairline_rect(Rect::new(bar_x, bar_y, bar_w, bar_h), HAIRLINE);
+
+    // Flat dark charcoal Player HP bar container (no permanent 5/6/7 medical slots).
+    draw_flat_panel(
+        hp_rect,
+        SURFACE_1,
+        if burning { SEMANTIC_DANGER } else { BORDER_SUBTLE },
+    );
+
+    let inner_x = hp_rect.x + 1.0;
+    let inner_y = hp_rect.y + 1.0;
+    let inner_w = hp_rect.w - 2.0;
+    let inner_h = hp_rect.h - 2.0;
+
     if trail > ratio {
-        let trail_x = bar_x + (bar_w * ratio).floor();
-        let trail_w = (bar_w * trail - (bar_w * ratio).floor()).max(1.0);
+        let tx = inner_x + (inner_w * ratio).floor();
+        let tw = (inner_w * trail - (inner_w * ratio).floor()).max(1.0);
         rect(
-            trail_x,
-            bar_y + 1.0,
-            trail_w.min(bar_x + bar_w - trail_x),
-            bar_h - 2.0,
-            color_u8!(220, 68, 70, 220),
+            tx,
+            inner_y,
+            tw.min(inner_x + inner_w - tx),
+            inner_h,
+            with_alpha(SEMANTIC_DANGER, 0.72),
         );
-    }
-    let low = ratio > 0.0 && ratio <= 0.28;
-    let (fill_top, fill_bot) = if low {
-        if ((game.time * 8.0) as u32).is_multiple_of(2) {
-            (color_u8!(248, 92, 92, 255), color_u8!(196, 48, 52, 255))
-        } else {
-            (color_u8!(214, 62, 66, 255), color_u8!(164, 34, 40, 255))
-        }
-    } else {
-        (color_u8!(248, 246, 238, 255), color_u8!(204, 214, 220, 255))
-    };
-    let fill_w = (bar_w * ratio).round().clamp(0.0, bar_w);
-    if fill_w > 0.0 {
-        draw_vgrad_rect(
-            Rect::new(bar_x, bar_y + 1.0, fill_w, bar_h - 2.0),
-            fill_top,
-            fill_bot,
-        );
-        rect(
-            bar_x,
-            bar_y + 1.0,
-            fill_w,
-            0.8,
-            if low {
-                color_u8!(255, 148, 148, 255)
-            } else {
-                WHITE
-            },
-        );
-    }
-    let notch75 = bar_x + (bar_w * 0.75).round();
-    rect(notch75, bar_y + 1.0, 1.0, bar_h - 2.0, color_u8!(14, 19, 28, 195));
-    for frac in [0.25f32, 0.50] {
-        rect(
-            bar_x + (bar_w * frac).round(),
-            bar_y + bar_h - 3.0,
-            1.0,
-            2.0,
-            color_u8!(14, 19, 28, 150),
-        );
-    }
-    if game.player.armor.is_intact() {
-        armor_strip(
-            game.player.armor,
-            bar_x + 1.,
-            bar_y + bar_h + 2.,
-            bar_w - 2.,
-            2.,
-        );
-        draw_armor_vest_icon(
-            vec2(bar_x + bar_w + 4.0, bar_y - 1.0),
-            bar_h + 2.0,
-            game.player.armor,
-        );
-    }
-    let status_x = if game.player.armor.is_intact() {
-        bar_x + bar_w + 17.0
-    } else {
-        bar_x + bar_w + 3.0
-    };
-    if game.is_player_regenerating() {
-        let glow = if regen_pulse { AQUA } else { IVORY };
-        rect(status_x, bar_y + 4.0, 5.0, 1.0, glow);
-        rect(status_x + 2.0, bar_y + 2.0, 1.0, 5.0, glow);
-    } else if burning {
-        let bcol = if ((game.time * 10.0) as u32).is_multiple_of(2) {
-            color_u8!(255, 148, 42, 255)
-        } else {
-            CORAL
-        };
-        rect(status_x + 1.0, bar_y + 2.0, 2.0, 5.0, bcol);
-        rect(status_x + 2.0, bar_y + 1.0, 1.0, 2.0, GOLD);
     }
 
-    if game.player.inventory.survival {
-        let mut mx = status_x + 10.0;
-        let my = bar_y - 3.0;
-        for (idx, med) in crate::inventory::Medicine::ALL.into_iter().enumerate() {
-            let count: u16 = game
-                .player
-                .inventory
-                .items
-                .iter()
-                .filter_map(|e| match e.kind {
-                    crate::inventory::InvItemKind::Med(k, n) if k == med => Some(u16::from(n)),
-                    _ => None,
-                })
-                .sum();
-            let slot = Rect::new(mx, my, 30.0, 15.0);
-            let active_med = game
-                .player
-                .inventory
-                .treatment
-                .using
-                .is_some_and(|(_, m, _, _)| m == med);
-            draw_rectangle(
-                slot.x,
-                slot.y,
-                slot.w,
-                slot.h,
-                if count > 0 {
-                    color_u8!(12, 20, 32, 232)
-                } else {
-                    color_u8!(10, 16, 24, 195)
-                },
+    let low = ratio < 0.30;
+    let fill_col = if low { SEMANTIC_DANGER } else { TEXT_PRIMARY };
+    let fill_w = (inner_w * ratio).round().clamp(0.0, inner_w);
+    if fill_w > 0.0 {
+        rect(inner_x, inner_y, fill_w, inner_h, fill_col);
+    }
+
+    // Crisp numeric HP value cleanly aligned inside the bar.
+    let hp_val = (ratio * crate::editor::combat::max_hp()).ceil().max(0.0) as u32;
+    let hp_str = format!("{hp_val}");
+    let hp_sc = 0.72;
+    let hp_tw = width(&hp_str, hp_sc);
+    let hp_th = crate::pixel_text::height(&hp_str, hp_sc);
+    let tx = (hp_rect.right() - hp_tw - 4.0).round();
+    let ty = (hp_rect.y + (hp_rect.h - hp_th) * 0.5).round();
+    // Choose high-contrast ink based on whether the fill extends under the text.
+    let covered = fill_w > (tx - inner_x) + hp_tw * 0.35;
+    let hp_txt_col = if covered && !low {
+        SURFACE_0
+    } else if covered && low {
+        TEXT_PRIMARY
+    } else {
+        TEXT_PRIMARY
+    };
+    label(&hp_str, tx, ty, hp_sc, hp_txt_col);
+
+    // Thin 2px armor durability bar directly above HP bar if wearing armor.
+    let mut stack_bottom = hp_rect.y - 3.0;
+    if game.player.armor.is_intact() {
+        let armor_y = hp_rect.y - 4.0;
+        armor_strip(game.player.armor, hp_rect.x, armor_y, hp_rect.w, 2.0);
+        stack_bottom = armor_y - 3.0;
+    }
+
+    // Dynamic vertical oxygen bar: exact same height as Player HP bar, hidden at 100%.
+    let mut right_cursor = hp_rect.right() + 4.0;
+    if game.player.oxygen < 0.999 {
+        let o = game.player.oxygen.clamp(0.0, 1.0);
+        let ox_rect = Rect::new(right_cursor, hp_rect.y, 4.0, hp_rect.h);
+        draw_flat_panel(ox_rect, SURFACE_0, BORDER_SUBTLE);
+        let fill_h = ((ox_rect.h - 2.0) * o).round().clamp(0.0, ox_rect.h - 2.0);
+        if fill_h > 0.0 {
+            let ox_col = if o < 0.20 {
+                SEMANTIC_DANGER
+            } else {
+                SEMANTIC_OXYGEN
+            };
+            rect(
+                ox_rect.x + 1.0,
+                ox_rect.bottom() - 1.0 - fill_h,
+                ox_rect.w - 2.0,
+                fill_h,
+                ox_col,
             );
-            draw_hairline_rect(
-                slot,
-                if active_med {
-                    GOLD
-                } else if count > 0 {
-                    with_alpha(AQUA, 0.72)
-                } else {
-                    with_alpha(EDGE, 0.7)
-                },
-            );
-            label(&format!("{}", 5 + idx), slot.x + 2.0, slot.y + 1.5, 0.54, if count > 0 { GOLD } else { IVORY });
-            crate::inventory_ui::medical_icon(vec2(slot.x + 14.5, slot.y + 8.0), med);
-            let cs = format!("{count}");
-            label(
-                &cs,
-                slot.right() - width(&cs, 0.60) - 2.0,
-                slot.bottom() - 7.5,
-                0.60,
-                if count > 0 { IVORY } else { MUTED },
-            );
-            mx += 32.0;
+        }
+        right_cursor = ox_rect.right() + 4.0;
+    }
+
+    // Subtle compact boost pill directly beside HP/oxygen bar when energy drink is active.
+    let boost = game.player.inventory.treatment.boost;
+    if boost > 0 {
+        let btxt = format!("+{}s", boost.div_ceil(60));
+        let bsc = 0.58;
+        let bw = width(&btxt, bsc);
+        let br = Rect::new(right_cursor, hp_rect.y + 1.0, (bw + 6.0).round(), 10.0);
+        draw_flat_panel(br, with_alpha(SURFACE_1, 0.90), BORDER_SUBTLE);
+        let bth = crate::pixel_text::height(&btxt, bsc);
+        label(
+            &btxt,
+            (br.x + 3.0).round(),
+            (br.y + (br.h - bth) * 0.5).round(),
+            bsc,
+            SEMANTIC_OK,
+        );
+    }
+
+    // Teammate mini HP bars stacked upward above Player HP bar:
+    // Exact proportions: width = 2/5 player bar (40px), height = 1/3 player bar (4px).
+    if let Some(b) = &game.battle {
+        let human_idx = match game.map {
+            Map::Skirmish(setup) => setup.human(),
+            _ => None,
+        }
+        .or_else(|| {
+            b.fighters.iter().position(|s| {
+                s.as_ref()
+                    .is_some_and(|f| f.slot.role == crate::editor::combat::Role::Human)
+            })
+        });
+        if let Some(hi) = human_idx {
+            let my_team = b.team_of(hi);
+            let mate_w = (hp_rect.w * 0.40).round();
+            let mate_h = (hp_rect.h / 3.0).round().max(3.0);
+            let name_scale = (mate_h / crate::pixel_text::height("A", 1.0).max(1.0)).clamp(0.45, 0.70);
+            let name_h = crate::pixel_text::height("A", name_scale).ceil();
+            let step = mate_h + name_h + 4.0;
+            let max_hp = crate::editor::combat::max_hp().max(1.0);
+            let mut cursor_y = stack_bottom - mate_h;
+            for (i, slot) in b.fighters.iter().enumerate() {
+                if i == hi || b.team_of(i) != my_team {
+                    continue;
+                }
+                if b.survival.is_some() && i >= crate::editor::combat::guards::FIRST {
+                    continue;
+                }
+                let Some(f) = slot.as_ref() else {
+                    continue;
+                };
+                if cursor_y - name_h < 90.0 {
+                    break;
+                }
+                let name = fighter_display_name(b, i, language);
+                let alive = f.hp > 0.0;
+                let frac = (f.hp / max_hp).clamp(0.0, 1.0);
+                let bar_r = Rect::new(hp_rect.x, cursor_y.round(), mate_w, mate_h);
+                label(
+                    &name,
+                    bar_r.x,
+                    (bar_r.y - name_h - 1.0).round(),
+                    name_scale,
+                    if alive { TEXT_PRIMARY } else { TEXT_DISABLED },
+                );
+                draw_flat_panel(bar_r, SURFACE_0, BORDER_SUBTLE);
+                let fw = ((bar_r.w - 2.0) * frac).round().clamp(0.0, bar_r.w - 2.0);
+                if fw > 0.0 {
+                    let col = if frac < 0.30 {
+                        SEMANTIC_DANGER
+                    } else {
+                        TEXT_PRIMARY
+                    };
+                    rect(bar_r.x + 1.0, bar_r.y + 1.0, fw, (bar_r.h - 2.0).max(1.0), col);
+                }
+                cursor_y -= step;
+            }
         }
     }
 
@@ -3715,40 +3833,36 @@ fn deployment_map(
     free_cam: bool,
     minimap_cache: &mut MinimapCache,
 ) {
-    rect(0.0, 0.0, WIDTH, HEIGHT, color_u8!(4, 7, 13, 174));
+    rect(0.0, 0.0, WIDTH, HEIGHT, BG_SCRIM);
 
-    let left_panel = Rect::new(16.0, 18.0, 204.0, 234.0);
+    let left_panel = Rect::new(16.0, 18.0, 204.0, 240.0);
     if b.survival.is_some() {
-        draw_vgrad_rect(left_panel, PANEL_TOP, PANEL_BOT);
-        label_shadow("雾汀河谷   /   生存模式", 28., 34., 1., IVORY);
+        draw_flat_panel(left_panel, SURFACE_1, BORDER_SUBTLE);
+        label("雾汀河谷  /  生存模式", 28., 32., 0.96, TEXT_PRIMARY);
         survival::debug_button(b);
-        survival::hud(b, game.camera_subject(), vec2(28., 63.));
-        label_shadow("青色    当前安全区", 28., 130., 0.85, AQUA);
-        label_shadow("金色    下一安全区", 28., 151., 0.85, GOLD);
-        label_shadow("注意河道，提前寻找桥梁或浅滩", 28., 202., 0.72, MUTED);
+        survival::hud(b, game.camera_subject(), vec2(28., 63.), lang);
+        label(lang.text("Cyan   Current safe zone", "青色   当前安全区"), 28., 130., 0.78, SEMANTIC_OXYGEN);
+        label(lang.text("Gold   Next safe zone", "金色   下一安全区"), 28., 148., 0.78, ACCENT_GOLD);
+        label(
+            lang.text("Check bridges & shoals early", "注意河道，提前寻找桥梁或浅滩"),
+            28.,
+            204.,
+            0.66,
+            TEXT_MUTED,
+        );
     } else {
         draw_map_team_killboard(b, lang, left_panel);
     }
 
-    let right_panel = Rect::new(228.0, 18.0, 236.0, 234.0);
-    draw_soft_shadow(right_panel, 4.0, 0.42);
-    draw_vgrad_rect(right_panel, PANEL_TOP, PANEL_BOT);
-    draw_hairline_rect(right_panel, with_alpha(BORDER_GOLD, 0.65));
-    draw_rectangle(right_panel.x + 1.0, right_panel.y + 0.6, right_panel.w - 2.0, 0.7, SPECULAR);
-    draw_corner_ticks(right_panel, 4.0, GOLD);
-    draw_accent_divider(
-        right_panel.x + 20.0,
-        right_panel.y + 0.4,
-        right_panel.w - 40.0,
-        with_alpha(GOLD, 0.78),
-    );
+    let right_panel = Rect::new(228.0, 18.0, 236.0, 240.0);
+    draw_flat_panel(right_panel, SURFACE_1, BORDER_SUBTLE);
 
-    label_shadow(
+    label(
         lang.text("ARENA MAP", "全图战术地图"),
         right_panel.x + 10.0,
         right_panel.y + 6.5,
-        0.84,
-        GOLD,
+        0.82,
+        ACCENT_GOLD,
     );
     let side = b.board.side();
     let map_meta = format!(
@@ -3758,18 +3872,18 @@ fn deployment_map(
         b.survivors()
     );
     let mw = width(&map_meta, 0.62);
-    label_shadow(
+    label(
         &map_meta,
         right_panel.right() - mw - 10.0,
         right_panel.y + 8.0,
         0.62,
-        MUTED,
+        TEXT_SECONDARY,
     );
 
     let extent = 200.0;
     let origin = vec2(right_panel.x + (right_panel.w - extent) * 0.5, right_panel.y + 23.0);
-    let frame = Rect::new(origin.x - 1.5, origin.y - 1.5, extent + 3.0, extent + 3.0);
-    draw_rectangle(frame.x, frame.y, frame.w, frame.h, WELL_BG);
+    let frame = Rect::new(origin.x - 1.0, origin.y - 1.0, extent + 2.0, extent + 2.0);
+    draw_flat_panel(frame, SURFACE_0, BORDER_SUBTLE);
     let r = Rect::new(origin.x, origin.y, extent, extent);
     atlas::clip(Some(r));
     let a = atlas::bounds(r);
@@ -3785,10 +3899,10 @@ fn deployment_map(
         free_cam,
         minimap_cache,
     );
-    survival::routes(b,origin,extent,true);
+    survival::routes(b, origin, extent, true);
     atlas::clip(None);
-    atlas::legend(244., 241.);
-    draw_hairline_rect(frame, with_alpha(BORDER_GOLD, 0.72));
+    draw_hairline_rect(frame, BORDER_SUBTLE);
+    atlas::legend(246., 246.);
 }
 
 fn draw_minimap(
@@ -3801,10 +3915,9 @@ fn draw_minimap(
     let extent = 62.0;
     let origin = vec2(2.0, 2.0);
     let frame = Rect::new(origin.x - 1.0, origin.y - 1.0, extent + 2.0, extent + 2.0);
-    draw_rectangle(frame.x, frame.y, frame.w, frame.h, WELL_BG);
+    draw_flat_panel(frame, SURFACE_1, BORDER_SUBTLE);
     draw_tactical_map_layer(game, b, setup, origin, extent, true, ignore_fog, minimap_cache);
-    draw_hairline_rect(frame, with_alpha(BORDER_GOLD, 0.58));
-    draw_corner_ticks(frame, 3.0, with_alpha(GOLD, 0.78));
+    draw_hairline_rect(frame, BORDER_SUBTLE);
 }
 
 fn ping_signal_color(sig: TeamSignal, team_col: Color) -> Color {
@@ -4037,25 +4150,14 @@ fn draw_compact_team_killboard(
     let box_h = (header_h + teams.len() as f32 * pitch + 2.0).min(max_bottom - top_y);
     let board_r = Rect::new(box_x, top_y, box_w, box_h);
 
-    draw_vgrad_rect(
-        board_r,
-        color_u8!(10, 15, 25, 186),
-        color_u8!(7, 11, 18, 156),
-    );
-    draw_hairline_rect(board_r, HAIRLINE);
-    draw_accent_divider(
-        box_x + 8.0,
-        top_y + 0.3,
-        box_w - 16.0,
-        with_alpha(GOLD, 0.72),
-    );
+    draw_flat_panel(board_r, with_alpha(SURFACE_1, 0.86), BORDER_SUBTLE);
 
-    label_shadow(
+    label(
         lang.text("KILLS", "击杀榜"),
         box_x + 3.5,
         top_y + 1.8,
         0.48,
-        GOLD,
+        ACCENT_GOLD,
     );
     let cap_txt = if b.rules.play_mode == PlayMode::ControlPoint {
         format!("{}{}", lang.text("T:", "目标 "), combat_balance().cp_target_score)
@@ -4065,8 +4167,8 @@ fn draw_compact_team_killboard(
         format!("{} {}", lang.text("ALIVE", "存活"), b.survivors())
     };
     let cw = width(&cap_txt, 0.42);
-    label_shadow(&cap_txt, box_x + box_w - cw - 3.5, top_y + 2.2, 0.42, MUTED);
-    draw_accent_divider(box_x + 3.0, top_y + 9.8, box_w - 6.0, with_alpha(HAIRLINE, 1.1));
+    label(&cap_txt, box_x + box_w - cw - 3.5, top_y + 2.2, 0.42, TEXT_SECONDARY);
+    rect(box_x + 3.0, top_y + 9.8, box_w - 6.0, 1.0, BORDER_SUBTLE);
 
     let denom = if b.is_deathmatch() {
         b.config.target_kills.max(1) as f32
@@ -4134,24 +4236,14 @@ fn draw_compact_team_killboard(
 
 fn draw_map_team_killboard(b: &Battle, lang: Language, panel: Rect) {
     let teams = ranked_teams(b);
-    draw_soft_shadow(panel, 4.0, 0.42);
-    draw_vgrad_rect(panel, PANEL_TOP, PANEL_BOT);
-    draw_hairline_rect(panel, with_alpha(BORDER_GOLD, 0.65));
-    draw_rectangle(panel.x + 1.0, panel.y + 0.6, panel.w - 2.0, 0.7, SPECULAR);
-    draw_corner_ticks(panel, 4.0, GOLD);
-    draw_accent_divider(
-        panel.x + 20.0,
-        panel.y + 0.4,
-        panel.w - 40.0,
-        with_alpha(GOLD, 0.78),
-    );
+    draw_flat_panel(panel, SURFACE_1, BORDER_SUBTLE);
 
-    label_shadow(
+    label(
         lang.text("TEAM STANDINGS", "队伍击杀榜"),
         panel.x + 10.0,
         panel.y + 6.5,
-        0.84,
-        GOLD,
+        0.82,
+        ACCENT_GOLD,
     );
     let summary = if b.rules.play_mode == PlayMode::ControlPoint {
         format!("{}{}", lang.text("SCORE", "目标分 "), combat_balance().cp_target_score)
@@ -4161,14 +4253,14 @@ fn draw_map_team_killboard(b: &Battle, lang: Language, panel: Rect) {
         format!("{} {}", teams.len(), lang.text("TEAMS", "支队伍"))
     };
     let sw = width(&summary, 0.62);
-    label_shadow(
+    label(
         &summary,
         panel.right() - sw - 10.0,
         panel.y + 8.0,
         0.62,
-        MUTED,
+        TEXT_SECONDARY,
     );
-    draw_accent_divider(panel.x + 8.0, panel.y + 18.0, panel.w - 16.0, with_alpha(HAIRLINE, 1.2));
+    rect(panel.x + 8.0, panel.y + 18.0, panel.w - 16.0, 1.0, BORDER_SUBTLE);
 
     let hdr_y = panel.y + 20.5;
     label_shadow(lang.text("TEAM", "队伍"), panel.x + 12.0, hdr_y, 0.56, MUTED);
@@ -4602,7 +4694,7 @@ fn draw_ping_wheel(ping_wheel: &PingWheelUi, pointer: Vec2, lang: Language) {
     let c = ping_wheel_center(ping_wheel.origin_screen);
     let r_out = 44.0;
     let r_in = 12.0;
-    draw_circle(c.x, c.y, r_out, color_u8!(10, 15, 24, 218));
+    draw_circle(c.x, c.y, r_out, color_u8!(13, 17, 23, 218));
     if let Some(sel) = ping_wheel.hovered_sector {
         let sig = PING_WHEEL_SECTORS[sel];
         let col = ping_signal_color(sig, AQUA);
@@ -4626,7 +4718,7 @@ fn draw_ping_wheel(ping_wheel: &PingWheelUi, pointer: Vec2, lang: Language) {
             );
         }
     }
-    draw_circle_lines(c.x, c.y, r_out, 1.3, EDGE);
+    draw_circle_lines(c.x, c.y, r_out, 1.0, BORDER_SUBTLE);
     for i in 0..6 {
         let div_ang = (-90.0 + i as f32 * 60.0 - 30.0).to_radians();
         let u = vec2(div_ang.cos(), div_ang.sin());
@@ -4636,11 +4728,11 @@ fn draw_ping_wheel(ping_wheel: &PingWheelUi, pointer: Vec2, lang: Language) {
             c.x + u.x * r_out,
             c.y + u.y * r_out,
             1.0,
-            color_u8!(52, 68, 86, 200),
+            BORDER_SUBTLE,
         );
     }
-    draw_circle(c.x, c.y, r_in, color_u8!(18, 25, 36, 245));
-    draw_circle_lines(c.x, c.y, r_in, 1.2, GOLD);
+    draw_circle(c.x, c.y, r_in, SURFACE_1);
+    draw_circle_lines(c.x, c.y, r_in, 1.0, ACCENT_GOLD);
 
     for (i, &sig) in PING_WHEEL_SECTORS.iter().enumerate() {
         let hovered = ping_wheel.hovered_sector == Some(i);
@@ -4862,25 +4954,24 @@ fn draw_respawn_confirm_button(
     let locked = (!prep_phase && remaining > 0.0) || ally_combat_blocked;
     let hover = !locked && !human_prep_ready && r.contains(pointer);
     let fill = if locked {
-        INK
+        SURFACE_0
     } else if prep_phase && human_prep_ready {
-        color_u8!(26, 56, 62, 255)
+        SURFACE_2
     } else if hover {
-        IVORY
+        ACCENT_GOLD_HI
     } else {
-        GOLD
+        ACCENT_GOLD
     };
     let border = if ally_combat_blocked {
-        CORAL
+        SEMANTIC_DANGER
     } else if prep_phase && human_prep_ready {
-        AQUA
+        ACCENT_GOLD
     } else if locked {
-        EDGE
+        BORDER_SUBTLE
     } else {
-        GOLD
+        ACCENT_GOLD
     };
-    rect(r.x, r.y, r.w, r.h, fill);
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, border);
+    draw_flat_panel(r, fill, border);
     let txt = if ally_combat_blocked {
         lang.text("ALLY IN COMBAT - PICK OTHER", "队友正在交战 · 请重选出生点")
             .to_owned()
@@ -4916,11 +5007,11 @@ fn draw_respawn_confirm_button(
         r.center().y - th * 0.5,
         s,
         if locked {
-            MUTED
+            TEXT_DISABLED
         } else if prep_phase && human_prep_ready {
-            AQUA
+            ACCENT_GOLD
         } else {
-            INK
+            SURFACE_0
         },
     );
 }
@@ -4942,9 +5033,17 @@ fn draw_shop_overlay(
     } else {
         tr("READY TO RESPAWN", "复活已就绪 · 选装后点击确认复活").to_owned()
     };
-    rect(120., 14., 240., 22., Color { a: 0.90, ..PANEL });
-    rect(120., 14., 240., 2., if remaining > 0.0 { CORAL } else { AQUA });
-    center_label(&banner, 19., 1.0, if remaining > 0.0 { GOLD } else { AQUA });
+    draw_flat_panel(
+        Rect::new(120., 14., 240., 22.),
+        SURFACE_1,
+        if remaining > 0.0 { SEMANTIC_DANGER } else { ACCENT_GOLD },
+    );
+    center_label(
+        &banner,
+        19.,
+        0.95,
+        if remaining > 0.0 { ACCENT_GOLD } else { TEXT_PRIMARY },
+    );
 
     let human_idx = b
         .fighters
@@ -4966,8 +5065,7 @@ fn draw_shop_overlay(
             || b.pending_throwable[i].is_some()
     });
 
-    rect(22., 42., WIDTH - 44., 210., Color { a: 0.92, ..PANEL });
-    draw_rectangle_lines(22., 42., WIDTH - 44., 210., 1., EDGE);
+    draw_flat_panel(Rect::new(22., 42., WIDTH - 44., 210.), SURFACE_1, BORDER_SUBTLE);
     let head = match lang {
         Language::English => format!("RESPAWN SHOP  ({gold}g)"),
         Language::SimplifiedChinese => format!("复活商城  (持有 {gold} 金币)"),
@@ -4983,31 +5081,15 @@ fn draw_shop_overlay(
         let owned = owned_w == kind;
         let can_buy = !owned && gold >= price;
         let hover = can_buy && r.contains(pointer);
-        rect(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
+        draw_flat_panel(
+            r,
+            if owned || hover { SURFACE_HOVER } else { SURFACE_2 },
             if owned {
-                color_u8!(48, 69, 73, 255)
+                ACCENT_GOLD
             } else if hover {
-                color_u8!(33, 47, 54, 255)
+                BORDER_ACTIVE
             } else {
-                INK
-            },
-        );
-        draw_rectangle_lines(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            1.,
-            if owned {
-                GOLD
-            } else if hover {
-                AQUA
-            } else {
-                EDGE
+                BORDER_SUBTLE
             },
         );
         weapons.draw_display(kind, vec2(r.center().x, r.y + 8.), Vec2::X);
@@ -5018,7 +5100,7 @@ fn draw_shop_overlay(
             r.x + (r.w - width(wname, ws)) * 0.5,
             r.y + 15.,
             ws,
-            if owned || can_buy { IVORY } else { MUTED },
+            if owned || can_buy { TEXT_PRIMARY } else { TEXT_MUTED },
         );
         let ptxt = if owned {
             tr("OWNED", "已装备").to_owned()
@@ -5032,11 +5114,11 @@ fn draw_shop_overlay(
             r.y + 23.,
             ps,
             if owned {
-                AQUA
+                SEMANTIC_OK
             } else if can_buy {
-                GOLD
+                ACCENT_GOLD
             } else {
-                CORAL
+                SEMANTIC_DANGER
             },
         );
     }
@@ -5048,31 +5130,15 @@ fn draw_shop_overlay(
         let exact = lv.tier() == current_armor;
         let can_buy = !owned && gold >= price;
         let hover = can_buy && r.contains(pointer);
-        rect(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
+        draw_flat_panel(
+            r,
+            if exact || hover { SURFACE_HOVER } else { SURFACE_2 },
             if exact {
-                color_u8!(48, 69, 73, 255)
+                ACCENT_GOLD
             } else if hover {
-                color_u8!(33, 47, 54, 255)
+                BORDER_ACTIVE
             } else {
-                INK
-            },
-        );
-        draw_rectangle_lines(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            1.,
-            if exact {
-                GOLD
-            } else if hover {
-                AQUA
-            } else {
-                EDGE
+                BORDER_SUBTLE
             },
         );
         draw_armor_vest_icon(vec2(r.center().x, r.y + 9.), 7., ArmorState::from_level(lv));
@@ -5083,7 +5149,7 @@ fn draw_shop_overlay(
             r.x + (r.w - width(aname, as_)) * 0.5,
             r.y + 18.,
             as_,
-            if owned || can_buy { IVORY } else { MUTED },
+            if owned || can_buy { TEXT_PRIMARY } else { TEXT_MUTED },
         );
         let ptxt = if owned {
             tr("EQUIPPED", "已穿戴").to_owned()
@@ -5097,11 +5163,11 @@ fn draw_shop_overlay(
             r.y + 27.,
             ps,
             if owned {
-                AQUA
+                SEMANTIC_OK
             } else if can_buy {
-                GOLD
+                ACCENT_GOLD
             } else {
-                CORAL
+                SEMANTIC_DANGER
             },
         );
     }
@@ -5111,24 +5177,10 @@ fn draw_shop_overlay(
         let price = Battle::shop_price(ShopItem::Throwable(g));
         let can_buy = !has_throw && gold >= price;
         let hover = can_buy && r.contains(pointer);
-        rect(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            if hover {
-                color_u8!(33, 47, 54, 255)
-            } else {
-                INK
-            },
-        );
-        draw_rectangle_lines(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            1.,
-            if hover { AQUA } else { EDGE },
+        draw_flat_panel(
+            r,
+            if hover { SURFACE_HOVER } else { SURFACE_2 },
+            if hover { BORDER_ACTIVE } else { BORDER_SUBTLE },
         );
         draw_grenade_icon(g, vec2(r.center().x, r.y + 9.), false, time);
         let gname = grenade_label(g, lang);
@@ -5168,31 +5220,15 @@ fn draw_shop_overlay(
         let full = ammo_packs >= 4;
         let can_buy = cal.is_some() && !full && gold >= price;
         let hover = can_buy && r.contains(pointer);
-        rect(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            if ammo_packs > 0 {
-                color_u8!(38, 55, 60, 255)
-            } else if hover {
-                color_u8!(33, 47, 54, 255)
-            } else {
-                INK
-            },
-        );
-        draw_rectangle_lines(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            1.,
+        draw_flat_panel(
+            r,
+            if ammo_packs > 0 || hover { SURFACE_HOVER } else { SURFACE_2 },
             if hover {
-                AQUA
+                BORDER_ACTIVE
             } else if ammo_packs > 0 {
-                GOLD
+                ACCENT_GOLD
             } else {
-                EDGE
+                BORDER_SUBTLE
             },
         );
         rect(r.center().x - 5., r.y + 5., 10., 7., GOLD);
@@ -5277,13 +5313,16 @@ fn draw_spectator_prep_overlay(
             "全员战前选点准备 · 已就绪 {ready_cnt}/{total_cnt} ({remaining:.1}s) · 全部准备后开启第一波"
         ),
     };
-    rect(10., 4., WIDTH - 20., 20., Color { a: 0.92, ..PANEL });
-    rect(10., 4., WIDTH - 20., 2., GOLD);
-    center_label(&banner, 9., 0.82, GOLD);
+    draw_flat_panel(
+        Rect::new(10., 4., WIDTH - 20., 20.),
+        SURFACE_1,
+        BORDER_SUBTLE,
+    );
+    rect(10., 4., WIDTH - 20., 2., ACCENT_GOLD);
+    center_label(&banner, 9., 0.80, ACCENT_GOLD);
 
     // Left panel: Fighter readiness roster
-    rect(10., 27., 244., 237., Color { a: 0.92, ..PANEL });
-    draw_rectangle_lines(10., 27., 244., 237., 1., EDGE);
+    draw_flat_panel(Rect::new(10., 27., 244., 237.), SURFACE_1, BORDER_SUBTLE);
     label(
         tr("PLAYER DEPLOY STATUS", "参战单位选点与准备状态"),
         16.,
@@ -5342,13 +5381,12 @@ fn draw_spectator_prep_overlay(
             rx + col_w - st_w - 3.0,
             ry + (row_h - 2.0 - crate::pixel_text::height(&status_txt, st_scale)) * 0.5,
             st_scale,
-            if ready { AQUA } else { MUTED },
+            if ready { SEMANTIC_OK } else { TEXT_MUTED },
         );
     }
 
     // Right panel: Tactical Deploy Map (Spectator sees all bots' opening picks)
-    rect(258., 27., 212., 237., Color { a: 0.92, ..PANEL });
-    draw_rectangle_lines(258., 27., 212., 237., 1., EDGE);
+    draw_flat_panel(Rect::new(258., 27., 212., 237.), SURFACE_1, BORDER_SUBTLE);
     label(
         tr("TACTICAL DEPLOY MAP", "战术部署地图（实时选点）"),
         266.,
@@ -5469,43 +5507,36 @@ fn draw_respawn_overlay(
         .to_owned()
     };
     let top_ban = Rect::new(10., 4., WIDTH - 20., 20.);
-    draw_soft_shadow(top_ban, 2.5, 0.35);
-    draw_vgrad_rect(top_ban, PANEL_TOP, PANEL_BOT);
-    draw_hairline_rect(top_ban, HAIRLINE);
     let accent_ban = if prep {
-        GOLD
+        ACCENT_GOLD
     } else if remaining > 0.0 {
-        CORAL
+        SEMANTIC_DANGER
     } else {
-        AQUA
+        SEMANTIC_OK
     };
-    draw_accent_divider(top_ban.x + 20., top_ban.y + 0.5, top_ban.w - 40., accent_ban);
-    label_shadow(
+    draw_flat_panel(top_ban, SURFACE_1, BORDER_SUBTLE);
+    rect(top_ban.x, top_ban.y, top_ban.w, 2., accent_ban);
+    label(
         &banner,
-        ((WIDTH - width(&banner, 0.86)) * 0.5).round(),
+        ((WIDTH - width(&banner, 0.84)) * 0.5).round(),
         9.,
-        0.86,
-        if prep {
-            GOLD
-        } else if remaining > 0.0 {
-            GOLD
+        0.84,
+        if prep || remaining > 0.0 {
+            ACCENT_GOLD
         } else {
-            AQUA
+            TEXT_PRIMARY
         },
     );
 
     // Left panel: Loadout + Deploy summary + Confirm button
     let left_p = Rect::new(10., 27., 244., 237.);
-    draw_soft_shadow(left_p, 3.0, 0.35);
-    draw_vgrad_rect(left_p, PANEL_TOP, PANEL_BOT);
-    draw_hairline_rect(left_p, HAIRLINE);
-    draw_corner_ticks(left_p, 3.5, with_alpha(BORDER_GOLD, 0.65));
-    label_shadow(
+    draw_flat_panel(left_p, SURFACE_1, BORDER_SUBTLE);
+    label(
         tr("WEAPONS (1-9/0)", "选择主战武器 (1-9/0)"),
         14.,
         31.,
         0.78,
-        IVORY,
+        TEXT_PRIMARY,
     );
 
     let selected = b.human().map_or(WeaponKind::Carbine, |f| f.pending_weapon);
@@ -5526,27 +5557,23 @@ fn draw_respawn_overlay(
             draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(15, 19, 27, 225));
             draw_hairline_rect(r, color_u8!(140, 72, 78, 52));
         } else {
-            let (top, bot) = if picked {
-                (color_u8!(38, 72, 78, 252), color_u8!(21, 46, 54, 252))
+            let fill = if picked {
+                SURFACE_HOVER
             } else if hover {
-                (color_u8!(38, 54, 76, 250), color_u8!(24, 36, 52, 250))
+                SURFACE_HOVER
             } else {
-                (CARD_TOP, CARD_BOT)
+                SURFACE_2
             };
-            draw_vgrad_rect(r, top, bot);
-            draw_hairline_rect(
-                r,
-                if picked {
-                    GOLD
-                } else if hover {
-                    AQUA
-                } else {
-                    HAIRLINE
-                },
-            );
-            draw_rectangle(r.x + 1., r.y + 0.6, r.w - 2., 0.6, SPECULAR);
+            let border = if picked {
+                ACCENT_GOLD
+            } else if hover {
+                BORDER_ACTIVE
+            } else {
+                BORDER_SUBTLE
+            };
+            draw_flat_panel(r, fill, border);
             if picked {
-                draw_rectangle(r.x + 1., r.y + 2., 2., r.h - 4., GOLD);
+                draw_rectangle(r.x + 1., r.y + 2., 2., r.h - 4., ACCENT_GOLD);
             }
         }
         weapons.draw_display(kind, vec2(r.center().x, r.y + 8.5), Vec2::X);
@@ -5589,18 +5616,15 @@ fn draw_respawn_overlay(
         let r = respawn_throw_rect(i);
         let picked = gkind == selected_throw;
         let hover = r.contains(pointer);
-        let (top, bot) = if picked {
-            (color_u8!(38, 72, 78, 252), color_u8!(21, 46, 54, 252))
+        let fill = if picked || hover { SURFACE_HOVER } else { SURFACE_2 };
+        let border = if picked {
+            ACCENT_GOLD
         } else if hover {
-            (color_u8!(38, 54, 76, 250), color_u8!(24, 36, 52, 250))
+            BORDER_ACTIVE
         } else {
-            (CARD_TOP, CARD_BOT)
+            BORDER_SUBTLE
         };
-        draw_vgrad_rect(r, top, bot);
-        draw_hairline_rect(
-            r,
-            if picked { GOLD } else if hover { AQUA } else { HAIRLINE },
-        );
+        draw_flat_panel(r, fill, border);
         draw_grenade_icon(gkind, vec2(r.x + 10., r.center().y), false, time);
         let gname = grenade_label(gkind, lang);
         let gs = ((r.w - 19.) / width(gname, 1.).max(1.)).min(0.74);
@@ -5615,8 +5639,11 @@ fn draw_respawn_overlay(
 
     // Spawn selection status card
     let status_r = Rect::new(14., 184., 236., 42.);
-    draw_rectangle(status_r.x, status_r.y, status_r.w, status_r.h, WELL_BG);
-    draw_hairline_rect(status_r, if ally_blocked { CORAL } else { HAIRLINE });
+    draw_flat_panel(
+        status_r,
+        SURFACE_0,
+        if ally_blocked { SEMANTIC_DANGER } else { BORDER_SUBTLE },
+    );
     let spawn_line = match selected_spawn {
         Some(SpawnChoice::Point(idx)) => match lang {
             Language::English => format!("DEPLOY: SPAWN POINT #{}", idx + 1),
@@ -5673,32 +5700,23 @@ fn draw_respawn_overlay(
 
     // Right panel: Battlefield Tactical Spawn Map
     let right_p = Rect::new(258., 27., 212., 237.);
-    draw_soft_shadow(right_p, 3.0, 0.35);
-    draw_vgrad_rect(right_p, PANEL_TOP, PANEL_BOT);
-    draw_hairline_rect(right_p, HAIRLINE);
-    draw_corner_ticks(right_p, 3.5, with_alpha(BORDER_GOLD, 0.65));
-    label_shadow(
+    draw_flat_panel(right_p, SURFACE_1, BORDER_SUBTLE);
+    label(
         tr("TACTICAL DEPLOY MAP", "战术部署地图（左键选点）"),
         266.,
         31.,
         0.76,
-        IVORY,
+        TEXT_PRIMARY,
     );
-    draw_rectangle(
-        SPAWN_MAP_ORIGIN.x - 1.,
-        SPAWN_MAP_ORIGIN.y - 1.,
-        SPAWN_MAP_EXTENT + 2.,
-        SPAWN_MAP_EXTENT + 2.,
-        WELL_BG,
-    );
-    draw_hairline_rect(
+    draw_flat_panel(
         Rect::new(
             SPAWN_MAP_ORIGIN.x - 1.,
             SPAWN_MAP_ORIGIN.y - 1.,
             SPAWN_MAP_EXTENT + 2.,
             SPAWN_MAP_EXTENT + 2.,
         ),
-        with_alpha(BORDER_GOLD, 0.55),
+        SURFACE_0,
+        BORDER_SUBTLE,
     );
     minimap_cache.draw_terrain(game, b, SPAWN_MAP_ORIGIN, SPAWN_MAP_EXTENT, true);
 
@@ -6334,21 +6352,13 @@ fn match_result(
         }
     };
 
-    rect(0., 0., WIDTH, HEIGHT, color_u8!(4, 7, 13, 198));
+    rect(0., 0., WIDTH, HEIGHT, color_u8!(10, 14, 20, 205));
     let modal = Rect::new(17., 13., 446., 244.);
-    draw_soft_shadow(modal, 5.0, 0.48);
-    draw_vgrad_rect(modal, PANEL_TOP, PANEL_BOT);
+    draw_flat_panel(modal, SURFACE_1, BORDER_SUBTLE);
     if let Some(wt) = win_team {
         let wc = crate::editor::team_color(wt);
-        draw_vgrad_rect(
-            Rect::new(modal.x, modal.y, modal.w, 34.),
-            with_alpha(wc, 0.14),
-            Color::new(wc.r, wc.g, wc.b, 0.0),
-        );
+        rect(modal.x, modal.y, modal.w, 2., wc);
     }
-    draw_hairline_rect(modal, with_alpha(BORDER_GOLD, 0.72));
-    draw_rectangle(modal.x + 1., modal.y + 0.6, modal.w - 2., 0.7, SPECULAR);
-    draw_corner_ticks(modal, 5.0, GOLD);
 
     let seconds = b.time as u32;
     let duration = if is_cp {
@@ -6389,18 +6399,11 @@ fn match_result(
         title_scale,
         IVORY,
     );
-    label_shadow(&duration, 452. - dur_w, 25., 1., MUTED);
-    draw_accent_divider(24., 45., 432., with_alpha(GOLD, 0.85));
+    label(&duration, 452. - dur_w, 25., 1., TEXT_SECONDARY);
+    rect(24., 45., 432., 1., BORDER_SUBTLE);
 
     // Left Column: Team Standings
-    draw_rectangle(
-        RESULT_LEFT_PANEL.x,
-        RESULT_LEFT_PANEL.y,
-        RESULT_LEFT_PANEL.w,
-        RESULT_LEFT_PANEL.h,
-        WELL_BG,
-    );
-    draw_hairline_rect(RESULT_LEFT_PANEL, HAIRLINE);
+    draw_flat_panel(RESULT_LEFT_PANEL, SURFACE_0, BORDER_SUBTLE);
     for (x, hdr) in [
         (28., tr("Rank", "排名")),
         (50., tr("Team", "团队")),
@@ -6431,13 +6434,11 @@ fn match_result(
         let hover = r.contains(pointer);
         let team_col = crate::editor::team_color(t.team);
         if is_sel {
-            draw_hgrad_rect(r, with_alpha(team_col, 0.24), with_alpha(CARD_BOT, 0.96));
-            draw_hairline_rect(r, with_alpha(GOLD, 0.90));
+            draw_flat_panel(r, SURFACE_HOVER, ACCENT_GOLD);
         } else if hover {
-            draw_vgrad_rect(r, color_u8!(32, 47, 66, 245), CARD_BOT);
-            draw_hairline_rect(r, with_alpha(AQUA, 0.72));
+            draw_flat_panel(r, SURFACE_HOVER, BORDER_ACTIVE);
         } else if is_win {
-            draw_vgrad_rect(r, CARD_TOP, CARD_BOT);
+            draw_rectangle(r.x, r.y, r.w, r.h, SURFACE_2);
         } else {
             draw_rectangle(
                 r.x,
@@ -6445,9 +6446,9 @@ fn match_result(
                 r.w,
                 r.h,
                 if vis_idx.is_multiple_of(2) {
-                    color_u8!(15, 22, 33, 235)
+                    SURFACE_1
                 } else {
-                    color_u8!(12, 18, 28, 225)
+                    SURFACE_0
                 },
             );
         }
@@ -6530,7 +6531,7 @@ fn match_result(
             RESULT_RIGHT_PANEL.y,
             RESULT_RIGHT_PANEL.w,
             RESULT_RIGHT_PANEL.h,
-            WELL_BG,
+            SURFACE_0,
         );
         draw_hairline_rect(RESULT_RIGHT_PANEL, with_alpha(sel_col, 0.72));
         draw_hgrad_rect(
@@ -6714,20 +6715,63 @@ fn match_result(
 }
 
 fn overlay(title: &str, subtitle: &str, button: &str, color: Color) {
-    rect(0.0, 0.0, WIDTH, HEIGHT, color_u8!(8, 12, 20, 175));
-    rect(114.0, 83.0, 252.0, 109.0, EDGE);
-    rect(115.0, 84.0, 250.0, 107.0, PANEL);
+    rect(0.0, 0.0, WIDTH, HEIGHT, color_u8!(10, 14, 20, 196));
+    draw_flat_panel(Rect::new(115.0, 84.0, 250.0, 107.0), SURFACE_1, BORDER_SUBTLE);
     rect(115.0, 84.0, 250.0, 2.0, color);
     diamond(240.0, 100.0, 4, color);
-    center_label(title, 113.0, 2.0, IVORY);
-    center_label(subtitle, 138.0, 1.0, MUTED);
+    center_label(title, 113.0, 2.0, TEXT_PRIMARY);
+    center_label(subtitle, 138.0, 1.0, TEXT_SECONDARY);
     let w = width(button, 1.0) + 18.0;
     rect((WIDTH - w) * 0.5, 158.0, w, 17.0, color);
-    center_label(button, 163.0, 1.0, INK);
+    center_label(button, 163.0, 1.0, SURFACE_0);
 }
 
-fn reload_reticle(point: Vec2, progress: f32) {
-    reticle_arc(point, progress, GOLD);
+#[derive(Clone, Copy)]
+enum ReticleActionIcon {
+    Reload,
+    Med(crate::inventory::Medicine),
+    Grenade(GrenadeKind),
+}
+
+/// Adaptive 13x13 action icon badge placed beside the reticle progress ring (never clipped).
+fn draw_reticle_action_badge(point: Vec2, accent: Color, icon: ReticleActionIcon, time: f32) {
+    let badge_size = 13.0;
+    let prefer_right = point.x < WIDTH * 0.5;
+    let mut bx = if prefer_right {
+        point.x + 12.0
+    } else {
+        point.x - 12.0 - badge_size
+    };
+    if bx < 4.0 {
+        bx = point.x + 12.0;
+    }
+    if bx + badge_size > WIDTH - 4.0 {
+        bx = point.x - 12.0 - badge_size;
+    }
+    let bx = bx.clamp(4.0, WIDTH - badge_size - 4.0).round();
+    let by = (point.y - badge_size * 0.5)
+        .clamp(4.0, HEIGHT - badge_size - 4.0)
+        .round();
+    let badge = Rect::new(bx, by, badge_size, badge_size);
+    draw_rectangle(badge.x, badge.y, badge.w, badge.h, color_u8!(20, 25, 32, 230));
+    draw_hairline_rect(badge, accent);
+
+    let center = badge.center().round();
+    match icon {
+        ReticleActionIcon::Reload => {
+            // Crisp pixel-art ammo clip + tiny top feed indicator.
+            rect(center.x - 2.0, center.y - 4.0, 4.0, 8.0, TEXT_PRIMARY);
+            rect(center.x - 1.0, center.y - 3.0, 2.0, 2.0, ACCENT_GOLD);
+            rect(center.x - 1.0, center.y, 2.0, 1.0, SURFACE_0);
+            rect(center.x - 3.0, center.y + 3.0, 6.0, 1.0, ACCENT_GOLD);
+        }
+        ReticleActionIcon::Med(med) => {
+            crate::inventory_ui::medical_icon(center, med);
+        }
+        ReticleActionIcon::Grenade(kind) => {
+            draw_grenade_icon(kind, center, false, time);
+        }
+    }
 }
 
 fn reticle_arc(point: Vec2, progress: f32, color: Color) {
@@ -7486,9 +7530,9 @@ fn draw_loadout_hud(
 
     let right_edge = WIDTH - 8.0;
     draw_hgrad_rect(
-        Rect::new(WIDTH - 118.0, y - 4.0, 114.0, 26.0),
-        Color::new(0.02, 0.03, 0.06, 0.0),
-        Color::new(0.02, 0.03, 0.06, 0.48),
+        Rect::new(WIDTH - 122.0, y - 4.0, 120.0, 26.0),
+        Color::new(0.05, 0.07, 0.09, 0.0),
+        Color::new(0.05, 0.07, 0.09, 0.64),
     );
     let big_scale = 2.0;
     let sub_scale = 1.0;

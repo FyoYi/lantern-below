@@ -47,12 +47,30 @@ pub(crate) enum DropTarget {
     BackpackSlot { valid: bool },
     None,
 }
+pub(crate) fn slot_supports_any_mod(game: &Game, slot_idx: usize) -> bool {
+    matches!(
+        game.player.loadout.slot(slot_idx).map(|s| s.item),
+        Some(SlotItem::Weapon(w))
+            if crate::attachments::AttachmentSlot::ALL
+                .into_iter()
+                .any(|ms| game.player.profiles.attachment_slot_enabled(w, ms))
+    )
+}
+
 pub(crate) fn combat_slot_hit_rect(slot_idx: usize) -> Rect {
     match slot_idx {
         SLOT_PRIMARY_1 => Rect::new(312.0, 74.0, 128.0, 48.0),
         SLOT_PRIMARY_2 => Rect::new(312.0, 125.0, 128.0, 48.0),
         SLOT_SIDEARM => Rect::new(312.0, 176.0, 118.0, 42.0),
         _ => Rect::new(312.0, 221.0, 160.0, 43.0),
+    }
+}
+
+pub(crate) fn combat_slot_visual_rect(game: &Game, slot_idx: usize) -> Rect {
+    if slot_idx == SLOT_SIDEARM && !slot_supports_any_mod(game, SLOT_SIDEARM) {
+        Rect::new(312.0, 176.0, 160.0, 42.0)
+    } else {
+        combat_slot_hit_rect(slot_idx)
     }
 }
 
@@ -101,7 +119,9 @@ pub(crate) fn resolve_drop_target(game: &Game, drag: DragState, pointer: Vec2) -
         if game.player.loadout.reserved(idx) {
             continue;
         }
-        if let Some(mod_slot) = hit_mod_slot(idx, pointer) {
+        if slot_supports_any_mod(game, idx)
+            && let Some(mod_slot) = hit_mod_slot(idx, pointer)
+        {
             let valid = if let InvItemKind::Attachment(att) = drag.item {
                 att.slot() == mod_slot
                     && matches!(
@@ -116,7 +136,7 @@ pub(crate) fn resolve_drop_target(game: &Game, drag: DragState, pointer: Vec2) -
                 valid,
             };
         }
-        if combat_slot_hit_rect(idx).contains(pointer) {
+        if combat_slot_visual_rect(game, idx).contains(pointer) {
             if let InvItemKind::Attachment(att) = drag.item {
                 let valid = matches!(
                     game.player.loadout.slot(idx).map(|s| s.item),

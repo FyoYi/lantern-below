@@ -46,6 +46,13 @@ impl Row {
         }
     }
 
+    fn gauged(title: &'static str, value: String, base: f32, scale: f32) -> Self {
+        Self {
+            gauge: Some((base, base, scale)),
+            ..Self::plain(title, value)
+        }
+    }
+
     fn compare(
         title: &'static str,
         base: f32,
@@ -236,9 +243,11 @@ pub(super) fn rows(
         false,
         260.,
     ));
-    out.push(Row::plain(
+    out.push(Row::gauged(
         text("MOVE", "持枪移速"),
         format!("{:.1}%", gun.move_scale() * 100.),
+        gun.move_scale() * 100.,
+        100.,
     ));
     if sniper {
         out.push(Row::plain(

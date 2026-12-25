@@ -443,8 +443,8 @@ async fn main() {
                         m.stack.push(page);
                     }
                     let pointer = match name {
-                        "hover-mid" | "hover-kiln" => vec2(73., 104.),
-                        "hover-base" => vec2(73., 141.),
+                        "hover-mid" | "hover-kiln" => vec2(73., 176.),
+                        "hover-base" => vec2(73., 204.),
                         _ => Vec2::ZERO,
                     };
                     let steps = if name == "hover-mid" {

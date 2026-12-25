@@ -1,30 +1,69 @@
 use crate::arena::{HEIGHT, WIDTH};
 use crate::audio::UiSfx;
 use crate::localization::Language;
-use crate::pixel_text::{height, label_shadow, width};
+use crate::pixel_text::{height, label, label_shadow, width};
 use macroquad::prelude::*;
+use std::cell::Cell;
 use std::collections::HashMap;
 
-pub const INK: Color = color_u8!(7, 10, 17, 255);
-pub const SCRIM: Color = color_u8!(4, 7, 12, 204);
-pub const PANEL_INNER: Color = color_u8!(24, 34, 51, 248);
-pub const BORDER_GOLD: Color = color_u8!(230, 182, 98, 255);
-pub const BORDER_DIM: Color = color_u8!(46, 61, 82, 255);
-pub const IVORY: Color = color_u8!(240, 236, 225, 255);
-pub const GOLD: Color = color_u8!(255, 206, 122, 255);
-pub const AQUA: Color = color_u8!(92, 234, 214, 255);
-pub const CORAL: Color = color_u8!(244, 112, 118, 255);
-pub const MUTED: Color = color_u8!(148, 169, 186, 255);
+// ============================================================================
+// Tactical Flat Dark-Charcoal + Warm-Lantern-Gold Design System Tokens
+// ============================================================================
+pub const BG_SCRIM: Color = color_u8!(10, 14, 20, 212);
+pub const SURFACE_0: Color = color_u8!(13, 17, 23, 255); // #0D1117 deep well / base
+pub const SURFACE_1: Color = color_u8!(20, 25, 32, 255); // #141920 primary panel
+pub const SURFACE_2: Color = color_u8!(27, 34, 44, 255); // #1B222C secondary card / button
+pub const SURFACE_HOVER: Color = color_u8!(35, 44, 56, 255); // #232C38 hover / active card
+pub const BORDER_SUBTLE: Color = color_u8!(44, 53, 66, 255); // #2C3542 default 1px hairline
+pub const BORDER_ACTIVE: Color = color_u8!(75, 88, 107, 255); // #4B586B focus / hover border
+pub const TEXT_PRIMARY: Color = color_u8!(236, 239, 244, 255); // #ECEFF4
+pub const TEXT_SECONDARY: Color = color_u8!(154, 165, 180, 255); // #9AA5B4
+pub const TEXT_MUTED: Color = color_u8!(99, 110, 123, 255); // #636E7B
+pub const TEXT_DISABLED: Color = color_u8!(74, 83, 95, 255); // #4A535F
+pub const ACCENT_GOLD: Color = color_u8!(230, 180, 80, 255); // #E6B450 primary accent
+pub const ACCENT_GOLD_HI: Color = color_u8!(240, 194, 100, 255); // #F0C264 hover accent
+pub const ACCENT_GOLD_PRESS: Color = color_u8!(201, 154, 62, 255);
+pub const SEMANTIC_DANGER: Color = color_u8!(217, 83, 83, 255); // #D95353 danger / low-HP
+pub const SEMANTIC_DANGER_BG: Color = color_u8!(58, 26, 30, 244);
+pub const SEMANTIC_DANGER_HOVER: Color = color_u8!(88, 34, 40, 252);
+pub const SEMANTIC_OXYGEN: Color = color_u8!(108, 196, 216, 255); // #6CC4D8 water / oxygen ONLY
+pub const SEMANTIC_OK: Color = color_u8!(94, 196, 148, 255);
 
-pub const PANEL_TOP: Color = color_u8!(28, 35, 41, 244);
-pub const PANEL_BOT: Color = color_u8!(10, 17, 24, 248);
-pub const CARD_TOP: Color = color_u8!(31, 44, 64, 245);
-pub const CARD_BOT: Color = color_u8!(20, 30, 45, 248);
-pub const WELL_BG: Color = color_u8!(10, 15, 24, 245);
-pub const HAIRLINE: Color = color_u8!(176, 204, 232, 42);
-pub const SPECULAR: Color = color_u8!(255, 244, 222, 32);
-pub const HERO_TOP: Color = color_u8!(255, 214, 130, 255);
-pub const HERO_BOT: Color = color_u8!(214, 138, 52, 255);
+// Legacy constant aliases mapped directly onto the unified flat palette.
+pub const INK: Color = SURFACE_0;
+pub const SCRIM: Color = BG_SCRIM;
+pub const PANEL_INNER: Color = SURFACE_1;
+pub const BORDER_GOLD: Color = ACCENT_GOLD;
+pub const BORDER_DIM: Color = BORDER_SUBTLE;
+pub const IVORY: Color = TEXT_PRIMARY;
+pub const GOLD: Color = ACCENT_GOLD;
+pub const AQUA: Color = SEMANTIC_OXYGEN;
+pub const CORAL: Color = SEMANTIC_DANGER;
+pub const MUTED: Color = TEXT_SECONDARY;
+
+pub const PANEL_TOP: Color = SURFACE_1;
+pub const PANEL_BOT: Color = SURFACE_1;
+pub const CARD_TOP: Color = SURFACE_2;
+pub const CARD_BOT: Color = SURFACE_2;
+pub const WELL_BG: Color = SURFACE_0;
+pub const HAIRLINE: Color = BORDER_SUBTLE;
+pub const SPECULAR: Color = Color::new(1.0, 1.0, 1.0, 0.0);
+pub const HERO_TOP: Color = ACCENT_GOLD;
+pub const HERO_BOT: Color = ACCENT_GOLD;
+
+// Shared frame-level HUD overlay state (backpack/map visibility) so callers can coordinate
+// HUD suppression and top-left Kills fade without breaking draw_match / draw_ui signatures.
+thread_local! {
+    static HUD_OVERLAY_STATE: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+}
+
+pub fn set_hud_overlay_state(bag_open: bool, map_open: bool) {
+    HUD_OVERLAY_STATE.set((bag_open, map_open));
+}
+
+pub fn hud_overlay_state() -> (bool, bool) {
+    HUD_OVERLAY_STATE.get()
+}
 
 pub fn with_alpha(color: Color, alpha: f32) -> Color {
     Color {
@@ -48,38 +87,66 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Crisp integer-snapped flat surface box with 1px hairline border.
+pub fn draw_flat_panel(bounds: Rect, fill: Color, border: Color) {
+    let r = Rect::new(
+        bounds.x.round(),
+        bounds.y.round(),
+        bounds.w.round(),
+        bounds.h.round(),
+    );
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    draw_rectangle(r.x, r.y, r.w, r.h, fill);
+    if border.a > 0.004 {
+        draw_hairline_rect(r, border);
+    }
+}
+
+/// Flattened vertical fill: preserves pure alpha fade scrims (e.g. edge legibility backing),
+/// while turning legacy opaque UI panel/button gradients into clean flat fills.
 pub fn draw_vgrad_rect(r: Rect, top: Color, bottom: Color) {
     if r.w <= 0.0 || r.h <= 0.0 {
         return;
     }
-    let mesh = Mesh {
-        vertices: vec![
-            Vertex::new(r.x, r.y, 0.0, 0.0, 0.0, top),
-            Vertex::new(r.right(), r.y, 0.0, 1.0, 0.0, top),
-            Vertex::new(r.right(), r.bottom(), 0.0, 1.0, 1.0, bottom),
-            Vertex::new(r.x, r.bottom(), 0.0, 0.0, 1.0, bottom),
-        ],
-        indices: vec![0, 1, 2, 0, 2, 3],
-        texture: None,
-    };
-    draw_mesh(&mesh);
+    if (top.a - bottom.a).abs() > 0.30 {
+        let mesh = Mesh {
+            vertices: vec![
+                Vertex::new(r.x, r.y, 0.0, 0.0, 0.0, top),
+                Vertex::new(r.right(), r.y, 0.0, 1.0, 0.0, top),
+                Vertex::new(r.right(), r.bottom(), 0.0, 1.0, 1.0, bottom),
+                Vertex::new(r.x, r.bottom(), 0.0, 0.0, 1.0, bottom),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            texture: None,
+        };
+        draw_mesh(&mesh);
+    } else {
+        draw_rectangle(r.x.round(), r.y.round(), r.w.round(), r.h.round(), top);
+    }
 }
 
+/// Horizontal gradient preserved strictly for soft edge scrims (e.g. HUD snow backing).
 pub fn draw_hgrad_rect(r: Rect, left: Color, right: Color) {
     if r.w <= 0.0 || r.h <= 0.0 {
         return;
     }
-    let mesh = Mesh {
-        vertices: vec![
-            Vertex::new(r.x, r.y, 0.0, 0.0, 0.0, left),
-            Vertex::new(r.right(), r.y, 0.0, 1.0, 0.0, right),
-            Vertex::new(r.right(), r.bottom(), 0.0, 1.0, 1.0, right),
-            Vertex::new(r.x, r.bottom(), 0.0, 0.0, 1.0, left),
-        ],
-        indices: vec![0, 1, 2, 0, 2, 3],
-        texture: None,
-    };
-    draw_mesh(&mesh);
+    if (left.a - right.a).abs() > 0.25 {
+        let mesh = Mesh {
+            vertices: vec![
+                Vertex::new(r.x, r.y, 0.0, 0.0, 0.0, left),
+                Vertex::new(r.right(), r.y, 0.0, 1.0, 0.0, right),
+                Vertex::new(r.right(), r.bottom(), 0.0, 1.0, 1.0, right),
+                Vertex::new(r.x, r.bottom(), 0.0, 0.0, 1.0, left),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            texture: None,
+        };
+        draw_mesh(&mesh);
+    } else {
+        draw_rectangle(r.x.round(), r.y.round(), r.w.round(), r.h.round(), left);
+    }
 }
 
 pub fn draw_radial_glow(center: Vec2, radius: f32, inner: Color, segments: usize) {
@@ -109,101 +176,58 @@ pub fn draw_radial_glow(center: Vec2, radius: f32, inner: Color, segments: usize
     });
 }
 
-pub fn draw_soft_shadow(r: Rect, spread: f32, alpha: f32) {
-    if alpha <= 0.005 || spread <= 0.0 {
-        return;
-    }
-    for step in 1..=3 {
-        let frac = step as f32 / 3.0;
-        let s = spread * frac;
-        let a = alpha * (1.0 - frac * 0.65) * 0.42;
-        draw_rectangle(
-            r.x - s * 0.7,
-            r.y + 1.0 - s * 0.25,
-            r.w + s * 1.4,
-            r.h + s * 1.25,
-            Color::new(0.01, 0.02, 0.04, a.clamp(0.0, 1.0)),
-        );
-    }
-}
+/// No-op in flat tactical style (zero drop shadows).
+pub fn draw_soft_shadow(_r: Rect, _spread: f32, _alpha: f32) {}
 
 pub fn draw_hairline_rect(r: Rect, color: Color) {
-    draw_rectangle_lines(r.x, r.y, r.w, r.h, 0.65, color);
-}
-
-pub fn draw_corner_ticks(r: Rect, len: f32, color: Color) {
-    let l = len.min(r.w * 0.35).min(r.h * 0.35);
-    let x0 = r.x + 0.5;
-    let y0 = r.y + 0.5;
-    let x1 = r.right() - 0.5;
-    let y1 = r.bottom() - 0.5;
-    for (cx, cy, dx, dy) in [
-        (x0, y0, 1.0, 1.0),
-        (x1, y0, -1.0, 1.0),
-        (x0, y1, 1.0, -1.0),
-        (x1, y1, -1.0, -1.0),
-    ] {
-        draw_line(cx, cy, cx + dx * l, cy, 0.75, color);
-        draw_line(cx, cy, cx, cy + dy * l, 0.75, color);
-    }
-}
-
-pub fn draw_accent_divider(x: f32, y: f32, w: f32, center_color: Color) {
-    if w <= 2.0 {
+    let x = r.x.round();
+    let y = r.y.round();
+    let w = r.w.round();
+    let h = r.h.round();
+    if w <= 0.0 || h <= 0.0 || color.a <= 0.004 {
         return;
     }
-    let half = w * 0.5;
-    let fade = Color::new(center_color.r, center_color.g, center_color.b, 0.0);
-    draw_hgrad_rect(Rect::new(x, y, half, 0.85), fade, center_color);
-    draw_hgrad_rect(Rect::new(x + half, y, half, 0.85), center_color, fade);
+    draw_rectangle_lines(x, y, w, h, 1.0, color);
+}
+
+/// No-op in flat tactical style (zero decorative gold L-corners).
+pub fn draw_corner_ticks(_r: Rect, _len: f32, _color: Color) {}
+
+/// Flat 1px crisp divider hairline.
+pub fn draw_accent_divider(x: f32, y: f32, w: f32, color: Color) {
+    if w <= 1.0 {
+        return;
+    }
+    draw_rectangle(x.round(), y.round(), w.round(), 1.0, with_alpha(color, 0.55));
 }
 
 pub fn platform_accent(raw_or_short: &str) -> Color {
     let lower = raw_or_short.to_ascii_lowercase();
     let plat = lower.split('-').next().unwrap_or(lower.as_str());
     match plat {
-        "agy" | "antigravity" => color_u8!(76, 230, 210, 255),
-        "wb" | "workbuddy" | "workbudy" => color_u8!(245, 172, 84, 255),
-        "dsh" | "deepseekharness" => color_u8!(163, 139, 255, 255),
-        "codex" => color_u8!(106, 230, 138, 255),
-        _ => color_u8!(141, 164, 184, 255),
+        "agy" | "antigravity" => SEMANTIC_OXYGEN,
+        "wb" | "workbuddy" | "workbudy" => ACCENT_GOLD,
+        "dsh" | "deepseekharness" => color_u8!(158, 144, 214, 255),
+        "codex" => SEMANTIC_OK,
+        _ => TEXT_SECONDARY,
     }
 }
 
+/// Subtle warm atmospheric dust motes for lobby / backdrop scenes (no heavy bloom).
 pub fn draw_lantern_embers(time: f32) {
-    let pulse_a = 0.85 + 0.15 * (time * 1.6).sin();
-    draw_radial_glow(
-        vec2(48.0, 42.0),
-        118.0,
-        Color::new(1.0, 0.72, 0.32, 0.10 * pulse_a),
-        24,
-    );
-    for i in 0..22u32 {
+    for i in 0..16u32 {
         let seed = i.wrapping_mul(2_654_435_761).wrapping_add(1013904223);
         let rx = ((seed >> 8) & 0xFF) as f32 / 255.0;
         let ry = ((seed >> 16) & 0xFF) as f32 / 255.0;
-        let spd = 4.0 + ((seed >> 24) & 0x1F) as f32 * 0.38;
+        let spd = 3.5 + ((seed >> 24) & 0x1F) as f32 * 0.30;
         let px_base = rx * WIDTH;
         let y = HEIGHT - ((ry * HEIGHT + time * spd).rem_euclid(HEIGHT + 16.0)) + 8.0;
-        let x = (px_base + (time * (0.45 + rx * 0.6) + i as f32).sin() * 6.5).rem_euclid(WIDTH);
-        let twinkle = 0.35 + 0.65 * (0.5 + 0.5 * (time * (1.8 + rx * 2.2) + i as f32 * 1.7).sin());
-        let alpha = (0.14 + (i % 4) as f32 * 0.06) * twinkle;
-        let is_aqua = i.is_multiple_of(5);
-        let col = if is_aqua {
-            Color::new(0.40, 0.92, 0.84, alpha)
-        } else {
-            Color::new(1.0, 0.80, 0.44, alpha)
-        };
-        let rad = 0.55 + (i % 3) as f32 * 0.25;
-        if i.is_multiple_of(4) {
-            draw_radial_glow(
-                vec2(x, y),
-                rad * 4.0,
-                Color::new(col.r, col.g, col.b, alpha * 0.30),
-                10,
-            );
-        }
-        draw_circle(x, y, rad, col);
+        let x = (px_base + (time * (0.40 + rx * 0.5) + i as f32).sin() * 5.0).rem_euclid(WIDTH);
+        let twinkle = 0.35 + 0.65 * (0.5 + 0.5 * (time * (1.6 + rx * 1.8) + i as f32 * 1.7).sin());
+        let alpha = (0.10 + (i % 3) as f32 * 0.05) * twinkle;
+        let col = Color::new(0.90, 0.71, 0.31, alpha);
+        let size = if i.is_multiple_of(3) { 1.5 } else { 1.0 };
+        draw_rectangle(x.round(), y.round(), size, size, col);
     }
 }
 
@@ -232,18 +256,18 @@ impl UiHoverTracker {
         let dt = get_frame_time().min(0.05).max(1.0 / 240.0);
         let target = if hovered { 1.0 } else { 0.0 };
         let entry = self.anim.entry(id).or_insert(0.0);
-        let step = (dt * 12.0).min(1.0);
+        let step = (dt * 14.0).min(1.0);
         *entry = (*entry + (target - *entry) * step).clamp(0.0, 1.0);
         *entry
     }
 }
 
-/// Draws a nocturnal obsidian glass panel with specular highlight, corner ticks, and optional title badge.
+/// Draws a flat dark-charcoal tactical panel with crisp 1px border and optional flat title header.
 pub fn draw_rpg_panel(bounds: Rect, open_t: f32, title: Option<&str>) -> Rect {
     let ease = ease_out_cubic(open_t);
     let alpha = ease.clamp(0.0, 1.0);
-    let w = (bounds.w * (0.94 + 0.06 * ease)).round().max(16.0);
-    let h = (bounds.h * (0.86 + 0.14 * ease)).round().max(16.0);
+    let w = (bounds.w * (0.97 + 0.03 * ease)).round().max(16.0);
+    let h = (bounds.h * (0.94 + 0.06 * ease)).round().max(16.0);
     let r = Rect::new(
         (bounds.x + (bounds.w - w) * 0.5).round(),
         (bounds.y + (bounds.h - h) * 0.5).round(),
@@ -251,62 +275,39 @@ pub fn draw_rpg_panel(bounds: Rect, open_t: f32, title: Option<&str>) -> Rect {
         h,
     );
 
-    draw_soft_shadow(r, 4.5, 0.40 * alpha);
-    draw_vgrad_rect(r, with_alpha(PANEL_TOP, alpha), with_alpha(PANEL_BOT, alpha));
-    draw_hairline_rect(r, with_alpha(HAIRLINE, alpha));
+    draw_flat_panel(r, with_alpha(SURFACE_1, alpha), with_alpha(BORDER_SUBTLE, alpha));
+    // Crisp 1px top accent hairline.
     draw_rectangle(
         r.x + 1.0,
-        r.y + 0.6,
+        r.y,
         (r.w - 2.0).max(0.0),
-        0.7,
-        with_alpha(SPECULAR, alpha),
+        1.0,
+        with_alpha(BORDER_ACTIVE, 0.80 * alpha),
     );
-    draw_accent_divider(
-        r.x + r.w * 0.14,
-        r.y + 0.4,
-        r.w * 0.72,
-        with_alpha(BORDER_GOLD, 0.70 * alpha),
-    );
-    draw_corner_ticks(r, 4.0, with_alpha(BORDER_GOLD, 0.78 * alpha));
 
     if let Some(title) = title
         && ease > 0.45
     {
-        draw_vgrad_rect(Rect::new(r.x,r.y,r.w,14.),with_alpha(INK,0.94),with_alpha(INK,0.0));
-        draw_rectangle(r.x+3.,r.y,5.,5.,GOLD);
-        draw_rectangle(r.right()-8.,r.y,5.,5.,GOLD);
-        let tw = width(title, 0.94) + 22.0;
+        let scale = 0.90;
+        let text_w = width(title, scale);
+        let tw = (text_w + 18.0).min(r.w - 16.0).max(40.0).round();
         let tx = (r.x + (r.w - tw) * 0.5).round();
-        let ty = (r.y - 6.0).round();
-        let pill = Rect::new(tx, ty, tw, 12.0);
-        draw_soft_shadow(pill, 2.0, 0.35 * alpha);
-        draw_vgrad_rect(
+        let ty = (r.y - 7.0).round();
+        let pill = Rect::new(tx, ty, tw, 14.0);
+        draw_flat_panel(
             pill,
-            with_alpha(color_u8!(26, 37, 56, 255), alpha),
-            with_alpha(color_u8!(14, 21, 34, 255), alpha),
+            with_alpha(SURFACE_2, alpha),
+            with_alpha(ACCENT_GOLD, 0.85 * alpha),
         );
-        draw_hairline_rect(pill, with_alpha(BORDER_GOLD, 0.78 * alpha));
-        draw_rectangle(
-            tx + 4.0,
-            ty + 5.0,
-            2.0,
-            2.0,
-            with_alpha(GOLD, 0.9 * alpha),
-        );
-        draw_rectangle(
-            pill.right() - 6.0,
-            ty + 5.0,
-            2.0,
-            2.0,
-            with_alpha(GOLD, 0.9 * alpha),
-        );
-        let lh = height(title, 0.94);
-        label_shadow(
+        let fit = ((tw - 10.0).max(8.0) / width(title, 1.0).max(1.0)).min(scale);
+        let sw = width(title, fit);
+        let sh = height(title, fit);
+        label(
             title,
-            (tx + (tw - width(title, 0.94)) * 0.5).round(),
-            (ty + (12.0 - lh) * 0.5).round(),
-            0.94,
-            with_alpha(GOLD, alpha),
+            (tx + (tw - sw) * 0.5).round(),
+            (ty + (14.0 - sh) * 0.5).round(),
+            fit,
+            with_alpha(ACCENT_GOLD, alpha),
         );
     }
 
@@ -314,7 +315,7 @@ pub fn draw_rpg_panel(bounds: Rect, open_t: f32, title: Option<&str>) -> Rect {
 }
 
 pub fn draw_scrim(alpha: f32) {
-    draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, with_alpha(SCRIM, alpha));
+    draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, with_alpha(BG_SCRIM, alpha));
 }
 
 #[derive(Clone, Copy)]
@@ -356,149 +357,132 @@ pub fn rpg_button(
         hover.hover_t(id, hovered)
     };
     let active_t = if selected { 1.0 } else { ht };
-    let shift = match style {
-        ButtonStyle::Hero | ButtonStyle::Disabled => 0.0,
-        ButtonStyle::Ghost => 1.5 * ht,
-        _ => 0.7 * ht,
-    };
-    let draw_rect = Rect::new(bounds.x + shift, bounds.y, bounds.w, bounds.h);
+    let pressed = hovered && is_mouse_button_down(MouseButton::Left);
+    let draw_rect = Rect::new(
+        bounds.x.round(),
+        bounds.y.round(),
+        bounds.w.round(),
+        bounds.h.round(),
+    );
 
     match style {
         ButtonStyle::Hero => {
-            draw_radial_glow(
-                draw_rect.center(),
-                (draw_rect.w * 0.28).min(draw_rect.h * 0.90),
-                Color::new(1.0, 0.74, 0.30, 0.12 + 0.10 * ht),
-                20,
-            );
-            draw_soft_shadow(draw_rect, 2.5, 0.34);
-            let top = lerp_color(HERO_TOP, color_u8!(255, 232, 168, 255), ht);
-            let bot = lerp_color(HERO_BOT, color_u8!(234, 162, 74, 255), ht);
-            draw_vgrad_rect(draw_rect, top, bot);
-            draw_hairline_rect(
-                draw_rect,
-                lerp_color(color_u8!(255, 224, 152, 220), IVORY, ht),
-            );
-            draw_rectangle(
-                draw_rect.x + 1.0,
-                draw_rect.y + 0.6,
-                (draw_rect.w - 2.0).max(0.0),
-                0.8,
-                color_u8!(255, 246, 214, 160),
-            );
+            let fill = if pressed {
+                ACCENT_GOLD_PRESS
+            } else {
+                lerp_color(ACCENT_GOLD, ACCENT_GOLD_HI, ht)
+            };
+            let border = lerp_color(ACCENT_GOLD, ACCENT_GOLD_HI, ht);
+            draw_flat_panel(draw_rect, fill, border);
         }
         ButtonStyle::Ghost => {
-            if selected || ht > 0.02 {
-                let wash_l = Color::new(1.0, 0.80, 0.44, 0.16 * active_t);
-                let wash_r = Color::new(1.0, 0.80, 0.44, 0.01 * active_t);
-                draw_hgrad_rect(draw_rect, wash_l, wash_r);
-                draw_hairline_rect(draw_rect, Color::new(0.92, 0.74, 0.40, 0.30 * active_t));
+            let fill = if pressed {
+                SURFACE_0
+            } else {
+                lerp_color(SURFACE_1, SURFACE_HOVER, active_t)
+            };
+            let border = if selected {
+                ACCENT_GOLD
+            } else {
+                lerp_color(BORDER_SUBTLE, BORDER_ACTIVE, ht)
+            };
+            draw_flat_panel(draw_rect, fill, border);
+        }
+        ButtonStyle::Disabled => {
+            draw_flat_panel(draw_rect, SURFACE_0, BORDER_SUBTLE);
+        }
+        ButtonStyle::Primary => {
+            let fill = if pressed {
+                SURFACE_1
+            } else {
+                lerp_color(SURFACE_2, SURFACE_HOVER, active_t)
+            };
+            let border = lerp_color(with_alpha(ACCENT_GOLD, 0.78), ACCENT_GOLD_HI, active_t);
+            draw_flat_panel(draw_rect, fill, border);
+            if selected {
                 draw_rectangle(
                     draw_rect.x + 1.0,
                     draw_rect.y + 3.0,
                     2.0,
                     (draw_rect.h - 6.0).max(2.0),
-                    with_alpha(GOLD, 0.85 * active_t),
+                    ACCENT_GOLD,
                 );
-            } else {
-                draw_rectangle(draw_rect.x, draw_rect.y, draw_rect.w, draw_rect.h, color_u8!(255, 255, 255, 4));
             }
         }
-        ButtonStyle::Disabled => {
-            draw_rectangle(draw_rect.x, draw_rect.y, draw_rect.w, draw_rect.h, color_u8!(15, 20, 30, 195));
-            draw_hairline_rect(draw_rect, color_u8!(120, 140, 165, 28));
-        }
-        ButtonStyle::Primary => {
-            draw_soft_shadow(draw_rect, 1.8, 0.24);
-            let top = lerp_color(color_u8!(24, 72, 78, 248), color_u8!(36, 102, 110, 255), active_t);
-            let bot = lerp_color(color_u8!(14, 45, 52, 248), color_u8!(22, 66, 74, 255), active_t);
-            draw_vgrad_rect(draw_rect, top, bot);
-            draw_hairline_rect(
-                draw_rect,
-                lerp_color(with_alpha(AQUA, 0.58), AQUA, active_t),
-            );
-            draw_rectangle(
-                draw_rect.x + 1.0,
-                draw_rect.y + 0.6,
-                (draw_rect.w - 2.0).max(0.0),
-                0.7,
-                Color::new(0.70, 0.98, 0.94, 0.18 + 0.14 * active_t),
-            );
-            draw_rectangle(
-                draw_rect.x + 1.5,
-                draw_rect.y + 3.0,
-                2.0,
-                (draw_rect.h - 6.0).max(2.0),
-                AQUA,
-            );
-        }
         ButtonStyle::Danger => {
-            draw_soft_shadow(draw_rect, 1.5, 0.20);
-            let top = lerp_color(color_u8!(56, 22, 29, 232), color_u8!(104, 34, 44, 248), active_t);
-            let bot = lerp_color(color_u8!(36, 14, 20, 238), color_u8!(72, 22, 30, 250), active_t);
-            draw_vgrad_rect(draw_rect, top, bot);
-            draw_hairline_rect(
-                draw_rect,
-                lerp_color(color_u8!(200, 90, 98, 70), CORAL, active_t),
+            let fill = if pressed {
+                color_u8!(46, 20, 24, 248)
+            } else {
+                lerp_color(SEMANTIC_DANGER_BG, SEMANTIC_DANGER_HOVER, active_t)
+            };
+            let border = lerp_color(
+                with_alpha(SEMANTIC_DANGER, 0.72),
+                SEMANTIC_DANGER,
+                active_t,
             );
-            draw_rectangle(
-                draw_rect.x + 1.0,
-                draw_rect.y + 0.6,
-                (draw_rect.w - 2.0).max(0.0),
-                0.7,
-                Color::new(1.0, 0.65, 0.68, 0.08 + 0.16 * active_t),
-            );
+            draw_flat_panel(draw_rect, fill, border);
         }
         ButtonStyle::Normal => {
-            draw_soft_shadow(draw_rect, 1.5, 0.22);
-            let top = lerp_color(CARD_TOP, color_u8!(44, 62, 88, 252), active_t);
-            let bot = lerp_color(CARD_BOT, color_u8!(28, 41, 60, 252), active_t);
-            draw_vgrad_rect(draw_rect, top, bot);
-            draw_hairline_rect(
-                draw_rect,
-                lerp_color(HAIRLINE, with_alpha(BORDER_GOLD, 0.88), active_t),
-            );
-            draw_rectangle(
-                draw_rect.x + 1.0,
-                draw_rect.y + 0.6,
-                (draw_rect.w - 2.0).max(0.0),
-                0.7,
-                Color::new(1.0, 0.96, 0.88, 0.08 + 0.12 * active_t),
-            );
+            let fill = if pressed {
+                SURFACE_1
+            } else {
+                lerp_color(SURFACE_2, SURFACE_HOVER, active_t)
+            };
+            let border = if selected {
+                ACCENT_GOLD
+            } else {
+                lerp_color(BORDER_SUBTLE, BORDER_ACTIVE, ht)
+            };
+            draw_flat_panel(draw_rect, fill, border);
             if selected {
                 draw_rectangle(
-                    draw_rect.x + 1.5,
+                    draw_rect.x + 1.0,
                     draw_rect.y + 3.0,
                     2.0,
                     (draw_rect.h - 6.0).max(2.0),
-                    GOLD,
+                    ACCENT_GOLD,
                 );
             }
         }
     }
 
-    if hovered&&is_mouse_button_down(MouseButton::Left){draw_rectangle(draw_rect.x,draw_rect.y,draw_rect.w,draw_rect.h,with_alpha(BLACK,0.18));}
     let text_color = if disabled {
-        color_u8!(102, 118, 134, 210)
+        TEXT_DISABLED
     } else {
         match style {
-            ButtonStyle::Hero => INK,
-            ButtonStyle::Primary => IVORY,
-            ButtonStyle::Danger => lerp_color(color_u8!(228, 178, 182, 235), IVORY, active_t),
-            ButtonStyle::Ghost => lerp_color(MUTED, IVORY, active_t),
-            ButtonStyle::Normal => lerp_color(IVORY, GOLD, active_t * 0.55),
-            ButtonStyle::Disabled => MUTED,
+            ButtonStyle::Hero => SURFACE_0,
+            ButtonStyle::Primary => lerp_color(TEXT_PRIMARY, ACCENT_GOLD_HI, active_t * 0.45),
+            ButtonStyle::Danger => lerp_color(color_u8!(236, 176, 176, 255), TEXT_PRIMARY, active_t),
+            ButtonStyle::Ghost => lerp_color(TEXT_SECONDARY, TEXT_PRIMARY, active_t),
+            ButtonStyle::Normal => {
+                if selected {
+                    ACCENT_GOLD
+                } else {
+                    lerp_color(TEXT_PRIMARY, TEXT_PRIMARY, active_t)
+                }
+            }
+            ButtonStyle::Disabled => TEXT_DISABLED,
         }
     };
 
-    let tw = width(text, 1.0);
-    let scale = ((draw_rect.w - 10.0).max(8.0) / tw.max(1.0)).min(1.0);
+    let tw = width(text, 1.0).max(1.0);
+    let th = height(text, 1.0).max(1.0);
+    let pad_l = if selected && matches!(style, ButtonStyle::Primary | ButtonStyle::Normal) {
+        6.0
+    } else {
+        4.0
+    };
+    let pad_r = 4.0;
+    let avail_w = (draw_rect.w - pad_l - pad_r).max(6.0);
+    let scale = (avail_w / tw)
+        .min((draw_rect.h - 4.0).max(6.0) / th)
+        .min(1.0);
     let sw = width(text, scale);
     let sh = height(text, scale);
-    let tx = (draw_rect.x + (draw_rect.w - sw) * 0.5).round();
+    let tx = (draw_rect.x + pad_l + (avail_w - sw) * 0.5).round();
     let ty = (draw_rect.y + (draw_rect.h - sh) * 0.5).round();
     if style == ButtonStyle::Hero {
-        crate::pixel_text::label(text, tx, ty, scale, text_color);
+        label(text, tx, ty, scale, text_color);
     } else {
         label_shadow(text, tx, ty, scale, text_color);
     }
@@ -527,13 +511,12 @@ pub fn rpg_tabs(
         let max_r = rects.iter().map(|r| r.right()).fold(f32::NEG_INFINITY, f32::max);
         let max_b = rects.iter().map(|r| r.bottom()).fold(f32::NEG_INFINITY, f32::max);
         let trough = Rect::new(
-            min_x - 1.5,
-            min_y - 1.5,
-            (max_r - min_x) + 3.0,
-            (max_b - min_y) + 3.0,
+            (min_x - 1.0).round(),
+            (min_y - 1.0).round(),
+            ((max_r - min_x) + 2.0).round(),
+            ((max_b - min_y) + 2.0).round(),
         );
-        draw_rectangle(trough.x, trough.y, trough.w, trough.h, WELL_BG);
-        draw_hairline_rect(trough, HAIRLINE);
+        draw_flat_panel(trough, SURFACE_0, BORDER_SUBTLE);
     }
     for (idx, (&r, &text)) in rects.iter().zip(labels.iter()).enumerate() {
         let is_active = idx == active;
@@ -545,30 +528,27 @@ pub fn rpg_tabs(
             sfx = Some(h);
         }
         let ht = hover.hover_t(base_id + idx as u64, hovered);
+        let rr = Rect::new(r.x.round(), r.y.round(), r.w.round(), r.h.round());
         if is_active {
-            draw_vgrad_rect(r, CARD_TOP, CARD_BOT);
-            draw_hairline_rect(r, with_alpha(BORDER_GOLD, 0.72));
-            draw_rectangle(r.x + 2.0, r.bottom() - 1.6, r.w - 4.0, 1.6, GOLD);
+            draw_flat_panel(rr, SURFACE_2, BORDER_ACTIVE);
+            draw_rectangle(rr.x + 1.0, rr.bottom() - 2.0, (rr.w - 2.0).max(0.0), 2.0, ACCENT_GOLD);
         } else if ht > 0.02 {
-            draw_rectangle(
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                Color::new(0.20, 0.30, 0.42, 0.35 * ht),
-            );
+            draw_rectangle(rr.x, rr.y, rr.w, rr.h, with_alpha(SURFACE_HOVER, 0.75 * ht));
         }
-        let tw = width(text, 1.0);
-        let sc = ((r.w - 8.0).max(8.0) / tw.max(1.0)).min(1.0);
+        let tw = width(text, 1.0).max(1.0);
+        let th = height(text, 1.0).max(1.0);
+        let sc = ((rr.w - 6.0).max(6.0) / tw)
+            .min((rr.h - 4.0).max(6.0) / th)
+            .min(1.0);
         label_shadow(
             text,
-            (r.x + (r.w - width(text, sc)) * 0.5).round(),
-            (r.y + (r.h - height(text, sc)) * 0.5).round(),
+            (rr.x + (rr.w - width(text, sc)) * 0.5).round(),
+            (rr.y + (rr.h - height(text, sc)) * 0.5).round(),
             sc,
             if is_active {
-                IVORY
+                TEXT_PRIMARY
             } else {
-                lerp_color(MUTED, IVORY, ht)
+                lerp_color(TEXT_SECONDARY, TEXT_PRIMARY, ht)
             },
         );
         if hovered && click && !is_active {
@@ -592,9 +572,11 @@ pub fn rpg_slider(
     hover: &mut UiHoverTracker,
     id: u64,
 ) -> (bool, bool, Option<UiSfx>) {
-    let split = bounds.x + bounds.w * 0.44;
-    let track = Rect::new(split, bounds.y + 4.5, bounds.right() - split - 34.0, bounds.h - 9.0);
-    let hit = Rect::new(track.x - 2.0, bounds.y, track.w + 4.0, bounds.h);
+    let split = (bounds.x + bounds.w * 0.44).round();
+    let track_h = 4.0;
+    let track_y = (bounds.y + (bounds.h - track_h) * 0.5).round();
+    let track = Rect::new(split, track_y, (bounds.right() - split - 34.0).max(20.0).round(), track_h);
+    let hit = Rect::new(track.x - 3.0, bounds.y, track.w + 6.0, bounds.h);
     let hovered = hit.contains(pointer);
     let mut sfx = if hovered { hover.mark_hover(id) } else { None };
     let mut changed = false;
@@ -622,37 +604,34 @@ pub fn rpg_slider(
     let th = height(label_text, 1.0);
     label_shadow(
         label_text,
-        bounds.x,
+        bounds.x.round(),
         (bounds.y + (bounds.h - th) * 0.5).round(),
         1.0,
-        IVORY,
+        TEXT_PRIMARY,
     );
-    draw_rectangle(track.x, track.y, track.w, track.h, WELL_BG);
-    draw_hairline_rect(
+    draw_flat_panel(
         track,
+        SURFACE_0,
         if hovered || *dragged == Some(id) {
-            with_alpha(BORDER_GOLD, 0.85)
+            BORDER_ACTIVE
         } else {
-            HAIRLINE
+            BORDER_SUBTLE
         },
     );
     let frac = f32::from(*value) / f32::from(max_val.max(1));
     let fill_w = ((track.w - 2.0) * frac).round();
     if fill_w > 0.0 {
-        draw_hgrad_rect(
-            Rect::new(track.x + 1.0, track.y + 1.0, fill_w, track.h - 2.0),
-            color_u8!(46, 154, 152, 255),
-            AQUA,
+        draw_rectangle(
+            track.x + 1.0,
+            track.y + 1.0,
+            fill_w,
+            (track.h - 2.0).max(1.0),
+            ACCENT_GOLD,
         );
     }
     let knob_x = (track.x + (track.w - 4.0) * frac).round();
-    draw_soft_shadow(Rect::new(knob_x, track.y - 1.5, 4.0, track.h + 3.0), 1.5, 0.35);
-    draw_vgrad_rect(
-        Rect::new(knob_x, track.y - 1.5, 4.0, track.h + 3.0),
-        HERO_TOP,
-        HERO_BOT,
-    );
-    draw_hairline_rect(Rect::new(knob_x, track.y - 1.5, 4.0, track.h + 3.0), IVORY);
+    let knob = Rect::new(knob_x, (track.y - 3.0).round(), 4.0, track.h + 6.0);
+    draw_flat_panel(knob, TEXT_PRIMARY, ACCENT_GOLD);
 
     let val_text = format!("{value}%");
     label_shadow(
@@ -660,7 +639,7 @@ pub fn rpg_slider(
         track.right() + 6.0,
         (bounds.y + (bounds.h - height(&val_text, 1.0)) * 0.5).round(),
         1.0,
-        GOLD,
+        ACCENT_GOLD,
     );
 
     (changed, released, sfx)
@@ -681,28 +660,60 @@ pub fn rpg_toggle(
     let th = height(label_text, 1.0);
     label_shadow(
         label_text,
-        bounds.x,
+        bounds.x.round(),
         (bounds.y + (bounds.h - th) * 0.5).round(),
         1.0,
-        IVORY,
+        TEXT_PRIMARY,
     );
-    let pill = Rect::new(bounds.right() - 78.0, bounds.y + 1.0, 78.0, bounds.h - 2.0);
-    let (clicked, sfx) = rpg_button(
-        pill,
-        if *on { on_text } else { off_text },
-        if *on {
-            ButtonStyle::Primary
-        } else {
-            ButtonStyle::Normal
-        },
-        *on,
-        pointer,
-        click,
-        hover,
-        id,
+    let pill = Rect::new(
+        (bounds.right() - 78.0).round(),
+        (bounds.y + 1.0).round(),
+        78.0,
+        (bounds.h - 2.0).round(),
     );
+    let hovered = pill.contains(pointer);
+    let mut sfx = if hovered { hover.mark_hover(id) } else { None };
+    let ht = hover.hover_t(id, hovered);
+    let fill = if *on {
+        lerp_color(color_u8!(46, 40, 26, 246), color_u8!(58, 50, 32, 252), ht)
+    } else {
+        lerp_color(SURFACE_0, SURFACE_2, ht)
+    };
+    let border = if *on {
+        lerp_color(ACCENT_GOLD, ACCENT_GOLD_HI, ht)
+    } else {
+        lerp_color(BORDER_SUBTLE, BORDER_ACTIVE, ht)
+    };
+    draw_flat_panel(pill, fill, border);
+    // Crisp status indicator block on left side of switch.
+    let dot_col = if *on { ACCENT_GOLD } else { TEXT_DISABLED };
+    draw_rectangle(
+        pill.x + 5.0,
+        (pill.y + (pill.h - 5.0) * 0.5).round(),
+        5.0,
+        5.0,
+        dot_col,
+    );
+    let text = if *on { on_text } else { off_text };
+    let tw = width(text, 1.0).max(1.0);
+    let text_h = height(text, 1.0).max(1.0);
+    let sc = ((pill.w - 18.0).max(8.0) / tw)
+        .min((pill.h - 4.0).max(6.0) / text_h)
+        .min(1.0);
+    let tx = (pill.x + 14.0 + (pill.w - 18.0 - width(text, sc)) * 0.5).round();
+    let ty = (pill.y + (pill.h - height(text, sc)) * 0.5).round();
+    label_shadow(
+        text,
+        tx,
+        ty,
+        sc,
+        if *on { ACCENT_GOLD_HI } else { TEXT_SECONDARY },
+    );
+
+    let clicked = hovered && click;
     if clicked {
         *on = !*on;
+        sfx = Some(UiSfx::Click);
     }
     (clicked, sfx)
 }
@@ -718,13 +729,13 @@ pub fn rpg_cycle(
 ) -> (isize, Option<UiSfx>) {
     label_shadow(
         caption,
-        bounds.x,
+        bounds.x.round(),
         (bounds.y + (bounds.h - height(caption, 1.0)) * 0.5).round(),
         1.0,
-        IVORY,
+        TEXT_PRIMARY,
     );
     let ctrl_w = (bounds.w * 0.52).round().max(110.0);
-    let ctrl_x = bounds.right() - ctrl_w;
+    let ctrl_x = (bounds.right() - ctrl_w).round();
     let left_r = Rect::new(ctrl_x, bounds.y + 1.0, 18.0, bounds.h - 2.0);
     let mid_r = Rect::new(ctrl_x + 20.0, bounds.y + 1.0, ctrl_w - 40.0, bounds.h - 2.0);
     let right_r = Rect::new(bounds.right() - 18.0, bounds.y + 1.0, 18.0, bounds.h - 2.0);
@@ -766,18 +777,27 @@ pub fn rpg_scrollbar(track: Rect, scroll: usize, visible: usize, total: usize) {
     if total <= visible || total == 0 {
         return;
     }
-    draw_rectangle(track.x, track.y, track.w, track.h, WELL_BG);
-    draw_hairline_rect(track, HAIRLINE);
-    let thumb_h = ((track.h - 2.0) * (visible as f32 / total as f32))
+    let tr = Rect::new(
+        track.x.round(),
+        track.y.round(),
+        track.w.round().max(3.0),
+        track.h.round(),
+    );
+    draw_flat_panel(tr, SURFACE_0, BORDER_SUBTLE);
+    let inner_h = (tr.h - 2.0).max(4.0);
+    let thumb_h = (inner_h * (visible as f32 / total as f32))
         .max(12.0)
-        .min(track.h - 2.0);
+        .min(inner_h)
+        .round();
     let max_scroll = total - visible;
     let frac = (scroll as f32 / max_scroll as f32).clamp(0.0, 1.0);
-    let thumb_y = (track.y + 1.0 + (track.h - 2.0 - thumb_h) * frac).round();
-    draw_vgrad_rect(
-        Rect::new(track.x + 1.0, thumb_y, track.w - 2.0, thumb_h),
-        HERO_TOP,
-        HERO_BOT,
+    let thumb_y = (tr.y + 1.0 + (inner_h - thumb_h) * frac).round();
+    draw_rectangle(
+        tr.x + 1.0,
+        thumb_y,
+        (tr.w - 2.0).max(1.0),
+        thumb_h,
+        with_alpha(ACCENT_GOLD, 0.82),
     );
 }
 
@@ -813,7 +833,7 @@ impl ConfirmModal {
             return (ConfirmResult::Cancelled, Some(UiSfx::Cancel));
         }
 
-        draw_scrim(0.78 * ease_out_cubic(open_t));
+        draw_scrim(0.84 * ease_out_cubic(open_t));
         let panel_rect = Rect::new(112.0, 74.0, 256.0, 122.0);
         let animated = draw_rpg_panel(
             panel_rect,
@@ -827,11 +847,12 @@ impl ConfirmModal {
         }
 
         if self.danger {
-            draw_accent_divider(
-                animated.x + 18.0,
-                animated.y + 1.2,
-                animated.w - 36.0,
-                with_alpha(CORAL, 0.85),
+            draw_rectangle(
+                animated.x + 1.0,
+                animated.y,
+                (animated.w - 2.0).max(0.0),
+                2.0,
+                SEMANTIC_DANGER,
             );
         }
 
@@ -846,16 +867,16 @@ impl ConfirmModal {
                 (animated.x + (animated.w - lw) * 0.5).round(),
                 y,
                 1.0,
-                IVORY,
+                TEXT_PRIMARY,
             );
             y += 14.0;
         }
 
         let btn_w = 96.0;
         let btn_h = 20.0;
-        let btn_y = animated.bottom() - 32.0;
-        let confirm_r = Rect::new(animated.x + 22.0, btn_y, btn_w, btn_h);
-        let cancel_r = Rect::new(animated.right() - 22.0 - btn_w, btn_y, btn_w, btn_h);
+        let btn_y = (animated.bottom() - 32.0).round();
+        let confirm_r = Rect::new((animated.x + 22.0).round(), btn_y, btn_w, btn_h);
+        let cancel_r = Rect::new((animated.right() - 22.0 - btn_w).round(), btn_y, btn_w, btn_h);
 
         let (ok, ok_sfx) = rpg_button(
             confirm_r,
@@ -863,7 +884,7 @@ impl ConfirmModal {
             if self.danger {
                 ButtonStyle::Danger
             } else {
-                ButtonStyle::Primary
+                ButtonStyle::Hero
             },
             false,
             pointer,

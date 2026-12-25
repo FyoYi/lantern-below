@@ -59,11 +59,11 @@ impl HeroSkin {
 
     pub fn label(self, language: crate::localization::Language) -> &'static str {
         match self {
-            Self::Default => language.text("DeepSeek / Default", "DeepSeek / 原版女仆"),
-            Self::GeminiBig => language.text("Gemini Big (Neon)", "Gemini 大版 (Neon)"),
-            Self::GeminiSmall => language.text("Gemini Small (Hydrogen)", "Gemini 小版 (Hydrogen)"),
-            Self::GptAstra => language.text("GPT Big (Astra)", "GPT 大姐 (Astra)"),
-            Self::MiniMax => language.text("MiniMax (Antlers)", "MiniMax (鹿角)"),
+            Self::Default => language.text("DeepSeek / Maid", "DeepSeek / 原版女仆"),
+            Self::GeminiBig => language.text("Gemini / Neon", "Gemini / 霓虹"),
+            Self::GeminiSmall => language.text("Gemini / Hydrogen", "Gemini / 氢"),
+            Self::GptAstra => language.text("GPT / Astra", "GPT / 星芒"),
+            Self::MiniMax => language.text("MiniMax / Antlers", "MiniMax / 鹿角"),
         }
     }
 

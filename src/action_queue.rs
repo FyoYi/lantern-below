@@ -276,30 +276,34 @@ impl Actions {
     }
 
     pub fn draw(&self, game: &Game, lang: Language, open: bool) {
+        use crate::menu::widgets::{
+            ACCENT_GOLD, BORDER_SUBTLE, TEXT_PRIMARY, TEXT_SECONDARY, draw_hairline_rect,
+        };
         let mut y = if open { 244. } else { 200. };
         let line = |text: &str, y: f32, color| {
-            let w = width(text, 0.8);
-            draw_rectangle(
-                235. - w / 2.,
-                y - 2.,
-                w + 10.,
+            let w = width(text, 0.78);
+            let r = Rect::new(
+                (235. - w * 0.5).round(),
+                (y - 2.).round(),
+                (w + 10.).round(),
                 12.,
-                color_u8!(8, 16, 25, 235),
             );
-            label(text, 240. - w / 2., y, 0.8, color);
+            draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 188));
+            draw_hairline_rect(r, BORDER_SUBTLE);
+            label(text, (240. - w * 0.5).round(), y, 0.78, color);
         };
         if let Some((msg, start)) = self.notice
             && start.elapsed().as_secs_f32() < 1.7
         {
-            line(msg, y, GOLD);
-            y += 13.;
+            line(msg, y, ACCENT_GOLD);
+            y += 14.;
         } else if open && let Some((_, m, left, _)) = game.player.inventory.treatment.using {
             line(
                 &format!("{}  {:.1}s", m.localized(lang), left as f32 / 60.),
                 y,
-                WHITE,
+                TEXT_PRIMARY,
             );
-            y += 13.;
+            y += 14.;
         }
         if !self.pending.is_empty() {
             let names = self
@@ -317,7 +321,7 @@ impl Actions {
             line(
                 &format!("{}  {}  [Backspace]", lang.text("Next", "待执行"), names),
                 y,
-                SKYBLUE,
+                TEXT_SECONDARY,
             );
         }
     }

@@ -1,21 +1,30 @@
-use crate::menu::widgets::GOLD;
 use crate::{
     editor::{
         combat::guards::{self, Member, Post},
         delta,
     },
     hero::{HeroArt, HeroSkin},
-    menu::widgets::*,
-    pixel_text::{label_shadow, width},
+    menu::widgets::{
+        ACCENT_GOLD, ACCENT_GOLD_HI, ACCENT_GOLD_PRESS, BORDER_ACTIVE, BORDER_SUBTLE,
+        SEMANTIC_DANGER, SEMANTIC_DANGER_BG, SEMANTIC_DANGER_HOVER, SEMANTIC_OK, SURFACE_0,
+        SURFACE_1, SURFACE_2, SURFACE_HOVER, TEXT_DISABLED, TEXT_PRIMARY, TEXT_SECONDARY,
+        draw_flat_panel, draw_hairline_rect, with_alpha,
+    },
+    pixel_text::{label, label_shadow, width},
     weapon::WeaponKind,
 };
 use macroquad::prelude::*;
 const MAP: Rect = Rect::new(233., 24., 236., 236.);
 pub const TAB: Rect = Rect::new(104., 27., 70., 15.);
+const UNIT_TABS: [Rect; 2] = [
+    Rect::new(8., 121., 106., 15.),
+    Rect::new(115., 121., 106., 15.),
+];
 pub struct Draft {
     pub posts: Vec<Post>,
     pub group: usize,
     pub member: usize,
+    unit_tab: usize,
     slider: Option<usize>,
     pub crc: u32,
     pub names: crate::weapon_settings::WeaponProfiles,
@@ -38,6 +47,7 @@ impl Draft {
             posts: crate::profile::local(),
             group: 0,
             member: 0,
+            unit_tab: 0,
             slider: None,
             crc: 0,
             names: Default::default(),
@@ -153,25 +163,23 @@ impl Draft {
                 format!("{} {}", lang.text("Fire", "燃烧"), m.throws[2]),
             ];
             for (i, name) in values.into_iter().enumerate() {
-                let r = match i {
-                    0 => Rect::new(36., 121., 185., 18.),
-                    1 | 2 => Rect::new(8., 140. + (i - 1) as f32 * 15., 213., 14.),
-                    5 | 6 => Rect::new(8. + (i - 5) as f32 * 108., 172., 105., 16.),
-                    3 | 4 | 7 | 8 => {
-                        let j = if i < 5 { i - 3 } else { i - 5 };
-                        Rect::new(
-                            8. + (j % 2) as f32 * 108.,
-                            190. + (j / 2) as f32 * 13.,
-                            105.,
-                            12.,
-                        )
+                let r = if self.unit_tab == 0 {
+                    match i {
+                        0 => Rect::new(36., 141., 185., 18.),
+                        1 => Rect::new(8., 162., 213., 16.),
+                        2 => Rect::new(8., 180., 213., 16.),
+                        5 | 6 => Rect::new(8. + (i - 5) as f32 * 108., 199., 105., 17.),
+                        3 => Rect::new(8., 219., 213., 17.),
+                        _ => Rect::new(-20., 0., 0., 0.),
                     }
-                    _ => Rect::new(
-                        8. + ((i - 9) % 3) as f32 * 72.,
-                        216. + ((i - 9) / 3) as f32 * 13.,
-                        69.,
-                        12.,
-                    ),
+                } else {
+                    match i {
+                        4 => Rect::new(8., 142., 213., 18.),
+                        7 | 8 => Rect::new(8. + (i - 7) as f32 * 108., 168., 105., 18.),
+                        9..=11 => Rect::new(8. + (i - 9) as f32 * 72., 194., 69., 18.),
+                        12..=14 => Rect::new(8. + (i - 12) as f32 * 72., 220., 69., 18.),
+                        _ => Rect::new(-20., 0., 0., 0.),
+                    }
                 };
                 buttons.push((r, name));
             }
@@ -232,10 +240,11 @@ impl Draft {
             self.slider = None;
         }
         if left
-            && Rect::new(47., 140., 132., 29.).contains(p)
+            && self.unit_tab == 0
+            && Rect::new(47., 162., 132., 34.).contains(p)
             && self.posts.get(self.group).is_some()
         {
-            self.slider = Some(if p.y < 155. { 0 } else { 1 });
+            self.slider = Some(if p.y < 179. { 0 } else { 1 });
         }
         if let Some(k) = self.slider {
             if let Some(m) = self
@@ -296,6 +305,13 @@ impl Draft {
                 self.confirm_clear = false;
                 self.confirm_delete = None;
                 self.member = k;
+                return Event::None;
+            }
+            if self.posts.get(self.group).is_some()
+                && let Some(idx) = UNIT_TABS.iter().position(|r| r.contains(p))
+            {
+                self.unit_tab = idx;
+                self.slider = None;
                 return Event::None;
             }
         }
@@ -528,7 +544,12 @@ impl Draft {
         };
         let block = |r: Rect, c: Color| draw_rectangle(r.x, r.y, r.w, r.h, c);
         crate::menu::backdrop::landscape(0, get_time() as f32);
-        block(Rect::new(0., 0., 480., 270.), color_u8!(7, 17, 26, 227));
+        block(Rect::new(0., 0., 480., 270.), with_alpha(SURFACE_0, 0.92));
+        // Top navigation bar
+        block(Rect::new(0., 0., 480., 21.), SURFACE_1);
+        draw_line(0., 21., 480., 21., 1., BORDER_SUBTLE);
+        // Left inspector column container
+        draw_flat_panel(Rect::new(4., 22., 225., 246.), SURFACE_1, BORDER_SUBTLE);
         for (i, t) in [
             tr("Weapons", "枪械调参"),
             tr("Balance", "战斗平衡"),
@@ -538,15 +559,27 @@ impl Draft {
         .enumerate()
         {
             let x = 8. + 73. * i as f32;
+            let tab_r = Rect::new(x, 2., 67., 18.);
+            let active = i == 2;
+            let hot = tab_r.contains(p);
+            if active {
+                draw_flat_panel(tab_r, SURFACE_2, BORDER_ACTIVE);
+                draw_rectangle(x + 1., 18., 65., 2., ACCENT_GOLD);
+            } else if hot {
+                block(tab_r, SURFACE_HOVER);
+            }
             text(
-                Rect::new(x, 2., 67., 18.),
+                tab_r,
                 t,
-                if i == 2 { GOLD } else { IVORY },
+                if active {
+                    TEXT_PRIMARY
+                } else if hot {
+                    TEXT_PRIMARY
+                } else {
+                    TEXT_SECONDARY
+                },
                 0.76,
             );
-            if i == 2 {
-                draw_rectangle(x, 20., 67., 1., GOLD);
-            }
         }
         text(
             Rect::new(278., 2., 126., 18.),
@@ -555,35 +588,76 @@ impl Draft {
                 tr("Guards", "总守卫"),
                 guards::total(&self.posts)
             ),
-            AQUA,
+            ACCENT_GOLD,
             0.77,
         );
         let current = self.posts.get(self.group);
         let unit = current.and_then(|q| q.members.get(self.member));
         let total = guards::total(&self.posts);
+        if unit.is_some() {
+            draw_flat_panel(Rect::new(7., 120., 215., 17.), SURFACE_0, BORDER_SUBTLE);
+            let tab_labels = [
+                tr("Base & Gear", "基础与武装"),
+                tr("Supplies", "补给"),
+            ];
+            for (idx, (&tr_rect, &lbl)) in UNIT_TABS.iter().zip(tab_labels.iter()).enumerate() {
+                let active = self.unit_tab == idx;
+                let hot = tr_rect.contains(p);
+                if active {
+                    draw_flat_panel(tr_rect, SURFACE_2, BORDER_ACTIVE);
+                    draw_rectangle(
+                        tr_rect.x + 1.,
+                        tr_rect.bottom() - 2.,
+                        tr_rect.w - 2.,
+                        2.,
+                        ACCENT_GOLD,
+                    );
+                } else if hot {
+                    block(tr_rect, SURFACE_HOVER);
+                }
+                text(
+                    tr_rect,
+                    lbl,
+                    if active {
+                        ACCENT_GOLD
+                    } else if hot {
+                        TEXT_PRIMARY
+                    } else {
+                        TEXT_SECONDARY
+                    },
+                    0.66,
+                );
+            }
+            if self.unit_tab == 1 {
+                for y in [164., 190., 216.] {
+                    draw_line(8., y, 221., y, 1., BORDER_SUBTLE);
+                }
+            }
+        }
         let stepper = |r: Rect, plus: bool, enabled: bool| {
             let hot = enabled && r.contains(p);
-            let ink = if !enabled {
-                MUTED
+            let fill = if !enabled {
+                SURFACE_0
             } else if hot {
-                IVORY
+                SURFACE_HOVER
             } else {
-                AQUA
+                SURFACE_2
             };
-            block(
-                r,
-                with_alpha(
-                    ink,
-                    if hot {
-                        0.34
-                    } else if enabled {
-                        0.12
-                    } else {
-                        0.045
-                    },
-                ),
-            );
-            draw_hairline_rect(r, with_alpha(ink, if hot { 0.85 } else { 0.22 }));
+            let border = if !enabled {
+                with_alpha(BORDER_SUBTLE, 0.55)
+            } else if hot {
+                BORDER_ACTIVE
+            } else {
+                BORDER_SUBTLE
+            };
+            let ink = if !enabled {
+                TEXT_DISABLED
+            } else if hot {
+                ACCENT_GOLD
+            } else {
+                TEXT_PRIMARY
+            };
+            draw_flat_panel(r, fill, border);
             let c = r.center();
             draw_rectangle(c.x - 3., c.y - 0.65, 6., 1.3, ink);
             if plus {
@@ -606,35 +680,65 @@ impl Draft {
             if r.w == 0. {
                 continue;
             }
-            let c = match k {
-                0 => GOLD,
-                1 | 13 | 15 => AQUA,
-                17 => CORAL,
-                18 => BLACK,
-                _ => IVORY,
-            };
             let hot = r.contains(p);
-            if k == 18 {
-                draw_vgrad_rect(r, if hot { IVORY } else { HERO_TOP }, HERO_BOT);
-            } else {
-                let bg = if k == 17 {
-                    Color::from_hex(0x48242c)
-                } else if k == 15 || k == 1 {
-                    Color::from_hex(0x144644)
-                } else {
-                    Color::from_hex(0x152735)
-                };
-                block(r, if hot { lerp_color(bg, c, 0.14) } else { bg });
-                if k < 21 {
-                    draw_hairline_rect(
-                        r,
-                        if hot || matches!(k, 0 | 1 | 15 | 17) {
-                            c
-                        } else {
-                            HAIRLINE
-                        },
-                    );
+            let pressed = hot && is_mouse_button_down(MouseButton::Left);
+            let is_clear = k == 17;
+            let is_save = k == 18;
+            let c = match k {
+                0 | 1 | 15 => ACCENT_GOLD,
+                17 => {
+                    if hot || self.confirm_clear {
+                        TEXT_PRIMARY
+                    } else {
+                        color_u8!(236, 176, 176, 255)
+                    }
                 }
+                18 => SURFACE_0,
+                _ => TEXT_PRIMARY,
+            };
+            if is_save {
+                let fill = if pressed {
+                    ACCENT_GOLD_PRESS
+                } else if hot {
+                    ACCENT_GOLD_HI
+                } else {
+                    ACCENT_GOLD
+                };
+                draw_flat_panel(r, fill, fill);
+            } else if is_clear {
+                let fill = if pressed {
+                    color_u8!(46, 20, 24, 248)
+                } else if hot || self.confirm_clear {
+                    SEMANTIC_DANGER_HOVER
+                } else {
+                    SEMANTIC_DANGER_BG
+                };
+                let border = if hot || self.confirm_clear {
+                    SEMANTIC_DANGER
+                } else {
+                    with_alpha(SEMANTIC_DANGER, 0.72)
+                };
+                draw_flat_panel(r, fill, border);
+            } else if matches!(k, 8 | 9) && current.is_some_and(|q| !q.zone) {
+                draw_flat_panel(r, SURFACE_0, BORDER_SUBTLE);
+            } else if k < 21 {
+                let fill = if pressed {
+                    SURFACE_1
+                } else if hot {
+                    SURFACE_HOVER
+                } else {
+                    SURFACE_2
+                };
+                let border = if hot {
+                    BORDER_ACTIVE
+                } else if matches!(k, 0 | 1) {
+                    with_alpha(ACCENT_GOLD, 0.65)
+                } else {
+                    BORDER_SUBTLE
+                };
+                draw_flat_panel(r, fill, border);
+            } else if !matches!(k, 22 | 23) {
+                draw_flat_panel(r, SURFACE_0, if hot { BORDER_ACTIVE } else { BORDER_SUBTLE });
             }
             if matches!(k, 8 | 9)
                 && let Some(q) = current.filter(|q| !q.zone)
@@ -646,18 +750,15 @@ impl Draft {
                 };
                 for (i, name) in names.iter().enumerate() {
                     let half = Rect::new(r.x + i as f32 * r.w / 2., r.y, r.w / 2., r.h);
-                    if i == usize::from(active) {
-                        block(half, with_alpha(AQUA, 0.17));
-                        draw_rectangle(half.x, half.bottom() - 1., half.w, 1., AQUA);
+                    let is_on = i == usize::from(active);
+                    if is_on {
+                        block(half, SURFACE_HOVER);
+                        draw_rectangle(half.x + 1., half.bottom() - 2., half.w - 2., 2., ACCENT_GOLD);
                     }
                     text(
                         half,
                         name,
-                        if i == usize::from(active) {
-                            AQUA
-                        } else {
-                            MUTED
-                        },
+                        if is_on { ACCENT_GOLD } else { TEXT_SECONDARY },
                         0.59,
                     );
                 }
@@ -678,11 +779,18 @@ impl Draft {
                     if let Some((value, min, max)) = limits {
                         stepper(button, plus, if plus { value < max } else { value > min });
                     } else {
-                        block(
+                        let bhot = button.contains(p);
+                        draw_flat_panel(
                             button,
-                            with_alpha(AQUA, if button.contains(p) { 0.25 } else { 0.08 }),
+                            if bhot { SURFACE_HOVER } else { SURFACE_2 },
+                            if bhot { BORDER_ACTIVE } else { BORDER_SUBTLE },
                         );
-                        text(button, if plus { ">" } else { "<" }, AQUA, 0.75);
+                        text(
+                            button,
+                            if plus { ">" } else { "<" },
+                            if bhot { ACCENT_GOLD } else { TEXT_PRIMARY },
+                            0.75,
+                        );
                     }
                 }
                 if matches!(k, 22 | 23) {
@@ -699,42 +807,64 @@ impl Draft {
                         } else {
                             tr("DMG", "伤害")
                         },
-                        IVORY,
+                        TEXT_PRIMARY,
                         0.62,
                     );
-                    draw_rectangle(47., r.y + 6., 132., 2., BORDER_DIM);
-                    draw_rectangle(47., r.y + 6., 132. * f, 2., AQUA);
-                    draw_rectangle(45.5 + 132. * f, r.y + 3., 3., 8., GOLD);
-                    text(Rect::new(179., r.y, 30., r.h), &t, GOLD, 0.65);
+                    let track = Rect::new(47., (r.y + (r.h - 4.) * 0.5).round(), 132., 4.);
+                    draw_flat_panel(track, SURFACE_0, BORDER_SUBTLE);
+                    let fill_w = ((track.w - 2.) * f).round();
+                    if fill_w > 0. {
+                        draw_rectangle(track.x + 1., track.y + 1., fill_w, 2., ACCENT_GOLD);
+                    }
+                    let knob_x = (track.x + (track.w - 4.) * f).round();
+                    draw_flat_panel(
+                        Rect::new(knob_x, (track.y - 3.).round(), 4., 10.),
+                        TEXT_PRIMARY,
+                        ACCENT_GOLD,
+                    );
+                    text(Rect::new(179., r.y, 30., r.h), &t, ACCENT_GOLD, 0.65);
                 } else {
-                    text(Rect::new(r.x + 12., r.y, r.w - 24., r.h), &t, c, 0.64);
+                    text(Rect::new(r.x + 12., r.y, r.w - 24., r.h), &t, TEXT_PRIMARY, 0.64);
                 }
+            } else if is_save {
+                let a = 0.8f32.min((r.w - 3.) / width(&t, 1.).max(1.));
+                label(
+                    &t,
+                    (r.center().x - width(&t, a) * 0.5).round(),
+                    (r.center().y - crate::pixel_text::height(&t, a) * 0.5).round(),
+                    a,
+                    c,
+                );
             } else {
-                text(r, &t, c, if k == 18 { 0.8 } else { 0.64 });
+                text(r, &t, c, 0.64);
             }
         }
         if self.posts != crate::profile::local() {
-            text(
-                Rect::new(72., 242., 14., 12.),
-                "*",
-                CORAL,
-                0.92,
-            );
+            let badge = Rect::new(76., 240., 11., 11.);
+            draw_flat_panel(badge, SURFACE_0, ACCENT_GOLD);
+            text(badge, "*", ACCENT_GOLD, 0.85);
         }
         for (k, r) in self.group_rows() {
             let q = &self.posts[k];
-            let c = if q.zone { GOLD } else { AQUA };
-            block(
+            let is_sel = k == self.group;
+            let row_hov = r.contains(p);
+            let accent = if q.zone { ACCENT_GOLD } else { SEMANTIC_OK };
+            draw_flat_panel(
                 r,
-                if k == self.group {
-                    with_alpha(c, 0.23)
-                } else if r.contains(p) {
-                    CARD_TOP
+                if is_sel || row_hov {
+                    SURFACE_HOVER
                 } else {
-                    WELL_BG
+                    SURFACE_0
+                },
+                if is_sel {
+                    ACCENT_GOLD
+                } else if row_hov {
+                    BORDER_ACTIVE
+                } else {
+                    BORDER_SUBTLE
                 },
             );
-            draw_rectangle(r.x, r.y, 2., r.h, c);
+            draw_rectangle(r.x, r.y, 2., r.h, accent);
             let name = format!(
                 "{:02}    {}   {}",
                 k + 1,
@@ -745,7 +875,13 @@ impl Draft {
                 },
                 q.name
             );
-            label_shadow(&name, 14., r.y + 2., (139. / width(&name, 1.)).min(0.62), c);
+            label_shadow(
+                &name,
+                14.,
+                r.y + 2.,
+                (139. / width(&name, 1.)).min(0.62),
+                if is_sel { TEXT_PRIMARY } else { accent },
+            );
             text(
                 Rect::new(156., r.y, 43., 13.),
                 &format!(
@@ -753,46 +889,68 @@ impl Draft {
                     q.count,
                     tr(if q.count == 1 { "unit" } else { "units" }, "人")
                 ),
-                IVORY,
+                TEXT_SECONDARY,
                 0.6,
             );
-            text(Rect::new(204., r.y, 17., 13.), "×", CORAL, 0.75);
+            let del_r = Rect::new(204., r.y + 1., 16., r.h - 2.);
+            if self.confirm_delete == Some(k) {
+                draw_flat_panel(del_r, SEMANTIC_DANGER_HOVER, SEMANTIC_DANGER);
+                text(del_r, "×", TEXT_PRIMARY, 0.75);
+            } else {
+                text(del_r, "×", SEMANTIC_DANGER, 0.75);
+            }
         }
         if self.posts.len() > 3 {
-            let h = 42. / self.posts.len() as f32;
-            draw_rectangle(223., 42. + h * self.scroll as f32, 1., h * 3., AQUA);
+            let track = Rect::new(223., 42., 3., 42.);
+            draw_flat_panel(track, SURFACE_0, BORDER_SUBTLE);
+            let h = 40. / self.posts.len() as f32;
+            draw_rectangle(
+                224.,
+                43. + h * self.scroll as f32,
+                1.,
+                h * 3.,
+                with_alpha(ACCENT_GOLD, 0.82),
+            );
         }
         for (k, r) in self.members() {
             let selected = self.member == k;
-            block(
+            let hov = r.contains(p);
+            draw_flat_panel(
                 r,
-                if selected {
-                    GOLD
-                } else if r.contains(p) {
-                    CARD_TOP
+                if selected || hov {
+                    SURFACE_HOVER
                 } else {
-                    PANEL_INNER
+                    SURFACE_2
+                },
+                if selected {
+                    ACCENT_GOLD
+                } else if hov {
+                    BORDER_ACTIVE
+                } else {
+                    BORDER_SUBTLE
                 },
             );
             text(
                 r,
                 &format!("#{}", k + 1),
-                if selected { INK } else { IVORY },
+                if selected { ACCENT_GOLD } else { TEXT_PRIMARY },
                 0.58,
             );
         }
         if let Some(m) = unit {
-            self.art.stage(
-                HeroSkin::ALL[m.skin as usize],
-                &Default::default(),
-                vec2(21., 139.),
-                0.61,
-            );
+            if self.unit_tab == 0 {
+                self.art.stage(
+                    HeroSkin::ALL[m.skin as usize],
+                    &Default::default(),
+                    vec2(21., 159.),
+                    0.61,
+                );
+            }
         } else {
             text(
-                Rect::new(9., 100., 210., 24.),
+                Rect::new(9., 128., 210., 40.),
                 tr("Add a post or path to start", "添加驻地或路线，开始布防"),
-                MUTED,
+                TEXT_SECONDARY,
                 0.72,
             );
         }
@@ -847,21 +1005,21 @@ impl Draft {
                 {
                     continue;
                 }
-                draw_rectangle(r.x, r.y, w, 10., color_u8!(9, 18, 27, 187));
-                label_shadow(text, r.x + 2., r.y + 1., 0.56, IVORY);
+                draw_rectangle(r.x, r.y, w, 10., with_alpha(SURFACE_0, 0.85));
+                label_shadow(text, r.x + 2., r.y + 1., 0.56, TEXT_PRIMARY);
                 break;
             }
         }
         for (i, q) in self.posts.iter().enumerate() {
             let selected = self.group == i;
             let col = if selected && (q.points.len() < 2 || !q.valid(&delta::map().board)) {
-                CORAL
+                SEMANTIC_DANGER
             } else if selected {
-                GOLD
+                ACCENT_GOLD_HI
             } else if q.zone {
-                ORANGE
+                ACCENT_GOLD
             } else {
-                AQUA
+                SEMANTIC_OK
             };
             let pts: Vec<_> = q
                 .points
@@ -935,7 +1093,11 @@ impl Draft {
                 }
             }
         }
-        block(Rect::new(235., 241., 180., 17.), color_u8!(8, 16, 25, 226));
+        draw_flat_panel(
+            Rect::new(235., 241., 180., 17.),
+            with_alpha(SURFACE_0, 0.92),
+            BORDER_SUBTLE,
+        );
         text(
             Rect::new(236., 241., 179., 17.),
             &format!(
@@ -946,13 +1108,23 @@ impl Draft {
                     "滚轮缩放 · 左键落点/拖点 · 右键撤销 · 中键平移"
                 )
             ),
-            IVORY,
+            TEXT_SECONDARY,
             0.6,
         );
         let r = Rect::new(416., 242., 50., 15.);
-        block(r, if r.contains(p) { CARD_TOP } else { WELL_BG });
-        text(r, tr("Reset", "复位视图"), AQUA, 0.61);
-        draw_hairline_rect(MAP, HAIRLINE);
+        let r_hov = r.contains(p);
+        draw_flat_panel(
+            r,
+            if r_hov { SURFACE_HOVER } else { SURFACE_2 },
+            if r_hov { BORDER_ACTIVE } else { BORDER_SUBTLE },
+        );
+        text(
+            r,
+            tr("Reset", "复位视图"),
+            if r_hov { ACCENT_GOLD } else { TEXT_PRIMARY },
+            0.61,
+        );
+        draw_hairline_rect(MAP, BORDER_SUBTLE);
         let issue = current
             .filter(|q| q.points.len() < 2 || !q.valid(&delta::map().board))
             .map(|q| {
@@ -975,15 +1147,16 @@ impl Draft {
             _ => tr("Invalid group. Check points", "存在无效组，请检查各组落点").into(),
         };
         if issue.is_some() || !msg.is_empty() {
-            block(Rect::new(240., 30., 222., 17.), WELL_BG);
+            let ok = issue.is_none() && self.notice == "已保存生效";
+            draw_flat_panel(
+                Rect::new(240., 30., 222., 17.),
+                if ok { SURFACE_1 } else { SEMANTIC_DANGER_BG },
+                if ok { ACCENT_GOLD } else { SEMANTIC_DANGER },
+            );
             text(
                 Rect::new(240., 30., 222., 17.),
                 issue.unwrap_or(&msg),
-                if issue.is_none() && self.notice == "已保存生效" {
-                    AQUA
-                } else {
-                    CORAL
-                },
+                if ok { ACCENT_GOLD } else { SEMANTIC_DANGER },
                 0.7,
             );
         }

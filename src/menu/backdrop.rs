@@ -1,7 +1,10 @@
 //! Dusk at the three deployment sites. All coordinates use the 480 x 270 game canvas.
 use super::*;
 use crate::hero::{HeroAnimation, HeroArt, HeroSkin};
-use widgets::draw_hgrad_rect;
+use widgets::{
+    BORDER_SUBTLE, SURFACE_1, SURFACE_2, draw_flat_panel, draw_hgrad_rect, draw_radial_glow,
+    draw_vgrad_rect,
+};
 fn upload_scene(bytes: &[u8]) -> Texture2D {
     let tex = Texture2D::from_file_with_format(bytes, Some(ImageFormat::Png));
     tex.set_filter(FilterMode::Nearest);
@@ -148,8 +151,7 @@ pub fn stage(
     m.anim.advance(dt, run, run, false);
     if m.character {
         let r = Rect::new(290., 40., 180., 220.);
-        draw_vgrad_rect(r, color_u8!(20, 36, 48, 236), color_u8!(9, 19, 29, 239));
-        draw_hairline_rect(r, widgets::HAIRLINE);
+        draw_flat_panel(r, with_alpha(SURFACE_1, 0.94), BORDER_SUBTLE);
         for (i, &skin) in HeroSkin::ALL.iter().enumerate() {
             let r = portrait(i);
             draw_rectangle(
@@ -158,9 +160,9 @@ pub fn stage(
                 r.w,
                 r.h,
                 if skin == m.skin {
-                    color_u8!(76, 53, 28, 214)
+                    color_u8!(48, 40, 26, 236)
                 } else {
-                    color_u8!(38, 56, 70, 152)
+                    with_alpha(SURFACE_2, 0.92)
                 },
             );
             hero.stage(

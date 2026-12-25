@@ -125,16 +125,15 @@ pub fn marks(b: &Battle, origin: Vec2, w: f32, view: Option<MapView>) {
     }
 }
 pub fn legend(x: f32, y: f32) {
-    label_shadow(
-        &format!(
-            "{:.1}x  滚轮缩放 · 中键拖动 · 右键标记 · HOME 复位",
-            LENS.get().zoom
-        ),
-        x,
-        y,
-        0.58,
-        GOLD,
+    let text = format!(
+        "{:.1}x  滚轮缩放 · 中键拖动 · 右键标记 · HOME 复位",
+        LENS.get().zoom
     );
+    let tw = width(&text, 0.56);
+    let r = Rect::new((x - 4.).round(), (y - 1.5).round(), (tw + 8.).round(), 10.0);
+    draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 188));
+    draw_hairline_rect(r, BORDER_SUBTLE);
+    label(&text, x.round(), y.round(), 0.56, TEXT_SECONDARY);
 }
 #[test]
 fn survival_zoom_anchor() {

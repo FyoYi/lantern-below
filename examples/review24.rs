@@ -125,6 +125,7 @@ async fn main() {
                 rotation: 0.,
                 zoom: 1.,
             };
+            menu::widgets::set_hud_overlay_state(name != "河谷现场", false);
             draw_match(
                 &mut camera,
                 z,

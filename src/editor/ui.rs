@@ -4,13 +4,13 @@ use crate::{
     gun_settings::{FireMode, Tuning},
     localization::Language,
     menu::widgets::{
-        AQUA, BORDER_DIM, BORDER_GOLD, CARD_BOT, CARD_TOP, CORAL, GOLD, HAIRLINE, HERO_BOT,
-        HERO_TOP, IVORY, PANEL_BOT, PANEL_TOP, SPECULAR, WELL_BG, draw_accent_divider,
-        draw_corner_ticks, draw_hairline_rect, draw_hgrad_rect, draw_radial_glow, draw_soft_shadow,
-        draw_vgrad_rect, lerp_color, platform_accent, with_alpha,
+        ACCENT_GOLD, ACCENT_GOLD_HI, ACCENT_GOLD_PRESS, BG_SCRIM, BORDER_ACTIVE, BORDER_SUBTLE,
+        SEMANTIC_DANGER, SEMANTIC_DANGER_BG, SEMANTIC_DANGER_HOVER, SURFACE_0, SURFACE_1,
+        SURFACE_2, SURFACE_HOVER, TEXT_DISABLED, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+        draw_flat_panel, draw_hairline_rect, platform_accent, with_alpha,
     },
     pixel_text::{label, label_shadow, width},
-    title::{button, edit_seed_text},
+    title::edit_seed_text,
     weapon::WeaponKind,
     weapon_art::WeaponSprites,
     weapon_settings::{Module, WeaponProfiles},
@@ -22,9 +22,6 @@ use super::combat::{
 use macroquad::prelude::*;
 
 const ARENA: Rect = Rect::new(9., 25., 224., 224.);
-const INK: Color = color_u8!(13, 22, 29, 255);
-const TEXT: Color = color_u8!(234, 230, 210, 255);
-const MUTED: Color = color_u8!(150, 174, 174, 255);
 pub(crate) const ACCENTS: [Color; MAX_SLOTS] = [
     color_u8!(94, 219, 199, 255),
     color_u8!(251, 153, 108, 255),
@@ -57,7 +54,7 @@ pub(crate) const ACCENTS: [Color; MAX_SLOTS] = [
     color_u8!(252, 148, 156, 255),
     color_u8!(154, 220, 236, 255),
     color_u8!(212, 232, 156, 255),
-    color_u8!(246, 174, 212, 255), GOLD,GOLD,GOLD,GOLD,
+    color_u8!(246, 174, 212, 255), ACCENT_GOLD, ACCENT_GOLD, ACCENT_GOLD, ACCENT_GOLD,
 ];
 pub(crate) const IDS: [&str; MAX_SLOTS] = [
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
@@ -185,40 +182,27 @@ fn fitted(text: &str, x: f32, y: f32, max: f32, color: Color) {
 
 fn fitted_button(r: Rect, text: &str, p: Vec2, primary: bool, enabled: bool) {
     let hover = enabled && r.contains(p);
+    let pressed = hover && is_mouse_button_down(MouseButton::Left);
     if !enabled {
-        draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(14, 19, 28, 195));
-        draw_hairline_rect(r, color_u8!(120, 140, 165, 28));
+        draw_flat_panel(r, with_alpha(SURFACE_0, 0.85), with_alpha(BORDER_SUBTLE, 0.65));
     } else if primary {
-        draw_radial_glow(
-            r.center(),
-            r.w * 0.40,
-            Color::new(1.0, 0.74, 0.30, if hover { 0.22 } else { 0.11 }),
-            16,
-        );
-        draw_soft_shadow(r, 1.8, 0.28);
-        let top = if hover { color_u8!(255, 232, 168, 255) } else { HERO_TOP };
-        let bot = if hover { color_u8!(234, 162, 74, 255) } else { HERO_BOT };
-        draw_vgrad_rect(r, top, bot);
-        draw_hairline_rect(r, if hover { IVORY } else { with_alpha(BORDER_GOLD, 0.90) });
-        draw_rectangle(
-            r.x + 1.0,
-            r.y + 0.6,
-            (r.w - 2.0).max(0.0),
-            0.7,
-            color_u8!(255, 246, 214, 150),
-        );
+        let fill = if pressed {
+            ACCENT_GOLD_PRESS
+        } else if hover {
+            ACCENT_GOLD_HI
+        } else {
+            ACCENT_GOLD
+        };
+        draw_flat_panel(r, fill, fill);
     } else {
-        let top = if hover { color_u8!(44, 62, 88, 252) } else { CARD_TOP };
-        let bot = if hover { color_u8!(28, 41, 60, 252) } else { CARD_BOT };
-        draw_vgrad_rect(r, top, bot);
-        draw_hairline_rect(r, if hover { with_alpha(BORDER_GOLD, 0.85) } else { HAIRLINE });
-        draw_rectangle(
-            r.x + 1.0,
-            r.y + 0.6,
-            (r.w - 2.0).max(0.0),
-            0.7,
-            SPECULAR,
-        );
+        let fill = if pressed {
+            SURFACE_1
+        } else if hover {
+            SURFACE_HOVER
+        } else {
+            SURFACE_2
+        };
+        draw_flat_panel(r, fill, if hover { BORDER_ACTIVE } else { BORDER_SUBTLE });
     }
     let max_w = (r.w - 6.).max(4.);
     let scale = (max_w / width(text, 1.).max(1.)).min(1.);
@@ -226,79 +210,99 @@ fn fitted_button(r: Rect, text: &str, p: Vec2, primary: bool, enabled: bool) {
     let tx = (r.x + ((r.w - tw) * 0.5).max(3.)).round();
     let ty = (r.center().y - crate::pixel_text::height(text, scale) * 0.5).round();
     if primary && enabled {
-        label(text, tx, ty, scale, INK);
+        label(text, tx, ty, scale, SURFACE_0);
     } else if enabled {
-        label_shadow(text, tx, ty, scale, if hover { GOLD } else { TEXT });
+        label_shadow(text, tx, ty, scale, if hover { ACCENT_GOLD } else { TEXT_PRIMARY });
     } else {
-        label(text, tx, ty, scale, color_u8!(102, 118, 134, 210));
+        label(text, tx, ty, scale, TEXT_DISABLED);
     }
 }
 
 fn accent_button(r: Rect, text: &str, p: Vec2, accent: Color, active: bool, enabled: bool) {
     let hover = enabled && r.contains(p);
+    let pressed = hover && is_mouse_button_down(MouseButton::Left);
+    let is_danger = accent == SEMANTIC_DANGER;
     if !enabled {
-        draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(14, 19, 28, 195));
-        draw_hairline_rect(r, color_u8!(120, 140, 165, 28));
-    } else {
-        let tint_top = lerp_color(CARD_TOP, accent, if active { 0.28 } else if hover { 0.18 } else { 0.10 });
-        let tint_bot = lerp_color(CARD_BOT, accent, if active { 0.22 } else if hover { 0.14 } else { 0.06 });
-        draw_vgrad_rect(r, tint_top, tint_bot);
-        draw_hairline_rect(
+        draw_flat_panel(r, with_alpha(SURFACE_0, 0.85), with_alpha(BORDER_SUBTLE, 0.65));
+    } else if is_danger {
+        let fill = if pressed {
+            color_u8!(46, 20, 24, 248)
+        } else if hover || active {
+            SEMANTIC_DANGER_HOVER
+        } else {
+            SEMANTIC_DANGER_BG
+        };
+        draw_flat_panel(
             r,
-            if active {
-                accent
-            } else if hover {
-                with_alpha(accent, 0.85)
+            fill,
+            if active || hover {
+                SEMANTIC_DANGER
             } else {
-                with_alpha(accent, 0.45)
+                with_alpha(SEMANTIC_DANGER, 0.72)
             },
         );
-        draw_rectangle(
-            r.x + 1.0,
-            r.y + 3.0,
-            2.0,
-            (r.h - 6.0).max(2.0),
-            accent,
-        );
+    } else {
+        let fill = if pressed {
+            SURFACE_1
+        } else if active || hover {
+            SURFACE_HOVER
+        } else {
+            SURFACE_2
+        };
+        let border = if active {
+            accent
+        } else if hover {
+            BORDER_ACTIVE
+        } else {
+            BORDER_SUBTLE
+        };
+        draw_flat_panel(r, fill, border);
     }
-    let max_w = (r.w - 10.).max(4.);
+    let max_w = (r.w - 8.).max(4.);
     let scale = (max_w / width(text, 1.).max(1.)).min(1.);
     let tw = width(text, scale);
-    let tx = (r.x + ((r.w - tw) * 0.5).max(5.)).round();
+    let tx = (r.x + ((r.w - tw) * 0.5).max(4.)).round();
     let ty = (r.center().y - crate::pixel_text::height(text, scale) * 0.5).round();
     if enabled {
-        label_shadow(text, tx, ty, scale, if active || hover { IVORY } else { TEXT });
+        let col = if is_danger {
+            if hover || active {
+                TEXT_PRIMARY
+            } else {
+                color_u8!(236, 176, 176, 255)
+            }
+        } else if active {
+            accent
+        } else if hover {
+            TEXT_PRIMARY
+        } else {
+            TEXT_SECONDARY
+        };
+        label_shadow(text, tx, ty, scale, col);
     } else {
-        label(text, tx, ty, scale, color_u8!(102, 118, 134, 210));
+        label(text, tx, ty, scale, TEXT_DISABLED);
     }
 }
 
 fn bot_author_card(r: Rect, short_name: &str, p: Vec2, pcol: Color, selected: bool, enabled: bool) {
     let hover = enabled && r.contains(p);
     if !enabled {
-        draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 19, 28, 185));
-        draw_hairline_rect(r, color_u8!(120, 140, 165, 24));
-        draw_rectangle(r.x + 1.0, r.y + 2.5, 2.0, r.h - 5.0, with_alpha(pcol, 0.24));
+        draw_flat_panel(r, with_alpha(SURFACE_0, 0.85), with_alpha(BORDER_SUBTLE, 0.55));
+        draw_rectangle(r.x + 5.0, (r.center().y - 1.5).round(), 3.0, 3.0, with_alpha(pcol, 0.25));
     } else {
-        let top = lerp_color(CARD_TOP, pcol, if selected { 0.24 } else if hover { 0.14 } else { 0.03 });
-        let bot = lerp_color(CARD_BOT, pcol, if selected { 0.16 } else if hover { 0.08 } else { 0.01 });
-        draw_vgrad_rect(r, top, bot);
-        draw_hairline_rect(
-            r,
-            if selected {
-                pcol
-            } else if hover {
-                with_alpha(pcol, 0.78)
-            } else {
-                HAIRLINE
-            },
-        );
-        draw_rectangle(r.x + 1.0, r.y + 0.6, (r.w - 2.0).max(0.0), 0.7, SPECULAR);
-        draw_rectangle(r.x + 1.0, r.y + 2.5, 2.5, r.h - 5.0, pcol);
+        let fill = if selected || hover { SURFACE_HOVER } else { SURFACE_2 };
+        let border = if selected {
+            ACCENT_GOLD
+        } else if hover {
+            BORDER_ACTIVE
+        } else {
+            BORDER_SUBTLE
+        };
+        draw_flat_panel(r, fill, border);
+        draw_rectangle(r.x + 5.0, (r.center().y - 1.5).round(), 3.0, 3.0, pcol);
     }
-    let max_w = (r.w - 11.0).max(4.0);
+    let max_w = (r.w - 13.0).max(4.0);
     let scale = (max_w / width(short_name, 1.0).max(1.0)).min(0.86);
-    let tx = r.x + 6.5;
+    let tx = r.x + 10.5;
     let ty = (r.center().y - crate::pixel_text::height(short_name, scale) * 0.5).round();
     if enabled {
         label_shadow(
@@ -306,10 +310,16 @@ fn bot_author_card(r: Rect, short_name: &str, p: Vec2, pcol: Color, selected: bo
             tx,
             ty,
             scale,
-            if selected || hover { IVORY } else { TEXT },
+            if selected {
+                ACCENT_GOLD
+            } else if hover {
+                TEXT_PRIMARY
+            } else {
+                TEXT_SECONDARY
+            },
         );
     } else {
-        label(short_name, tx, ty, scale, color_u8!(98, 114, 130, 195));
+        label(short_name, tx, ty, scale, TEXT_DISABLED);
     }
 }
 
@@ -318,17 +328,17 @@ fn draw_brush_swatch(tool: Placeable, x: f32, y: f32) {
     draw_rectangle(x, y, 8.0, 8.0, base);
     match tool {
         Placeable::Boundary => {
-            draw_hairline_rect(Rect::new(x, y, 8.0, 8.0), IVORY);
+            draw_hairline_rect(Rect::new(x, y, 8.0, 8.0), TEXT_PRIMARY);
             draw_rectangle(x + 2.0, y + 2.0, 4.0, 4.0, color_u8!(48, 60, 72, 255));
         }
         Placeable::Spawn => {
-            draw_rectangle(x, y, 8.0, 8.0, WELL_BG);
-            draw_circle_lines(x + 4.0, y + 4.0, 2.8, 0.9, AQUA);
-            draw_circle(x + 4.0, y + 4.0, 1.1, GOLD);
+            draw_rectangle(x, y, 8.0, 8.0, SURFACE_0);
+            draw_circle_lines(x + 4.0, y + 4.0, 2.8, 0.9, ACCENT_GOLD);
+            draw_circle(x + 4.0, y + 4.0, 1.1, ACCENT_GOLD_HI);
         }
         Placeable::StoneHigh | Placeable::WoodHigh => {
             draw_rectangle(x, y, 8.0, 2.0, with_alpha(WHITE, 0.28));
-            draw_rectangle(x, y + 6.0, 8.0, 2.0, with_alpha(INK, 0.45));
+            draw_rectangle(x, y + 6.0, 8.0, 2.0, with_alpha(SURFACE_0, 0.45));
         }
         Placeable::StoneLow => {
             draw_rectangle(x + 1.0, y + 1.0, 6.0, 2.0, with_alpha(WHITE, 0.20));
@@ -345,7 +355,7 @@ fn draw_brush_swatch(tool: Placeable, x: f32, y: f32) {
             draw_line(x + 1.5, y + 1.5, x + 6.5, y + 6.5, 0.7, color_u8!(65, 82, 98, 160));
         }
     }
-    draw_hairline_rect(Rect::new(x, y, 8.0, 8.0), color_u8!(7, 10, 17, 200));
+    draw_hairline_rect(Rect::new(x, y, 8.0, 8.0), BORDER_SUBTLE);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1397,30 +1407,22 @@ impl Editor {
     ) {
         self.ensure_board_cache();
         let tr = |en, zh| lang.text(en, zh);
-        draw_vgrad_rect(
-            Rect::new(0., 0., 480., 270.),
-            color_u8!(11, 17, 28, 255),
-            color_u8!(6, 9, 16, 255),
-        );
+        draw_rectangle(0., 0., 480., 270., SURFACE_0);
 
         // Top command bar
         let top_bar = Rect::new(0., 0., 480., 23.);
-        draw_vgrad_rect(
-            top_bar,
-            color_u8!(20, 29, 44, 255),
-            color_u8!(11, 17, 28, 255),
-        );
-        draw_line(0., 23., 480., 23., 0.7, HAIRLINE);
-        draw_rectangle(9.5, 9.5, 3.0, 3.0, GOLD);
-        fitted(tr("Editor", "编辑模式"), 16., 7.5, 49., IVORY);
+        draw_rectangle(top_bar.x, top_bar.y, top_bar.w, top_bar.h, SURFACE_1);
+        draw_line(0., 23., 480., 23., 1.0, BORDER_SUBTLE);
+        draw_rectangle(9.5, 9.5, 3.0, 3.0, ACCENT_GOLD);
+        fitted(tr("Editor", "编辑模式"), 16., 7.5, 49., TEXT_PRIMARY);
 
         self.draw_board();
         if self.tab == EditorTab::Map && ARENA.contains(p) {
             let unit = ARENA.w / self.board.side() as f32;
             let tile = ((p - ARENA.point()) / unit).floor();
             let corner = ARENA.point() + tile * unit;
-            draw_rectangle(corner.x, corner.y, unit, unit, Color::new(1.0, 0.86, 0.54, 0.20));
-            draw_rectangle_lines(corner.x, corner.y, unit, unit, 0.9, GOLD);
+            draw_rectangle(corner.x, corner.y, unit, unit, with_alpha(ACCENT_GOLD, 0.18));
+            draw_rectangle_lines(corner.x, corner.y, unit, unit, 1.0, ACCENT_GOLD);
         }
 
         fitted_button(SAVE, tr("SAVE", "保存布置"), p, false, true);
@@ -1431,47 +1433,26 @@ impl Editor {
             |r| format!("{} > {}", r.title(), if super::ruins::Ruin::next(ruin).is_none() { tr("Random", "随机") } else { "" }));
         fitted_button(MAP_PICK, &text, p, ruin.is_some(), true);
         let seed_hov = SEED_BUTTON.contains(p);
-        draw_rectangle(
-            SEED_BUTTON.x,
-            SEED_BUTTON.y,
-            SEED_BUTTON.w,
-            SEED_BUTTON.h,
-            WELL_BG,
-        );
-        draw_hairline_rect(
+        draw_flat_panel(
             SEED_BUTTON,
-            if seed_hov {
-                with_alpha(BORDER_GOLD, 0.85)
-            } else {
-                HAIRLINE
-            },
+            SURFACE_0,
+            if seed_hov { BORDER_ACTIVE } else { BORDER_SUBTLE },
         );
         fitted(
             &ruin.map_or_else(|| format!("# {}", self.seed), |r| r.hint().to_owned()),
             SEED_BUTTON.x + 6.,
             SEED_BUTTON.y + 4.5,
             SEED_BUTTON.w - 12.,
-            if seed_hov { GOLD } else { IVORY },
+            if seed_hov { ACCENT_GOLD } else { TEXT_PRIMARY },
         );
 
         // Unified right inspector card
         let inspector = Rect::new(241., 24., 234., 238.);
-        draw_soft_shadow(inspector, 3.0, 0.34);
-        draw_vgrad_rect(inspector, PANEL_TOP, PANEL_BOT);
-        draw_hairline_rect(inspector, HAIRLINE);
-        draw_rectangle(
-            inspector.x + 1.0,
-            inspector.y + 0.6,
-            inspector.w - 2.0,
-            0.7,
-            SPECULAR,
-        );
-        draw_corner_ticks(inspector, 3.5, with_alpha(BORDER_GOLD, 0.72));
+        draw_flat_panel(inspector, SURFACE_1, BORDER_SUBTLE);
 
         // Segmented tabs inside recessed trough
         let tab_trough = Rect::new(245., 24.5, 226., 20.);
-        draw_rectangle(tab_trough.x, tab_trough.y, tab_trough.w, tab_trough.h, WELL_BG);
-        draw_hairline_rect(tab_trough, HAIRLINE);
+        draw_flat_panel(tab_trough, SURFACE_0, BORDER_SUBTLE);
         for (rect_t, lbl, active_t) in [
             (TAB_FIGHTERS, tr("Fighters", "角色布置"), self.tab == EditorTab::Fighters),
             (TAB_MAP, tr("Map tools", "地图绘制"), self.tab == EditorTab::Map),
@@ -1479,11 +1460,16 @@ impl Editor {
         ] {
             let hov = rect_t.contains(p);
             if active_t {
-                draw_vgrad_rect(rect_t, CARD_TOP, CARD_BOT);
-                draw_hairline_rect(rect_t, with_alpha(BORDER_GOLD, 0.72));
-                draw_rectangle(rect_t.x + 2.0, rect_t.bottom() - 1.6, rect_t.w - 4.0, 1.6, GOLD);
+                draw_flat_panel(rect_t, SURFACE_2, BORDER_ACTIVE);
+                draw_rectangle(
+                    rect_t.x + 1.0,
+                    rect_t.bottom() - 2.0,
+                    (rect_t.w - 2.0).max(0.0),
+                    2.0,
+                    ACCENT_GOLD,
+                );
             } else if hov {
-                draw_rectangle(rect_t.x, rect_t.y, rect_t.w, rect_t.h, Color::new(0.20, 0.30, 0.42, 0.32));
+                draw_rectangle(rect_t.x, rect_t.y, rect_t.w, rect_t.h, SURFACE_HOVER);
             }
             let sc = ((rect_t.w - 8.0) / width(lbl, 1.0).max(1.0)).min(0.92);
             let tw = width(lbl, sc);
@@ -1494,11 +1480,11 @@ impl Editor {
                 (rect_t.y + (rect_t.h - th) * 0.5).round(),
                 sc,
                 if active_t {
-                    IVORY
+                    TEXT_PRIMARY
                 } else if hov {
-                    TEXT
+                    TEXT_PRIMARY
                 } else {
-                    MUTED
+                    TEXT_SECONDARY
                 },
             );
         }
@@ -1520,37 +1506,30 @@ impl Editor {
                     ACCENTS[i]
                 };
                 if selected {
-                    draw_rectangle(r.x, r.y, r.w, r.h, accent);
-                    draw_hairline_rect(r, IVORY);
+                    draw_flat_panel(r, accent, TEXT_PRIMARY);
                 } else if active {
-                    draw_vgrad_rect(r, CARD_TOP, CARD_BOT);
-                    draw_hairline_rect(r, with_alpha(accent, if hov { 0.95 } else { 0.55 }));
-                    draw_rectangle(r.x + 1.0, r.y, r.w - 2.0, 1.4, accent);
-                } else {
-                    draw_rectangle(
-                        r.x,
-                        r.y,
-                        r.w,
-                        r.h,
-                        if hov {
-                            color_u8!(26, 38, 54, 220)
-                        } else {
-                            color_u8!(11, 16, 26, 175)
-                        },
+                    draw_flat_panel(
+                        r,
+                        if hov { SURFACE_HOVER } else { SURFACE_2 },
+                        with_alpha(accent, if hov { 1.0 } else { 0.65 }),
                     );
-                    if hov {
-                        draw_hairline_rect(r, HAIRLINE);
-                    }
+                    draw_rectangle(r.x + 1.0, r.y, r.w - 2.0, 1.0, accent);
+                } else {
+                    draw_flat_panel(
+                        r,
+                        if hov { SURFACE_HOVER } else { SURFACE_0 },
+                        if hov { BORDER_ACTIVE } else { BORDER_SUBTLE },
+                    );
                 }
                 let id_w = width(IDS[i], 0.72);
                 let txt_col = if selected {
-                    INK
+                    SURFACE_0
                 } else if active {
                     accent
                 } else if hov {
-                    IVORY
+                    TEXT_PRIMARY
                 } else {
-                    color_u8!(88, 106, 124, 200)
+                    TEXT_MUTED
                 };
                 label(
                     IDS[i],
@@ -1560,10 +1539,9 @@ impl Editor {
                     txt_col,
                 );
             }
-            label_shadow(tr("Occupant", "放置角色"), 246., 71.5, 0.88, MUTED);
+            label_shadow(tr("Occupant", "放置角色"), 246., 71.5, 0.88, TEXT_SECONDARY);
             let occ_trough = Rect::new(245., 82., 226., 21.);
-            draw_rectangle(occ_trough.x, occ_trough.y, occ_trough.w, occ_trough.h, WELL_BG);
-            draw_hairline_rect(occ_trough, HAIRLINE);
+            draw_flat_panel(occ_trough, SURFACE_0, BORDER_SUBTLE);
             let slot = self.slots[self.selected];
             for (n, name) in [tr("Empty", "空位"), tr("Player", "玩家"), tr("Bot", "人机")]
                 .into_iter()
@@ -1574,14 +1552,13 @@ impl Editor {
                     (Role::Empty, 0) | (Role::Human, 1) | (Role::Bot(_) | Role::Author(_), 2)
                 );
                 let accent = match n {
-                    1 => AQUA,
-                    2 => GOLD,
-                    _ => color_u8!(132, 152, 172, 255),
+                    0 => TEXT_SECONDARY,
+                    _ => ACCENT_GOLD,
                 };
                 accent_button(column(n, 83.), name, p, accent, selected, true);
             }
             let bot = slot.role.is_bot();
-            label_shadow(tr("Bot Author", "人机作者"), 246., 106.5, 0.88, MUTED);
+            label_shadow(tr("Bot Author", "人机作者"), 246., 106.5, 0.88, TEXT_SECONDARY);
             let authors = crate::bots::list_packages();
             if !authors.is_empty() {
                 let page_count = authors.len().div_ceil(8).max(1);
@@ -1594,7 +1571,7 @@ impl Editor {
                     BOT_APPLY_TEAM,
                     tr("Apply to Team", "整队套用"),
                     p,
-                    AQUA,
+                    ACCENT_GOLD,
                     false,
                     bot,
                 );
@@ -1623,7 +1600,7 @@ impl Editor {
                         bot_grid_rect(vis_idx),
                         level_name(lv, lang),
                         p,
-                        GOLD,
+                        ACCENT_GOLD,
                         selected_lv,
                         bot,
                     );
@@ -1640,25 +1617,18 @@ impl Editor {
             let t_color = if has_role {
                 team_color(team_idx)
             } else {
-                MUTED
+                TEXT_SECONDARY
             };
-            label_shadow(tr("Faction", "阵营"), 246., 204.5, 0.88, MUTED);
+            label_shadow(tr("Faction", "阵营"), 246., 204.5, 0.88, TEXT_SECONDARY);
             let adjustable = has_role && !(ruin.is_some() && self.rules.play_mode == PlayMode::ControlPoint);
-            button(TEAM_DEC, "<", p, false, adjustable);
-            draw_rectangle(TEAM_BOX.x, TEAM_BOX.y, TEAM_BOX.w, TEAM_BOX.h, WELL_BG);
-            if has_role {
-                draw_hgrad_rect(
-                    TEAM_BOX,
-                    with_alpha(t_color, 0.20),
-                    with_alpha(t_color, 0.03),
-                );
-            }
-            draw_hairline_rect(
+            fitted_button(TEAM_DEC, "<", p, false, adjustable);
+            draw_flat_panel(
                 TEAM_BOX,
+                SURFACE_0,
                 if has_role {
-                    with_alpha(t_color, 0.78)
+                    with_alpha(t_color, 0.85)
                 } else {
-                    HAIRLINE
+                    BORDER_SUBTLE
                 },
             );
             let team_txt = if has_role {
@@ -1685,7 +1655,7 @@ impl Editor {
                 TEAM_BOX.w - 16.,
                 t_color,
             );
-            button(TEAM_INC, ">", p, false, adjustable);
+            fitted_button(TEAM_INC, ">", p, false, adjustable);
 
             let err_hint = if !self.board.connected_spawns(&active_spawns) && active_spawns.len() >= 2 {
                 Some(tr(
@@ -1708,18 +1678,11 @@ impl Editor {
                 .map(|(en, zh, _)| tr(en, zh))
                 .or(err_hint);
             if let Some(h) = hint {
-                fitted(h, 246., 221., 224., GOLD);
+                fitted(h, 246., 221., 224., ACCENT_GOLD);
             }
         } else if self.tab == EditorTab::Map {
-            button(SPAWN_DEC, "-", p, false, self.spawn_count > 2);
-            draw_rectangle(
-                SPAWN_COUNT_BOX.x,
-                SPAWN_COUNT_BOX.y,
-                SPAWN_COUNT_BOX.w,
-                SPAWN_COUNT_BOX.h,
-                WELL_BG,
-            );
-            draw_hairline_rect(SPAWN_COUNT_BOX, HAIRLINE);
+            fitted_button(SPAWN_DEC, "-", p, false, self.spawn_count > 2);
+            draw_flat_panel(SPAWN_COUNT_BOX, SURFACE_0, BORDER_SUBTLE);
             let count_txt = match lang {
                 Language::English => format!("{}P", self.spawn_count),
                 Language::SimplifiedChinese => format!("{}人", self.spawn_count),
@@ -1730,10 +1693,10 @@ impl Editor {
                 (SPAWN_COUNT_BOX.center().x - cw * 0.5).round(),
                 SPAWN_COUNT_BOX.y + 5.5,
                 0.90,
-                IVORY,
+                TEXT_PRIMARY,
             );
-            button(SPAWN_INC, "+", p, false, self.spawn_count < MAX_SLOTS);
-            accent_button(RANDOM_LEVEL, tr("RANDOM", "随机生成"), p, AQUA, true, true);
+            fitted_button(SPAWN_INC, "+", p, false, self.spawn_count < MAX_SLOTS);
+            accent_button(RANDOM_LEVEL, tr("RANDOM", "随机生成"), p, ACCENT_GOLD, true, true);
             fitted_button(BLANK_LEVEL, tr("BLANK", "空白图"), p, false, true);
 
             let map_meta = match lang {
@@ -1748,7 +1711,7 @@ impl Editor {
                     tier_label(self.board.side())
                 ),
             };
-            fitted(&map_meta, 246., 75., 224., MUTED);
+            fitted(&map_meta, 246., 75., 224., TEXT_SECONDARY);
             let tools: &[Placeable] = if self.rules.play_mode == PlayMode::Legacy {
                 &Placeable::ALL
             } else {
@@ -1758,41 +1721,26 @@ impl Editor {
                 let r = palette_rect(idx);
                 let selected = self.tool == tool;
                 let hover = r.contains(p);
-                let top = if selected {
-                    color_u8!(38, 62, 74, 252)
-                } else if hover {
-                    color_u8!(36, 52, 74, 248)
+                let fill = if selected || hover {
+                    SURFACE_HOVER
                 } else {
-                    CARD_TOP
+                    SURFACE_2
                 };
-                let bot = if selected {
-                    color_u8!(22, 42, 52, 252)
+                let border = if selected {
+                    ACCENT_GOLD
                 } else if hover {
-                    color_u8!(24, 36, 52, 248)
+                    BORDER_ACTIVE
                 } else {
-                    CARD_BOT
+                    BORDER_SUBTLE
                 };
-                draw_vgrad_rect(r, top, bot);
-                draw_hairline_rect(
-                    r,
-                    if selected {
-                        with_alpha(BORDER_GOLD, 0.92)
-                    } else if hover {
-                        with_alpha(AQUA, 0.72)
-                    } else {
-                        HAIRLINE
-                    },
-                );
-                if selected {
-                    draw_rectangle(r.x + 1.0, r.y + 2.5, 2.0, r.h - 5.0, GOLD);
-                }
+                draw_flat_panel(r, fill, border);
                 draw_brush_swatch(tool, r.x + 6., r.y + 6.);
                 fitted(
                     tool.label(lang),
                     r.x + 18.,
                     r.y + 5.,
                     r.w - 22.,
-                    if selected { GOLD } else { TEXT },
+                    if selected { ACCENT_GOLD } else { TEXT_PRIMARY },
                 );
             }
             fitted_button(SEAL_BOUNDS, tr("SEAL BOUNDS", "框定界外"), p, false, true);
@@ -1812,7 +1760,7 @@ impl Editor {
             );
 
             if let Some((en, zh, _)) = self.notice.filter(|(_, _, until)| get_time() < *until) {
-                fitted(tr(en, zh), 246., 211., 224., GOLD);
+                fitted(tr(en, zh), 246., 211., 224., ACCENT_GOLD);
             }
         } else {
             let is_tdm = self.rules.play_mode == PlayMode::TeamDeathmatch;
@@ -1821,21 +1769,14 @@ impl Editor {
                 246.,
                 52.,
                 224.,
-                MUTED,
+                TEXT_SECONDARY,
             );
             if ruin.is_some() || !is_tdm {
                 fitted_button(MODE_PICK, if is_tdm { tr("TDM >", "团竞 > 占点") }
                     else { tr("Control >", "占点 > 团竞") }, p, false, true);
             }
             let preset_trough = Rect::new(245., 68., 226., 23.);
-            draw_rectangle(
-                preset_trough.x,
-                preset_trough.y,
-                preset_trough.w,
-                preset_trough.h,
-                WELL_BG,
-            );
-            draw_hairline_rect(preset_trough, HAIRLINE);
+            draw_flat_panel(preset_trough, SURFACE_0, BORDER_SUBTLE);
             let duo_ok = active_spawns.len() >= 4;
             let squad_ok = active_spawns.len() >= 8;
             let preset_defs = [
@@ -1846,14 +1787,13 @@ impl Editor {
             ];
             for (idx, (preset, name, en)) in preset_defs.into_iter().enumerate() {
                 let selected = is_tdm && self.rules.team_preset == preset;
-                accent_button(preset_pill(idx), name, p, AQUA, selected, en);
+                accent_button(preset_pill(idx), name, p, ACCENT_GOLD, selected, en);
             }
 
             if is_tdm {
-                fitted(tr("Total kill limit", "总击杀上限"), 246., 106., 108., MUTED);
-                button(KILLS_DEC, "-", p, false, self.config.target_kills > 10);
-                draw_rectangle(KILLS_BOX.x, KILLS_BOX.y, KILLS_BOX.w, KILLS_BOX.h, WELL_BG);
-                draw_hairline_rect(KILLS_BOX, HAIRLINE);
+                fitted(tr("Total kill limit", "总击杀上限"), 246., 106., 108., TEXT_SECONDARY);
+                fitted_button(KILLS_DEC, "-", p, false, self.config.target_kills > 10);
+                draw_flat_panel(KILLS_BOX, SURFACE_0, BORDER_SUBTLE);
                 let k_text = format!("{}", self.config.target_kills);
                 let kw = width(&k_text, 0.92);
                 label_shadow(
@@ -1861,14 +1801,13 @@ impl Editor {
                     (KILLS_BOX.center().x - kw * 0.5).round(),
                     KILLS_BOX.y + 5.,
                     0.92,
-                    IVORY,
+                    TEXT_PRIMARY,
                 );
-                button(KILLS_INC, "+", p, false, self.config.target_kills < 500);
+                fitted_button(KILLS_INC, "+", p, false, self.config.target_kills < 500);
 
-                fitted(tr("Airdrops", "空投"), 246., 134., 56., MUTED);
-                button(INT_DEC, "-", p, false, self.config.crate_interval > 10);
-                draw_rectangle(INT_BOX.x, INT_BOX.y, INT_BOX.w, INT_BOX.h, WELL_BG);
-                draw_hairline_rect(INT_BOX, HAIRLINE);
+                fitted(tr("Airdrops", "空投"), 246., 134., 56., TEXT_SECONDARY);
+                fitted_button(INT_DEC, "-", p, false, self.config.crate_interval > 10);
+                draw_flat_panel(INT_BOX, SURFACE_0, BORDER_SUBTLE);
                 let int_txt = format!("{}s", self.config.crate_interval);
                 let iw = width(&int_txt, 0.88);
                 label_shadow(
@@ -1876,13 +1815,12 @@ impl Editor {
                     (INT_BOX.center().x - iw * 0.5).round(),
                     INT_BOX.y + 5.,
                     0.88,
-                    IVORY,
+                    TEXT_PRIMARY,
                 );
-                button(INT_INC, "+", p, false, self.config.crate_interval < 90);
+                fitted_button(INT_INC, "+", p, false, self.config.crate_interval < 90);
 
-                button(CNT_DEC, "-", p, false, self.config.crate_count > 1);
-                draw_rectangle(CNT_BOX.x, CNT_BOX.y, CNT_BOX.w, CNT_BOX.h, WELL_BG);
-                draw_hairline_rect(CNT_BOX, HAIRLINE);
+                fitted_button(CNT_DEC, "-", p, false, self.config.crate_count > 1);
+                draw_flat_panel(CNT_BOX, SURFACE_0, BORDER_SUBTLE);
                 let cnt_txt = format!("x{}", self.config.crate_count);
                 let cw = width(&cnt_txt, 0.88);
                 label_shadow(
@@ -1890,35 +1828,37 @@ impl Editor {
                     (CNT_BOX.center().x - cw * 0.5).round(),
                     CNT_BOX.y + 5.,
                     0.88,
-                    IVORY,
+                    TEXT_PRIMARY,
                 );
-                button(CNT_INC, "+", p, false, self.config.crate_count < 6);
+                fitted_button(CNT_INC, "+", p, false, self.config.crate_count < 6);
                 fitted(
                     tr("Airdrop attachments", "空投配件 · 亮色允许"),
                     246.,
                     157.,
                     200.,
-                    MUTED,
+                    TEXT_SECONDARY,
                 );
                 for a in crate::attachments::AttachmentKind::ALL {
-                    fitted_button(
+                    let allowed = self.config.crate_pool & super::combat::excluded_part(a) == 0;
+                    accent_button(
                         part_button(a.index()),
                         a.short_name(lang),
                         p,
-                        self.config.crate_pool & super::combat::excluded_part(a) == 0,
+                        ACCENT_GOLD,
+                        allowed,
                         true,
                     );
                 }
             } else {
                 let bal = combat_balance();
-                fitted(tr("Active zones", "同场据点数量"), 246., 123., 130., MUTED);
+                fitted(tr("Active zones", "同场据点数量"), 246., 123., 130., TEXT_SECONDARY);
                 for idx in 0..3 {
                     let lbl = format!("{}", idx + 1);
                     accent_button(
                         zone_cnt_pill(idx),
                         &lbl,
                         p,
-                        AQUA,
+                        ACCENT_GOLD,
                         self.rules.zone_count as usize == idx + 1,
                         true,
                     );
@@ -1933,11 +1873,11 @@ impl Editor {
                         bal.cp_target_score, bal.cp_zone_duration, bal.cp_zone_radius
                     ),
                 };
-                fitted(&line1, 246., 145., 224., TEXT);
+                fitted(&line1, 246., 145., 224., TEXT_PRIMARY);
             }
 
             if let Some((en, zh, _)) = self.notice.filter(|(_, _, until)| get_time() < *until) {
-                fitted(tr(en, zh), 246., 215., 224., GOLD);
+                fitted(tr(en, zh), 246., 215., 224., ACCENT_GOLD);
             }
         }
 
@@ -1946,8 +1886,7 @@ impl Editor {
         fitted_button(PLAY, tr("Start match", "开始对局"), p, true, ready);
 
         let status_bar = Rect::new(9., 252., 224., 14.);
-        draw_rectangle(status_bar.x, status_bar.y, status_bar.w, status_bar.h, WELL_BG);
-        draw_hairline_rect(status_bar, HAIRLINE);
+        draw_flat_panel(status_bar, SURFACE_0, BORDER_SUBTLE);
         let status = if self.missing_opposition() {
             tr("Select at least two teams", "请分配至少两支队伍").to_owned()
         } else if self.tab == EditorTab::Map {
@@ -1964,7 +1903,7 @@ impl Editor {
                 self.board.density(),
                 active_spawns.len(),
                 MAX_SLOTS,
-                tr("CYAN = SPAWN POINTS", "青圈为可选出生点")
+                tr("GOLD = SPAWN POINTS", "金圈为可选出生点")
             )
         } else {
             format!(
@@ -1975,67 +1914,56 @@ impl Editor {
                 tr("CLICK A SPAWN", "点击地图角位")
             )
         };
-        fitted(&status, 14., 255., 214., MUTED);
+        fitted(&status, 14., 255., 214., TEXT_SECONDARY);
 
         if self.preset_modal {
-            draw_rectangle(0., 0., 480., 270., color_u8!(4, 7, 12, 212));
-            draw_soft_shadow(PRESET_MODAL_RECT, 5.0, 0.45);
-            draw_vgrad_rect(PRESET_MODAL_RECT, PANEL_TOP, PANEL_BOT);
-            draw_hairline_rect(PRESET_MODAL_RECT, with_alpha(BORDER_GOLD, 0.78));
-            draw_accent_divider(
-                PRESET_MODAL_RECT.x + 28.0,
-                PRESET_MODAL_RECT.y + 0.5,
-                PRESET_MODAL_RECT.w - 56.0,
-                with_alpha(GOLD, 0.85),
+            draw_rectangle(0., 0., 480., 270., BG_SCRIM);
+            draw_flat_panel(PRESET_MODAL_RECT, SURFACE_1, BORDER_ACTIVE);
+            draw_line(
+                PRESET_MODAL_RECT.x + 1.0,
+                PRESET_MODAL_RECT.y + 23.0,
+                PRESET_MODAL_RECT.right() - 1.0,
+                PRESET_MODAL_RECT.y + 23.0,
+                1.0,
+                BORDER_SUBTLE,
             );
-            draw_corner_ticks(PRESET_MODAL_RECT, 4.5, GOLD);
 
             label_shadow(
                 tr("DEPLOYMENT PRESETS", "部署布置存取管理"),
                 PRESET_MODAL_RECT.x + 11.,
                 PRESET_MODAL_RECT.y + 8.,
                 1.02,
-                GOLD,
+                ACCENT_GOLD,
             );
             fitted_button(PRESET_MODAL_CLOSE, tr("Close", "关闭"), p, false, true);
             for slot in 0..super::preset::COUNT {
                 let row = preset_row_rect(slot);
                 let meta = super::preset::metadata(slot);
                 let active_slot = slot == self.preset_slot;
-                draw_vgrad_rect(row, CARD_TOP, CARD_BOT);
-                draw_hairline_rect(
+                draw_flat_panel(
                     row,
+                    if active_slot { SURFACE_HOVER } else { SURFACE_2 },
                     if active_slot {
-                        with_alpha(BORDER_GOLD, 0.85)
+                        ACCENT_GOLD
                     } else if meta.is_some() {
-                        with_alpha(AQUA, 0.35)
+                        BORDER_ACTIVE
                     } else {
-                        HAIRLINE
-                    },
-                );
-                draw_rectangle(
-                    row.x + 1.0,
-                    row.y + 2.5,
-                    2.0,
-                    row.h - 5.0,
-                    if active_slot {
-                        GOLD
-                    } else if meta.is_some() {
-                        AQUA
-                    } else {
-                        BORDER_DIM
+                        BORDER_SUBTLE
                     },
                 );
                 let badge = Rect::new(row.x + 6., row.y + 4.5, 16., 16.);
-                draw_rectangle(badge.x, badge.y, badge.w, badge.h, WELL_BG);
-                draw_hairline_rect(badge, if meta.is_some() { with_alpha(BORDER_GOLD, 0.65) } else { HAIRLINE });
+                draw_flat_panel(
+                    badge,
+                    SURFACE_0,
+                    if meta.is_some() { ACCENT_GOLD } else { BORDER_SUBTLE },
+                );
                 let num = format!("#{}", slot + 1);
                 label_shadow(
                     &num,
                     badge.x + (badge.w - width(&num, 0.82)) * 0.5,
                     badge.y + 3.,
                     0.82,
-                    if meta.is_some() { GOLD } else { MUTED },
+                    if meta.is_some() { ACCENT_GOLD } else { TEXT_SECONDARY },
                 );
                 if let Some((setup, stamp)) = &meta {
                     let cnt = setup.slots.iter().filter(|s| s.role != Role::Empty).count();
@@ -2044,22 +1972,22 @@ impl Editor {
                         tr("P", "人"),
                         tier_label(setup.board.side())
                     );
-                    fitted(&info, row.x + 27., row.y + 8., row.w - 179., TEXT);
+                    fitted(&info, row.x + 27., row.y + 8., row.w - 179., TEXT_PRIMARY);
                 } else {
                     fitted(
                         tr("Empty preset slot", "空槽位 · 点击右侧保存当前布置"),
                         row.x + 27.,
                         row.y + 8.,
                         row.w - 179.,
-                        MUTED,
+                        TEXT_SECONDARY,
                     );
                 }
                 let save_r = Rect::new(row.right() - 144., row.y + 3., 44., 19.);
                 let load_r = Rect::new(row.right() - 96., row.y + 3., 44., 19.);
                 let clear_r = Rect::new(row.right() - 48., row.y + 3., 44., 19.);
                 fitted_button(save_r, tr("Save", "保存"), p, false, true);
-                accent_button(load_r, tr("Load", "读取"), p, AQUA, meta.is_some(), meta.is_some());
-                accent_button(clear_r, tr("Del", "清空"), p, CORAL, false, meta.is_some());
+                accent_button(load_r, tr("Load", "读取"), p, ACCENT_GOLD, meta.is_some(), meta.is_some());
+                accent_button(clear_r, tr("Del", "清空"), p, SEMANTIC_DANGER, false, meta.is_some());
             }
             let foot = self
                 .notice
@@ -2073,31 +2001,27 @@ impl Editor {
                     },
                     |(en, zh, _)| tr(en, zh),
                 );
-            fitted(foot, 46., 224., 388., MUTED);
+            fitted(foot, 46., 224., 388., TEXT_SECONDARY);
         }
 
         if let Some((input, replace)) = &self.seed_edit {
-            draw_rectangle(0., 0., 480., 270., color_u8!(4, 7, 12, 210));
+            draw_rectangle(0., 0., 480., 270., BG_SCRIM);
             let modal = Rect::new(121., 76., 238., 114.);
-            draw_soft_shadow(modal, 4.5, 0.44);
-            draw_vgrad_rect(modal, PANEL_TOP, PANEL_BOT);
-            draw_hairline_rect(modal, with_alpha(BORDER_GOLD, 0.72));
-            draw_corner_ticks(modal, 4.0, GOLD);
-            label_shadow(tr("Arena seed", "竞技场种子"), 133., 85., 1.15, GOLD);
-            draw_rectangle(133., 103., 214., 25., WELL_BG);
-            draw_hairline_rect(Rect::new(133., 103., 214., 25.), AQUA);
+            draw_flat_panel(modal, SURFACE_1, BORDER_ACTIVE);
+            label_shadow(tr("Arena seed", "竞技场种子"), 133., 85., 1.15, ACCENT_GOLD);
+            draw_flat_panel(Rect::new(133., 103., 214., 25.), SURFACE_0, ACCENT_GOLD);
             if *replace {
                 draw_rectangle(
                     138.,
                     107.,
                     width(input, 1.) + 4.,
                     16.,
-                    color_u8!(42, 74, 82, 255),
+                    with_alpha(ACCENT_GOLD, 0.28),
                 );
             }
-            label_shadow(input, 140., 112., 1., IVORY);
+            label_shadow(input, 140., 112., 1., TEXT_PRIMARY);
             if !*replace && get_time() % 1. < 0.55 {
-                draw_rectangle(141. + width(input, 1.), 108., 1., 14., AQUA);
+                draw_rectangle(141. + width(input, 1.), 108., 1., 14., ACCENT_GOLD);
             }
             let valid = input.parse::<u64>().is_ok();
             let hint = if valid {
@@ -2105,16 +2029,15 @@ impl Editor {
             } else {
                 tr("Enter a valid 64-bit seed", "请输入有效的 64 位无符号整数")
             };
-            fitted(hint, 133., 136., 214., MUTED);
-            button(SEED_CANCEL, tr("Cancel", "取消"), p, false, true);
-            button(SEED_APPLY, tr("Generate", "生成地图"), p, true, valid);
+            fitted(hint, 133., 136., 214., TEXT_SECONDARY);
+            fitted_button(SEED_CANCEL, tr("Cancel", "取消"), p, false, true);
+            fitted_button(SEED_APPLY, tr("Generate", "生成地图"), p, true, valid);
         }
     }
 
     fn draw_board(&self) {
         let bezel = Rect::new(ARENA.x - 1.5, ARENA.y - 1.5, ARENA.w + 3., ARENA.h + 3.);
-        draw_soft_shadow(bezel, 3.0, 0.35);
-        draw_rectangle(bezel.x, bezel.y, bezel.w, bezel.h, WELL_BG);
+        draw_flat_panel(bezel, SURFACE_0, BORDER_SUBTLE);
         if let Some(tex) = &self.board_tex {
             draw_texture_ex(
                 tex,
@@ -2135,14 +2058,12 @@ impl Editor {
                 color_u8!(34, 53, 55, 255),
             );
         }
-        draw_hairline_rect(bezel, with_alpha(BORDER_GOLD, 0.62));
-        draw_corner_ticks(bezel, 4.0, with_alpha(GOLD, 0.85));
+        draw_hairline_rect(bezel, BORDER_ACTIVE);
         for (idx, &tile) in self.preview_spawns.iter().enumerate() {
             let pos = screen(&self.board, center(tile));
             let rad = if self.preview_spawns.len() > 16 { 4.3 } else { 5.2 };
-            draw_circle(pos.x, pos.y, rad + 1.1, with_alpha(AQUA, 0.22));
-            draw_circle(pos.x, pos.y, rad, INK);
-            draw_circle_lines(pos.x, pos.y, rad - 0.3, 0.85, AQUA);
+            draw_circle(pos.x, pos.y, rad, SURFACE_0);
+            draw_circle_lines(pos.x, pos.y, rad - 0.3, 0.9, ACCENT_GOLD);
             let num = format!("{}", idx + 1);
             let sc = if num.len() > 1 { 0.52 } else { 0.66 };
             let nw = width(&num, sc);
@@ -2152,7 +2073,7 @@ impl Editor {
                 pos.x - nw * 0.5,
                 pos.y - nh * 0.5,
                 sc,
-                GOLD,
+                ACCENT_GOLD,
             );
         }
         if self.rules.play_mode == PlayMode::Legacy {
@@ -2168,7 +2089,7 @@ impl Editor {
                 } else {
                     ACCENTS[i]
                 };
-                draw_rectangle(pos.x - 5.5, pos.y - 5.5, 11., 11., INK);
+                draw_rectangle(pos.x - 5.5, pos.y - 5.5, 11., 11., SURFACE_0);
                 if i == self.selected {
                     draw_rectangle_lines(pos.x - 6.5, pos.y - 6.5, 13., 13., 1.1, color);
                 }

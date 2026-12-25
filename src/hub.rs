@@ -73,6 +73,8 @@ pub struct Hub {
     queued: Option<u32>,
     pub store: Store,
     pub open: bool,
+    pub pending_dev: bool,
+    pending_subtab: Option<usize>,
     fresh_focus: bool,
     names: Vec<String>,
     local_meta: Vec<LocalMeta>,
@@ -241,6 +243,8 @@ impl Hub {
             queued: None,
             store: Store(crate::balance::config_root().join("profiles")),
             open: false,
+            pending_dev: false,
+            pending_subtab: None,
             fresh_focus: false,
             names: vec![],
             local_meta: vec![],
@@ -314,6 +318,10 @@ impl Hub {
         if !self.store_loaded {
             self.set_notice("正在加载云端配置商店…", 0);
         }
+    }
+
+    pub fn take_open_dev(&mut self) -> bool {
+        std::mem::take(&mut self.pending_dev)
     }
 
     pub fn show(&mut self) {
@@ -814,7 +822,25 @@ impl Hub {
         let change=self.draw(nav::body(p),profile);
         nav::end();
         let hit=nav::header(MenuPage::Workshop,p,lang,enabled&&is_mouse_button_pressed(MouseButton::Left));
-        if !self.open{menu.stack.pop();}
+        if let Some(sub) = self.pending_subtab.take() {
+            match sub {
+                1 => {
+                    self.open = false;
+                    menu.stack.pop();
+                    menu.stack.push(MenuPage::Deployments);
+                }
+                2 => {
+                    self.open = false;
+                    menu.stack.pop();
+                    menu.stack.push(MenuPage::Stats);
+                }
+                3 => {
+                    self.open = false;
+                    self.pending_dev = true;
+                }
+                _ => {}
+            }
+        } else if !self.open{menu.stack.pop();}
         else if let Some(i)=hit.filter(|&i|i!=3){
             self.open=false;
             menu.go(i);
@@ -940,10 +966,8 @@ impl Hub {
         let list_rect = Rect::new(22.0, 62.0, 250.0, 172.0);
         let detail_rect = Rect::new(278.0, 62.0, 180.0, 172.0);
 
-        draw_rectangle(list_rect.x, list_rect.y, list_rect.w, list_rect.h, with_alpha(WELL_BG, 0.85));
-        draw_hairline_rect(list_rect, BORDER_DIM);
-        draw_vgrad_rect(detail_rect, CARD_TOP, CARD_BOT);
-        draw_hairline_rect(detail_rect, with_alpha(BORDER_GOLD, 0.45));
+        draw_flat_panel(list_rect, SURFACE_0, BORDER_SUBTLE);
+        draw_flat_panel(detail_rect, SURFACE_1, BORDER_SUBTLE);
 
         let sorted = self.sorted_entries();
         let visible_cards = 4usize;
@@ -1009,43 +1033,25 @@ impl Hub {
                 let is_sel = self.selected_entry == Some(entry.id);
                 let hovered = card.contains(p);
 
-                let (top_c, bot_c) = if entry.official {
-                    (
-                        color_u8!(46, 39, 26, 245),
-                        color_u8!(27, 23, 18, 248),
-                    )
-                } else if is_sel {
-                    (color_u8!(35, 52, 74, 248), color_u8!(22, 34, 52, 250))
+                let fill = if is_sel {
+                    SURFACE_HOVER
                 } else if hovered {
-                    (color_u8!(33, 46, 66, 244), color_u8!(21, 31, 46, 248))
+                    lerp_color(SURFACE_2, SURFACE_HOVER, 0.65)
                 } else {
-                    (CARD_TOP, CARD_BOT)
+                    SURFACE_2
                 };
-                draw_vgrad_rect(card, top_c, bot_c);
-                // Left accent stripe
-                draw_rectangle(
-                    card.x,
-                    card.y,
-                    2.5,
-                    card.h,
-                    if entry.official {
-                        GOLD
-                    } else if is_sel {
-                        AQUA
-                    } else {
-                        BORDER_DIM
-                    },
-                );
-                let border = if is_sel {
-                    if entry.official { GOLD } else { AQUA }
-                } else if entry.official {
-                    with_alpha(GOLD, 0.55)
+                let border = if is_sel || entry.official {
+                    ACCENT_GOLD
                 } else if hovered {
-                    with_alpha(IVORY, 0.35)
+                    BORDER_ACTIVE
                 } else {
-                    with_alpha(BORDER_DIM, 0.85)
+                    BORDER_SUBTLE
                 };
-                draw_hairline_rect(card, border);
+                draw_flat_panel(card, fill, border);
+                // Left accent stripe (gold for official / selected only; no decorative cyan bars)
+                if entry.official || is_sel {
+                    draw_rectangle(card.x + 1.0, card.y + 2.0, 2.0, card.h - 4.0, ACCENT_GOLD);
+                }
 
                 // Row 1: Badge + Title + Metrics
                 let badge_w = if entry.official {
@@ -1053,9 +1059,9 @@ impl Hub {
                         card.x + 6.0,
                         card.y + 3.0,
                         self.language.text("Official","官方"),
-                        GOLD,
-                        with_alpha(GOLD, 0.18),
-                        with_alpha(GOLD, 0.7),
+                        ACCENT_GOLD,
+                        with_alpha(ACCENT_GOLD, 0.14),
+                        with_alpha(ACCENT_GOLD, 0.65),
                         0.52,
                     )
                 } else {
@@ -1063,9 +1069,9 @@ impl Hub {
                         card.x + 6.0,
                         card.y + 3.0,
                         self.language.text("User","社区"),
-                        AQUA,
-                        with_alpha(AQUA, 0.14),
-                        with_alpha(AQUA, 0.5),
+                        TEXT_SECONDARY,
+                        SURFACE_0,
+                        BORDER_SUBTLE,
                         0.52,
                     )
                 };
@@ -1078,40 +1084,43 @@ impl Hub {
                     title_x,
                     card.y + 3.0,
                     0.64,
-                    if entry.official { GOLD } else { IVORY },
+                    if entry.official { ACCENT_GOLD } else { TEXT_PRIMARY },
                 );
                 text_c(
                     &metrics,
                     card.right() - mw - 5.0,
                     card.y + 4.0,
                     0.54,
-                    MUTED,
+                    TEXT_MUTED,
                 );
 
-                // Row 2: Author + CRC + Active tag
-                let author_crc = format!(
-                    "{} [{}] {} {}",guard_summary(&entry.stats,self.language),
-                    if entry.is_patch { self.language.text("Patch","补丁") } else { self.language.text("Full","完整") },
-                    clip_text(&entry.game_version, 42., 0.54),
-                    if entry.schema > crate::profile::CURRENT_SCHEMA {
-                        self.language.text("Update required","需更新客户端")
-                    } else if entry.schema < crate::profile::CURRENT_SCHEMA {
-                        self.language.text("Defaults added","已自动补齐新版默认")
-                    } else {
-                        &entry.author
-                    }
+                // Row 2: Author + Guard summary (CRC32 & schema version moved to right detail footer!)
+                let compat_note = if entry.schema > crate::profile::CURRENT_SCHEMA {
+                    self.language.text("Update required","需更新客户端")
+                } else {
+                    &entry.author
+                };
+                let meta_line = format!(
+                    "{} · {}",
+                    compat_note,
+                    guard_summary(&entry.stats, self.language),
                 );
-                let author_crc = clip_text(&author_crc, card.w - 56., 0.54);
-                text_c(&author_crc, card.x + 7.0, card.y + 16.0, 0.54, AQUA);
+                text_c(
+                    &clip_text(&meta_line, card.w - 58.0, 0.54),
+                    card.x + 7.0,
+                    card.y + 16.0,
+                    0.54,
+                    TEXT_SECONDARY,
+                );
                 if entry.crc == profile.crc() {
                     let aw = text_width(self.language.text("Active","当前使用"), 0.50) + 8.0;
                     draw_pill(
                         card.right() - aw - 5.0,
                         card.y + 15.0,
                         self.language.text("Active","当前使用"),
-                        AQUA,
-                        with_alpha(AQUA, 0.15),
-                        with_alpha(AQUA, 0.6),
+                        ACCENT_GOLD,
+                        with_alpha(ACCENT_GOLD, 0.14),
+                        with_alpha(ACCENT_GOLD, 0.65),
                         0.50,
                     );
                 }
@@ -1145,12 +1154,12 @@ impl Hub {
 
             // Scrollbar track & thumb
             if sorted.len() > visible_cards {
-                let track = Rect::new(list_rect.right() - 6.0, list_rect.y + 4.0, 3.0, list_rect.h - 8.0);
-                draw_rectangle(track.x, track.y, track.w, track.h, with_alpha(BORDER_DIM, 0.5));
-                let thumb_h = (track.h * (visible_cards as f32 / sorted.len() as f32)).max(16.0);
-                let frac = self.store_scroll as f32 / max_scroll.max(1) as f32;
-                let thumb_y = track.y + (track.h - thumb_h) * frac;
-                draw_rectangle(track.x, thumb_y, track.w, thumb_h, with_alpha(GOLD, 0.8));
+                rpg_scrollbar(
+                    Rect::new(list_rect.right() - 7.0, list_rect.y + 4.0, 4.0, list_rect.h - 8.0),
+                    self.store_scroll,
+                    visible_cards,
+                    sorted.len(),
+                );
             }
         }
 
@@ -1185,36 +1194,34 @@ impl Hub {
                 );
             }
             text_c(
-                &format!("{} · {:08X}",guard_summary(&entry.stats,self.language),entry.crc),
+                &format!(
+                    "{} · {}",
+                    entry.author,
+                    guard_summary(&entry.stats, self.language)
+                ),
                 ix,
                 detail_rect.y + 19.5,
                 0.54,
-                MUTED,
+                TEXT_SECONDARY,
             );
 
             // Description well
-            let desc_box = Rect::new(ix, detail_rect.y + 31.0, iw, 28.0);
-            draw_rectangle(desc_box.x, desc_box.y, desc_box.w, desc_box.h, WELL_BG);
-            draw_hairline_rect(desc_box, with_alpha(BORDER_DIM, 0.7));
+            let desc_box = Rect::new(ix, detail_rect.y + 29.0, iw, 25.0);
+            draw_flat_panel(desc_box, SURFACE_0, BORDER_SUBTLE);
             for (li, line) in wrap_lines(&entry.desc, iw - 8.0, 0.54, 2).iter().enumerate() {
-                text_c(line, ix + 4.0, desc_box.y + 3.0 + li as f32 * 11.5, 0.54, with_alpha(IVORY, 0.9));
+                text_c(line, ix + 4.0, desc_box.y + 2.0 + li as f32 * 10.5, 0.54, TEXT_PRIMARY);
             }
 
             // Core stats comparison grid
-            self.draw_stat_grid(ix, detail_rect.y + 63.0, iw, &entry.stats, &base_stats);
+            self.draw_stat_grid(ix, detail_rect.y + 57.0, iw, &entry.stats, &base_stats);
 
             let busy = self.cloud.is_some();
-            let admin_unlocked = self.admin_password.is_some();
-            let y_cta = if admin_unlocked {
-                detail_rect.y + 129.0
-            } else {
-                detail_rect.y + 132.0
-            };
+            let y_cta = detail_rect.y + 122.0;
 
             if self.btn_styled(
                 p,
                 110,
-                Rect::new(ix, y_cta, iw, 18.0),
+                Rect::new(ix, y_cta, iw, 17.0),
                 self.language.text("Download and use","下载并立即启用"),
                 ButtonStyle::Hero,
                 busy,
@@ -1236,7 +1243,7 @@ impl Hub {
             }
 
             let half = (iw - 4.0) * 0.5;
-            let y_row2 = y_cta + 20.0;
+            let y_row2 = y_cta + 19.0;
             if self.btn_styled(
                 p,
                 111,
@@ -1277,6 +1284,30 @@ impl Hub {
                 let id = entry.id;
                 self.cloud = Some(job(move || crate::transfer::cloud(Action::WorkshopLike(id))));
             }
+
+            // Detail footer: CRC32 & schema version live here instead of cluttering list cards.
+            let footer_meta = format!(
+                "CRC32 {:08X} · {} · {} · s{}",
+                entry.crc,
+                if entry.is_patch {
+                    self.language.text("Patch", "补丁")
+                } else {
+                    self.language.text("Full", "完整")
+                },
+                if entry.game_version.is_empty() {
+                    "-"
+                } else {
+                    entry.game_version.as_str()
+                },
+                entry.schema
+            );
+            text_c(
+                &clip_text(&footer_meta, iw, 0.48),
+                ix,
+                detail_rect.y + 160.5,
+                0.48,
+                TEXT_MUTED,
+            );
 
             // Author Admin Bar (shown right in header/bottom when unlocked)
             if let Some(admin_pass) = self.admin_password.clone() {
@@ -1358,10 +1389,8 @@ impl Hub {
 
         let list_rect = Rect::new(22.0, 44.0, 212.0, 190.0);
         let panel_rect = Rect::new(240.0, 44.0, 218.0, 190.0);
-        draw_rectangle(list_rect.x, list_rect.y, list_rect.w, list_rect.h, with_alpha(WELL_BG, 0.85));
-        draw_hairline_rect(list_rect, BORDER_DIM);
-        draw_vgrad_rect(panel_rect, CARD_TOP, CARD_BOT);
-        draw_hairline_rect(panel_rect, with_alpha(BORDER_GOLD, 0.45));
+        draw_flat_panel(list_rect, SURFACE_0, BORDER_SUBTLE);
+        draw_flat_panel(panel_rect, SURFACE_1, BORDER_SUBTLE);
 
         let visible = 5usize;
         if list_rect.contains(p) {
@@ -1392,54 +1421,50 @@ impl Hub {
             let is_act = meta.name == active_name;
             let hovered = card.contains(p);
 
-            draw_vgrad_rect(
+            draw_flat_panel(
                 card,
                 if is_sel {
-                    color_u8!(35, 52, 74, 248)
+                    SURFACE_HOVER
                 } else if hovered {
-                    color_u8!(32, 45, 64, 244)
+                    lerp_color(SURFACE_2, SURFACE_HOVER, 0.65)
                 } else {
-                    CARD_TOP
+                    SURFACE_2
                 },
-                CARD_BOT,
+                if is_sel || is_act {
+                    ACCENT_GOLD
+                } else if hovered {
+                    BORDER_ACTIVE
+                } else {
+                    BORDER_SUBTLE
+                },
             );
-            draw_rectangle(
-                card.x,
-                card.y,
-                2.5,
-                card.h,
-                if is_act { GOLD } else if is_sel { AQUA } else { BORDER_DIM },
-            );
-            draw_hairline_rect(
-                card,
-                if is_sel { AQUA } else if is_act { with_alpha(GOLD, 0.6) } else { BORDER_DIM },
-            );
+            if is_act || is_sel {
+                draw_rectangle(card.x + 1.0, card.y + 2.0, 2.0, card.h - 4.0, ACCENT_GOLD);
+            }
             text_c(
                 &clip_text(display_profile(&meta.name,self.language), card.w - 58.0, 0.64),
                 card.x + 7.0,
                 card.y + 4.0,
                 0.64,
-                if is_act { GOLD } else { IVORY },
+                if is_act { ACCENT_GOLD } else { TEXT_PRIMARY },
             );
             if is_act {
                 draw_pill(
                     card.right() - 42.0,
                     card.y + 4.0,
                     self.language.text("Active","当前生效"),
-                    GOLD,
-                    with_alpha(GOLD, 0.18),
-                    with_alpha(GOLD, 0.7),
+                    ACCENT_GOLD,
+                    with_alpha(ACCENT_GOLD, 0.14),
+                    with_alpha(ACCENT_GOLD, 0.65),
                     0.50,
                 );
             }
             text_c(
-                &format!(
-                    "{:08X}   {}",meta.crc,guard_summary(&meta.stats,self.language)
-                ),
+                &clip_text(&guard_summary(&meta.stats, self.language), card.w - 14.0, 0.52),
                 card.x + 7.0,
                 card.y + 18.5,
                 0.52,
-                MUTED,
+                TEXT_SECONDARY,
             );
             if hovered && click {
                 self.index = real_idx;
@@ -1464,6 +1489,14 @@ impl Hub {
             GOLD,
         );
         if let Some(meta) = &selected_meta {
+            let crc_txt = format!("CRC32 {:08X}", meta.crc);
+            text_c(
+                &crc_txt,
+                panel_rect.right() - text_width(&crc_txt, 0.50) - 8.0,
+                panel_rect.y + 8.5,
+                0.50,
+                TEXT_MUTED,
+            );
             self.draw_stat_grid(ix, panel_rect.y + 23.0, iw, &meta.stats, &base_stats);
         }
 
@@ -1584,10 +1617,8 @@ impl Hub {
         let click = is_mouse_button_pressed(MouseButton::Left);
         let form_rect = Rect::new(22.0, 44.0, 250.0, 190.0);
         let prev_rect = Rect::new(278.0, 44.0, 180.0, 190.0);
-        draw_vgrad_rect(form_rect, CARD_TOP, CARD_BOT);
-        draw_hairline_rect(form_rect, BORDER_DIM);
-        draw_vgrad_rect(prev_rect, CARD_TOP, CARD_BOT);
-        draw_hairline_rect(prev_rect, with_alpha(BORDER_GOLD, 0.5));
+        draw_flat_panel(form_rect, SURFACE_1, BORDER_SUBTLE);
+        draw_flat_panel(prev_rect, SURFACE_1, BORDER_SUBTLE);
 
         let fx = form_rect.x + 10.0;
         let fw = form_rect.w - 20.0;
@@ -1924,50 +1955,71 @@ impl Hub {
         }
 
         // 5. Main App-Store Workshop Window
+        let full = crate::menu::nav::full_page();
         let outer = Rect::new(12., 8., 456., 254.);
-        if !crate::menu::nav::full_page(){draw_rpg_panel(outer, 1., None);}
+        if !full {
+            draw_rpg_panel(outer, 1., None);
+        }
 
-        // Header bar (y = 14..36)
-
-        let cur_pill = format!(
-            "{} · {:08X}",
-            clip_text(display_profile(&self.store.active().unwrap_or_default(),self.language), 64., 0.52),
-            profile.crc()
-        );
-        draw_pill(
-            22.,
-            17.,
-            &cur_pill,
-            AQUA,
-            with_alpha(AQUA, 0.12),
-            with_alpha(AQUA, 0.45),
-            0.52,
-        );
-
-        // Top Navigation Tabs
-        let tabs = [
-            (HubTab::Store, self.language.text("Browse","云端商店"), 204.0, 56.0),
-            (HubTab::Local, self.language.text("Local","本地配置"), 264.0, 56.0),
-            (HubTab::Upload, self.language.text("Share","上传分享"), 324.0, 56.0),
-        ];
         let click = is_mouse_button_pressed(MouseButton::Left);
+        if full {
+            let (sub, _) = crate::menu::pages::workshop_subtabs(
+                0,
+                p,
+                click,
+                self.language,
+                &mut self.hover,
+            );
+            if let Some(s) = sub {
+                self.pending_subtab = Some(s);
+                return None;
+            }
+        }
+
+        let hdr_y = if full { 22.0 } else { 13.0 };
+        let hdr_h = if full { 16.0 } else { 20.0 };
+
+        // Hub internal tabs bar (left-aligned cleanly under Workshop subtabs when full-page)
+        if !full {
+            let cur_pill = clip_text(
+                display_profile(&self.store.active().unwrap_or_default(), self.language),
+                72.,
+                0.52,
+            );
+            draw_pill(
+                22.,
+                hdr_y + 2.5,
+                &cur_pill,
+                TEXT_SECONDARY,
+                SURFACE_0,
+                BORDER_SUBTLE,
+                0.52,
+            );
+        }
+
+        let tab_x0 = if full { 22.0 } else { 204.0 };
+        let tabs = [
+            (HubTab::Store, self.language.text("Browse","云端商店"), tab_x0, 56.0),
+            (HubTab::Local, self.language.text("Local","本地配置"), tab_x0 + 60.0, 56.0),
+            (HubTab::Upload, self.language.text("Share","上传分享"), tab_x0 + 120.0, 56.0),
+        ];
         for (t, lbl, tx, tw) in tabs {
-            let r = Rect::new(tx, 13.0, tw, 20.0);
+            let r = Rect::new(tx, hdr_y, tw, hdr_h);
             let active = self.tab == t;
             let hovered = r.contains(p);
             if active {
-                draw_vgrad_rect(r, with_alpha(GOLD, 0.22), with_alpha(GOLD, 0.06));
-                draw_rectangle(r.x + 4.0, r.bottom() - 1.5, r.w - 8.0, 1.5, GOLD);
+                draw_flat_panel(r, SURFACE_2, BORDER_ACTIVE);
+                draw_rectangle(r.x + 2.0, r.bottom() - 2.0, r.w - 4.0, 2.0, ACCENT_GOLD);
             } else if hovered {
-                draw_rectangle(r.x, r.y, r.w, r.h, with_alpha(IVORY, 0.07));
+                draw_rectangle(r.x, r.y, r.w, r.h, SURFACE_HOVER);
             }
             let lw = text_width(lbl, 0.62);
             text_c(
                 lbl,
                 r.x + (r.w - lw) * 0.5,
-                r.y + 4.5,
+                r.y + (hdr_h - 9.0) * 0.5,
                 0.62,
-                if active { GOLD } else { IVORY },
+                if active { ACCENT_GOLD } else { TEXT_PRIMARY },
             );
             if hovered && click {
                 self.tab = t;
@@ -1987,7 +2039,7 @@ impl Hub {
         if self.btn_styled(
             p,
             90,
-            Rect::new(386.0, 14.0, 38.0, 18.0),
+            Rect::new(386.0, hdr_y, 38.0, hdr_h),
             if admin_on { self.language.text("Admin","管理中") } else { self.language.text("Admin","管理") },
             if admin_on { ButtonStyle::Primary } else { ButtonStyle::Ghost },
             false,
@@ -2003,10 +2055,10 @@ impl Hub {
                 self.password = Some(String::new());
             }
         }
-        if !crate::menu::nav::full_page()&&self.btn_styled(
+        if !full && self.btn_styled(
             p,
             91,
-            Rect::new(427.0, 14.0, 32.0, 18.0),
+            Rect::new(427.0, hdr_y, 32.0, hdr_h),
             self.language.text("Back","返回"),
             ButtonStyle::Ghost,
             false,
@@ -2015,7 +2067,7 @@ impl Hub {
             return None;
         }
 
-        draw_accent_divider(20.0, 36.5, 440.0, with_alpha(GOLD, 0.55));
+        draw_accent_divider(20.0, if full { 39.5 } else { 36.5 }, 440.0, BORDER_SUBTLE);
 
         // Active Tab Content
         let result = match self.tab {
@@ -2113,6 +2165,8 @@ pub fn offline(store: Store) -> Hub {
         queued: None,
         store,
         open: false,
+        pending_dev: false,
+        pending_subtab: None,
         fresh_focus: false,
         names: vec![],
         local_meta: vec![],

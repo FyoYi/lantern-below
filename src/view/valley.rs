@@ -59,31 +59,66 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                 r(u, v + 2., 12., 2., if path { 0x728998 } else { 0x9cbac8 });
                 r(u + 2., v, 9., 2., if path { 0xa7bbc0 } else { 0xdce6df });
             }
-            // Soft pixel-stepped drift transitions wherever snow meets non-snow terrain.
-            let is_snow = |dx: i32, dy: i32| matches!(material(side, p.x + dx, p.y + dy), b'S' | b'P');
-            let edge_col = 0x7c978e;
-            if !is_snow(0, -1) {
-                for i in (0..32).step_by(4) {
-                    let h = if (i + p.x * 3) % 8 == 0 { 3. } else { 1. };
-                    r(i as f32, 0., 4., h, edge_col);
+            // Subtle pixel-dither drift transitions wherever snow meets non-snow terrain.
+            let is_snow = |dx: i32, dy: i32| {
+                let (nx, ny) = (p.x + dx, p.y + dy);
+                if nx < 0 || ny < 0 || nx >= side as i32 || ny >= side as i32 {
+                    return true;
+                }
+                matches!(material(side, nx, ny), b'S' | b'P')
+            };
+            let is_water = |dx: i32, dy: i32| {
+                let (nx, ny) = (p.x + dx, p.y + dy);
+                nx >= 0
+                    && ny >= 0
+                    && nx < side as i32
+                    && ny < side as i32
+                    && matches!(material(side, nx, ny), b'W' | b'~' | b'D')
+            };
+            let frost_mid = 0x94aca9;
+            let grass_edge = 0x627c5e;
+            if !is_snow(0, -1) && !is_water(0, -1) {
+                for i in (0..32).step_by(2) {
+                    let h = ((p.x * 7 + i * 3).rem_euclid(5)) as f32;
+                    if h > 0. {
+                        r(i as f32, 0., 2., h, grass_edge);
+                        if h >= 2. && (i + p.x) % 4 == 0 {
+                            r(i as f32, h, 2., 2., frost_mid);
+                        }
+                    }
                 }
             }
-            if !is_snow(0, 1) {
-                for i in (0..32).step_by(4) {
-                    let h = if (i + p.x * 5) % 8 == 0 { 3. } else { 1. };
-                    r(i as f32, 32. - h, 4., h, edge_col);
+            if !is_snow(0, 1) && !is_water(0, 1) {
+                for i in (0..32).step_by(2) {
+                    let h = ((p.x * 11 + i * 5).rem_euclid(5)) as f32;
+                    if h > 0. {
+                        r(i as f32, 32. - h, 2., h, grass_edge);
+                        if h >= 2. && (i + p.x) % 4 == 0 {
+                            r(i as f32, 30. - h, 2., 2., frost_mid);
+                        }
+                    }
                 }
             }
-            if !is_snow(-1, 0) {
-                for i in (0..32).step_by(4) {
-                    let w = if (i + p.y * 3) % 8 == 0 { 3. } else { 1. };
-                    r(0., i as f32, w, 4., edge_col);
+            if !is_snow(-1, 0) && !is_water(-1, 0) {
+                for i in (0..32).step_by(2) {
+                    let w = ((p.y * 7 + i * 3).rem_euclid(5)) as f32;
+                    if w > 0. {
+                        r(0., i as f32, w, 2., grass_edge);
+                        if w >= 2. && (i + p.y) % 4 == 0 {
+                            r(w, i as f32, 2., 2., frost_mid);
+                        }
+                    }
                 }
             }
-            if !is_snow(1, 0) {
-                for i in (0..32).step_by(4) {
-                    let w = if (i + p.y * 5) % 8 == 0 { 3. } else { 1. };
-                    r(32. - w, i as f32, w, 4., edge_col);
+            if !is_snow(1, 0) && !is_water(1, 0) {
+                for i in (0..32).step_by(2) {
+                    let w = ((p.y * 11 + i * 5).rem_euclid(5)) as f32;
+                    if w > 0. {
+                        r(32. - w, i as f32, w, 2., grass_edge);
+                        if w >= 2. && (i + p.y) % 4 == 0 {
+                            r(30. - w, i as f32, 2., 2., frost_mid);
+                        }
+                    }
                 }
             }
         }
@@ -216,6 +251,28 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
         }
         _ => {
             let sand = matches!(a, b's' | b'r' | b'p');
+            let in_snow = side == 384
+                && matches!(a, b't' | b'l' | b'o' | b'k' | b'#')
+                && (p.y < 74
+                    || [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                        .into_iter()
+                        .any(|(dx, dy)| {
+                            let (nx, ny) = (p.x + dx, p.y + dy);
+                            nx >= 0
+                                && ny >= 0
+                                && nx < side as i32
+                                && ny < side as i32
+                                && matches!(material(side, nx, ny), b'S' | b'P')
+                        }));
+            if in_snow {
+                r(0., 0., 32., 32., 0xb7cfd5);
+                for _ in 0..5 {
+                    let (u, v) = (rand(20), rand(27));
+                    r(u, v + 2., 12., 2., 0x9cbac8);
+                    r(u + 2., v, 9., 2., 0xdce6df);
+                }
+                return;
+            }
             r(
                 0.,
                 0.,
@@ -630,6 +687,8 @@ pub fn canopy(t: IVec2, people: &[Vec2]) {
         })
         .fold(2., f32::min);
     let alpha = crown_alpha(d);
+    let snow = t.y < 74;
+    let faded = alpha < 0.96;
     for layer in 0..(k + 2) {
         let y = crown.y + 18. - layer as f32 * 17.;
         let w = if layer == 0 {
@@ -637,27 +696,44 @@ pub fn canopy(t: IVec2, people: &[Vec2]) {
         } else {
             35. - layer as f32 * 5.
         };
+        let step_w = (w / 4.).ceil();
         for i in -3i32..=3 {
-            let x = crown.x + i as f32 * w / 4.;
-            let v = y + (i * i) as f32 * 1.2 + ((i + t.x + layer).rem_euclid(3) * 3) as f32;
-            for (offset, h, color) in [
-                (4., 21., 0x112f2b),
-                (0., 20., 0x225342),
-                (-2., 11., 0x397351),
-                (-4., 6., if k == 1 { 0x769944 } else { 0x5e925c }),
-                (-6., 3., 0xb1bf61),
-            ] {
-                let mut c = rgb(if t.y < 74 && offset <= -2. {
-                    match offset as i32 {
-                        -6 => 0xf4f4e4,
-                        -4 => 0xbdd8dc,
-                        _ => 0x7196a0,
-                    }
-                } else {
-                    color
-                });
-                c.a = alpha;
-                draw_rectangle(x.floor(), v + offset, (w / 4.).ceil() + 1., h, c);
+            let x = (crown.x + i as f32 * w / 4.).floor();
+            let v = (y + (i * i) as f32 * 1.2 + ((i + t.x + layer).rem_euclid(3) * 3) as f32).floor();
+            // Non-overlapping horizontal/vertical strips prevent alpha compounding into muddy blocks.
+            let body_col = if snow {
+                0x7196a0
+            } else if layer == 0 {
+                0x173a32
+            } else {
+                0x225342
+            };
+            let mid_col = if snow {
+                0xbdd8dc
+            } else if k == 1 {
+                0x5e8a42
+            } else {
+                0x3f7b52
+            };
+            let hi_col = if snow { 0xf4f4e4 } else { 0x9ab35d };
+            let mut body = rgb(body_col);
+            body.a = alpha;
+            let mut mid = rgb(mid_col);
+            mid.a = alpha;
+            let mut hi = rgb(hi_col);
+            hi.a = alpha;
+            if faded {
+                // Crisp flattened canopy bands when semi-transparent.
+                draw_rectangle(x, v - 4., step_w, 4., hi);
+                draw_rectangle(x, v, step_w, 8., mid);
+                draw_rectangle(x, v + 8., step_w, 9., body);
+            } else {
+                let mut shade = rgb(0x112f2b);
+                shade.a = alpha;
+                draw_rectangle(x, v - 6., step_w + 1., 3., hi);
+                draw_rectangle(x, v - 3., step_w + 1., 6., mid);
+                draw_rectangle(x, v + 3., step_w + 1., 14., body);
+                draw_rectangle(x, v + 17., step_w + 1., 5., shade);
             }
         }
     }

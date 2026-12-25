@@ -45,7 +45,7 @@ impl OnlineController {
             312.,
             15.,
             0.64,
-            AQUA,
+            TEXT_SECONDARY,
         );
         let mut button = |x, y, w, text: &str, style, id| {
             let (hit, sfx) = rpg_button(
@@ -140,7 +140,7 @@ impl OnlineController {
             18.,
             226.,
             0.6,
-            AQUA,
+            TEXT_SECONDARY,
         );
         if pages > 1 {
             if button(186., 221., 22., "<", ButtonStyle::Ghost, 9504) {
@@ -257,7 +257,7 @@ impl OnlineController {
             self.pending_code = Some((self.room_code_text.clone(), 5.));
             lan.scan(true);
         }
-        draw_accent_divider(303., 96., 158., HAIRLINE);
+        draw_accent_divider(303., 96., 158., BORDER_SUBTLE);
         label(
             lang.text("Host IPv4 · optional port", "房主地址 · 端口可省略"),
             303.,
@@ -277,7 +277,7 @@ impl OnlineController {
         {
             lan.message = e;
         }
-        draw_accent_divider(303., 176., 158., HAIRLINE);
+        draw_accent_divider(303., 176., 158., BORDER_SUBTLE);
         label(
             lang.text("Trusted private networks only", "仅在可信的私有网络中联机"),
             303.,
