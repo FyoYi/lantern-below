@@ -3542,14 +3542,15 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
     let boost_frac = game.player.inventory.treatment.boost_fraction();
     let has_boost = game.player.inventory.treatment.boost > 0;
 
-    // Classic sleek bottom-left HP bar (104x9, segmented notches, no numeric text inside),
-    // cleanly framed in flat charcoal, with PUBG 4-segment Energy/Boost bar directly below when active.
+    // Exact 1:1 classic bottom-left HP bar (104x9, subtle translucent backing, 0.65px hairline,
+    // classic ivory sheen + white top rim + 70% medical cap notch), with PUBG 4-segment boost bar below when active.
     let bar_x = 14.0;
-    let bar_y = HEIGHT - 22.0;
+    let bar_y = HEIGHT - 20.0;
     let bar_w = 104.0;
     let bar_h = 9.0;
     let burning = game.is_player_burning();
 
+    let soft_line = color_u8!(176, 204, 232, 42);
     let tray_extra_h = if has_boost { 5.0 } else { 0.0 };
     let tray = Rect::new(
         bar_x - 3.0,
@@ -3557,22 +3558,19 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
         bar_w + 6.0,
         bar_h + 6.0 + tray_extra_h,
     );
-    draw_flat_panel(tray, with_alpha(SURFACE_1, 0.90), BORDER_SUBTLE);
+    draw_rectangle(tray.x, tray.y, tray.w, tray.h, color_u8!(11, 17, 27, 172));
+    draw_rectangle_lines(tray.x, tray.y, tray.w, tray.h, 0.65, soft_line);
     if burning {
         let flame = if ((game.time * 12.0) as u32).is_multiple_of(2) {
-            color_u8!(255, 118, 36, 235)
+            color_u8!(255, 118, 36, 225)
         } else {
-            color_u8!(235, 68, 32, 235)
+            color_u8!(235, 68, 32, 225)
         };
-        draw_hairline_rect(
-            Rect::new(bar_x - 1.0, bar_y - 1.0, bar_w + 2.0, bar_h + 2.0),
-            flame,
-        );
+        draw_rectangle_lines(bar_x - 1.5, bar_y - 1.5, bar_w + 3.0, bar_h + 3.0, 0.75, flame);
     }
 
-    let hp_rect = Rect::new(bar_x, bar_y, bar_w, bar_h);
-    rect(bar_x, bar_y, bar_w, bar_h, SURFACE_0);
-    draw_hairline_rect(hp_rect, BORDER_SUBTLE);
+    rect(bar_x, bar_y, bar_w, bar_h, color_u8!(10, 15, 24, 225));
+    draw_rectangle_lines(bar_x, bar_y, bar_w, bar_h, 0.65, soft_line);
 
     if trail > ratio {
         let trail_x = bar_x + (bar_w * ratio).floor();
@@ -3587,23 +3585,34 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
     }
 
     let low = ratio > 0.0 && ratio <= 0.28;
-    let fill_col = if low {
+    let (fill_top, fill_bot) = if low {
         if ((game.time * 8.0) as u32).is_multiple_of(2) {
-            color_u8!(248, 92, 92, 255)
+            (color_u8!(248, 92, 92, 255), color_u8!(196, 48, 52, 255))
         } else {
-            color_u8!(214, 62, 66, 255)
+            (color_u8!(214, 62, 66, 255), color_u8!(164, 34, 40, 255))
         }
     } else {
-        color_u8!(242, 240, 232, 255)
+        (color_u8!(248, 246, 238, 255), color_u8!(204, 214, 220, 255))
     };
     let fill_w = (bar_w * ratio).round().clamp(0.0, bar_w);
     if fill_w > 0.0 {
-        rect(bar_x, bar_y + 1.0, fill_w, bar_h - 2.0, fill_col);
+        let fy0 = bar_y + 1.0;
+        let fy1 = bar_y + bar_h - 1.0;
+        draw_mesh(&Mesh {
+            vertices: vec![
+                Vertex::new(bar_x, fy0, 0.0, 0.0, 0.0, fill_top),
+                Vertex::new(bar_x + fill_w, fy0, 0.0, 1.0, 0.0, fill_top),
+                Vertex::new(bar_x + fill_w, fy1, 0.0, 1.0, 1.0, fill_bot),
+                Vertex::new(bar_x, fy1, 0.0, 0.0, 1.0, fill_bot),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            texture: None,
+        });
         rect(
             bar_x,
             bar_y + 1.0,
             fill_w,
-            1.0,
+            0.8,
             if low {
                 color_u8!(255, 148, 148, 255)
             } else {
@@ -3614,14 +3623,14 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
 
     // Prominent 70% medical healing cap notch (Bandage / First Aid limit) + subtle 25% / 50% ticks.
     let notch70 = bar_x + (bar_w * crate::inventory::Treatment::HEAL_CAP_RATIO).round();
-    rect(notch70, bar_y + 1.0, 1.0, bar_h - 2.0, color_u8!(14, 19, 28, 205));
+    rect(notch70, bar_y + 1.0, 1.0, bar_h - 2.0, color_u8!(14, 19, 28, 195));
     for frac in [0.25f32, 0.50] {
         rect(
             bar_x + (bar_w * frac).round(),
             bar_y + bar_h - 3.0,
             1.0,
             2.0,
-            color_u8!(14, 19, 28, 155),
+            color_u8!(14, 19, 28, 150),
         );
     }
 
@@ -3630,7 +3639,7 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
     if has_boost {
         let boost_y = bar_y + bar_h + 2.0;
         let boost_h = 3.0;
-        rect(bar_x, boost_y, bar_w, boost_h, SURFACE_0);
+        rect(bar_x, boost_y, bar_w, boost_h, color_u8!(10, 15, 24, 220));
         let segs: [(f32, f32, Color); 4] = [
             (0.00, 0.20, color_u8!(230, 180, 80, 255)),
             (0.20, 0.60, color_u8!(242, 164, 56, 255)),
@@ -3655,31 +3664,42 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
                 boost_y,
                 1.0,
                 boost_h,
-                SURFACE_0,
+                color_u8!(10, 15, 24, 235),
             );
         }
     }
 
-    // Armor strip cleanly above HP bar + classic armor vest icon on the right.
+    // Classic armor strip + vest icon (below HP bar when no boost, cleanly above HP bar when boost is active).
     let mut stack_bottom = tray.y - 3.0;
-    let mut right_cursor = tray.right() + 3.0;
+    let mut right_cursor = bar_x + bar_w + 4.0;
     if game.player.armor.is_intact() {
-        let armor_y = tray.y - 4.0;
-        armor_strip(game.player.armor, bar_x, armor_y, bar_w, 2.0);
+        if has_boost {
+            let armor_y = bar_y - 4.0;
+            armor_strip(game.player.armor, bar_x + 1.0, armor_y, bar_w - 2.0, 2.0);
+            stack_bottom = armor_y - 3.0;
+        } else {
+            armor_strip(
+                game.player.armor,
+                bar_x + 1.0,
+                bar_y + bar_h + 2.0,
+                bar_w - 2.0,
+                2.0,
+            );
+        }
         draw_armor_vest_icon(
             vec2(right_cursor, bar_y - 1.0),
             bar_h + 2.0,
             game.player.armor,
         );
         right_cursor += 13.0;
-        stack_bottom = armor_y - 3.0;
     }
 
     // Dynamic vertical oxygen bar: exact same height as HP bar, hidden at 100%, visible when < 100%.
     if game.player.oxygen < 0.999 {
         let o = game.player.oxygen.clamp(0.0, 1.0);
         let ox_rect = Rect::new(right_cursor, bar_y, 4.0, bar_h);
-        draw_flat_panel(ox_rect, SURFACE_0, BORDER_SUBTLE);
+        rect(ox_rect.x, ox_rect.y, ox_rect.w, ox_rect.h, color_u8!(10, 15, 24, 220));
+        draw_rectangle_lines(ox_rect.x, ox_rect.y, ox_rect.w, ox_rect.h, 0.65, soft_line);
         let fill_h = ((ox_rect.h - 2.0) * o).round().clamp(0.0, ox_rect.h - 2.0);
         if fill_h > 0.0 {
             let ox_col = if o < 0.20 {
@@ -3696,6 +3716,8 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language) {
             );
         }
     }
+
+    let hp_rect = Rect::new(bar_x, bar_y, bar_w, bar_h);
 
     // Teammate mini HP bars stacked upward above Player HP bar:
     // Exact proportions: width = 2/5 player bar (40px), height = 1/3 player bar (4px).
