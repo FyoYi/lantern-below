@@ -412,6 +412,50 @@ impl KeyBindings {
     }
 }
 
+/// Fixed-capacity UTF-8 text wrapper so `AppSettings` remains `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FixedText<const N: usize> {
+    len: u8,
+    buf: [u8; N],
+}
+
+impl<const N: usize> Default for FixedText<N> {
+    fn default() -> Self {
+        Self {
+            len: 0,
+            buf: [0; N],
+        }
+    }
+}
+
+impl<const N: usize> FixedText<N> {
+    pub fn as_str(&self) -> &str {
+        let n = usize::from(self.len).min(N);
+        std::str::from_utf8(&self.buf[..n]).unwrap_or("")
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn set(&mut self, value: &str) {
+        self.buf = [0; N];
+        let mut used = 0usize;
+        for ch in value.chars() {
+            if ch.is_control() {
+                continue;
+            }
+            let clen = ch.len_utf8();
+            if used + clen > N || used + clen > usize::from(u8::MAX) {
+                break;
+            }
+            ch.encode_utf8(&mut self.buf[used..used + clen]);
+            used += clen;
+        }
+        self.len = used as u8;
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppSettings {
     pub master_volume: u8,
@@ -423,6 +467,10 @@ pub struct AppSettings {
     pub language: Language,
     pub camera_rotation: bool,
     pub action_queue: bool,
+    pub nickname: FixedText<48>,
+    pub hero_skin: u8,
+    pub last_server_addr: FixedText<64>,
+    pub seen_tips: u16,
     pub keybinds: KeyBindings,
 }
 
@@ -438,6 +486,10 @@ impl Default for AppSettings {
             language: Language::SimplifiedChinese,
             camera_rotation: true,
             action_queue: false,
+            nickname: FixedText::default(),
+            hero_skin: 0,
+            last_server_addr: FixedText::default(),
+            seen_tips: 0,
             keybinds: KeyBindings::default(),
         }
     }
@@ -463,6 +515,7 @@ impl AppSettings {
     pub fn reset_gameplay(&mut self) {
         self.camera_rotation = true;
         self.action_queue = false;
+        self.seen_tips = 0;
     }
 
     pub fn reset_keybinds(&mut self) {
@@ -482,6 +535,13 @@ impl AppSettings {
             self.camera_rotation,
         );
         out.push_str(&format!("action_queue = {}\n", self.action_queue));
+        out.push_str(&format!(
+            "nickname = {}\nhero_skin = {}\nlast_server_addr = {}\nseen_tips = {}\n",
+            self.nickname.as_str(),
+            self.hero_skin,
+            self.last_server_addr.as_str(),
+            self.seen_tips
+        ));
         out.push_str("map_toggle_v22=1\n");
         for action in BindAction::ALL {
             out.push_str(&format!(
@@ -544,6 +604,22 @@ impl AppSettings {
                     };
                 }
                 "action_queue" => settings.action_queue = v.parse().unwrap_or(false),
+                "nickname" => {
+                    settings.nickname.set(v);
+                }
+                "hero_skin" => {
+                    if let Ok(val) = v.parse::<u8>() {
+                        settings.hero_skin = val;
+                    }
+                }
+                "last_server_addr" => {
+                    settings.last_server_addr.set(v);
+                }
+                "seen_tips" => {
+                    if let Ok(val) = v.parse::<u16>() {
+                        settings.seen_tips = val;
+                    }
+                }
                 "camera_rotation" => {
                     if let Ok(val) = v.parse::<bool>() {
                         settings.camera_rotation = val;
@@ -735,8 +811,13 @@ mod tests {
             language: Language::English,
             camera_rotation: false,
             action_queue: true,
+            hero_skin: 2,
+            seen_tips: 0b1011,
             keybinds: KeyBindings::default(),
+            ..AppSettings::default()
         };
+        settings.nickname.set("LanternTester");
+        settings.last_server_addr.set("47.108.134.79:7777");
         let swapped = settings
             .keybinds
             .set_with_swap(BindAction::Jump, InputBind::Key(KeyCode::F));

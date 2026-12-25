@@ -2,9 +2,9 @@ use super::{
     SettingsTab,
     config::{AppSettings, BindAction, InputBind},
     widgets::{
-        ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, ButtonStyle, SEMANTIC_OXYGEN, SURFACE_0,
-        SURFACE_1, SURFACE_2, SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-        UiHoverTracker, UiInput, draw_flat_panel, draw_rpg_panel, draw_scrim, lerp_color,
+        ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, ButtonStyle, MicroIcon, SURFACE_0, SURFACE_1,
+        SURFACE_2, SURFACE_HOVER, TEXT_DISABLED, TEXT_PRIMARY, TEXT_SECONDARY, UiHoverTracker,
+        UiInput, draw_flat_panel, draw_micro_icon, draw_rpg_panel, draw_scrim, lerp_color,
         rpg_button, rpg_cycle, rpg_scrollbar, rpg_slider, rpg_toggle,
     },
 };
@@ -233,7 +233,7 @@ impl SettingsState {
                     "Applies immediately across combat & menus.",
                     "主音量与音效增益实时作用于菜单与战斗音效。",
                 );
-                label(hint, body.x + 14.0, body.bottom() - 22.0, 1.0, TEXT_MUTED);
+                label(hint, body.x + 14.0, body.bottom() - 22.0, 1.0, TEXT_DISABLED);
             }
             SettingsTab::Display => {
                 let r0 = Rect::new(body.x + 14.0, body.y + 16.0, body.w - 28.0, 22.0);
@@ -291,7 +291,7 @@ impl SettingsState {
                     body.x + 14.0,
                     body.bottom() - 22.0,
                     1.0,
-                    TEXT_MUTED,
+                    TEXT_DISABLED,
                 );
             }
             SettingsTab::Language => {
@@ -340,7 +340,7 @@ impl SettingsState {
                     "Switches all menus, tooltips, codex, and HUD labels immediately.",
                     "切换后立即应用于主菜单、设置、武器图鉴与战斗界面文本。",
                 );
-                label(hint, body.x + 14.0, body.bottom() - 28.0, 0.88, TEXT_MUTED);
+                label(hint, body.x + 14.0, body.bottom() - 28.0, 0.88, TEXT_DISABLED);
             }
             SettingsTab::Keybinds => {
                 let visible = (((body.h - 28.0) / 22.0).floor() as usize).max(5);
@@ -413,7 +413,7 @@ impl SettingsState {
                 let dn_r = Rect::new(body.right() - 15.0, body.bottom() - 22.0, 12.0, 13.0);
                 let (u_hit, su) = rpg_button(
                     up_r,
-                    "^",
+                    " ",
                     ButtonStyle::Normal,
                     false,
                     pointer,
@@ -421,15 +421,25 @@ impl SettingsState {
                     hover,
                     260,
                 );
+                draw_micro_icon(
+                    MicroIcon::ChevronUp,
+                    up_r.center(),
+                    if up_r.contains(pointer) { ACCENT_GOLD } else { TEXT_SECONDARY },
+                );
                 let (d_hit, sd) = rpg_button(
                     dn_r,
-                    "v",
+                    " ",
                     ButtonStyle::Normal,
                     false,
                     pointer,
                     row_click,
                     hover,
                     261,
+                );
+                draw_micro_icon(
+                    MicroIcon::ChevronDown,
+                    dn_r.center(),
+                    if dn_r.contains(pointer) { ACCENT_GOLD } else { TEXT_SECONDARY },
                 );
                 out.sfx = out.sfx.or(su).or(sd);
                 if u_hit && self.bind_scroll > 0 {
@@ -441,7 +451,7 @@ impl SettingsState {
 
                 if let Some((msg, until)) = &self.notice {
                     if get_time() < *until {
-                        label(msg, body.x + 8.0, body.bottom() - 15.0, 0.88, SEMANTIC_OXYGEN);
+                        label(msg, body.x + 8.0, body.bottom() - 15.0, 0.88, ACCENT_GOLD);
                     } else {
                         self.notice = None;
                     }
@@ -454,7 +464,7 @@ impl SettingsState {
                         body.x + 8.0,
                         body.bottom() - 15.0,
                         0.88,
-                        TEXT_MUTED,
+                        TEXT_DISABLED,
                     );
                 }
             }
@@ -482,7 +492,7 @@ impl SettingsState {
                     body.x + 14.0,
                     body.y + 48.0,
                     0.88,
-                    TEXT_MUTED,
+                    TEXT_DISABLED,
                 );
 
                 let (changed, sound) = rpg_toggle(
@@ -501,7 +511,7 @@ impl SettingsState {
                     lang.text("Custom keys first · RMB for meds · Clear in bag with Backspace",
                         "自定义键优先 · 背包右键用药 · 背包内退格清空（最多 5 项）")
                 };
-                label(queue_help, r0.x, body.y + 99., 0.80, TEXT_MUTED);
+                label(queue_help, r0.x, body.y + 99., 0.80, TEXT_DISABLED);
                 let dev_r = Rect::new(body.x + 14.0, body.y + 118.0, 148.0, 24.0);
                 if !self.online {
                     out.open_hub = rpg_button(

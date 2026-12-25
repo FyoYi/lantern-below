@@ -63,14 +63,21 @@ impl OnlineController {
             }
             hit
         };
-        if button(
+        let back_rect = Rect::new(10., 9., 60., 18.);
+        let back_hit = button(
             10.,
             9.,
             60.,
-            lang.text("< Lobby", "< 返回大厅"),
+            lang.text("   Lobby", "   返回大厅"),
             ButtonStyle::Ghost,
             9501,
-        ) || esc
+        );
+        draw_micro_icon(
+            MicroIcon::ChevronLeft,
+            vec2(back_rect.x + 8., back_rect.center().y),
+            if back_rect.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY },
+        );
+        if back_hit || esc
         {
             if lan.busy() || self.pending_code.is_some() {
                 self.pending_code = None;
@@ -85,7 +92,7 @@ impl OnlineController {
                 173.,
                 106.,
                 0.8,
-                AQUA,
+                SEMANTIC_OK,
             );
             if button(
                 197.,
@@ -143,7 +150,14 @@ impl OnlineController {
             TEXT_SECONDARY,
         );
         if pages > 1 {
-            if button(186., 221., 22., "<", ButtonStyle::Ghost, 9504) {
+            let prev_r = Rect::new(186., 221., 22., 18.);
+            let prev_hit = button(186., 221., 22., "", ButtonStyle::Ghost, 9504);
+            draw_micro_icon(
+                MicroIcon::ChevronLeft,
+                prev_r.center(),
+                if prev_r.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY },
+            );
+            if prev_hit {
                 lan.page = (lan.page + pages - 1) % pages;
             }
             label(
@@ -153,7 +167,14 @@ impl OnlineController {
                 0.6,
                 IVORY,
             );
-            if button(257., 221., 22., ">", ButtonStyle::Ghost, 9505) {
+            let next_r = Rect::new(257., 221., 22., 18.);
+            let next_hit = button(257., 221., 22., "", ButtonStyle::Ghost, 9505);
+            draw_micro_icon(
+                MicroIcon::ChevronRight,
+                next_r.center(),
+                if next_r.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY },
+            );
+            if next_hit {
                 lan.page = (lan.page + 1) % pages;
             }
         }

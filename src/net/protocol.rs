@@ -324,6 +324,35 @@ pub struct RoomConfig {
     pub map_players: u8,      // desired map size tier (4..32)
 }
 
+impl RoomConfig {
+    /// Both flags true encodes Multiplayer Training Camp (`综合训练基地`) while keeping v24 wire compatibility.
+    pub const fn is_training(self) -> bool {
+        self.survival && self.control_point
+    }
+
+    pub const fn is_survival(self) -> bool {
+        self.survival && !self.control_point
+    }
+
+    pub const fn is_control_point(self) -> bool {
+        !self.survival && self.control_point
+    }
+
+    pub const fn is_tdm(self) -> bool {
+        !self.survival && !self.control_point
+    }
+
+    pub fn training() -> Self {
+        Self {
+            survival: true,
+            control_point: true,
+            fog_of_war: false,
+            team_preset: 0,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for RoomConfig {
     fn default() -> Self {
         Self {

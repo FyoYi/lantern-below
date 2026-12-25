@@ -184,6 +184,68 @@ fn apply_skin(game: &mut Game, skin: hero::HeroSkin) {
     }
 }
 
+fn equip_codex_weapon_for_training(
+    game: &mut Game,
+    kind: WeaponKind,
+    kit: crate::attachments::WeaponAttachments,
+    profiles: &WeaponProfiles,
+) {
+    game.teleport(1);
+    let slot_idx = if crate::grenade::is_sidearm_weapon(kind) {
+        crate::grenade::SLOT_SIDEARM
+    } else {
+        crate::grenade::SLOT_PRIMARY_1
+    };
+    let mut clean_kit = crate::attachments::WeaponAttachments::new();
+    for slot in crate::attachments::AttachmentSlot::ALL {
+        if let Some(att) = kit.get(slot) {
+            let _ = clean_kit.install(att, profiles.attachment_slots(kind));
+        }
+    }
+    game.player.loadout.slots[slot_idx] = Some(crate::grenade::SlotEntry::weapon_with(
+        kind,
+        None,
+        clean_kit,
+    ));
+    game.player.loadout.active = slot_idx;
+    game.player.loadout.thrown = false;
+    game.player.equip_fresh(kind);
+    if let Some(caliber) = crate::ammo::AmmoCaliber::for_weapon(kind) {
+        let fx = clean_kit.effects();
+        match kind {
+            WeaponKind::Shotgun => {
+                let cap = game.player.shotgun.settings.capacity();
+                game.player.shotgun.rounds = cap.saturating_add(fx.extra_rounds(cap));
+            }
+            WeaponKind::Crossbow => {
+                let cap = game.player.crossbow.settings.capacity();
+                game.player.crossbow.rounds = cap.saturating_add(fx.extra_rounds(cap));
+            }
+            _ => {
+                let cap = game.player.carbine.settings.capacity();
+                game.player
+                    .carbine
+                    .set_rounds(cap.saturating_add(fx.extra_rounds(cap)));
+            }
+        }
+        game.player.save_active_ammo();
+        for _ in 0..16 {
+            if game
+                .player
+                .inventory
+                .add_item(crate::inventory::InvItemKind::Ammo {
+                    caliber,
+                    count: caliber.max_stack(),
+                })
+                .is_some()
+            {
+                break;
+            }
+        }
+        game.player.sync_inventory_reserve();
+    }
+}
+
 fn skin_click(skin: hero::HeroSkin, pointer: Vec2) -> Option<hero::HeroSkin> {
     let (_,prev,next) = view::training_skin_picker_rects();
     if prev.contains(pointer) {Some(skin.prev())}
@@ -282,7 +344,7 @@ pub async fn run_client() {
     let mut targets = startup.targets;
     let mut profiles = startup.weapons;
     let mut discovery = None;
-    let mut solo_return = false;
+    let mut return_to_codex_from_training = false;
     let mut editor_return = None;
     let mut rules_return = None;
     let mut training_from_editor = false;
@@ -293,8 +355,26 @@ pub async fn run_client() {
     let mut menu_sys = MenuSystem::new();
     let mut editor = editor::Editor::new();
     let mut screen = AppScreen::MainMenu;
-    let mut selected_player_skin = hero::HeroSkin::Default;
+    let mut selected_player_skin = hero::HeroSkin::ALL
+        .get(usize::from(settings.hero_skin))
+        .copied()
+        .unwrap_or(hero::HeroSkin::Default);
     let mut online = crate::online::OnlineController::new(selected_player_skin);
+    online.apply_persisted_identity(
+        settings.nickname.as_str(),
+        selected_player_skin,
+        settings.last_server_addr.as_str(),
+    );
+    menu_sys.skin = selected_player_skin;
+    menu_sys.nick = if settings.nickname.is_empty() {
+        online.nickname_text.clone()
+    } else {
+        settings.nickname.as_str().to_owned()
+    };
+    menu::widgets::sync_seen_tips_mask(settings.seen_tips);
+    let mut last_saved_skin = settings.hero_skin;
+    let mut last_saved_nick = settings.nickname.as_str().to_owned();
+    let mut last_saved_server = settings.last_server_addr.as_str().to_owned();
 
     let mut session = PlaySession::launch(
         Map::Training,
@@ -388,6 +468,66 @@ pub async fn run_client() {
         }
         // Reset HUD overlay state on non-match screens; Playing / Online match sets live state right before draw_match.
         crate::menu::widgets::set_hud_overlay_state(false, false);
+
+        // Poll contextual tip mask, online match stats, open-character signal & debounced identity persistence.
+        if let Some(mask) = menu::widgets::take_dirty_tips_mask()
+            && settings.seen_tips != mask
+        {
+            settings.seen_tips = mask;
+            let _ = settings.save();
+        }
+        if let Some(rec) = online.take_match_record() {
+            stats.matches_played += 1;
+            stats.skirmish_played += 1;
+            if rec.won {
+                stats.wins += 1;
+            }
+            stats.total_kills += rec.kills;
+            stats.total_deaths += rec.deaths;
+            stats.best_match_damage = stats.best_match_damage.max(rec.damage);
+            let _ = stats.save();
+        }
+        if online.take_open_character() {
+            online.leave_all();
+            selected_player_skin = online.selected_skin;
+            session.game.player_skin = selected_player_skin;
+            menu_sys.skin = selected_player_skin;
+            screen = AppScreen::MainMenu;
+            menu_sys.stack.replace(MenuPage::MainMenu);
+            menu_sys.stack.navigate(MenuPage::Character);
+        }
+        {
+            let cur_skin_u8 = hero::HeroSkin::ALL
+                .iter()
+                .position(|&s| s == selected_player_skin)
+                .unwrap_or(0) as u8;
+            let cur_nick = online.nickname_text.as_str();
+            let cur_srv = online.server_addr_text.as_str();
+            if cur_skin_u8 != last_saved_skin
+                || (!menu_sys.naming && cur_nick != last_saved_nick)
+                || cur_srv != last_saved_server
+            {
+                let mut dirty = false;
+                if cur_skin_u8 != last_saved_skin {
+                    settings.hero_skin = cur_skin_u8;
+                    last_saved_skin = cur_skin_u8;
+                    dirty = true;
+                }
+                if !menu_sys.naming && cur_nick != last_saved_nick {
+                    settings.nickname.set(cur_nick);
+                    last_saved_nick = settings.nickname.as_str().to_owned();
+                    dirty = true;
+                }
+                if cur_srv != last_saved_server {
+                    settings.last_server_addr.set(cur_srv);
+                    last_saved_server = settings.last_server_addr.as_str().to_owned();
+                    dirty = true;
+                }
+                if dirty {
+                    let _ = settings.save();
+                }
+            }
+        }
         if screen==AppScreen::MainMenu && menu_sys.stack.top()==Some(MenuPage::Workshop)&&!menu_sys.stack.has_confirm()&&!hub.open {hub.open=true;}
         if hub.open
             || (screen == AppScreen::MainMenu
@@ -626,6 +766,10 @@ pub async fn run_client() {
                 base_zoom,
                 canvas_center,
             );
+            if selected_player_skin != online.selected_skin {
+                selected_player_skin = online.selected_skin;
+                session.game.player_skin = selected_player_skin;
+            }
             canvas_camera.zoom = base_zoom;
             canvas_camera.target = canvas_center;
             canvas_camera.rotation = 0.;
@@ -692,8 +836,8 @@ pub async fn run_client() {
                 online.leave_all();
                 selected_player_skin = online.selected_skin;
                 session.game.player_skin = selected_player_skin;
+                menu_sys.multi = true;
                 menu_sys.stack.replace(MenuPage::MainMenu);
-                menu_sys.stack.push(MenuPage::Multiplayer);
                 screen = AppScreen::MainMenu;
             }
             present(&canvas_camera, origin, scale, &mut capture, settings.language);
@@ -837,7 +981,7 @@ pub async fn run_client() {
                         menu_sys.stack.clear();
                     }
                     MenuCommand::OpenEditor(opt) => {
-                        solo_return = false;
+                        return_to_codex_from_training = false;
                         loading!("正在准备单人游戏…");
                         editor_return = Some(std::mem::take(&mut menu_sys.stack));
                         if let Some(s) = opt {
@@ -847,7 +991,7 @@ pub async fn run_client() {
                         menu_sys.stack.clear();
                     }
                     MenuCommand::Survival => {
-                        solo_return = true;
+                        return_to_codex_from_training = false;
                         training_from_editor = false;
                         enter_playing(
                             editor::combat::survival::solo(),
@@ -862,7 +1006,7 @@ pub async fn run_client() {
                         );
                     }
                     MenuCommand::StartTraining => {
-                        solo_return = menu_sys.stack.top() == Some(MenuPage::Solo);
+                        return_to_codex_from_training = false;
                         training_from_editor = false;
                         loading!("正在准备训练场…");
                         enter_playing(
@@ -876,6 +1020,26 @@ pub async fn run_client() {
                             &mut menu_sys,
                             &mut stats,
                         );
+                    }
+                    MenuCommand::TestInTraining(kind, kit) => {
+                        training_from_editor = false;
+                        return_to_codex_from_training = true;
+                        loading!("正在准备靶场试射…");
+                        enter_playing(
+                            Map::Training,
+                            tuning,
+                            targets,
+                            &profiles,
+                            &settings.keybinds,
+                            &mut session,
+                            &mut screen,
+                            &mut menu_sys,
+                            &mut stats,
+                        );
+                        equip_codex_weapon_for_training(&mut session.game, kind, kit, &profiles);
+                        session.camera =
+                            MapView::follow(session.game.map, session.game.camera_subject());
+                        game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
                     }
                     MenuCommand::SavePreset(slot) => {
                         let res = editor::preset::save(slot, editor.setup());
@@ -1060,7 +1224,6 @@ pub async fn run_client() {
             {
                 screen = AppScreen::MainMenu;
                 menu_sys.stack.replace(MenuPage::MainMenu);
-                menu_sys.stack.push(MenuPage::Solo);
             } else {
                 screen = AppScreen::Editor;
                 menu_sys.stack.clear();
@@ -1854,6 +2017,7 @@ pub async fn run_client() {
                         stats_dirty = false;
                         let _ = stats.save();
                     }
+                    return_to_codex_from_training = false;
                     screen = AppScreen::Editor;
                     menu_sys.stack.clear();
                 }
@@ -1866,9 +2030,9 @@ pub async fn run_client() {
                     rules_return = None;
                     editor_return = None;
                     menu_sys.stack.replace(MenuPage::MainMenu);
-                    if solo_return {
-                        menu_sys.stack.push(MenuPage::Solo);
-                        solo_return = false;
+                    if return_to_codex_from_training {
+                        return_to_codex_from_training = false;
+                        menu_sys.stack.push(MenuPage::Codex);
                     }
                 }
                 MenuCommand::OpenDevWeapons => {

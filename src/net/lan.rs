@@ -404,9 +404,9 @@ mod browser {
                     a.last = Instant::now();
                     if let Some(c) = c {
                         if let Some(code) = &a.code {
-                            c.join_room(code.clone(), "Guest".into(), a.skin)
+                            c.join_room(code.clone(), if self.nickname.is_empty() { "Guest".into() } else { self.nickname.clone() }, a.skin)
                         } else {
-                            c.create_room("Host".into(), a.skin, RoomConfig::default())
+                            c.create_room(if self.nickname.is_empty() { "Host".into() } else { self.nickname.clone() }, a.skin, RoomConfig::default())
                         }
                     } else {
                         let addr = a.target;

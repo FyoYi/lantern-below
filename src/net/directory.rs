@@ -39,6 +39,20 @@ pub struct Entry {
     pub state: State,
 }
 
+impl Entry {
+    pub const fn is_training(&self) -> bool {
+        self.survival && self.control_point
+    }
+
+    pub const fn is_survival(&self) -> bool {
+        self.survival && !self.control_point
+    }
+
+    pub const fn is_control_point(&self) -> bool {
+        !self.survival && self.control_point
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Batch {
     id: u64,

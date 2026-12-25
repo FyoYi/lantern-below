@@ -192,7 +192,7 @@ pub fn header(page: MenuPage, p: Vec2, lang: Language, click: bool) -> Option<us
         let rect = Rect::new(x, 3., w, 24.);
         let active = tab_pages[i] == page
             || (i == 0 && matches!(page, MenuPage::Solo | MenuPage::Multiplayer))
-            || (i == 3 && matches!(page, MenuPage::Deployments | MenuPage::Stats));
+            || (i == 3 && page == MenuPage::Deployments);
         let over = rect.contains(p);
         if over && !active {
             draw_flat_panel(rect, SURFACE_HOVER, BORDER_SUBTLE);

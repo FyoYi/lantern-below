@@ -144,7 +144,45 @@ pub(super) fn seen(game: &Game, pos: Vec2) -> bool {
 fn mini() -> Rect {
     Rect::new(4., 4., 62., 62.)
 }
-fn plan(game: &Game, map: bool) {
+fn room_name(i: usize, lang: Language) -> &'static str {
+    match lang {
+        Language::English => ["Armory", "Range", "Sound Lab", "Arena", "Gadgets"][i.min(4)],
+        Language::SimplifiedChinese => NAMES[i.min(4)],
+    }
+}
+fn choices_lang(d: &Facility, lang: Language) -> Vec<String> {
+    let e = &d.ear;
+    let en = matches!(lang, Language::English);
+    if !en {
+        return choices(d);
+    }
+    match d.room {
+        0 => vec!["Refill Ammo".into(), "Clear Bag".into(), "Full HP/Armor".into()],
+        1 => vec![
+            format!("Range Vest {}", d.tier),
+            if d.breakable { "Breakable" } else { "Auto-Repair" }.into(),
+            "Reset Stats".into(),
+            "Target Ctrl".into(),
+            format!("< {} px", MARKS[(d.station + MARKS.len() - 1) % MARKS.len()]),
+            format!("{} px >", MARKS[(d.station + 1) % MARKS.len()]),
+        ],
+        2 => vec![
+            ["Walk", "Run", "Land", "Fire/Reload", "Mixed"][e.mode].into(),
+            format!("Sources {}", 1 + e.two as u8),
+            if e.blind { "Blind" } else { "Ripple Hint" }.into(),
+        ],
+        3 => vec![
+            format!("Bots {}", d.count),
+            ["Slow", "Patrol", "Peeks"][d.pace].into(),
+            format!("Armor {}", d.vest),
+            if d.fog { "Fog ON" } else { "Fog OFF" }.into(),
+            if d.steps { "Steps ON" } else { "Steps OFF" }.into(),
+            ["No Fire", "Blanks", "Live"][d.counter].into(),
+        ],
+        _ => vec!["Restore Wood".into()],
+    }
+}
+fn plan(game: &Game, map: bool, lang: Language) {
     let r = if map {
         Rect::new(112., 18., 220., 220.)
     } else {
@@ -245,11 +283,12 @@ fn plan(game: &Game, map: bool) {
     }
     if map {
         for i in 0..5 {
+            let rname = room_name(i, lang);
             let p = r.point() + (nav(i, true).center() - atlas::TRAIN.point()) * scale / 5.
                 - Vec2::Y * 16.;
-            let w = width(NAMES[i], 0.72);
+            let w = width(rname, 0.72);
             rect(p.x - w / 2. - 4., p.y - 7., w + 8., 14., PANEL);
-            label(NAMES[i], p.x - w / 2., p.y - 4., 0.72, COLORS[i]);
+            label(rname, p.x - w / 2., p.y - 4., 0.72, COLORS[i]);
         }
     }
     let p = at(game.player.pos);
@@ -261,53 +300,76 @@ fn plan(game: &Game, map: bool) {
     atlas::marks(b, r.point(), r.w, None);
     if map {
         atlas::clip(None);
-        atlas::legend(112., 5.);
+        atlas::legend(112., 5., lang);
     }
 }
-pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView) {
+pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView, lang: Language) {
     if map {
         rect(0., 0., WIDTH, HEIGHT, color_u8!(10, 14, 20, 238));
-        plan(game, true);
-        label("区域传送", 13., 18., 0.84, ACCENT_GOLD);
+        plan(game, true, lang);
+        label(lang.text("TELEPORT", "区域传送"), 13., 18., 0.84, ACCENT_GOLD);
         for i in 0..5 {
-            chip(nav(i, false), NAMES[i], COLORS[i], p);
+            chip(nav(i, false), room_name(i, lang), COLORS[i], p);
         }
-        label(NAMES[d.room], 344., 18., 0.84, COLORS[d.room]);
-        for (i, s) in choices(d).iter().enumerate() {
+        label(room_name(d.room, lang), 344., 18., 0.84, COLORS[d.room]);
+        for (i, s) in choices_lang(d, lang).iter().enumerate() {
             chip(option(i), s, COLORS[d.room], p);
         }
-        label("训练辅助", 344., 164., 0.78, ACCENT_GOLD);
-        for (i, on, name) in [(6, d.ammo, "无限子弹"), (7, d.throws, "无限投掷物")] {
+        label(lang.text("ASSISTS", "训练辅助"), 344., 164., 0.78, ACCENT_GOLD);
+        for (i, on, name) in [
+            (6, d.ammo, lang.text("Inf Ammo", "无限子弹")),
+            (7, d.throws, lang.text("Inf Throw", "无限投掷物")),
+        ] {
             let r = option(i);
             chip(
                 r,
-                &format!("{}   {}", name, if on { "开" } else { "关" }),
+                &format!(
+                    "{}   {}",
+                    name,
+                    if on {
+                        lang.text("ON", "开")
+                    } else {
+                        lang.text("OFF", "关")
+                    }
+                ),
                 if on { ACCENT_GOLD } else { TEXT_SECONDARY },
                 p,
             );
         }
         if d.room != 0 {
-            center_label("按地图键设置  ·  点击区域直达", 248., 0.72, TEXT_SECONDARY);
+            center_label(
+                lang.text(
+                    "Map key for options  ·  Click zone to teleport",
+                    "按地图键设置  ·  点击区域直达",
+                ),
+                248.,
+                0.72,
+                TEXT_SECONDARY,
+            );
         }
         return;
     }
-    plan(game, false);
-    outlined_label("战术地图", 14., 70., 0.63, IVORY);
+    plan(game, false, lang);
+    outlined_label(lang.text("MAP", "战术地图"), 14., 70., 0.63, IVORY);
     let msg = match d.room {
-        2 if d.feedback > 0. => format!("击杀清点  {:.1}s  连清 {}", d.split, d.clears),
-        3 if d.retreat > 0. => "失血撤退 · 已重置状态".into(),
+        2 if d.feedback > 0. => match lang {
+            Language::English => format!("CLEAR  {:.1}s  STREAK {}", d.split, d.clears),
+            Language::SimplifiedChinese => format!("击杀清点  {:.1}s  连清 {}", d.split, d.clears),
+        },
+        3 if d.retreat > 0. => lang.text("LOW HP RETREAT · RESET", "失血撤退 · 已重置状态").into(),
         1 if d.flight.id != 0
             && (game.player.pos.x - datum().x).abs() < 32.
             && game.player.pos.y - datum().y > 300.
             && (d.flight.pending || d.flight.distance > 250.) =>
         {
             if d.flight.pending {
-                "飞行中".into()
+                lang.text("IN FLIGHT", "飞行中").into()
             } else if d.flight.raw == 0 {
-                format!("未中  {:.0} px", d.flight.distance)
+                format!("{}  {:.0} px", lang.text("MISS", "未中"), d.flight.distance)
             } else {
                 format!(
-                    "命中  {:.0} px   -{:.1}",
+                    "{}  {:.0} px   -{:.1}",
+                    lang.text("HIT", "命中"),
                     d.flight.distance,
                     d.flight.hp as f32 / 100.
                 )

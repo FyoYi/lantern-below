@@ -35,12 +35,12 @@ enum SortMode {
 
 impl SortMode {
     const ALL: [Self; 4] = [Self::Featured, Self::Downloads, Self::Likes, Self::Newest];
-    fn label(self,lang:crate::localization::Language) -> &'static str {
+    fn short_label(self, lang: crate::localization::Language) -> &'static str {
         match self {
-            Self::Featured => lang.text("Featured","综合推荐"),
-            Self::Downloads => lang.text("Popular","最热下载"),
-            Self::Likes => lang.text("Top rated","最多点赞"),
-            Self::Newest => lang.text("Latest","最新发布"),
+            Self::Featured => lang.text("Top", "综合"),
+            Self::Downloads => lang.text("Hot", "最热"),
+            Self::Likes => lang.text("Likes", "高赞"),
+            Self::Newest => lang.text("New", "最新"),
         }
     }
 }
@@ -85,7 +85,8 @@ pub struct Hub {
     admin_password: Option<String>,
     pending_admin_pass: Option<String>,
     notice: String,
-    notice_tone: u8, // 0=info/ivory, 1=ok/aqua, 2=warn/gold, 3=err/coral
+    notice_tone: u8, // 0=info/gold, 1=ok/green, 2=warn/gold, 3=err/red
+    notice_until: Option<std::time::Instant>,
     confirm: bool,
     confirm_admin_delete: Option<u32>,
     cloud: Option<Receiver<ResultMsg>>,
@@ -151,7 +152,7 @@ fn clip_text(s: &str, max_w: f32, scale: f32) -> String {
     out
 }
 
-fn wrap_lines(s: &str, max_w: f32, scale: f32, max_lines: usize) -> Vec<String> {
+fn wrap_lines(s: &str, max_w: f32, scale: f32, max_lines: usize, lang: crate::localization::Language) -> Vec<String> {
     let mut lines = Vec::new();
     let mut cur = String::new();
     for ch in s.chars() {
@@ -181,18 +182,18 @@ fn wrap_lines(s: &str, max_w: f32, scale: f32, max_lines: usize) -> Vec<String> 
         lines.push(cur);
     }
     if lines.is_empty() {
-        lines.push("暂无简介".into());
+        lines.push(lang.text("No description", "暂无简介").into());
     }
     lines
 }
 
 fn diff_color(val: f32, base: f32) -> Color {
     if (val - base).abs() < 0.01 {
-        IVORY
+        TEXT_PRIMARY
     } else if val > base {
-        AQUA
+        SEMANTIC_OK
     } else {
-        CORAL
+        SEMANTIC_DANGER
     }
 }
 
@@ -214,7 +215,7 @@ fn draw_pill(x: f32, y: f32, text_str: &str, fg: Color, bg: Color, border: Color
     w
 }
 
-fn sanitize_profile_name(raw: &str) -> String {
+fn sanitize_profile_name(raw: &str, lang: crate::localization::Language) -> String {
     let clean: String = raw
         .trim()
         .chars()
@@ -223,7 +224,7 @@ fn sanitize_profile_name(raw: &str) -> String {
         .collect();
     let trimmed = clean.trim();
     if trimmed.is_empty() {
-        "商店方案".into()
+        lang.text("Store Profile", "商店方案").into()
     } else {
         trimmed.to_owned()
     }
@@ -256,6 +257,7 @@ impl Hub {
             pending_admin_pass: None,
             notice: String::new(),
             notice_tone: 0,
+            notice_until: None,
             confirm: false,
             confirm_admin_delete: None,
             cloud: Some(job(|| crate::transfer::cloud(Action::Check))),
@@ -277,7 +279,7 @@ impl Hub {
             store_loaded: false,
             patch: true,
             upload_title: String::new(),
-            upload_author: "玩家".into(),
+            upload_author: "Player".into(),
             upload_desc: String::new(),
             upload_field: UploadField::Title,
         }
@@ -308,6 +310,7 @@ impl Hub {
     fn set_notice(&mut self, msg: impl Into<String>, tone: u8) {
         self.notice = msg.into();
         self.notice_tone = tone;
+        self.notice_until = Some(std::time::Instant::now() + std::time::Duration::from_secs_f32(3.4));
     }
 
     fn request_store_list(&mut self) {
@@ -316,7 +319,10 @@ impl Hub {
         }
         self.cloud = Some(job(|| crate::transfer::cloud(Action::WorkshopList)));
         if !self.store_loaded {
-            self.set_notice("正在加载云端配置商店…", 0);
+            self.set_notice(
+                self.language.text("Loading Workshop...", "正在加载云端配置商店…"),
+                0,
+            );
         }
     }
 
@@ -337,7 +343,10 @@ impl Hub {
             self.upload_title = self
                 .store
                 .active()
-                .unwrap_or_else(|| "我的方案".into());
+                .unwrap_or_else(|| self.language.text("My Profile", "我的方案").into());
+        }
+        if self.upload_author == "Player" && self.language == crate::localization::Language::SimplifiedChinese {
+            self.upload_author = "玩家".into();
         }
         if !was_open {
             self.tab = HubTab::Store;
@@ -368,17 +377,17 @@ impl Hub {
         style: ButtonStyle,
         disabled: bool,
     ) -> bool {
-        rpg_button(
+        let (hit, _) = rpg_button(
             r,
             label,
-            style,
-            disabled,
+            if disabled { ButtonStyle::Disabled } else { style },
+            false,
             p,
-            is_mouse_button_pressed(MouseButton::Left),
+            !disabled && is_mouse_button_pressed(MouseButton::Left),
             &mut self.hover,
             i,
-        )
-        .0
+        );
+        !disabled && hit
     }
 
     fn btn(&mut self, p: Vec2, i: u64, x: f32, y: f32, w: f32, label: &str) -> bool {
@@ -397,7 +406,7 @@ impl Hub {
     }
 
     fn unique_name(&self, base_raw: &str) -> io::Result<String> {
-        let base = sanitize_profile_name(base_raw);
+        let base = sanitize_profile_name(base_raw, self.language);
         for i in 0..10000 {
             let suffix = if i == 0 {
                 String::new()
@@ -447,12 +456,12 @@ impl Hub {
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("json"))
         {
-            return Err(io::Error::other("请选择 JSON 文件"));
+            return Err(io::Error::other(self.language.text("Please select a JSON file", "请选择 JSON 文件")));
         }
         if let Some(name) = selected {
             let p = Profile::read(&self.store.path(name)?)?;
             crate::profile::create_unique(&path, &p.package(self.patch))?;
-            self.set_notice("已导出选中的方案", 1);
+            self.set_notice(self.language.text("Exported selected profile", "已导出选中的方案"), 1);
             return Ok(());
         }
         let (p, _, patch) = Profile::read_mode(&path)?;
@@ -465,7 +474,7 @@ impl Hub {
             .take(24)
             .collect();
         let base = if base.trim().is_empty() {
-            "导入方案"
+            self.language.text("Imported Profile", "导入方案")
         } else {
             base.trim()
         };
@@ -495,7 +504,10 @@ impl Hub {
             .clone();
         let result = self.apply_mode(&self.input.clone(), &plan, self.import_patch)?;
         self.importing = None;
-        self.set_notice("已导入并启用配置方案", 1);
+        self.set_notice(
+            self.language.text("Imported and applied profile", "已导入并启用配置方案"),
+            1,
+        );
         self.refresh_local();
         self.input.clear();
         Ok(result)
@@ -559,12 +571,13 @@ impl Hub {
     }
 
     fn failure(&mut self, e: io::Error) {
+        let lang = self.language;
         let msg: String = match e.kind() {
-            io::ErrorKind::AlreadyExists => "名称已存在，请换一个名称".into(),
-            io::ErrorKind::InvalidInput => "名称无效，请使用字母、数字、汉字、空格或 - _".into(),
+            io::ErrorKind::AlreadyExists => lang.text("Name already exists", "名称已存在，请换一个名称").into(),
+            io::ErrorKind::InvalidInput => lang.text("Invalid name (letters, digits, spaces, - _)", "名称无效，请使用字母、数字、汉字、空格或 - _").into(),
             io::ErrorKind::InvalidData => e.to_string(),
-            io::ErrorKind::PermissionDenied => "无权读取文件或写入目录".into(),
-            _ => format!("失败  {e}").chars().take(34).collect(),
+            io::ErrorKind::PermissionDenied => lang.text("Permission denied reading/writing file", "无权读取文件或写入目录").into(),
+            _ => format!("{}  {e}", lang.text("Error", "失败")).chars().take(38).collect(),
         };
         self.set_notice(msg, 3);
     }
@@ -609,7 +622,7 @@ impl Hub {
         let selected = self.names.get(self.index).cloned().unwrap_or_default();
         let mut out = None;
         if matches!(i, 6 | 7) && self.cloud.is_some() {
-            self.set_notice("正在处理云端请求，请稍候", 2);
+            self.set_notice(self.language.text("Sync in progress, please wait", "正在处理云端请求，请稍候"), 2);
             return Ok(None);
         }
         match i {
@@ -631,11 +644,20 @@ impl Hub {
             }
             3 => {
                 if self.store.active().as_ref() == Some(&selected) {
-                    return Err(io::Error::other("请先切换到其他方案再删除"));
+                    return Err(io::Error::other(self.language.text(
+                        "Switch to another profile before deleting",
+                        "请先切换到其他方案再删除",
+                    )));
                 }
                 if !self.confirm {
                     self.confirm = true;
-                    self.set_notice("再次点击「删除」确认移除该本地配置", 2);
+                    self.set_notice(
+                        self.language.text(
+                            "Click Delete again to confirm removal",
+                            "再次点击「删除」确认移除该本地配置",
+                        ),
+                        2,
+                    );
                     return Ok(None);
                 }
                 std::fs::remove_file(self.store.path(&selected)?)?;
@@ -655,7 +677,7 @@ impl Hub {
             }
             6 => {
                 self.cloud = Some(job(|| crate::transfer::cloud(Action::Pull)));
-                self.set_notice("正在拉取官方配置…", 0);
+                self.set_notice(self.language.text("Pulling official profile...", "正在拉取官方配置…"), 0);
                 return Ok(None);
             }
             7 => {
@@ -668,7 +690,7 @@ impl Hub {
             }
             _ => {}
         }
-        self.set_notice("操作完成", 1);
+        self.set_notice(self.language.text("Done", "操作完成"), 1);
         self.refresh_local();
         self.input.clear();
         self.confirm = false;
@@ -703,10 +725,16 @@ impl Hub {
                     match self.apply_new(&name, &v) {
                         Ok(v) => {
                             self.pending = Some(v);
-                            self.set_notice("已下载并启用最新官方配置", 1);
+                            self.set_notice(
+                                self.language.text("Applied latest official profile", "已下载并启用最新官方配置"),
+                                1,
+                            );
                             self.refresh_local();
                         }
-                        Err(_) => self.set_notice("保存官方方案失败", 3),
+                        Err(_) => self.set_notice(
+                            self.language.text("Failed to save official profile", "保存官方方案失败"),
+                            3,
+                        ),
                     }
                 }
                 ResultMsg::WorkshopEntries(entries) => {
@@ -719,14 +747,28 @@ impl Hub {
                     {
                         self.selected_entry = sorted.first().map(|e| e.id);
                     }
-                    if self.notice.contains("加载") || self.notice.contains("刷新") {
-                        self.set_notice(format!("商店已同步 · 共 {} 个云端配置", self.entries.len()), 1);
+                    if self.notice.contains("加载")
+                        || self.notice.contains("刷新")
+                        || self.notice.contains("Loading")
+                        || self.notice.contains("Refreshing")
+                    {
+                        let msg = if self.language == crate::localization::Language::English {
+                            format!("Synced · {} cloud profiles", self.entries.len())
+                        } else {
+                            format!("商店已同步 · 共 {} 个云端配置", self.entries.len())
+                        };
+                        self.set_notice(msg, 1);
                     }
                 }
                 ResultMsg::WorkshopUploaded { id, crc } => {
                     self.selected_entry = Some(id);
                     self.tab = HubTab::Store;
-                    self.set_notice(format!("上传成功 · CRC {:08X}，已上架开源商店", crc), 1);
+                    let msg = if self.language == crate::localization::Language::English {
+                        format!("Uploaded · CRC {:08X}", crc)
+                    } else {
+                        format!("上传成功 · CRC {:08X}，已上架开源商店", crc)
+                    };
+                    self.set_notice(msg, 1);
                     self.request_store_list();
                 }
                 ResultMsg::WorkshopDownloaded {
@@ -749,12 +791,22 @@ impl Hub {
                         Ok(Some(v)) => {
                             self.pending = Some(v);
                             self.refresh_local();
-                            self.set_notice(format!("已下载并启用「{name}」"), 1);
+                            let msg = if self.language == crate::localization::Language::English {
+                                format!("Downloaded & applied \"{name}\"")
+                            } else {
+                                format!("已下载并启用「{name}」")
+                            };
+                            self.set_notice(msg, 1);
                             self.request_store_list();
                         }
                         Ok(None) => {
                             self.refresh_local();
-                            self.set_notice(format!("已保存到本地配置「{name}」"), 1);
+                            let msg = if self.language == crate::localization::Language::English {
+                                format!("Saved \"{name}\" locally")
+                            } else {
+                                format!("已保存到本地配置「{name}」")
+                            };
+                            self.set_notice(msg, 1);
                             self.request_store_list();
                         }
                         Err(e) => self.failure(e),
@@ -765,13 +817,16 @@ impl Hub {
                     if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
                         entry.likes = likes;
                     }
-                    self.set_notice("点赞成功", 1);
+                    self.set_notice(self.language.text("Liked", "点赞成功"), 1);
                 }
                 ResultMsg::AdminAuthed => {
                     if let Some(pass) = self.pending_admin_pass.take() {
                         self.admin_password = Some(pass);
                     }
-                    self.set_notice("作者管理模式已解锁（可设为官方或删除配置）", 2);
+                    self.set_notice(
+                        self.language.text("Admin mode unlocked", "作者管理模式已解锁（可设为官方或删除配置）"),
+                        2,
+                    );
                 }
                 ResultMsg::AdminDone(msg) => {
                     self.confirm_admin_delete = None;
@@ -781,25 +836,37 @@ impl Hub {
                 ResultMsg::Limited(until) => {
                     self.pending_admin_pass = None;
                     self.retry_at = Some(until);
-                    self.set_notice("发布过于频繁", 2);
+                    self.set_notice(self.language.text("Rate limited, wait a moment", "发布过于频繁"), 2);
                 }
                 ResultMsg::Rejected => {
                     self.pending_admin_pass = None;
-                    self.set_notice("操作未通过，请检查密码、字段格式或服务端权限", 3);
+                    self.set_notice(
+                        self.language.text("Request rejected; check password or permissions", "操作未通过，请检查密码、字段格式或服务端权限"),
+                        3,
+                    );
                 }
                 ResultMsg::Busy => {
                     self.pending_admin_pass = None;
-                    self.set_notice("服务器繁忙或商店已达上限，请稍后重试", 2);
+                    self.set_notice(
+                        self.language.text("Server busy or store full", "服务器繁忙或商店已达上限，请稍后重试"),
+                        2,
+                    );
                 }
                 ResultMsg::Published => {
                     self.tab = HubTab::Store;
-                    self.set_notice("官方配置发布成功，已同步推送给所有玩家", 1);
+                    self.set_notice(
+                        self.language.text("Official profile published", "官方配置发布成功，已同步推送给所有玩家"),
+                        1,
+                    );
                     self.request_store_list();
                 }
                 ResultMsg::Failed => {
                     self.pending_admin_pass = None;
                     if self.open {
-                        self.set_notice("云端无响应，请检查网络或服务器状态", 3);
+                        self.set_notice(
+                            self.language.text("No response from server", "云端无响应，请检查网络或服务器状态"),
+                            3,
+                        );
                     }
                 }
             }
@@ -830,11 +897,6 @@ impl Hub {
                     menu.stack.push(MenuPage::Deployments);
                 }
                 2 => {
-                    self.open = false;
-                    menu.stack.pop();
-                    menu.stack.push(MenuPage::Stats);
-                }
-                3 => {
                     self.open = false;
                     self.pending_dev = true;
                 }
@@ -913,64 +975,94 @@ impl Hub {
     }
 
     fn draw_store_tab(&mut self, p: Vec2, profile: &Profile) -> Option<Profile> {
+        let full = crate::menu::nav::full_page();
         let click = is_mouse_button_pressed(MouseButton::Left);
         let base_stats = profile.stats();
 
-        // Sort & refresh toolbar (y = 42..58)
-        let mut sx = 22.0;
-        for (idx, mode) in SortMode::ALL.into_iter().enumerate() {
-            let active = self.sort == mode;
-            let bw = 54.0;
-            let r = Rect::new(sx, 42.0, bw, 15.0);
-            let hovered = r.contains(p);
-            let bg = if active {
-                with_alpha(GOLD, 0.22)
-            } else if hovered {
-                with_alpha(IVORY, 0.10)
-            } else {
-                WELL_BG
-            };
-            draw_rectangle(r.x, r.y, r.w, r.h, bg);
-            draw_hairline_rect(r, if active { GOLD } else { BORDER_DIM });
-            let tw = text_width(mode.label(self.language), 0.58);
-            text_c(
-                mode.label(self.language),
-                r.x + (r.w - tw) * 0.5,
-                r.y + 3.0,
-                0.58,
-                if active { GOLD } else { IVORY },
-            );
-            if hovered && click {
-                self.sort = mode;
-                self.store_scroll = 0;
+        if !full {
+            // Popup mode keeps its compact sort & refresh strip directly above list.
+            let mut sx = 22.0;
+            for mode in SortMode::ALL {
+                let active = self.sort == mode;
+                let bw = 54.0;
+                let r = Rect::new(sx, 42.0, bw, 15.0);
+                let hovered = r.contains(p);
+                draw_flat_panel(
+                    r,
+                    if active {
+                        SURFACE_2
+                    } else if hovered {
+                        SURFACE_HOVER
+                    } else {
+                        SURFACE_0
+                    },
+                    if active {
+                        ACCENT_GOLD
+                    } else if hovered {
+                        BORDER_ACTIVE
+                    } else {
+                        BORDER_SUBTLE
+                    },
+                );
+                let lbl = mode.short_label(self.language);
+                let tw = text_width(lbl, 0.58);
+                text_c(
+                    lbl,
+                    r.x + (r.w - tw) * 0.5,
+                    r.y + 3.0,
+                    0.58,
+                    if active { TEXT_PRIMARY } else { TEXT_SECONDARY },
+                );
+                if hovered && click {
+                    self.sort = mode;
+                    self.store_scroll = 0;
+                }
+                sx += bw + 4.0;
             }
-            sx += bw + 4.0;
-            let _ = idx;
+            let count_lbl = format!("{} {}", self.entries.len(), self.language.text("items", "个"));
+            text_c(&count_lbl, 344.0, 45.0, 0.58, TEXT_MUTED);
+            if self.btn_styled(
+                p,
+                101,
+                Rect::new(398.0, 41.0, 60.0, 17.0),
+                if self.cloud.is_some() {
+                    self.language.text("Syncing", "同步中")
+                } else {
+                    self.language.text("Refresh", "刷新商店")
+                },
+                ButtonStyle::Normal,
+                self.cloud.is_some(),
+            ) {
+                self.set_notice(self.language.text("Refreshing Workshop...", "正在刷新云端商店…"), 0);
+                self.request_store_list();
+            }
         }
 
-        let count_lbl = format!("{} {}",self.entries.len(),self.language.text("items","个"));
-        text_c(&count_lbl, 344.0, 45.0, 0.58, MUTED);
-        if self.btn_styled(
-            p,
-            101,
-            Rect::new(398.0, 41.0, 60.0, 17.0),
-            if self.cloud.is_some() { self.language.text("Syncing","同步中") } else { self.language.text("Refresh","刷新商店") },
-            ButtonStyle::Ghost,
-            self.cloud.is_some(),
-        ) {
-            self.set_notice("正在刷新云端商店…", 0);
-            self.request_store_list();
-        }
-
-        // Left list + Right inspector
-        let list_rect = Rect::new(22.0, 62.0, 250.0, 172.0);
-        let detail_rect = Rect::new(278.0, 62.0, 180.0, 172.0);
+        // Left list + Right inspector (lifted in full-page mode for 5 visible cards!)
+        let list_rect = if full {
+            Rect::new(12.0, 44.0, 266.0, 198.0)
+        } else {
+            Rect::new(22.0, 62.0, 250.0, 172.0)
+        };
+        let detail_rect = if full {
+            Rect::new(284.0, 44.0, 184.0, 198.0)
+        } else {
+            Rect::new(278.0, 62.0, 180.0, 172.0)
+        };
 
         draw_flat_panel(list_rect, SURFACE_0, BORDER_SUBTLE);
         draw_flat_panel(detail_rect, SURFACE_1, BORDER_SUBTLE);
 
         let sorted = self.sorted_entries();
-        let visible_cards = 4usize;
+        // P0 Fix #3: resolve default selection BEFORE drawing the card loop so item #1 highlights on frame 1!
+        if self
+            .selected_entry
+            .is_none_or(|sel| !sorted.iter().any(|e| e.id == sel))
+        {
+            self.selected_entry = sorted.first().map(|e| e.id);
+        }
+
+        let visible_cards = if full { 5usize } else { 4usize };
         if list_rect.contains(p) {
             let wheel = mouse_wheel().1;
             if wheel.abs() > 0.01 {
@@ -994,19 +1086,21 @@ impl Hub {
                 list_rect.x + (list_rect.w - mw) * 0.5,
                 list_rect.y + 58.0,
                 0.66,
-                MUTED,
+                TEXT_MUTED,
             );
+            let sub_empty = self.language.text("Share the first profile", "成为第一个分享玩法配置的作者吧！");
+            let sw = text_width(sub_empty, 0.58);
             text_c(
-                self.language.text("Share the first profile","成为第一个分享玩法配置的作者吧！"),
-                list_rect.x + 42.0,
+                sub_empty,
+                list_rect.x + (list_rect.w - sw) * 0.5,
                 list_rect.y + 78.0,
                 0.58,
-                with_alpha(IVORY, 0.72),
+                TEXT_SECONDARY,
             );
             if self.btn_styled(
                 p,
                 102,
-                Rect::new(list_rect.x + 65.0, list_rect.y + 104.0, 120.0, 20.0),
+                Rect::new(list_rect.x + (list_rect.w - 120.0) * 0.5, list_rect.y + 104.0, 120.0, 20.0),
                 self.language.text("Upload mine","去上传我的配置"),
                 ButtonStyle::Primary,
                 false,
@@ -1020,8 +1114,8 @@ impl Hub {
             } else {
                 list_rect.w - 8.0
             };
-            let card_h = 39.0;
-            let gap = 3.5;
+            let card_h = if full { 35.0 } else { 39.0 };
+            let gap = if full { 3.5 } else { 3.5 };
             for (slot, entry) in sorted
                 .iter()
                 .skip(self.store_scroll)
@@ -1141,7 +1235,7 @@ impl Hub {
                 text_c(
                     &clip_text(&quick, card.w - 14.0, 0.52),
                     card.x + 7.0,
-                    card.y + 27.5,
+                    card.y + if full { 25.0 } else { 27.5 },
                     0.52,
                     with_alpha(IVORY, 0.78),
                 );
@@ -1206,28 +1300,32 @@ impl Hub {
             );
 
             // Description well
-            let desc_box = Rect::new(ix, detail_rect.y + 29.0, iw, 25.0);
+            let desc_box = Rect::new(ix, detail_rect.y + 29.0, iw, if full { 30.0 } else { 25.0 });
             draw_flat_panel(desc_box, SURFACE_0, BORDER_SUBTLE);
-            for (li, line) in wrap_lines(&entry.desc, iw - 8.0, 0.54, 2).iter().enumerate() {
-                text_c(line, ix + 4.0, desc_box.y + 2.0 + li as f32 * 10.5, 0.54, TEXT_PRIMARY);
+            for (li, line) in wrap_lines(&entry.desc, iw - 8.0, 0.54, 2, self.language).iter().enumerate() {
+                text_c(line, ix + 4.0, desc_box.y + 3.0 + li as f32 * 11.5, 0.54, TEXT_PRIMARY);
             }
 
             // Core stats comparison grid
-            self.draw_stat_grid(ix, detail_rect.y + 57.0, iw, &entry.stats, &base_stats);
+            let grid_y = desc_box.bottom() + 4.0;
+            self.draw_stat_grid(ix, grid_y, iw, &entry.stats, &base_stats);
 
             let busy = self.cloud.is_some();
-            let y_cta = detail_rect.y + 122.0;
+            let y_cta = grid_y + 67.0;
 
             if self.btn_styled(
                 p,
                 110,
-                Rect::new(ix, y_cta, iw, 17.0),
+                Rect::new(ix, y_cta, iw, 19.0),
                 self.language.text("Download and use","下载并立即启用"),
                 ButtonStyle::Hero,
                 busy,
             ) {
                 if entry.schema > crate::profile::CURRENT_SCHEMA {
-                    self.set_notice("该配置需要更高版本游戏才可使用", 3);
+                    self.set_notice(
+                        self.language.text("Requires newer game version", "该配置需要更高版本游戏才可使用"),
+                        3,
+                    );
                     return None;
                 }
                 let id = entry.id;
@@ -1239,21 +1337,27 @@ impl Hub {
                         apply: true,
                     })
                 }));
-                self.set_notice("正在下载并部署配置…", 0);
+                self.set_notice(
+                    self.language.text("Downloading and applying profile...", "正在下载并部署配置…"),
+                    0,
+                );
             }
 
             let half = (iw - 4.0) * 0.5;
-            let y_row2 = y_cta + 19.0;
+            let y_row2 = y_cta + 22.0;
             if self.btn_styled(
                 p,
                 111,
-                Rect::new(ix, y_row2, half, 16.0),
+                Rect::new(ix, y_row2, half, 17.0),
                 self.language.text("Save locally","仅保存本地"),
                 ButtonStyle::Ghost,
                 busy,
             ) {
                 if entry.schema > crate::profile::CURRENT_SCHEMA {
-                    self.set_notice("该配置需要更高版本游戏才可使用", 3);
+                    self.set_notice(
+                        self.language.text("Requires newer game version", "该配置需要更高版本游戏才可使用"),
+                        3,
+                    );
                     return None;
                 }
                 let id = entry.id;
@@ -1265,7 +1369,10 @@ impl Hub {
                         apply: false,
                     })
                 }));
-                self.set_notice("正在下载到本地配置库…", 0);
+                self.set_notice(
+                    self.language.text("Saving profile locally...", "正在下载到本地配置库…"),
+                    0,
+                );
             }
             let liked = self.liked_ids.contains(&entry.id);
             let like_lbl = if liked {
@@ -1276,7 +1383,7 @@ impl Hub {
             if self.btn_styled(
                 p,
                 112,
-                Rect::new(ix + half + 4.0, y_row2, half, 16.0),
+                Rect::new(ix + half + 4.0, y_row2, half, 17.0),
                 &like_lbl,
                 ButtonStyle::Ghost,
                 busy || liked,
@@ -1304,26 +1411,23 @@ impl Hub {
             text_c(
                 &clip_text(&footer_meta, iw, 0.48),
                 ix,
-                detail_rect.y + 160.5,
+                detail_rect.bottom() - 10.5,
                 0.48,
                 TEXT_MUTED,
             );
 
-            // Author Admin Bar (shown right in header/bottom when unlocked)
+            // Author Admin Bar (shown cleanly along bottom strip when unlocked)
             if let Some(admin_pass) = self.admin_password.clone() {
-                let y_adm = detail_rect.bottom() - 18.0;
-                // Re-place compactly if needed: shift y_cta up slightly when admin is active
-                let _ = y_adm;
-                let admin_bar = Rect::new(22.0, 236.0, 436.0, 18.0);
-                draw_rectangle(admin_bar.x, admin_bar.y, admin_bar.w, admin_bar.h, color_u8!(38, 28, 16, 235));
-                draw_hairline_rect(admin_bar, with_alpha(GOLD, 0.75));
-                text_c(
-                    &format!("作者管理 · 选中「{}」", clip_text(&entry.title, 150.0, 0.56)),
-                    admin_bar.x + 6.0,
-                    admin_bar.y + 4.0,
-                    0.56,
-                    GOLD,
-                );
+                let bar_x = if full { 12.0 } else { 22.0 };
+                let bar_w = if full { 456.0 } else { 436.0 };
+                let admin_bar = Rect::new(bar_x, 245.0, bar_w, 18.0);
+                draw_flat_panel(admin_bar, SURFACE_2, with_alpha(ACCENT_GOLD, 0.78));
+                let adm_lbl = if self.language == crate::localization::Language::English {
+                    format!("Admin · \"{}\"", clip_text(&entry.title, 150.0, 0.56))
+                } else {
+                    format!("作者管理 · 选中「{}」", clip_text(&entry.title, 150.0, 0.56))
+                };
+                text_c(&adm_lbl, admin_bar.x + 6.0, admin_bar.y + 4.0, 0.56, ACCENT_GOLD);
                 if self.btn_styled(
                     p,
                     120,
@@ -1340,7 +1444,7 @@ impl Hub {
                             password: pass,
                         })
                     }));
-                    self.set_notice("正在设为官方配置…", 2);
+                    self.set_notice(self.language.text("Promoting to official...", "正在设为官方配置…"), 2);
                 }
                 let confirming = self.confirm_admin_delete == Some(entry.id);
                 if self.btn_styled(
@@ -1353,7 +1457,10 @@ impl Hub {
                 ) {
                     if !confirming {
                         self.confirm_admin_delete = Some(entry.id);
-                        self.set_notice("再次点击「确认删除」从云端移除该配置", 2);
+                        self.set_notice(
+                            self.language.text("Click Confirm to remove from Workshop", "再次点击「确认删除」从云端移除该配置"),
+                            2,
+                        );
                     } else {
                         let id = entry.id;
                         let pass = admin_pass;
@@ -1363,7 +1470,7 @@ impl Hub {
                                 password: pass,
                             })
                         }));
-                        self.set_notice("正在删除云端配置…", 2);
+                        self.set_notice(self.language.text("Deleting cloud profile...", "正在删除云端配置…"), 2);
                     }
                 }
             }
@@ -1383,12 +1490,21 @@ impl Hub {
     }
 
     fn draw_local_tab(&mut self, p: Vec2, profile: &Profile) -> Option<Profile> {
+        let full = crate::menu::nav::full_page();
         let click = is_mouse_button_pressed(MouseButton::Left);
         let active_name = self.store.active().unwrap_or_default();
         let base_stats = profile.stats();
 
-        let list_rect = Rect::new(22.0, 44.0, 212.0, 190.0);
-        let panel_rect = Rect::new(240.0, 44.0, 218.0, 190.0);
+        let list_rect = if full {
+            Rect::new(12.0, 44.0, 224.0, 198.0)
+        } else {
+            Rect::new(22.0, 44.0, 212.0, 190.0)
+        };
+        let panel_rect = if full {
+            Rect::new(242.0, 44.0, 226.0, 198.0)
+        } else {
+            Rect::new(240.0, 44.0, 218.0, 190.0)
+        };
         draw_flat_panel(list_rect, SURFACE_0, BORDER_SUBTLE);
         draw_flat_panel(panel_rect, SURFACE_1, BORDER_SUBTLE);
 
@@ -1525,7 +1641,7 @@ impl Hub {
         let row3_y = row2_y + 21.0;
 
         for (col, (act_i, lbl, style)) in [
-            (0usize, self.language.text("Use","切换启用"), ButtonStyle::Primary),
+            (0usize, self.language.text("Use","切换启用"), ButtonStyle::Hero),
             (1, self.language.text("Save as","另存为"), ButtonStyle::Ghost),
             (2, self.language.text("Rename","重命名"), ButtonStyle::Ghost),
         ]
@@ -1584,13 +1700,13 @@ impl Hub {
             220,
             Rect::new(ix, row3_y, iw * 0.36, 18.0),
             self.language.text("Share","上传分享"),
-            ButtonStyle::Ghost,
+            ButtonStyle::Normal,
             false,
         ) {
             self.upload_title = self
                 .store
                 .active()
-                .unwrap_or_else(|| "我的方案".into());
+                .unwrap_or_else(|| self.language.text("My Profile", "我的方案").into());
             self.tab = HubTab::Upload;
             self.fresh_focus = true;
         }
@@ -1598,25 +1714,55 @@ impl Hub {
     }
 
     fn mode_button(&mut self, p: Vec2, r: Rect) {
-        if self.btn_styled(
-            p,
-            799,
-            r,
-            if self.patch {
-                self.language.text("Patch (default)","差异补丁包（推荐）")
-            } else {
-                self.language.text("Snapshot","完整快照包")
-            },
-            ButtonStyle::Ghost,
-            false,
-        ) {
+        let hovered = r.contains(p);
+        let clicked = hovered && is_mouse_button_pressed(MouseButton::Left);
+        if clicked {
             self.patch = !self.patch;
         }
+        draw_flat_panel(
+            r,
+            if hovered { SURFACE_HOVER } else { SURFACE_2 },
+            if self.patch {
+                with_alpha(ACCENT_GOLD, 0.72)
+            } else if hovered {
+                BORDER_ACTIVE
+            } else {
+                BORDER_SUBTLE
+            },
+        );
+        // Crisp square status toggle indicator (ACCENT_GOLD when ON, TEXT_DISABLED when OFF)
+        let sq = Rect::new(r.x + 5.0, (r.center().y - 3.5).round(), 7.0, 7.0);
+        draw_flat_panel(sq, SURFACE_0, if self.patch { ACCENT_GOLD } else { BORDER_SUBTLE });
+        if self.patch {
+            draw_rectangle(sq.x + 2.0, sq.y + 2.0, 3.0, 3.0, ACCENT_GOLD);
+        }
+        let lbl = if self.patch {
+            self.language.text("Patch (default)", "差异补丁包（推荐）")
+        } else {
+            self.language.text("Snapshot", "完整快照包")
+        };
+        let sc = ((r.w - 19.0) / text_width(lbl, 1.0).max(1.0)).min(0.60);
+        text_c(
+            lbl,
+            sq.right() + 5.0,
+            (r.center().y - 4.5 * sc / 0.60).round(),
+            sc,
+            if self.patch { TEXT_PRIMARY } else { TEXT_SECONDARY },
+        );
     }
     fn draw_upload_tab(&mut self, p: Vec2, profile: &Profile) -> Option<Profile> {
+        let full = crate::menu::nav::full_page();
         let click = is_mouse_button_pressed(MouseButton::Left);
-        let form_rect = Rect::new(22.0, 44.0, 250.0, 190.0);
-        let prev_rect = Rect::new(278.0, 44.0, 180.0, 190.0);
+        let form_rect = if full {
+            Rect::new(12.0, 44.0, 266.0, 198.0)
+        } else {
+            Rect::new(22.0, 44.0, 250.0, 190.0)
+        };
+        let prev_rect = if full {
+            Rect::new(284.0, 44.0, 184.0, 198.0)
+        } else {
+            Rect::new(278.0, 44.0, 180.0, 190.0)
+        };
         draw_flat_panel(form_rect, SURFACE_1, BORDER_SUBTLE);
         draw_flat_panel(prev_rect, SURFACE_1, BORDER_SUBTLE);
 
@@ -1654,7 +1800,7 @@ impl Hub {
             };
             let color = if val.is_empty() && !focused { MUTED } else { IVORY };
             if h > 22.0 {
-                for (li, line) in wrap_lines(&display, fw - 10.0, 0.58, 2).iter().enumerate() {
+                for (li, line) in wrap_lines(&display, fw - 10.0, 0.58, 2, self.language).iter().enumerate() {
                     text_c(line, r.x + 5.0, r.y + 3.5 + li as f32 * 12.5, 0.58, color);
                 }
             } else {
@@ -1674,9 +1820,9 @@ impl Hub {
             busy,
         ) {
             if self.upload_title.trim().is_empty() {
-                self.set_notice("请先填写配置标题", 2);
+                self.set_notice(self.language.text("Please enter a title first", "请先填写配置标题"), 2);
             } else if self.retry_at.is_some_and(|t| t > std::time::Instant::now()) {
-                self.set_notice("上传过于频繁，请稍候再试", 2);
+                self.set_notice(self.language.text("Rate limited, wait a moment", "上传过于频繁，请稍候再试"), 2);
             } else {
                 let meta = UploadMeta {
                     is_patch: self.patch,
@@ -1688,7 +1834,7 @@ impl Hub {
                 self.cloud = Some(job(move || {
                     crate::transfer::cloud(Action::WorkshopUpload(prof, meta))
                 }));
-                self.set_notice("正在上传到开源商店…", 0);
+                self.set_notice(self.language.text("Uploading to Workshop...", "正在上传到开源商店…"), 0);
             }
         }
         if self.btn_styled(
@@ -1700,12 +1846,12 @@ impl Hub {
             busy,
         ) {
             if self.retry_at.is_some_and(|t| t > std::time::Instant::now()) {
-                self.set_notice("发布过于频繁，请稍候再试", 2);
+                self.set_notice(self.language.text("Rate limited, wait a moment", "发布过于频繁，请稍候再试"), 2);
             } else if let Some(pass) = self.admin_password.clone() {
                 let meta = UploadMeta {
                     is_patch: false,
                     title: if self.upload_title.trim().is_empty() {
-                        format!("官方方案 {:08X}", profile.crc())
+                        format!("Official {:08X}", profile.crc())
                     } else {
                         self.upload_title.clone()
                     },
@@ -1720,7 +1866,7 @@ impl Hub {
                 self.cloud = Some(job(move || {
                     crate::transfer::cloud(Action::PublishWithMeta(prof, pass, meta))
                 }));
-                self.set_notice("正在发布官方配置…", 2);
+                self.set_notice(self.language.text("Publishing official profile...", "正在发布官方配置…"), 2);
             } else {
                 self.password_purpose = PasswordPurpose::PublishOfficial;
                 self.password = Some(String::new());
@@ -1731,23 +1877,24 @@ impl Hub {
         let px = prev_rect.x + 8.0;
         let pw = prev_rect.w - 16.0;
         let stats = profile.stats();
-        text_c(self.language.text("Preview","商店卡片实时预览"), px, prev_rect.y + 8.0, 0.64, AQUA);
+        text_c(self.language.text("Preview","商店卡片实时预览"), px, prev_rect.y + 8.0, 0.64, ACCENT_GOLD);
         text_c(
             &format!(
-                "当前生效: {}",
+                "{}: {}",
+                self.language.text("Active", "当前生效"),
                 clip_text(display_profile(&self.store.active().unwrap_or_default(),self.language), pw - 48.0, 0.56)
             ),
             px,
             prev_rect.y + 24.0,
             0.56,
-            IVORY,
+            TEXT_PRIMARY,
         );
         text_c(
-            &format!("CRC32 校验号: {:08X}", profile.crc()),
+            &format!("CRC32: {:08X}", profile.crc()),
             px,
             prev_rect.y + 37.0,
-            0.56,
-            GOLD,
+            0.52,
+            TEXT_MUTED,
         );
         self.draw_stat_grid(px, prev_rect.y + 54.0, pw, &stats, &stats);
         self.mode_button(p, Rect::new(px, prev_rect.y + 125., pw, 18.));
@@ -1766,7 +1913,10 @@ impl Hub {
     }
 
     fn frame(&mut self, p: Vec2, profile: &Profile) -> Option<Profile> {
-        draw_scrim(if crate::menu::nav::full_page(){0.65}else{0.88});
+        // P0 Fix #2: only dim background when rendered as a modal overlay (NOT inside uniform-scale full page).
+        if !crate::menu::nav::full_page() {
+            draw_scrim(0.88);
+        }
         if let Some(v) = self.pending.take() {
             return Some(v);
         }
@@ -1778,16 +1928,12 @@ impl Hub {
         // 1. Auto-update manifest modal
         if let Some(m) = self.manifest.clone() {
             draw_rpg_panel(Rect::new(27., 18., 426., 234.), 1., None);
-            text(
-                &format!(
-                    "发现新版   {}  ->  {} #{}",
-                    update::badge(),
-                    m.version,
-                    m.build
-                ),
-                45.,
-                38.,
-            );
+            let hdr = if self.language == crate::localization::Language::English {
+                format!("Update available   {}  ->  {} #{}", update::badge(), m.version, m.build)
+            } else {
+                format!("发现新版   {}  ->  {} #{}", update::badge(), m.version, m.build)
+            };
+            text(&hdr, 45., 38.);
             let chars: Vec<char> = m.notes.chars().collect();
             let lines: Vec<_> = chars.chunks(31).collect();
             self.scroll = (self.scroll as i32 - mouse_wheel().1.clamp(-1., 1.).round() as i32)
@@ -1801,56 +1947,87 @@ impl Hub {
                     202.,
                     3.7 * self.progress.load(Ordering::Relaxed) as f32,
                     6.,
-                    GOLD,
+                    ACCENT_GOLD,
                 );
                 if let Ok(ok) = rx.try_recv() {
                     if ok {
                         std::process::exit(0)
                     }
                     self.install = None;
-                    self.set_notice("更新失败，请使用下载页或检查目录权限", 3);
+                    self.set_notice(
+                        self.language.text(
+                            "Update failed; try the download page or check permissions",
+                            "更新失败，请使用下载页或检查目录权限",
+                        ),
+                        3,
+                    );
                 }
             } else {
                 text(&self.notice, 45., 180.);
-                if self.btn(p, 1, 45., 213., 115., "立即更新") {
+                if self.btn(p, 1, 45., 213., 115., self.language.text("Update now", "立即更新")) {
                     self.progress.store(0, Ordering::Relaxed);
                     let progress = self.progress.clone();
                     self.install = Some(job(move || update::install(m, &progress).is_ok()));
-                } else if self.btn(p, 2, 177., 213., 120., "打开下载页") {
+                } else if self.btn(p, 2, 177., 213., 120., self.language.text("Download page", "打开下载页")) {
                     update::open(&m)
-                } else if self.btn(p, 3, 313., 213., 115., "暂不更新") {
+                } else if self.btn(p, 3, 313., 213., 115., self.language.text("Later", "暂不更新")) {
                     self.cancel_layer();
                 }
             }
             return None;
         }
 
-        // 2. Startup official config diff modal
+        // 2. Startup official config diff modal (human-friendly summary, raw CRC tucked in footer)
         if let Some(id) = self.official {
-            draw_rpg_panel(Rect::new(56., 48., 368., 174.), 1., None);
-            text_c("检测到最新官方配置", 76., 68., 0.85, GOLD);
+            draw_rpg_panel(Rect::new(56., 44., 368., 182.), 1., None);
             text_c(
-                &format!("本地校验号 {:08X}   ->   官方最新 {:08X}", profile.crc(), id),
+                self.language.text("New official config available", "检测到最新官方配置"),
                 76.,
-                104.,
-                0.66,
-                IVORY,
+                62.,
+                0.85,
+                ACCENT_GOLD,
             );
+            let s = profile.stats();
+            let summary = if self.language == crate::localization::Language::English {
+                format!(
+                    "Current: HP {} / Rifle {} / Sniper {} / Guards {}",
+                    fmt_num(s.max_hp),
+                    fmt_num(s.carbine_dmg),
+                    fmt_num(s.sniper_dmg),
+                    s.guards
+                )
+            } else {
+                format!(
+                    "当前生效：生命 {} / 步枪 {} / 狙击 {} / 守卫 {}",
+                    fmt_num(s.max_hp),
+                    fmt_num(s.carbine_dmg),
+                    fmt_num(s.sniper_dmg),
+                    s.guards
+                )
+            };
+            let box_r = Rect::new(76., 88., 328., 28.);
+            draw_flat_panel(box_r, SURFACE_0, BORDER_SUBTLE);
+            text_c(&clip_text(&summary, 314., 0.64), 84., 97., 0.64, TEXT_PRIMARY);
             text_c(
-                "可在配置商店预览差异后下载，或直接一键拉取并启用。",
+                self.language.text(
+                    "Preview balance changes in Workshop, or pull & apply now.",
+                    "可在配置商店预览差异后下载，或直接一键拉取并启用。",
+                ),
                 76.,
-                128.,
+                126.,
                 0.58,
-                MUTED,
+                TEXT_SECONDARY,
             );
-            if self.btn(p, 1, 70., 174., 110., "前往配置中心") {
+            if self.btn(p, 1, 70., 162., 110., self.language.text("Open Workshop", "前往配置中心")) {
                 self.show()
-            } else if self.btn(p, 2, 186., 174., 110., "一键立即拉取") {
+            } else if self.btn(p, 2, 186., 162., 110., self.language.text("Pull & apply", "一键立即拉取")) {
                 self.show();
                 let _ = self.action(6, profile);
-            } else if self.btn(p, 3, 302., 174., 102., "暂不更新") {
+            } else if self.btn(p, 3, 302., 162., 102., self.language.text("Later", "暂不更新")) {
                 self.cancel_layer()
             }
+            let crc_foot = format!("CRC32 {:08X} -> {:08X}", profile.crc(), id);
+            text_c(&crc_foot, 76., 202., 0.50, TEXT_MUTED);
             return None;
         }
 
@@ -1865,31 +2042,33 @@ impl Hub {
             let is_admin = self.password_purpose == PasswordPurpose::UnlockAdmin;
             text_c(
                 if is_admin {
-                    "解锁作者管理模式 · 输入管理密码"
+                    self.language.text("Unlock Admin Mode", "解锁作者管理模式 · 输入管理密码")
                 } else {
-                    "发布官方配置 · 输入授权密码"
+                    self.language.text("Publish Official Profile", "发布官方配置 · 输入授权密码")
                 },
                 96.,
                 74.,
                 0.76,
-                GOLD,
+                ACCENT_GOLD,
             );
             let pw_box = Rect::new(96., 106., 288., 22.);
-            draw_rectangle(pw_box.x, pw_box.y, pw_box.w, pw_box.h, WELL_BG);
-            draw_hairline_rect(pw_box, GOLD);
+            draw_flat_panel(pw_box, SURFACE_0, ACCENT_GOLD);
             text_c(
                 &format!("{}_", "*".repeat(field.chars().count().min(36))),
                 pw_box.x + 8.,
                 pw_box.y + 5.,
                 0.70,
-                IVORY,
+                TEXT_PRIMARY,
             );
             text_c(
-                "口令经 HMAC-SHA256 挑战签名验证，不通过网络明文传输。",
+                self.language.text(
+                    "Verified via HMAC-SHA256 challenge; never sent in plaintext.",
+                    "口令经 HMAC-SHA256 挑战签名验证，不通过网络明文传输。",
+                ),
                 96.,
                 136.,
                 0.54,
-                MUTED,
+                TEXT_MUTED,
             );
             if self.btn(p, 2, 250., 174., 110., self.language.text("Cancel","取消")) {
                 self.cancel_layer()
@@ -1899,19 +2078,23 @@ impl Hub {
                 118.,
                 174.,
                 116.,
-                if is_admin { "确认解锁" } else { "确认发布" },
+                if is_admin {
+                    self.language.text("Unlock", "确认解锁")
+                } else {
+                    self.language.text("Publish", "确认发布")
+                },
             ) || is_key_pressed(KeyCode::Enter)
             {
                 let pass = self.password.take().unwrap();
                 if is_admin {
                     self.pending_admin_pass = Some(pass.clone());
                     self.cloud = Some(job(move || crate::transfer::cloud(Action::AdminAuth(pass))));
-                    self.set_notice("正在验证作者管理权限…", 0);
+                    self.set_notice(self.language.text("Verifying admin credentials...", "正在验证作者管理权限…"), 0);
                 } else {
                     let meta = UploadMeta {
                         is_patch: false,
                         title: if self.upload_title.trim().is_empty() {
-                            format!("官方方案 {:08X}", profile.crc())
+                            format!("Official {:08X}", profile.crc())
                         } else {
                             self.upload_title.clone()
                         },
@@ -1926,7 +2109,7 @@ impl Hub {
                     self.cloud = Some(job(move || {
                         crate::transfer::cloud(Action::PublishWithMeta(prof, pass, meta))
                     }));
-                    self.set_notice("正在发布官方配置…", 2);
+                    self.set_notice(self.language.text("Publishing official profile...", "正在发布官方配置…"), 2);
                 }
             }
             return None;
@@ -1935,13 +2118,26 @@ impl Hub {
         // 4. Local JSON Import confirmation modal
         if let Some(plan) = &self.importing {
             draw_rpg_panel(Rect::new(56., 44., 368., 182.), 1., None);
-            text_c(&format!("导入配置方案    {:08X}", plan.crc()), 76., 62., 0.78, GOLD);
+            let title = if self.language == crate::localization::Language::English {
+                format!("Import profile    {:08X}", plan.crc())
+            } else {
+                format!("导入配置方案    {:08X}", plan.crc())
+            };
+            text_c(&title, 76., 62., 0.78, ACCENT_GOLD);
             let box_r = Rect::new(76., 88., 328., 22.);
-            draw_rectangle(box_r.x, box_r.y, box_r.w, box_r.h, WELL_BG);
-            draw_hairline_rect(box_r, GOLD);
-            text_c(&format!("{}_", self.input), box_r.x + 8., box_r.y + 5., 0.68, IVORY);
-            text_c("可直接修改名称，最多 24 字。确认后保存并启用。", 76., 118., 0.58, MUTED);
-            text_c(&self.notice, 76., 142., 0.60, CORAL);
+            draw_flat_panel(box_r, SURFACE_0, ACCENT_GOLD);
+            text_c(&format!("{}_", self.input), box_r.x + 8., box_r.y + 5., 0.68, TEXT_PRIMARY);
+            text_c(
+                self.language.text(
+                    "Rename up to 24 characters, then confirm to save & apply.",
+                    "可直接修改名称，最多 24 字。确认后保存并启用。",
+                ),
+                76.,
+                118.,
+                0.58,
+                TEXT_SECONDARY,
+            );
+            text_c(&self.notice, 76., 142., 0.60, SEMANTIC_DANGER);
             if self.btn(p, 2, 250., 180., 110., self.language.text("Cancel","取消")) {
                 self.cancel_layer();
             } else if self.btn(p, 1, 118., 180., 116., self.language.text("Import","确认导入")) || is_key_pressed(KeyCode::Enter)
@@ -1976,10 +2172,10 @@ impl Hub {
             }
         }
 
-        let hdr_y = if full { 22.0 } else { 13.0 };
+        let hdr_y = if full { 23.0 } else { 13.0 };
         let hdr_h = if full { 16.0 } else { 20.0 };
 
-        // Hub internal tabs bar (left-aligned cleanly under Workshop subtabs when full-page)
+        // Popup mode shows active profile chip left of internal tabs.
         if !full {
             let cur_pill = clip_text(
                 display_profile(&self.store.active().unwrap_or_default(), self.language),
@@ -1997,14 +2193,17 @@ impl Hub {
             );
         }
 
-        let tab_x0 = if full { 22.0 } else { 204.0 };
+        // Single merged toolbar row in full-page mode: [Browse | Local | Share]  [Sort pills...]  [Refresh] [Admin]
+        let tab_x0 = if full { 12.0 } else { 204.0 };
+        let tab_w = if full { 50.0 } else { 56.0 };
+        let tab_gap = if full { 2.0 } else { 4.0 };
         let tabs = [
-            (HubTab::Store, self.language.text("Browse","云端商店"), tab_x0, 56.0),
-            (HubTab::Local, self.language.text("Local","本地配置"), tab_x0 + 60.0, 56.0),
-            (HubTab::Upload, self.language.text("Share","上传分享"), tab_x0 + 120.0, 56.0),
+            (HubTab::Store, self.language.text("Browse","云端商店")),
+            (HubTab::Local, self.language.text("Local","本地配置")),
+            (HubTab::Upload, self.language.text("Share","上传分享")),
         ];
-        for (t, lbl, tx, tw) in tabs {
-            let r = Rect::new(tx, hdr_y, tw, hdr_h);
+        for (idx, (t, lbl)) in tabs.into_iter().enumerate() {
+            let r = Rect::new(tab_x0 + idx as f32 * (tab_w + tab_gap), hdr_y, tab_w, hdr_h);
             let active = self.tab == t;
             let hovered = r.contains(p);
             if active {
@@ -2013,12 +2212,13 @@ impl Hub {
             } else if hovered {
                 draw_rectangle(r.x, r.y, r.w, r.h, SURFACE_HOVER);
             }
-            let lw = text_width(lbl, 0.62);
+            let sc = ((r.w - 6.0) / text_width(lbl, 1.0).max(1.0)).min(0.62);
+            let lw = text_width(lbl, sc);
             text_c(
                 lbl,
                 r.x + (r.w - lw) * 0.5,
-                r.y + (hdr_h - 9.0) * 0.5,
-                0.62,
+                r.y + (hdr_h - 9.0 * sc / 0.62) * 0.5,
+                sc,
                 if active { ACCENT_GOLD } else { TEXT_PRIMARY },
             );
             if hovered && click {
@@ -2034,12 +2234,72 @@ impl Hub {
             }
         }
 
-        // Author Admin Toggle + Close buttons
+        // Inline sort pills + Refresh button on the SAME row in full-page Store mode!
+        if full && self.tab == HubTab::Store {
+            let mut sx = 172.0;
+            for mode in SortMode::ALL {
+                let active = self.sort == mode;
+                let bw = 42.0;
+                let r = Rect::new(sx, hdr_y, bw, hdr_h);
+                let hovered = r.contains(p);
+                draw_flat_panel(
+                    r,
+                    if active {
+                        SURFACE_2
+                    } else if hovered {
+                        SURFACE_HOVER
+                    } else {
+                        SURFACE_0
+                    },
+                    if active {
+                        ACCENT_GOLD
+                    } else if hovered {
+                        BORDER_ACTIVE
+                    } else {
+                        BORDER_SUBTLE
+                    },
+                );
+                let lbl = mode.short_label(self.language);
+                let tw = text_width(lbl, 0.58);
+                text_c(
+                    lbl,
+                    r.x + (r.w - tw) * 0.5,
+                    r.y + (hdr_h - 8.5) * 0.5,
+                    0.58,
+                    if active { TEXT_PRIMARY } else { TEXT_SECONDARY },
+                );
+                if hovered && click {
+                    self.sort = mode;
+                    self.store_scroll = 0;
+                }
+                sx += bw + 3.0;
+            }
+            let count_lbl = format!("{}", self.entries.len());
+            text_c(&count_lbl, 355.0, hdr_y + 4.0, 0.54, TEXT_MUTED);
+            if self.btn_styled(
+                p,
+                101,
+                Rect::new(380.0, hdr_y, 46.0, hdr_h),
+                if self.cloud.is_some() {
+                    self.language.text("Sync", "同步中")
+                } else {
+                    self.language.text("Refresh", "刷新")
+                },
+                ButtonStyle::Normal,
+                self.cloud.is_some(),
+            ) {
+                self.set_notice(self.language.text("Refreshing Workshop...", "正在刷新云端商店…"), 0);
+                self.request_store_list();
+            }
+        }
+
+        // Author Admin Toggle (right-aligned to x=468 in full-page mode) + popup Close
         let admin_on = self.admin_password.is_some();
+        let admin_x = if full { 430.0 } else { 386.0 };
         if self.btn_styled(
             p,
             90,
-            Rect::new(386.0, hdr_y, 38.0, hdr_h),
+            Rect::new(admin_x, hdr_y, 38.0, hdr_h),
             if admin_on { self.language.text("Admin","管理中") } else { self.language.text("Admin","管理") },
             if admin_on { ButtonStyle::Primary } else { ButtonStyle::Ghost },
             false,
@@ -2047,9 +2307,9 @@ impl Hub {
             if admin_on {
                 self.admin_password = None;
                 self.confirm_admin_delete = None;
-                self.set_notice("已退出作者管理模式", 0);
+                self.set_notice(self.language.text("Exited admin mode", "已退出作者管理模式"), 0);
             } else if self.retry_at.is_some_and(|t| t > std::time::Instant::now()) {
-                self.set_notice("验证过于频繁，请稍候再试", 2);
+                self.set_notice(self.language.text("Rate limited, wait a moment", "验证过于频繁，请稍候再试"), 2);
             } else {
                 self.password_purpose = PasswordPurpose::UnlockAdmin;
                 self.password = Some(String::new());
@@ -2067,7 +2327,7 @@ impl Hub {
             return None;
         }
 
-        draw_accent_divider(20.0, if full { 39.5 } else { 36.5 }, 440.0, BORDER_SUBTLE);
+        draw_accent_divider(if full { 12.0 } else { 20.0 }, if full { 41.0 } else { 36.5 }, if full { 456.0 } else { 440.0 }, BORDER_SUBTLE);
 
         // Active Tab Content
         let result = match self.tab {
@@ -2079,17 +2339,13 @@ impl Hub {
             return result;
         }
 
-        // Bottom Status Bar (only if admin bar is not occupying y=236 in Store tab)
+        // Bottom subtle hint strip (when admin bar isn't occupying the bottom)
         let admin_bar_visible =
             self.tab == HubTab::Store && self.admin_password.is_some() && !self.entries.is_empty();
         if !admin_bar_visible {
-            let status_y = 241.0;
-            let notice_col = match self.notice_tone {
-                1 => AQUA,
-                2 => GOLD,
-                3 => CORAL,
-                _ => IVORY,
-            };
+            let status_y = if full { 248.0 } else { 241.0 };
+            let status_x = if full { 12.0 } else { 22.0 };
+            let status_r = if full { 468.0 } else { 458.0 };
             if let Some(until) = self.retry_at {
                 let seconds = until
                     .saturating_duration_since(std::time::Instant::now())
@@ -2097,26 +2353,62 @@ impl Hub {
                     .ceil() as u32;
                 if seconds == 0 {
                     self.retry_at = None;
-                    if self.notice == "发布过于频繁" {
-                        self.set_notice("冷却已结束，可重新发布", 1);
+                    if self.notice == "发布过于频繁" || self.notice.starts_with("Rate limited") {
+                        self.set_notice(
+                            self.language.text("Cooldown ended; ready to publish", "冷却已结束，可重新发布"),
+                            1,
+                        );
                     }
                 } else {
-                    text_c(
-                        &format!("{} · 还需等待 {} 秒", self.notice, seconds),
-                        22.0,
-                        status_y,
-                        0.58,
-                        GOLD,
-                    );
+                    let wait_txt = if self.language == crate::localization::Language::English {
+                        format!("{} · wait {seconds}s", self.notice)
+                    } else {
+                        format!("{} · 还需等待 {} 秒", self.notice, seconds)
+                    };
+                    text_c(&wait_txt, status_x, status_y, 0.56, ACCENT_GOLD);
                 }
-            } else if !self.notice.is_empty() {
-                text_c(&clip_text(&self.notice, 330.0, 0.58), 22.0, status_y, 0.58, notice_col);
             } else {
-                text_c(self.language.text("Scroll to browse  /  Select a profile to compare","滚轮翻页 · 点击卡片查看详细数值对比"), 22.0, status_y, 0.56, MUTED);
+                text_c(
+                    self.language.text(
+                        "Scroll to browse  /  Select a profile to compare",
+                        "滚轮翻页 · 点击卡片查看详细数值对比",
+                    ),
+                    status_x,
+                    status_y,
+                    0.54,
+                    TEXT_MUTED,
+                );
             }
-            let hint = self.language.text("Esc Back","Esc 返回");
-            let hw = text_width(hint, 0.56);
-            text_c(hint, 458.0 - hw, status_y, 0.56, MUTED);
+            let hint = self.language.text("Esc Back", "Esc 返回");
+            let hw = text_width(hint, 0.54);
+            text_c(hint, status_r - hw, status_y, 0.54, TEXT_MUTED);
+        }
+
+        // Unified flat tactical toast for Hub notices!
+        if !self.notice.is_empty() {
+            let active_alpha = match self.notice_until {
+                Some(until) => {
+                    let now = std::time::Instant::now();
+                    if now >= until {
+                        self.notice.clear();
+                        self.notice_until = None;
+                        0.0
+                    } else {
+                        let rem = until.saturating_duration_since(now).as_secs_f32();
+                        (rem / 0.5).clamp(0.0, 1.0)
+                    }
+                }
+                None => 0.0,
+            };
+            if active_alpha > 0.02 {
+                let tone = match self.notice_tone {
+                    1 => ToastTone::Success,
+                    2 => ToastTone::Warn,
+                    3 => ToastTone::Danger,
+                    _ => ToastTone::Info,
+                };
+                draw_flat_toast(&self.notice, tone, active_alpha);
+            }
         }
         None
     }
@@ -2178,6 +2470,7 @@ pub fn offline(store: Store) -> Hub {
         pending_admin_pass: None,
         notice: String::new(),
         notice_tone: 0,
+        notice_until: None,
         confirm: false,
         confirm_admin_delete: None,
         cloud: None,

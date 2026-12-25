@@ -28,8 +28,12 @@ const CHINESE: Rect = Rect::new(158.0, 110.0, 164.0, 20.0);
 const ENGLISH: Rect = Rect::new(158.0, 136.0, 164.0, 20.0);
 const LANGUAGE_BACK: Rect = Rect::new(158.0, 172.0, 164.0, 20.0);
 
-// 5-Region Developer Weapon Settings layout (within 18, 23, 444, 225 outer box)
-const DEV_SURFACE: Rect = Rect::new(18.0, 23.0, 444.0, 225.0);
+// Shared full-screen 3-tab Developer Mode top bar (matches guard_editor.rs exactly)
+const TOP_TAB_WEAPONS: Rect = Rect::new(8.0, 3.0, 67.0, 18.0);
+const TOP_TAB_BALANCE: Rect = Rect::new(81.0, 3.0, 67.0, 18.0);
+
+// 5-Region Developer Weapon Settings layout (full-screen panel below 0..24 top bar)
+const DEV_SURFACE: Rect = Rect::new(4.0, 24.0, 472.0, 242.0);
 const REGION1_RECT: Rect = Rect::new(22.0, 46.0, 436.0, 18.0);
 const REGION2_RECT: Rect = Rect::new(22.0, 67.0, 56.0, 149.0);
 const REGION3_RECT: Rect = Rect::new(82.0, 67.0, 66.0, 149.0);
@@ -38,18 +42,18 @@ const REGION4_NAME_RECT: Rect = Rect::new(192.0, 68.0, 263.0, 15.0);
 const REGION4_VIEW: Rect = Rect::new(154.0, 86.0, 302.0, 116.0);
 const PLOT: Rect = Rect::new(182.0, 94.0, 260.0, 68.0);
 
-// Region 5 bottom action bar
-const BACK: Rect = Rect::new(22.0, 222.0, 56.0, 18.0);
-const RELOAD: Rect = Rect::new(80.0, 222.0, 37.0, 18.0);
-const RULES: Rect = Rect::new(119.0, 222.0, 45.0, 18.0);
-const WEAPON_DEFAULTS: Rect = Rect::new(166.0, 222.0, 96.0, 18.0);
-const DEFAULTS: Rect = Rect::new(268.0, 222.0, 96.0, 18.0);
-const APPLY: Rect = Rect::new(370.0, 222.0, 88.0, 18.0);
+// Unified top-right Back button + Region 5 bottom action bar
+const BACK: Rect = Rect::new(414.0, 3.0, 56.0, 18.0);
+const RELOAD: Rect = Rect::new(22.0, 232.0, 52.0, 18.0);
+const RULES: Rect = Rect::new(78.0, 232.0, 58.0, 18.0);
+const WEAPON_DEFAULTS: Rect = Rect::new(166.0, 232.0, 96.0, 18.0);
+const DEFAULTS: Rect = Rect::new(268.0, 232.0, 96.0, 18.0);
+const APPLY: Rect = Rect::new(370.0, 232.0, 88.0, 18.0);
 
-// Top header bar debug visualization toggles inside Developer Mode
-const DEV_OPT_SOUND_WAVES: Rect = Rect::new(178.0, 27.0, 88.0, 15.0);
-const DEV_OPT_CROSSHAIR_DIST: Rect = Rect::new(270.0, 27.0, 88.0, 15.0);
-const DEV_OPT_NO_PLAYER_FOG: Rect = Rect::new(362.0, 27.0, 94.0, 15.0);
+// Sub-header debug visualization toggles inside Developer Mode
+const DEV_OPT_SOUND_WAVES: Rect = Rect::new(178.0, 29.0, 88.0, 15.0);
+const DEV_OPT_CROSSHAIR_DIST: Rect = Rect::new(270.0, 29.0, 88.0, 15.0);
+const DEV_OPT_NO_PLAYER_FOG: Rect = Rect::new(362.0, 29.0, 94.0, 15.0);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DevOverlayOptions {
@@ -934,17 +938,66 @@ impl Menu {
         target_settings: TargetSettings,
         profiles: &WeaponProfiles,
     ) -> Event {
-        if let Some(d)=&mut self.guards{
-            if d.renaming.is_none()&&is_mouse_button_pressed(MouseButton::Left)&&Rect::new(8.,2.,140.,18.).contains(pointer){
-                self.guards=None;
-                if pointer.x<78.{self.category=0;self.weapon=CATEGORIES[0].2[0];self.ensure_valid_section();}
-                else{self.category=CATEGORIES.len();self.system_group=SystemTab::ALL[0].groups()[0];}
-                self.scroll_detail=0.;self.scroll_sections=0.;self.scroll_weapons=0.;self.clamp_scrolls();
+        if let Some(d) = &mut self.guards {
+            if d.renaming.is_none()
+                && is_mouse_button_pressed(MouseButton::Left)
+                && (TOP_TAB_WEAPONS.contains(pointer) || TOP_TAB_BALANCE.contains(pointer))
+            {
+                self.guards = None;
+                if TOP_TAB_WEAPONS.contains(pointer) {
+                    self.category = 0;
+                    self.weapon = CATEGORIES[0].2[0];
+                    self.ensure_valid_section();
+                } else {
+                    self.category = CATEGORIES.len();
+                    self.system_group = SystemTab::ALL[0].groups()[0];
+                }
+                self.scroll_detail = 0.;
+                self.scroll_sections = 0.;
+                self.scroll_weapons = 0.;
+                self.clamp_scrolls();
                 return Event::Changed;
             }
-            return d.update(pointer)
+            return d.update(pointer);
         }
-        if self.developer() && crate::guard_editor::TAB.contains(pointer)&&is_mouse_button_pressed(MouseButton::Left){let mut draft=crate::guard_editor::Draft::new();draft.names=profiles.clone();self.guards=Some(draft);return Event::Changed;}
+        if self.developer()
+            && !self.from_console
+            && is_mouse_button_pressed(MouseButton::Left)
+        {
+            if crate::guard_editor::TAB.contains(pointer) {
+                let mut draft = crate::guard_editor::Draft::new();
+                draft.names = profiles.clone();
+                self.guards = Some(draft);
+                return Event::Changed;
+            }
+            if TOP_TAB_WEAPONS.contains(pointer) {
+                if self.system_tab().is_some() {
+                    self.category = 0;
+                    self.weapon = CATEGORIES[0].2[0];
+                    self.scroll_weapons = 0.0;
+                    self.scroll_sections = 0.0;
+                    self.scroll_detail = 0.0;
+                    self.ensure_valid_section();
+                    self.clamp_scrolls();
+                    self.notice = "";
+                    return Event::Changed;
+                }
+                return Event::None;
+            }
+            if TOP_TAB_BALANCE.contains(pointer) {
+                if self.system_tab().is_none() {
+                    self.category = CATEGORIES.len();
+                    self.system_group = SystemTab::ALL[0].groups()[0];
+                    self.scroll_weapons = 0.0;
+                    self.scroll_sections = 0.0;
+                    self.scroll_detail = 0.0;
+                    self.clamp_scrolls();
+                    self.notice = "";
+                    return Event::Changed;
+                }
+                return Event::None;
+            }
+        }
         if !self.open() {
             return Event::None;
         }
@@ -1618,8 +1671,8 @@ impl Menu {
         if !self.developer() {
             surface(Rect::new(140.0, 66.0, 200.0, 186.0));
             centered(tr("PAUSED", "已暂停"), 240.0, 80.0, 1.0, TEXT_PRIMARY);
-            button(RESUME, tr("RESUME", "继续游戏"), pointer, false);
-            hero_button(DEVELOPER, tr("DEVELOPER MODE", "开发者模式"), pointer);
+            hero_button(RESUME, tr("RESUME", "继续游戏"), pointer);
+            button(DEVELOPER, tr("DEVELOPER MODE", "开发者模式"), pointer, false);
             button(LANGUAGE, "语言 / LANGUAGE", pointer, false);
             button(
                 HOME,
@@ -1650,15 +1703,59 @@ impl Menu {
             return;
         }
 
-        surface(DEV_SURFACE);
-        let heading = if self.from_console {
-            tr("TARGET SETTINGS", "标靶设置")
+        if let Some(d) = &self.guards {
+            d.draw(pointer, self.language);
+            return;
+        }
+        // Full-screen shell matching guard_editor.rs (0..480, y=0..24 top bar)
+        draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, with_alpha(SURFACE_0, 0.94));
+        draw_rectangle(0.0, 0.0, WIDTH, 24.0, SURFACE_1);
+        draw_rectangle(0.0, 23.0, WIDTH, 1.0, BORDER_SUBTLE);
+        if self.from_console {
+            label(tr("TARGET SETTINGS", "标靶设置"), 10.0, 8.0, 0.85, TEXT_PRIMARY);
         } else {
-            tr("DEVELOPER MODE", "开发者模式")
-        };
-        if let Some(d)=&self.guards{d.draw(pointer,self.language);return}
-        label(heading, 24., 27., 0.75, TEXT_PRIMARY);
-        if self.developer(){button(crate::guard_editor::TAB,tr("Guards","河谷布防"),pointer,false);}
+            let active_tab = usize::from(self.system_tab().is_some());
+            for (i, (tab_r, t)) in [
+                (TOP_TAB_WEAPONS, tr("Weapons", "枪械调参")),
+                (TOP_TAB_BALANCE, tr("Balance", "战斗平衡")),
+                (crate::guard_editor::TAB, tr("Valley", "河谷布防")),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let active = i == active_tab;
+                let hot = tab_r.contains(pointer);
+                if active {
+                    draw_flat_panel(tab_r, SURFACE_2, BORDER_ACTIVE);
+                    draw_rectangle(tab_r.x + 1.0, 19.0, tab_r.w - 2.0, 2.0, ACCENT_GOLD);
+                } else if hot {
+                    draw_rectangle(tab_r.x, tab_r.y, tab_r.w, tab_r.h, SURFACE_HOVER);
+                }
+                let sc = 0.76f32.min((tab_r.w - 3.0) / width(t, 1.0).max(1.0));
+                centered(
+                    t,
+                    tab_r.center().x,
+                    tab_r.center().y - height(t, sc) * 0.5,
+                    sc,
+                    if active || hot {
+                        TEXT_PRIMARY
+                    } else {
+                        TEXT_SECONDARY
+                    },
+                );
+            }
+        }
+        button(BACK, tr("BACK", "返回"), pointer, false);
+
+        surface(DEV_SURFACE);
+        if !self.from_console {
+            let heading = if self.system_tab().is_some() {
+                tr("COMBAT BALANCE", "战斗平衡")
+            } else {
+                tr("GUN LAB", "枪械调参")
+            };
+            label(heading, 24.0, 32.0, 0.78, TEXT_SECONDARY);
+        }
         draw_dev_toggle(
             DEV_OPT_SOUND_WAVES,
             tr("SOUND WAVES", "声纹传播线"),
@@ -1844,16 +1941,18 @@ impl Menu {
             }
             let _properties = self.profiles.properties[self.property.index()];
             label(
-                &format!(
-                    "{} · {}",
-                    self.property.name(self.language),
-                    tr("NO ATTRIBUTES", "暂无属性")
-                ),
+                self.property.name(self.language),
                 158.,
-                182.,
-                0.9,
+                176.,
+                0.92,
                 ACCENT_GOLD,
             );
+            let mod_desc = tr(
+                "6-slot mods tune recoil, spread, stealth, reload, mag & zoom",
+                "6 槽配件提供后坐/散布/消音/换弹/扩容/视野增益",
+            );
+            let desc_sc = (294.0 / width(mod_desc, 1.0).max(1.0)).min(0.84);
+            label(mod_desc, 158., 190., desc_sc, TEXT_SECONDARY);
         }
         // Shared field parameter rows (Target console OR Region 4 parameters/sound/modes/spread/melee/system)
         let mut range_hint = None;
@@ -1952,7 +2051,7 @@ impl Menu {
             match sys_tab {
                 SystemTab::Basic => tr(
                     "MOVEMENT · JUMP · SPAWN INVULN · REGEN · HIT WINDOW",
-                    "生命按比例更新，备弹下次发放生效，配件仅外观",
+                    "生命按比例更新，备弹下次发放生效，配件按槽位生效",
                 ),
                 SystemTab::Sound => tr(
                     "0 = SILENT · RADIUS WHERE SOUND DROPS TO 0 (WRAPS WALLS)",
@@ -2026,8 +2125,8 @@ impl Menu {
             notice_col,
         );
 
-        // Region 5 Bottom Buttons
-        button(BACK, tr("BACK", "返回"), pointer, false);
+        // Region 5 Bottom Buttons (Back is unified in the top-right bar)
+        draw_line(14.0, 224.0, 466.0, 224.0, 1.0, BORDER_SUBTLE);
         button(RELOAD, tr("Load", "重读"), pointer, false);
         if self.allow_rules && !self.from_console {
             button(RULES, tr("Rules", "对局规则"), pointer, false);

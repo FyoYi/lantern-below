@@ -13,9 +13,10 @@ use self::{
     settings_page::SettingsState,
     widgets::{
         ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, ButtonStyle, ConfirmModal, ConfirmResult,
-        SEMANTIC_DANGER, SEMANTIC_OXYGEN, SURFACE_0, SURFACE_1, SURFACE_2, SURFACE_HOVER,
-        TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, UiHoverTracker, UiInput, draw_flat_panel,
-        draw_hairline_rect, draw_rpg_panel, draw_scrim, rpg_button, with_alpha,
+        MicroIcon, SEMANTIC_DANGER, SEMANTIC_OXYGEN, SURFACE_0, SURFACE_1, SURFACE_2,
+        SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, UiHoverTracker, UiInput,
+        draw_flat_panel, draw_hairline_rect, draw_micro_icon, draw_rpg_panel, draw_scrim,
+        rpg_button, with_alpha,
     },
 };
 use crate::arena::HEIGHT;
@@ -98,6 +99,7 @@ pub enum MenuCommand {
     OpenLan,
     OpenEditor(Option<Setup>),
     StartTraining,
+    TestInTraining(crate::weapon::WeaponKind, crate::attachments::WeaponAttachments),
     Survival,
     Resume,
     Restart,
@@ -443,13 +445,7 @@ impl MenuSystem {
                             }
                             command = MenuCommand::Hub;
                         }
-                        Some(2) => {
-                            if let Some(top) = self.stack.pages.last_mut() {
-                                *top = MenuPage::Stats;
-                            }
-                            self.stack.anim_t = 1.0;
-                        }
-                        Some(3) => command = MenuCommand::OpenDevWeapons,
+                        Some(2) => command = MenuCommand::OpenDevWeapons,
                         _ => {}
                     }
                 }
@@ -473,7 +469,7 @@ impl MenuSystem {
                 }
             }
             Some(MenuPage::Codex) => {
-                let (sfx, back) = self.codex.draw_and_update(
+                let (sfx, test_cmd, back) = self.codex.draw_and_update(
                     settings.language,
                     ui_in,
                     ctx.weapons,
@@ -485,57 +481,29 @@ impl MenuSystem {
                 if let Some(s) = sfx {
                     sfx_queue.push(s);
                 }
-                if back {
+                if let Some((kind, kit)) = test_cmd {
+                    command = MenuCommand::TestInTraining(kind, kit);
+                } else if back {
                     self.stack.pop();
                 }
             }
             Some(MenuPage::Stats) => {
-                if inset && open_t >= 0.35 {
-                    let (picked, tsfx) = pages::workshop_subtabs(
-                        2,
-                        ctx.pointer,
-                        page_click,
-                        settings.language,
-                        &mut self.hover,
-                    );
-                    if let Some(s) = tsfx {
-                        sfx_queue.push(s);
-                    }
-                    match picked {
-                        Some(0) => {
-                            if let Some(top) = self.stack.pages.last_mut() {
-                                *top = MenuPage::Workshop;
-                            }
-                            command = MenuCommand::Hub;
-                        }
-                        Some(1) => {
-                            if let Some(top) = self.stack.pages.last_mut() {
-                                *top = MenuPage::Deployments;
-                            }
-                            self.stack.anim_t = 1.0;
-                        }
-                        Some(3) => command = MenuCommand::OpenDevWeapons,
-                        _ => {}
-                    }
+                let (req_confirm, sfx, back) = draw_and_update_stats(
+                    settings.language,
+                    ctx.stats,
+                    open_t,
+                    ctx.pointer,
+                    page_click,
+                    page_esc,
+                    &mut self.hover,
+                );
+                if let Some(s) = sfx {
+                    sfx_queue.push(s);
                 }
-                if matches!(self.stack.top(), Some(MenuPage::Stats)) {
-                    let (req_confirm, sfx, back) = draw_and_update_stats(
-                        settings.language,
-                        ctx.stats,
-                        open_t,
-                        ctx.pointer,
-                        page_click,
-                        page_esc,
-                        &mut self.hover,
-                    );
-                    if let Some(s) = sfx {
-                        sfx_queue.push(s);
-                    }
-                    if let Some(act) = req_confirm {
-                        self.stack.open_confirm(act);
-                    } else if back {
-                        self.stack.pop();
-                    }
+                if let Some(act) = req_confirm {
+                    self.stack.open_confirm(act);
+                } else if back {
+                    self.stack.pop();
                 }
             }
             Some(MenuPage::Guide) => {
@@ -771,9 +739,11 @@ impl MenuSystem {
             }
             if self.pose == 2 {
                 let all = crate::weapon::WeaponKind::ALL;
+                let prev_r = Rect::new(86., 213., 22., 19.);
+                let next_r = Rect::new(218., 213., 22., 19.);
                 if flat_btn(
-                    Rect::new(86., 213., 22., 19.),
-                    "<",
+                    prev_r,
+                    " ",
                     ButtonStyle::Normal,
                     false,
                     41,
@@ -782,9 +752,14 @@ impl MenuSystem {
                 ) {
                     self.weapon = (self.weapon + all.len() - 1) % all.len();
                 }
+                draw_micro_icon(
+                    MicroIcon::ChevronLeft,
+                    prev_r.center(),
+                    if prev_r.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY },
+                );
                 if flat_btn(
-                    Rect::new(218., 213., 22., 19.),
-                    ">",
+                    next_r,
+                    " ",
                     ButtonStyle::Normal,
                     false,
                     42,
@@ -793,6 +768,11 @@ impl MenuSystem {
                 ) {
                     self.weapon = (self.weapon + 1) % all.len();
                 }
+                draw_micro_icon(
+                    MicroIcon::ChevronRight,
+                    next_r.center(),
+                    if next_r.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY },
+                );
                 flat_btn(
                     Rect::new(109., 213., 108., 19.),
                     WeaponProfiles::default().name(all[self.weapon], language),
@@ -858,7 +838,7 @@ impl MenuSystem {
             return MenuCommand::None;
         }
 
-        // Top-left active profile chip
+        // Top-left active profile chip (wrench icon + label + chevron for clear clickability)
         let count = crate::editor::combat::guards::total(&crate::profile::local());
         let profile_label = format!(
             "{} · {} {}",
@@ -870,9 +850,11 @@ impl MenuSystem {
             tr("Guards", "守卫"),
             count
         );
+        let prof_r = Rect::new(10., 35., 144., 19.);
+        let prof_over = prof_r.contains(pointer);
         if flat_btn(
-            Rect::new(10., 35., 136., 19.),
-            &profile_label,
+            prof_r,
+            " ",
             ButtonStyle::Normal,
             false,
             5,
@@ -881,8 +863,26 @@ impl MenuSystem {
         ) {
             return MenuCommand::Hub;
         }
+        draw_micro_icon(
+            MicroIcon::Wrench,
+            vec2(prof_r.x + 8., prof_r.center().y),
+            if prof_over { ACCENT_GOLD } else { TEXT_SECONDARY },
+        );
+        let ps = ((prof_r.w - 28.) / width(&profile_label, 1.).max(1.)).min(0.68);
+        label_shadow(
+            &profile_label,
+            (prof_r.x + 15. + (prof_r.w - 28. - width(&profile_label, ps)) * 0.5).round(),
+            (prof_r.y + (prof_r.h - height(&profile_label, ps)) * 0.5).round(),
+            ps,
+            if prof_over { ACCENT_GOLD } else { TEXT_PRIMARY },
+        );
+        draw_micro_icon(
+            MicroIcon::ChevronRight,
+            vec2(prof_r.right() - 8., prof_r.center().y),
+            if prof_over { ACCENT_GOLD } else { TEXT_MUTED },
+        );
 
-        // Top-right personal player badge + Stats chip (Stats moved here from top nav bar)
+        // Top-right personal player badge (navigates to Character) + Stats chip
         let display_nick = if self.nick.trim().is_empty() {
             self.skin.label(language)
         } else {
@@ -908,7 +908,7 @@ impl MenuSystem {
         );
         if allow_click && badge_over {
             sfx_queue.push(UiSfx::Click);
-            self.stack.navigate(MenuPage::Stats);
+            self.stack.navigate(MenuPage::Character);
             return MenuCommand::None;
         }
         if flat_btn(
@@ -1162,20 +1162,35 @@ impl MenuSystem {
                     if is_active { ACCENT_GOLD } else { TEXT_PRIMARY },
                     0.66,
                 );
-                center(
-                    Rect::new(tx, r.bottom() - 12., tw, 10.),
-                    if id == 16 {
-                        if expanded {
-                            tr("Hide ^", "收起 ^")
-                        } else {
-                            tr("Switch v", "切换 v")
-                        }
+                if id == 16 {
+                    let sub_lbl = if expanded {
+                        tr("Hide", "收起")
                     } else {
-                        subs[i]
-                    },
-                    TEXT_SECONDARY,
-                    0.50,
-                );
+                        tr("Switch", "切换")
+                    };
+                    let sc = 0.50f32.min((tw - 10.) / width(sub_lbl, 1.).max(1.));
+                    let sw = width(sub_lbl, sc);
+                    let total_w = sw + 8.;
+                    let sx = (tx + (tw - total_w) * 0.5).round();
+                    let sy = (r.bottom() - 12. + (10. - height(sub_lbl, sc)) * 0.5).round();
+                    label_shadow(sub_lbl, sx, sy, sc, TEXT_SECONDARY);
+                    draw_micro_icon(
+                        if expanded {
+                            MicroIcon::ChevronUp
+                        } else {
+                            MicroIcon::ChevronDown
+                        },
+                        vec2(sx + sw + 5., r.bottom() - 7.),
+                        if over { ACCENT_GOLD } else { TEXT_SECONDARY },
+                    );
+                } else {
+                    center(
+                        Rect::new(tx, r.bottom() - 12., tw, 10.),
+                        subs[i],
+                        TEXT_SECONDARY,
+                        0.50,
+                    );
+                }
                 let hit = over && allow_click;
                 if hit {
                     sfx_queue.push(UiSfx::Click);

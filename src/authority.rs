@@ -101,6 +101,56 @@ struct RunningMatch {
     recent_sounds: Vec<SoundEvent>,
     prev_kill_count: usize,
     ended: bool,
+    training_racks: Vec<(Vec2, crate::editor::combat::DropItem)>,
+    training_wood_cells: Vec<(IVec2, crate::editor::board::CellKind)>,
+    training_replenish_timer: f32,
+    training_restore_timer: f32,
+    training_restore_flash: f32,
+    training_next_drop_id: u32,
+    training_dummy_slots: Vec<(usize, IVec2, ArmorLevel)>,
+    training_sparring_slots: Vec<(usize, IVec2)>,
+    training_respawn_timers: [f32; MAX_SLOTS],
+}
+
+fn build_training_racks() -> Vec<(Vec2, crate::editor::combat::DropItem)> {
+    use crate::ammo::AmmoCaliber;
+    use crate::armor::ArmorState;
+    use crate::attachments::AttachmentKind;
+    use crate::editor::combat::DropItem;
+    use crate::grenade::{GrenadeKind, SlotEntry};
+    use crate::inventory::{BackpackKind, Medicine};
+
+    let mut racks = Vec::with_capacity(40);
+    // All 10 weapons (Room 0 Armory north wall)
+    for (i, &w) in WeaponKind::ALL.iter().enumerate() {
+        racks.push((vec2(76.0 + i as f32 * 60.0, 80.0), DropItem::Slot(SlotEntry::weapon(w))));
+    }
+    // All 6 ammo calibers (generous stacks)
+    for (i, &caliber) in AmmoCaliber::ALL.iter().enumerate() {
+        let count = (caliber.pickup_box_count() * 2).max(60);
+        racks.push((vec2(76.0 + i as f32 * 52.0, 136.0), DropItem::Ammo { caliber, count }));
+    }
+    // Armor Lv1/Lv2/Lv3
+    for (i, &lv) in ArmorLevel::ALL_VESTS.iter().enumerate() {
+        racks.push((vec2(420.0 + i as f32 * 48.0, 136.0), DropItem::Armor(ArmorState::from_level(lv))));
+    }
+    // Backpack Lv1/Lv2/Lv3
+    for (i, &bp) in BackpackKind::ALL.iter().enumerate() {
+        racks.push((vec2(568.0 + i as f32 * 48.0, 136.0), DropItem::Backpack(bp)));
+    }
+    // Grenades Frag/Smoke/Incendiary
+    for (i, &gk) in GrenadeKind::ALL.iter().enumerate() {
+        racks.push((vec2(120.0 + i as f32 * 68.0, 296.0), DropItem::Slot(SlotEntry::throwable(gk, 2))));
+    }
+    // Medicine Bandage/Kit/Drink
+    for (i, &med) in Medicine::ALL.iter().enumerate() {
+        racks.push((vec2(400.0 + i as f32 * 68.0, 296.0), DropItem::Med(med, 5)));
+    }
+    // All 10 attachments (Room 0 Armory south wall)
+    for (i, &att) in AttachmentKind::ALL.iter().enumerate() {
+        racks.push((vec2(76.0 + i as f32 * 60.0, 368.0), DropItem::Attachment(att)));
+    }
+    racks
 }
 
 impl RunningMatch {
@@ -271,10 +321,18 @@ impl Room {
         tuning: &Tuning,
         profiles: &WeaponProfiles,
     ) -> Vec<(SocketAddr, MatchInit)> {
-        if self.config.survival {
+        let is_training = self.config.is_training();
+        let is_survival = self.config.is_survival();
+        if is_training {
+            self.config.survival = true;
+            self.config.control_point = true;
+            self.config.fog_of_war = false;
+            self.config.team_preset = 0;
+            self.custom_map = None;
+            self.bots.clear();
+        } else if is_survival {
             self.config.seed = crate::editor::combat::survival::seed();
             self.config.control_point = false;
-            self.config.team_preset = 0;
             self.custom_map = Some(crate::editor::ruins::Ruin::Delta.packet());
             self.bots.clear();
         }
@@ -283,13 +341,52 @@ impl Room {
         let desired_players = usize::from(self.config.map_players)
             .max(total_participants)
             .clamp(4, MAX_SLOTS);
-        let (board, spawn_tiles) = self
-            .custom_map
-            .as_ref()
-            .and_then(CustomMap::decode)
-            .unwrap_or_else(|| Board::generate_level(self.config.seed, desired_players));
+        let (mut board, spawn_tiles) = if is_training {
+            let mut b = crate::editor::combat::facility::setup().board;
+            b.observation_windows = true;
+            let mut pts = Vec::new();
+            for y in 6..=7 {
+                for x in 7..=15 {
+                    let t = ivec2(x, y);
+                    if !b.blocked(crate::editor::board::center(t), 12.0) {
+                        pts.push(t);
+                    }
+                }
+            }
+            if pts.is_empty() {
+                pts.push(ivec2(10, 6));
+            }
+            (b, pts)
+        } else {
+            self.custom_map
+                .as_ref()
+                .and_then(CustomMap::decode)
+                .unwrap_or_else(|| Board::generate_level(self.config.seed, desired_players))
+        };
+        if is_training {
+            board.observation_windows = true;
+        }
+        let training_wood_cells: Vec<(IVec2, crate::editor::board::CellKind)> = if is_training {
+            let mut wood = Vec::new();
+            for y in 27..board.side() as i32 {
+                for x in 22..board.side() as i32 {
+                    let t = ivec2(x, y);
+                    let kind = board.cell_kind(t);
+                    if kind.destructible() {
+                        wood.push((t, kind));
+                    }
+                }
+            }
+            wood
+        } else {
+            Vec::new()
+        };
 
-        let deployment = self.custom_map.as_ref().and_then(|m| m.deployment.as_ref());
+        let deployment = if is_training {
+            None
+        } else {
+            self.custom_map.as_ref().and_then(|m| m.deployment.as_ref())
+        };
         let mut slots = [Slot::empty(ivec2(0, 0)); MAX_SLOTS];
         let mut teams = [0u8; MAX_SLOTS];
         let mut meta_slots = Vec::new();
@@ -301,19 +398,20 @@ impl Room {
                 .copied()
                 .unwrap_or(ivec2(2, 2));
             tile_cursor += 1;
+            let team = if is_training { 0 } else { h.team };
             slots[h.slot] = Slot {
                 role: Role::Human,
                 weapon: WeaponKind::Carbine,
                 tile,
                 armor: ArmorLevel::Lv1,
             };
-            teams[h.slot] = h.team;
+            teams[h.slot] = team;
             meta_slots.push(MatchSlotMeta {
                 slot: h.slot as u8,
                 is_human: true,
                 name: h.name.clone(),
                 skin: h.skin,
-                team: h.team,
+                team,
                 bot_preset: 0,
             });
         }
@@ -343,6 +441,69 @@ impl Room {
                 bot_preset: b.bot_preset,
             });
         }
+
+        // Spawn 3 live passive range dummies (Room 1) + 2 sparring bots (Room 3) in free slots
+        let mut training_dummy_slots = Vec::new();
+        let mut training_sparring_slots = Vec::new();
+        if is_training {
+            let free_slots: Vec<usize> = (16..MAX_SLOTS)
+                .chain(0..16)
+                .filter(|&i| slots[i].role == Role::Empty)
+                .collect();
+            let mut free_iter = free_slots.into_iter();
+            let dummy_defs = [
+                (ivec2(28, 4), ArmorLevel::Lv1, "靶场 Lv1"),
+                (ivec2(32, 4), ArmorLevel::Lv2, "靶场 Lv2"),
+                (ivec2(36, 4), ArmorLevel::Lv3, "靶场 Lv3"),
+            ];
+            for (tile, armor, name) in dummy_defs {
+                if !board.blocked(crate::editor::board::center(tile), 12.0)
+                    && let Some(slot_idx) = free_iter.next()
+                {
+                    slots[slot_idx] = Slot {
+                        role: Role::Human,
+                        weapon: WeaponKind::Carbine,
+                        tile,
+                        armor,
+                    };
+                    teams[slot_idx] = 1;
+                    meta_slots.push(MatchSlotMeta {
+                        slot: slot_idx as u8,
+                        is_human: false,
+                        name: name.to_owned(),
+                        skin: crate::net::protocol::skin_to_u8(crate::hero::HeroSkin::Default),
+                        team: 1,
+                        bot_preset: 0,
+                    });
+                    training_dummy_slots.push((slot_idx, tile, armor));
+                }
+            }
+            let sparring_defs = [(ivec2(9, 34), "陪练 A"), (ivec2(13, 34), "陪练 B")];
+            for (tile, name) in sparring_defs {
+                if !board.blocked(crate::editor::board::center(tile), 12.0)
+                    && let Some(slot_idx) = free_iter.next()
+                {
+                    slots[slot_idx] = Slot {
+                        role: Role::Bot(crate::editor::Level::Medium),
+                        weapon: WeaponKind::Carbine,
+                        tile,
+                        armor: ArmorLevel::Lv1,
+                    };
+                    teams[slot_idx] = 2;
+                    meta_slots.push(MatchSlotMeta {
+                        slot: slot_idx as u8,
+                        is_human: false,
+                        name: name.to_owned(),
+                        skin: crate::net::protocol::skin_to_u8(
+                            crate::hero::HeroSkin::for_role(Role::Bot(crate::editor::Level::Medium)),
+                        ),
+                        team: 2,
+                        bot_preset: 0,
+                    });
+                    training_sparring_slots.push((slot_idx, tile));
+                }
+            }
+        }
         if let Some(d) = deployment {
             for (m, &(weapon, armor, team)) in meta_slots.iter_mut().zip(&d.positions) {
                 let i = m.slot as usize;
@@ -355,23 +516,28 @@ impl Room {
         meta_slots.sort_by_key(|m| m.slot);
 
         let mut rules = MatchRules::default();
-        rules.play_mode = if self.config.survival {
+        rules.play_mode = if is_survival {
             PlayMode::Survival
-        } else if self.config.control_point {
+        } else if self.config.is_control_point() {
             PlayMode::ControlPoint
         } else {
             PlayMode::TeamDeathmatch
         };
-        rules.team_preset = team_preset_from_u8(self.config.team_preset);
+        rules.team_preset = if is_training {
+            crate::editor::combat::TeamPreset::Custom
+        } else {
+            team_preset_from_u8(self.config.team_preset)
+        };
         rules.teams = teams;
         if let Some(d) = deployment {
             rules.zone_count = d.zone_count;
             rules.human_throwable = d.throwable;
         }
         rules.spawn_point_count = (desired_players as u8).clamp(4, 16);
-        if self.config.control_point
-            || crate::editor::ruins::Ruin::identify(&board).is_some()
-            || rules.team_preset != crate::editor::combat::TeamPreset::Custom
+        if !is_training
+            && (self.config.is_control_point()
+                || crate::editor::ruins::Ruin::identify(&board).is_some()
+                || rules.team_preset != crate::editor::combat::TeamPreset::Custom)
         {
             rules.apply_for_board(&board, &slots);
             // Sync computed teams back into lobby & MatchSlotMeta!
@@ -388,8 +554,16 @@ impl Room {
 
         let config = MatchConfig {
             mode: MatchMode::LoadoutDeathmatch,
-            target_kills: self.config.target_kills.max(5),
-            crate_interval: self.config.crate_interval.clamp(8, 90),
+            target_kills: if is_training {
+                u16::MAX
+            } else {
+                self.config.target_kills.max(5)
+            },
+            crate_interval: if is_training {
+                u16::MAX
+            } else {
+                self.config.crate_interval.clamp(8, 90)
+            },
             crate_count: self.config.crate_count.clamp(1, 6),
             crate_pool: deployment.map_or_else(default_crate_pool, |d| d.crate_pool),
         };
@@ -400,7 +574,7 @@ impl Room {
             config,
             rules,
             seed: self.config.seed,
-            fog_of_war: self.config.fog_of_war,
+            fog_of_war: if is_training { false } else { self.config.fog_of_war },
         };
         let mut world = Box::new(crate::game::Game::with_tuning(
             crate::arena::Map::Skirmish(setup),
@@ -410,7 +584,7 @@ impl Room {
         ));
         let battle = world.battle.as_mut().expect("skirmish world");
         let authored = crate::editor::ruins::Ruin::identify(&board).is_some();
-        if self.custom_map.is_some() && !authored {
+        if (self.custom_map.is_some() && !authored) || is_training {
             battle.spawn_points = spawn_tiles;
         }
         // Single-player defaults every human to point zero. Spread online defaults over available spawns.
@@ -427,6 +601,45 @@ impl Room {
             battle.set_slot_skin(h.slot, skin_from_u8(h.skin));
             battle.set_slot_name(h.slot, Some(h.name.clone()));
         }
+        let training_racks = if is_training {
+            battle.prep_timer = 0.0;
+            battle.crates.clear();
+            for &(slot_idx, _, _) in &training_dummy_slots {
+                let name = meta_slots
+                    .iter()
+                    .find(|m| usize::from(m.slot) == slot_idx)
+                    .map(|m| m.name.clone());
+                battle.set_slot_name(slot_idx, name);
+                battle.set_slot_skin(slot_idx, crate::hero::HeroSkin::Default);
+                battle.human_inputs[slot_idx] = Some(BotInput::default());
+            }
+            for &(slot_idx, _) in &training_sparring_slots {
+                let name = meta_slots
+                    .iter()
+                    .find(|m| usize::from(m.slot) == slot_idx)
+                    .map(|m| m.name.clone());
+                battle.set_slot_name(slot_idx, name);
+            }
+            let racks = build_training_racks();
+            let mut next_id = 100_000u32;
+            for &(pos, item) in &racks {
+                battle.drops.push(crate::editor::combat::GroundDrop {
+                    death: None,
+                    landing: None,
+                    id: next_id,
+                    origin: pos,
+                    pos,
+                    item,
+                    ttl: f32::MAX,
+                    age: 0.0,
+                });
+                next_id = next_id.wrapping_add(1);
+            }
+            racks
+        } else {
+            Vec::new()
+        };
+        let training_next_drop_id = 100_000u32.wrapping_add(training_racks.len() as u32);
 
         let (board_side, board_rle) = encode_board_rle(&battle.board);
         let spawn_points: Vec<(i16, i16)> = battle
@@ -481,6 +694,15 @@ impl Room {
             recent_sounds: Vec::new(),
             prev_kill_count: 0,
             ended: false,
+            training_racks,
+            training_wood_cells,
+            training_replenish_timer: 0.0,
+            training_restore_timer: 0.0,
+            training_restore_flash: 0.0,
+            training_next_drop_id,
+            training_dummy_slots,
+            training_sparring_slots,
+            training_respawn_timers: [0.0; MAX_SLOTS],
         });
         inits
     }
@@ -686,11 +908,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
     if b.prep_timer > 0.0 {
         for i in 0..MAX_SLOTS {
             if b.fighters[i].is_some()
-                && (if b.survival.is_some() {
-                    i == ls
-                } else {
-                    b.same_team(ls, i)
-                })
+                && b.same_team(ls, i)
                 && let Some(crate::editor::combat::SpawnChoice::Point(pt)) = b.selected_spawn[i]
             {
                 ally_spawns.push((i as u8, pt as u8));
@@ -886,18 +1104,28 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
             x: tile.x as i16, y: tile.y as i16, hp,
         })
     };
-    let damaged_tiles = if b.survival.is_some() {
+    let mut damaged_tiles: Vec<NetDamagedTile> = if b.survival.is_some() {
         b.wounded_obstacles.iter().copied().filter_map(damaged).collect()
     } else {
         (0..side as i32).flat_map(|y| (0..side as i32).map(move |x| ivec2(x, y)))
             .filter_map(damaged).collect()
     };
+    if rm.training_restore_flash > 0.0 {
+        for &(tile, kind) in &rm.training_wood_cells {
+            if b.board.cell_kind(tile) == kind {
+                damaged_tiles.push(NetDamagedTile {
+                    x: tile.x as i16,
+                    y: tile.y as i16,
+                    hp: kind.max_hp(),
+                });
+            }
+        }
+    }
 
-    let viewer_team = b.team_of(ls);
     let team_pings: Vec<NetTeamPing> = b
         .team_chat_log
         .iter()
-        .filter(|m| m.team == viewer_team && b.time - m.time <= 4.0)
+        .filter(|m| b.same_team(m.sender, ls) && b.time - m.time <= 4.0)
         .map(|m| NetTeamPing {
             sender: m.sender as u8,
             team: m.team,
@@ -1326,7 +1554,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 profile_name:sanitize_nickname(&profile_name),
                                 package,
                                 custom_map: config
-                                    .survival
+                                    .is_survival()
                                     .then(|| crate::editor::ruins::Ruin::Delta.packet()),
                                 code: code.clone(),
                                 host_addr: src,
@@ -1522,8 +1750,14 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     room.custom_map = None;
                                 }
                                 room.config = config;
-                                if config.survival {
+                                if config.is_training() {
+                                    room.config.survival = true;
+                                    room.config.control_point = true;
+                                    room.config.fog_of_war = false;
                                     room.config.team_preset = 0;
+                                    room.custom_map = None;
+                                    room.bots.clear();
+                                } else if config.is_survival() {
                                     room.config.control_point = false;
                                     room.custom_map =
                                         Some(crate::editor::ruins::Ruin::Delta.packet());
@@ -1554,7 +1788,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         }
                         ClientPacket::HostTeam{slot,team}=>{
                             if let Some(room)=addr_to_room.get(&src).and_then(|k|rooms.get_mut(k))
-                            && room.host_addr==src && room.running.is_none() && !room.config.survival && team<8{
+                            && room.host_addr==src && room.running.is_none() && !room.config.is_training() && team<8{
                                 if let Some(h)=room.humans.iter_mut().find(|h|h.slot==slot as usize){h.team=team;}
                                 if let Some(b)=room.bots.iter_mut().find(|b|b.slot==slot as usize){b.team=team;}
                                 room.config.team_preset=3;
@@ -1590,14 +1824,27 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     send_pkt(&socket, src, &ServerPacket::Error("请等待来宾准备".into()));
                                     continue;
                                 }
-                                if room.humans.iter().filter(|h| !h.spectator).count()
-                                    + room.bots.len()
-                                    < 2
-                                {
+                                let human_count = room.humans.iter().filter(|h| !h.spectator).count();
+                                let guards_present =
+                                    crate::editor::combat::guards::total(&room.package.p.guards) > 0;
+                                let min_ok = if room.config.is_training() {
+                                    human_count >= 1
+                                } else if room.config.is_survival() && guards_present {
+                                    human_count >= 1
+                                } else {
+                                    human_count + room.bots.len() >= 2
+                                };
+                                if !min_ok {
                                     send_pkt(
                                         &socket,
                                         src,
-                                        &ServerPacket::Error("至少需要 2 名参战角色才能开局".into()),
+                                        &ServerPacket::Error(
+                                            if room.config.is_training() {
+                                                "至少需要 1 名玩家才能进入训练基地".into()
+                                            } else {
+                                                "至少需要 2 名参战角色才能开局".into()
+                                            },
+                                        ),
                                     );
                                     continue;
                                 }
@@ -1607,7 +1854,8 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     continue;
                                 }
                                 let p = room.package.p.clone();
-                                if !room.config.control_point
+                                if !room.config.is_control_point()
+                                    && !room.config.is_training()
                                     && team_preset_from_u8(room.config.team_preset) == crate::editor::TeamPreset::Custom
                                     && let Some(map) = &room.custom_map
                                     && map.decode().is_some_and(|(b,_)| crate::editor::ruins::Ruin::identify(&b).is_some())
@@ -1876,6 +2124,12 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                             rm.battle.set_slot_pointer(h.slot, None);
                         }
                     }
+                    if room.config.is_training() {
+                        for &(slot_idx, _, _) in &rm.training_dummy_slots {
+                            rm.battle.human_inputs[slot_idx] = Some(BotInput::default());
+                        }
+                        rm.training_restore_flash = (rm.training_restore_flash - TICK_DT).max(0.0);
+                    }
                     // Input and inventory actions can emit cues between simulation ticks.
                     let mut cues = std::mem::take(&mut rm.battle.cues);
                     rm.recent_sounds.append(&mut rm.battle.sound_events);
@@ -2061,7 +2315,94 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         rm.prev_kill_count = total_kills;
                     }
 
-                    if rm.battle.is_finished() {
+                    if room.config.is_training() {
+                        // Fast respawn for passive range dummies (Room 1) & sparring bots (Room 3)
+                        for &(slot_idx, tile, armor_lv) in &rm.training_dummy_slots {
+                            if let Some(f) = rm.battle.fighters[slot_idx].as_mut() {
+                                if f.hp <= 0.0 {
+                                    rm.training_respawn_timers[slot_idx] += TICK_DT;
+                                    if rm.training_respawn_timers[slot_idx] >= 1.5 {
+                                        rm.training_respawn_timers[slot_idx] = 0.0;
+                                        f.hp = crate::editor::combat::max_hp();
+                                        f.armor = crate::armor::ArmorState::from_level(armor_lv);
+                                        f.pos = crate::editor::board::center(tile);
+                                        f.respawn_timer = 0.0;
+                                        f.invuln_timer = 0.0;
+                                        f.burn = Default::default();
+                                    }
+                                } else {
+                                    rm.training_respawn_timers[slot_idx] = 0.0;
+                                }
+                            }
+                        }
+                        for &(slot_idx, tile) in &rm.training_sparring_slots {
+                            if let Some(f) = rm.battle.fighters[slot_idx].as_mut() {
+                                if f.hp <= 0.0 {
+                                    rm.training_respawn_timers[slot_idx] += TICK_DT;
+                                    if rm.training_respawn_timers[slot_idx] >= 1.8 {
+                                        rm.training_respawn_timers[slot_idx] = 0.0;
+                                        f.hp = crate::editor::combat::max_hp();
+                                        f.armor = crate::armor::ArmorState::from_level(ArmorLevel::Lv1);
+                                        f.pos = crate::editor::board::center(tile);
+                                        f.respawn_timer = 0.0;
+                                        f.invuln_timer = 0.0;
+                                        f.burn = Default::default();
+                                    }
+                                } else {
+                                    rm.training_respawn_timers[slot_idx] = 0.0;
+                                }
+                            }
+                        }
+                        // Replenish Armory ground loot racks every 2.0s
+                        rm.training_replenish_timer += TICK_DT;
+                        if rm.training_replenish_timer >= 2.0 {
+                            rm.training_replenish_timer = 0.0;
+                            let mut to_spawn = Vec::new();
+                            for &(pos, item) in &rm.training_racks {
+                                if !rm.battle.drops.iter().any(|d| d.pos.distance(pos) < 6.0) {
+                                    to_spawn.push((pos, item));
+                                }
+                            }
+                            for (pos, item) in to_spawn {
+                                rm.battle.drops.push(crate::editor::combat::GroundDrop {
+                                    death: None,
+                                    landing: None,
+                                    id: rm.training_next_drop_id,
+                                    origin: pos,
+                                    pos,
+                                    item,
+                                    ttl: f32::MAX,
+                                    age: 0.0,
+                                });
+                                rm.training_next_drop_id = rm.training_next_drop_id.wrapping_add(1);
+                            }
+                        }
+                        // Restore destroyed Room 4 wood cover every 15.0s
+                        rm.training_restore_timer += TICK_DT;
+                        if rm.training_restore_timer >= 15.0 {
+                            rm.training_restore_timer = 0.0;
+                            let mut restored_any = false;
+                            let stride = crate::editor::board::SIDE;
+                            for &(tile, kind) in &rm.training_wood_cells {
+                                if rm.battle.board.cell_kind(tile) != kind {
+                                    rm.battle.board.set_cell(tile, kind);
+                                    if tile.y >= 0 && tile.x >= 0 {
+                                        let idx = tile.y as usize * stride + tile.x as usize;
+                                        if idx < rm.battle.obstacle_hp.len() {
+                                            rm.battle.obstacle_hp[idx] = kind.max_hp();
+                                        }
+                                    }
+                                    restored_any = true;
+                                }
+                            }
+                            if restored_any {
+                                rm.battle.board_version = rm.battle.board_version.wrapping_add(1);
+                                rm.training_restore_flash = 1.5;
+                            }
+                        }
+                    }
+
+                    if !room.config.is_training() && rm.battle.is_finished() {
                         rm.ended = true;
                         println!(
                             "[room {}] match finished, winner team={:?}",
@@ -2179,7 +2520,11 @@ fn valley_private_warning_and_furniture_snapshot() {
     let mut rm=RunningMatch {
         deploy_seq:[0;MAX_SLOTS],match_id:1,starts:vec![],paths:VecDeque::new(),
         shot_count:[0;MAX_SLOTS],battle:MatchWorld(world),tick:1,next_event_id:0,
-        event_ring:VecDeque::new(),recent_sounds:vec![],prev_kill_count:0,ended:false
+        event_ring:VecDeque::new(),recent_sounds:vec![],prev_kill_count:0,ended:false,
+        training_racks:Vec::new(),training_wood_cells:Vec::new(),
+        training_replenish_timer:0.0,training_restore_timer:0.0,training_restore_flash:0.0,
+        training_next_drop_id:100_000,training_dummy_slots:Vec::new(),
+        training_sparring_slots:Vec::new(),training_respawn_timers:[0.0;MAX_SLOTS],
     };
     let h=HumanMember{
         valley_v2:true,spectator:false,addr:"127.0.0.1:1".parse().unwrap(),slot:0,
@@ -2208,4 +2553,80 @@ fn valley_private_warning_and_furniture_snapshot() {
     assert!(s.damaged_tiles.iter().any(|d|d.x==30 && d.y==51 && d.hp==0));
     assert!(!build_snapshot_for_human(true,true,&rm,&h).guard_positions.is_empty());
     assert!(rm.battle.guard_warnings(1).is_empty());
+}
+
+#[test]
+fn multiplayer_training_camp_and_survival_squad_start() {
+    let p = crate::profile::Profile::legacy();
+    let host_addr: SocketAddr = "127.0.0.1:41001".parse().unwrap();
+    let ally_addr: SocketAddr = "127.0.0.1:41002".parse().unwrap();
+    let mk_human = |addr, slot, name: &str, team| HumanMember {
+        valley_v2: true,
+        spectator: false,
+        addr,
+        slot,
+        name: name.to_owned(),
+        skin: 0,
+        team,
+        ready: true,
+        last_seen: Instant::now(),
+        ping_ms: 12,
+        observe: (0, None),
+        inventory_seq: 0,
+        last_input_seq: 0,
+        motion: Default::default(),
+        pending_jump: 0,
+        input_time: Instant::now(),
+        last_ack_event_id: 0,
+    };
+
+    // 1. Multiplayer Training Camp starts cleanly with 1+ humans, 44x44 facility board & replenishing racks.
+    let mut room = Room {
+        profile_name: "Official".into(),
+        package: crate::transfer::Package::new(p.clone()),
+        custom_map: None,
+        code: "TRN1".into(),
+        host_addr,
+        config: RoomConfig::training(),
+        humans: vec![mk_human(host_addr, 0, "Host", 0)],
+        bots: vec![],
+        running: None,
+    };
+    let inits = room.start_match(&p.tuning, &p.weapons);
+    assert_eq!(inits.len(), 1);
+    assert!(inits[0].1.config.is_training());
+    assert_eq!(inits[0].1.board_side, 44);
+    let rm = room.running.as_ref().unwrap();
+    assert!(rm.battle.board.observation_windows);
+    assert_eq!(rm.battle.prep_timer, 0.0);
+    assert!(rm.training_racks.len() >= 25);
+    assert!(!rm.battle.drops.is_empty());
+    assert_eq!(rm.training_dummy_slots.len(), 3);
+    assert_eq!(rm.training_sparring_slots.len(), 2);
+
+    // 2. Multiplayer Survival supports Duo/Squad teams without forcing Solo.
+    let mut sroom = Room {
+        profile_name: "Official".into(),
+        package: crate::transfer::Package::new(p.clone()),
+        custom_map: None,
+        code: "SRV2".into(),
+        host_addr,
+        config: RoomConfig {
+            survival: true,
+            control_point: false,
+            team_preset: 1, // Duo
+            ..RoomConfig::default()
+        },
+        humans: vec![
+            mk_human(host_addr, 0, "Host", 0),
+            mk_human(ally_addr, 1, "Ally", 0),
+        ],
+        bots: vec![],
+        running: None,
+    };
+    let sinits = sroom.start_match(&p.tuning, &p.weapons);
+    assert_eq!(sinits.len(), 2);
+    assert!(sinits[0].1.config.is_survival());
+    assert_eq!(sinits[0].1.config.team_preset, 1);
+    assert!(sroom.running.as_ref().unwrap().battle.survival.is_some());
 }

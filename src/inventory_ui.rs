@@ -4,7 +4,7 @@ use macroquad::prelude::*;
 use crate::ammo::AmmoCaliber;
 use crate::arena::{HEIGHT, WIDTH};
 use crate::armor::ArmorLevel;
-use crate::attachments::AttachmentSlot;
+use crate::attachments::{AttachmentKind, AttachmentSlot};
 use crate::game::{Game, VicinityDisplay, VicinityEntry};
 use crate::gear_art::GearSprites;
 use crate::grenade::{
@@ -57,6 +57,7 @@ pub struct InventoryUi {
     bag_scroll: f32,
     pending: Option<PendingPress>,
     drag: Option<DragState>,
+    last_click: Option<(f64, PendingOrigin)>,
 }
 
 impl PendingPress {
@@ -85,6 +86,7 @@ impl InventoryUi {
             self.bag_scroll = 0.0;
             self.pending = None;
             self.drag = None;
+            self.last_click = None;
         }
     }
 
@@ -92,6 +94,7 @@ impl InventoryUi {
         self.pending = None;
         self.drag = None;
         self.source = None;
+        self.last_click = None;
         self.open = false;
     }
 
@@ -356,20 +359,41 @@ impl InventoryUi {
     }
 
     fn handle_left_press(&mut self, game: &mut Game, vicinity: &[VicinityEntry], pointer: Vec2) {
+        let ctrl_down =
+            is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+        let now = get_time();
         if let Some(entry) = hit_vicinity(vicinity, self.vicinity_scroll, pointer) {
             match entry.display {
                 VicinityDisplay::Crate => {
+                    self.last_click = None;
+                    let action = InventoryAction::Quick(PendingOrigin::Vicinity(entry.reference));
                     if self.online {
-                        self.outgoing = Some(InventoryAction::Quick(PendingOrigin::Vicinity(
-                            entry.reference,
-                        )));
+                        self.outgoing = Some(action);
                         return;
                     }
-                    InventoryAction::Quick(PendingOrigin::Vicinity(entry.reference)).apply(game);
+                    action.apply(game);
                 }
                 VicinityDisplay::Item(item) => {
+                    let origin = PendingOrigin::Vicinity(entry.reference);
+                    let is_double = self.last_click.is_some_and(|(t, prev)| {
+                        (now - t) >= 0.0
+                            && (now - t) <= 0.32
+                            && same_vicinity_origin(prev, origin)
+                    });
+                    let ctrl_ammo = ctrl_down && matches!(item, InvItemKind::Ammo { .. });
+                    if is_double || ctrl_ammo {
+                        self.last_click = None;
+                        let action = InventoryAction::Quick(origin);
+                        if self.online {
+                            self.outgoing = Some(action);
+                        } else {
+                            action.apply(game);
+                        }
+                        return;
+                    }
+                    self.last_click = Some((now, origin));
                     self.pending = Some(PendingPress {
-                        origin: PendingOrigin::Vicinity(entry.reference),
+                        origin,
                         pressed_at: pointer,
                         item,
                     });
@@ -378,9 +402,19 @@ impl InventoryUi {
             return;
         }
 
+        self.last_click = None;
         if let Some(bag_id) = hit_bag_item(game, self.bag_scroll, pointer)
             && let Some(entry) = game.player.inventory.items.iter().find(|it| it.id == bag_id)
         {
+            if ctrl_down && matches!(entry.kind, InvItemKind::Ammo { .. }) {
+                let action = InventoryAction::Quick(PendingOrigin::BagItem(bag_id));
+                if self.online {
+                    self.outgoing = Some(action);
+                } else {
+                    action.apply(game);
+                }
+                return;
+            }
             self.pending = Some(PendingPress {
                 origin: PendingOrigin::BagItem(bag_id),
                 pressed_at: pointer,
@@ -487,9 +521,21 @@ impl InventoryUi {
             0.68,
             TEXT_MUTED,
         );
+        let hovered_att = if self.drag.is_none() {
+            hovered_attachment(game, vicinity, self.vicinity_scroll, self.bag_scroll, pointer)
+        } else {
+            None
+        };
         self.draw_vicinity_panel(game, (weapons, gear), language, pointer, vicinity, drop_target);
         self.draw_bag_panel(game, (weapons, gear), language, pointer, drop_target);
-        self.draw_right_panels(game, (weapons, gear), language, pointer, drop_target);
+        self.draw_right_panels(
+            game,
+            (weapons, gear),
+            language,
+            pointer,
+            drop_target,
+            hovered_att,
+        );
 
         if let Some(drag) = self.drag {
             self.draw_drag_ghost(weapons, gear, pointer, drag, drop_target);
@@ -562,7 +608,15 @@ impl InventoryUi {
                 if hovered { SURFACE_HOVER } else { SURFACE_0 },
                 if hovered { BORDER_ACTIVE } else { BORDER_SUBTLE },
             );
-            draw_list_row_content(game, (weapons, gear), language, row, entry.display);
+            draw_list_row_content(
+                game,
+                (weapons, gear),
+                language,
+                row,
+                entry.display,
+                true,
+                None,
+            );
         }
         if max_vscroll > 0.5 {
             let track = Rect::new(
@@ -713,6 +767,7 @@ impl InventoryUi {
 
         let max_bscroll = list_max_scroll(game.player.inventory.items.len(), BAG_LIST_RECT.h);
         let row_w = BAG_LIST_RECT.w - if max_bscroll > 0.5 { 5.0 } else { 0.0 };
+        let active_using = game.player.inventory.treatment.using;
         for (idx, entry) in game.player.inventory.items.iter().enumerate() {
             let y = BAG_LIST_RECT.y + idx as f32 * ROW_PITCH - self.bag_scroll;
             if y < BAG_LIST_RECT.y || y + ROW_H > BAG_LIST_RECT.bottom() {
@@ -721,10 +776,20 @@ impl InventoryUi {
             let row = Rect::new(BAG_LIST_RECT.x, y, row_w, ROW_H);
             let hovered =
                 self.drag.is_none() && row.contains(pointer) && BAG_LIST_RECT.contains(pointer);
+            let using_progress = active_using.and_then(|(id, _, left, total)| {
+                (id == entry.id && total > 0)
+                    .then(|| (1.0 - left as f32 / total as f32).clamp(0.0, 1.0))
+            });
             draw_box(
                 row,
                 if hovered { SURFACE_HOVER } else { SURFACE_0 },
-                if hovered { BORDER_ACTIVE } else { BORDER_SUBTLE },
+                if using_progress.is_some() {
+                    ACCENT_GOLD
+                } else if hovered {
+                    BORDER_ACTIVE
+                } else {
+                    BORDER_SUBTLE
+                },
             );
             draw_list_row_content(
                 game,
@@ -732,6 +797,8 @@ impl InventoryUi {
                 language,
                 row,
                 VicinityDisplay::Item(entry.kind),
+                false,
+                using_progress,
             );
         }
         if max_bscroll > 0.5 {
@@ -770,17 +837,20 @@ impl InventoryUi {
                 language.text("OVERWEIGHT", "容量不足"),
                 drag.item.total_weight()
             );
-            let banner = Rect::new(BAG_RECT.x + 4.0, BAG_RECT.bottom() - 18.0, BAG_RECT.w - 8.0, 14.0);
+            let banner = Rect::new(BAG_RECT.x + 4.0, BAG_RECT.bottom() - 36.0, BAG_RECT.w - 8.0, 13.0);
             draw_box(banner, SEMANTIC_DANGER_BG, SEMANTIC_DANGER);
-            let tw = width(&msg, 0.7);
+            let tw = width(&msg, 0.68);
             label(
                 &msg,
                 (banner.x + (banner.w - tw) * 0.5).round(),
-                banner.y + 4.0,
-                0.7,
+                banner.y + 3.5,
+                0.68,
                 SEMANTIC_DANGER,
             );
         }
+
+        // Keep live HP + 70% notch + PUBG 4-stage Boost bar visible inside bottom strip of BAG_RECT
+        draw_bag_vitals_strip(game, BAG_RECT);
     }
 
     fn draw_right_panels(
@@ -790,6 +860,7 @@ impl InventoryUi {
         language: Language,
         pointer: Vec2,
         drop_target: Option<DropTarget>,
+        hovered_att: Option<AttachmentKind>,
     ) {
         // Top gear row: Armor | Backpack (expanded cleanly; helmet hidden until implemented)
         let armor_border = match drop_target {
@@ -907,7 +978,14 @@ impl InventoryUi {
             ),
         ] {
             let hit_rect = combat_slot_hit_rect(slot_idx);
-            let border = combat_slot_border(game, slot_idx, hit_rect, pointer, drop_target);
+            let border = combat_slot_border(
+                game,
+                slot_idx,
+                hit_rect,
+                pointer,
+                drop_target,
+                hovered_att,
+            );
             draw_box(row_rect, SURFACE_1, border);
             let active = game.player.loadout.active == slot_idx;
             if active {
@@ -936,7 +1014,14 @@ impl InventoryUi {
         let sidearm_has_mods = slot_supports_any_mod(game, SLOT_SIDEARM);
         let sidearm_row = Rect::new(312.0, 176.0, 160.0, 42.0);
         let sidearm_hit = combat_slot_visual_rect(game, SLOT_SIDEARM);
-        let sidearm_border = combat_slot_border(game, SLOT_SIDEARM, sidearm_hit, pointer, drop_target);
+        let sidearm_border = combat_slot_border(
+            game,
+            SLOT_SIDEARM,
+            sidearm_hit,
+            pointer,
+            drop_target,
+            hovered_att,
+        );
         draw_box(sidearm_row, SURFACE_1, sidearm_border);
         let side_active = game.player.loadout.active == SLOT_SIDEARM;
         if side_active {
@@ -983,7 +1068,14 @@ impl InventoryUi {
 
         // Throwable row
         let throw_row = combat_slot_hit_rect(SLOT_THROWABLE);
-        let throw_border = combat_slot_border(game, SLOT_THROWABLE, throw_row, pointer, drop_target);
+        let throw_border = combat_slot_border(
+            game,
+            SLOT_THROWABLE,
+            throw_row,
+            pointer,
+            drop_target,
+            None,
+        );
         draw_box(throw_row, SURFACE_1, throw_border);
         let throw_active = game.player.loadout.active == SLOT_THROWABLE;
         if throw_active {
@@ -1122,6 +1214,7 @@ impl InventoryUi {
                 VicinityDisplay::Crate => Some((
                     language.text("SUPPLY CRATE", "补给箱"),
                     language.text("CLICK TO OPEN", "点击开启").to_owned(),
+                    None,
                 )),
                 VicinityDisplay::Item(item) => Some(describe_item(game, language, item)),
             }
@@ -1141,11 +1234,13 @@ impl InventoryUi {
                     (
                         att.name(language),
                         format!("{} · {}", att.stat_hint(language), language.text("RMB REMOVE", "右键卸下")),
+                        None,
                     )
                 } else {
                     (
                         mod_slot.label(language),
                         language.text("EMPTY MOD SLOT", "空配件槽").to_owned(),
+                        None,
                     )
                 }
             })
@@ -1167,19 +1262,32 @@ impl InventoryUi {
             None
         };
 
-        let Some((title, sub)) = hovered else {
+        let Some((title, sub, warn)) = hovered else {
             return;
         };
         let pad = 4.0;
-        let tw = width(title, 0.78).max(width(&sub, 0.68)) + pad * 2.0;
-        let th = if sub.is_empty() { 14.0 } else { 23.0 };
+        let warn_w = warn.as_deref().map_or(0.0, |w| width(w, 0.66));
+        let tw = width(title, 0.78)
+            .max(width(&sub, 0.68))
+            .max(warn_w)
+            + pad * 2.0;
+        let th = if warn.is_some() {
+            33.0
+        } else if sub.is_empty() {
+            14.0
+        } else {
+            23.0
+        };
         let tx = (pointer.x + 8.0).clamp(4.0, WIDTH - tw - 4.0);
         let ty = (pointer.y + 10.0).clamp(4.0, HEIGHT - th - 4.0);
         let tip = Rect::new(tx.round(), ty.round(), tw.ceil(), th);
-        draw_box(tip, SURFACE_1, ACCENT_GOLD);
+        draw_box(tip, SURFACE_1, if warn.is_some() { SEMANTIC_DANGER } else { ACCENT_GOLD });
         label(title, tip.x + pad, tip.y + 3.0, 0.78, TEXT_PRIMARY);
         if !sub.is_empty() {
             label(&sub, tip.x + pad, tip.y + 13.0, 0.68, TEXT_SECONDARY);
+        }
+        if let Some(wtxt) = warn {
+            label(wtxt, tip.x + pad, tip.y + 23.0, 0.66, SEMANTIC_DANGER);
         }
     }
 }
@@ -1279,12 +1387,124 @@ fn hit_bag_item(game: &Game, scroll: f32, pointer: Vec2) -> Option<u32> {
     .map(|i| game.player.inventory.items[i].id)
 }
 
+fn same_vicinity_origin(a: PendingOrigin, b: PendingOrigin) -> bool {
+    matches!(
+        (a, b),
+        (PendingOrigin::Vicinity(x), PendingOrigin::Vicinity(y)) if x == y
+    )
+}
+
+fn hovered_attachment(
+    game: &Game,
+    vicinity: &[VicinityEntry],
+    vscroll: f32,
+    bscroll: f32,
+    pointer: Vec2,
+) -> Option<AttachmentKind> {
+    if let Some(entry) = hit_vicinity(vicinity, vscroll, pointer)
+        && let VicinityDisplay::Item(InvItemKind::Attachment(att)) = entry.display
+    {
+        return Some(att);
+    }
+    if let Some(id) = hit_bag_item(game, bscroll, pointer)
+        && let Some(entry) = game.player.inventory.items.iter().find(|it| it.id == id)
+        && let InvItemKind::Attachment(att) = entry.kind
+    {
+        return Some(att);
+    }
+    None
+}
+
+fn slot_compatible_with_att(game: &Game, slot_idx: usize, att: AttachmentKind) -> bool {
+    matches!(
+        game.player.loadout.slot(slot_idx).map(|s| s.item),
+        Some(SlotItem::Weapon(w)) if game.player.profiles.allows(w, att)
+    )
+}
+
+fn draw_bag_vitals_strip(game: &Game, bag_rect: Rect) {
+    let ratio = game.player_health_ratio().clamp(0.0, 1.0);
+    let boost_frac = game.player.inventory.treatment.boost_fraction();
+    let has_boost = game.player.inventory.treatment.boost > 0;
+    draw_rectangle(
+        bag_rect.x + 5.0,
+        bag_rect.bottom() - 19.0,
+        bag_rect.w - 10.0,
+        1.0,
+        BORDER_SUBTLE,
+    );
+    let hp_x = bag_rect.x + 5.0;
+    let hp_y = bag_rect.bottom() - 15.0;
+    let hp_w = bag_rect.w - 10.0;
+    let hp_h = 6.0;
+    draw_rectangle(hp_x, hp_y, hp_w, hp_h, color_u8!(12, 16, 22, 210));
+    let fw = (hp_w * ratio).round().clamp(0.0, hp_w);
+    if fw > 0.0 {
+        let low = ratio > 0.0 && ratio <= 0.28;
+        let fill_col = if low {
+            SEMANTIC_DANGER
+        } else {
+            color_u8!(248, 246, 238, 255)
+        };
+        draw_rectangle(hp_x, hp_y, fw, hp_h, fill_col);
+    }
+    let notch70 = hp_x + (hp_w * crate::inventory::Treatment::HEAL_CAP_RATIO).round();
+    draw_rectangle(notch70, hp_y, 0.75, hp_h, color_u8!(14, 19, 28, 220));
+    draw_rectangle_lines(
+        hp_x - 0.5,
+        hp_y - 0.5,
+        hp_w + 1.0,
+        hp_h + 1.0,
+        0.75,
+        BORDER_SUBTLE,
+    );
+    if has_boost {
+        let boost_y = hp_y + hp_h + 2.5;
+        let boost_h = 2.5;
+        draw_rectangle(hp_x, boost_y, hp_w, boost_h, color_u8!(12, 16, 22, 190));
+        let segs: [(f32, f32, Color); 4] = [
+            (0.00, 0.20, color_u8!(230, 180, 80, 255)),
+            (0.20, 0.60, color_u8!(242, 164, 56, 255)),
+            (0.60, 0.90, color_u8!(246, 130, 36, 255)),
+            (0.90, 1.00, color_u8!(255, 94, 36, 255)),
+        ];
+        for (start, end, col) in segs {
+            if boost_frac <= start {
+                break;
+            }
+            let x0 = hp_x + (hp_w * start).round();
+            let x1 = hp_x + (hp_w * boost_frac.min(end)).round();
+            if x1 > x0 {
+                draw_rectangle(x0, boost_y, x1 - x0, boost_h, col);
+            }
+        }
+        for split in [0.20f32, 0.60, 0.90] {
+            draw_rectangle(
+                hp_x + (hp_w * split).round(),
+                boost_y,
+                0.75,
+                boost_h,
+                color_u8!(12, 16, 22, 230),
+            );
+        }
+        draw_rectangle_lines(
+            hp_x - 0.5,
+            boost_y - 0.5,
+            hp_w + 1.0,
+            boost_h + 1.0,
+            0.5,
+            color_u8!(12, 16, 22, 210),
+        );
+    }
+}
+
 fn combat_slot_border(
     game: &Game,
     slot_idx: usize,
     rect: Rect,
     pointer: Vec2,
     drop_target: Option<DropTarget>,
+    hovered_att: Option<AttachmentKind>,
 ) -> Color {
     match drop_target {
         Some(DropTarget::CombatSlot { idx, valid }) if idx == slot_idx => {
@@ -1293,6 +1513,10 @@ fn combat_slot_border(
             } else {
                 SEMANTIC_DANGER
             }
+        }
+        _ if hovered_att.is_some_and(|a| slot_compatible_with_att(game, slot_idx, a)) => {
+            let pulse = 0.60 + 0.40 * (game.time * 9.0).sin().abs();
+            with_alpha(ACCENT_GOLD, pulse)
         }
         _ if rect.contains(pointer) => BORDER_ACTIVE,
         _ if game.player.loadout.active == slot_idx => ACCENT_GOLD,
@@ -1404,6 +1628,8 @@ fn draw_list_row_content(
     language: Language,
     row: Rect,
     display: VicinityDisplay,
+    is_vicinity: bool,
+    using_progress: Option<f32>,
 ) {
     let icon_rect = Rect::new(row.x + 2.0, row.y + 2.0, 26.0, row.h - 4.0);
     let text_x = icon_rect.right() + 4.0;
@@ -1428,20 +1654,75 @@ fn draw_list_row_content(
         }
         VicinityDisplay::Item(item) => {
             draw_inv_item_visual(weapons, gear, icon_rect, item);
-            let (title, sub) = describe_item_compact(game, language, item);
-            label(title, text_x, row.y + 3.0, 0.7, TEXT_PRIMARY);
-            if !sub.is_empty() {
-                label(&sub, text_x, row.y + 12.0, 0.62, TEXT_SECONDARY);
+            if is_vicinity {
+                draw_vicinity_badge(game, icon_rect, item);
             }
             let wt = item.total_weight().to_string();
+            let wt_w = width(&wt, 0.65);
+            let max_w = (row.right() - text_x - wt_w - 6.0).max(20.0);
+            let (title, sub) = describe_item_compact(game, language, item);
+            let title_sc = (max_w / width(title, 1.0).max(1.0)).min(0.70);
+            label(title, text_x, row.y + 3.0, title_sc, TEXT_PRIMARY);
+            if !sub.is_empty() {
+                let sub_sc = (max_w / width(&sub, 1.0).max(1.0)).min(0.62);
+                label(&sub, text_x, row.y + 12.0, sub_sc, TEXT_SECONDARY);
+            }
             label(
                 &wt,
-                row.right() - width(&wt, 0.65) - 4.0,
+                row.right() - wt_w - 4.0,
                 row.y + 12.0,
                 0.65,
                 ACCENT_GOLD,
             );
+            if let Some(prog) = using_progress {
+                let fill_w = ((row.w - 2.0) * prog).round().clamp(0.0, row.w - 2.0);
+                draw_rectangle(row.x + 1.0, row.bottom() - 2.5, fill_w, 2.0, ACCENT_GOLD);
+            }
         }
+    }
+}
+
+fn draw_vicinity_badge(game: &Game, icon_rect: Rect, item: InvItemKind) {
+    let is_upgrade = match item {
+        InvItemKind::Armor(vest) => {
+            vest.is_intact() && vest.level.tier() > game.player.armor.level.tier()
+        }
+        InvItemKind::Backpack(kind) => {
+            let cur_tier = game.player.inventory.backpack.map_or(0, |b| b.tier());
+            kind.tier() > cur_tier
+        }
+        _ => false,
+    };
+    if is_upgrade {
+        // Crisp green upward triangle (▲) top-right of icon box
+        let cx = icon_rect.right() - 4.0;
+        let top = icon_rect.y + 1.0;
+        draw_triangle(
+            vec2(cx, top),
+            vec2(cx - 2.5, top + 4.0),
+            vec2(cx + 2.5, top + 4.0),
+            SEMANTIC_OK,
+        );
+        return;
+    }
+    let is_compatible = match item {
+        InvItemKind::Ammo { caliber, .. } => (0..3).any(|idx| {
+            matches!(
+                game.player.loadout.slot(idx).map(|s| s.item),
+                Some(SlotItem::Weapon(w)) if AmmoCaliber::for_weapon(w) == Some(caliber)
+            )
+        }),
+        InvItemKind::Attachment(att) => (0..3).any(|idx| {
+            game.player.loadout.slot(idx).is_some_and(|s| {
+                matches!(s.item, SlotItem::Weapon(w) if game.player.profiles.allows(w, att))
+                    && s.attachments.get(att.slot()).is_none()
+            })
+        }),
+        _ => false,
+    };
+    if is_compatible {
+        // Crisp gold 3x3 dot (●) top-right of icon box
+        draw_rectangle(icon_rect.right() - 4.0, icon_rect.y + 1.0, 3.0, 3.0, ACCENT_GOLD);
     }
 }
 
@@ -1634,7 +1915,15 @@ fn describe_item_compact(game: &Game, language: Language, item: InvItemKind) -> 
         InvItemKind::Ammo { caliber, count } => {
             (caliber.short_name(language), format!("x{count}"))
         }
-        InvItemKind::Med(m,n)=>(m.localized(language),format!("×{n} {}",m.localized_effect(language))),
+        InvItemKind::Med(m, n) => {
+            let eff = match m {
+                crate::inventory::Medicine::Drink => {
+                    language.text("+40% Boost", "+40%能量").to_owned()
+                }
+                _ => m.localized_effect(language),
+            };
+            (m.localized(language), format!("×{n} {eff}"))
+        }
         InvItemKind::Attachment(att) => (
             att.short_name(language),
             att.slot().short_label(language).to_string(),
@@ -1642,7 +1931,11 @@ fn describe_item_compact(game: &Game, language: Language, item: InvItemKind) -> 
     }
 }
 
-fn describe_item(game: &Game, language: Language, item: InvItemKind) -> (&str, String) {
+fn describe_item(
+    game: &Game,
+    language: Language,
+    item: InvItemKind,
+) -> (&str, String, Option<&'static str>) {
     let wt = item.total_weight();
     let wt_lbl = language.text("WT", "重");
     match item {
@@ -1652,7 +1945,7 @@ fn describe_item(game: &Game, language: Language, item: InvItemKind) -> (&str, S
                 Some(r) => format!("{wt_lbl} {wt}  {} {r}", language.text("AMMO", "余弹")),
                 None => format!("{wt_lbl} {wt}"),
             };
-            (title, sub)
+            (title, sub, None)
         }
         InvItemKind::Throwable { kind, count } => {
             let title = match (kind, language) {
@@ -1663,7 +1956,7 @@ fn describe_item(game: &Game, language: Language, item: InvItemKind) -> (&str, S
                 (GrenadeKind::Incendiary, Language::English) => "MOLOTOV",
                 (GrenadeKind::Incendiary, Language::SimplifiedChinese) => "燃烧瓶",
             };
-            (title, format!("x{count}  {wt_lbl} {wt}"))
+            (title, format!("x{count}  {wt_lbl} {wt}"), None)
         }
         InvItemKind::Armor(vest) => {
             let dur_pts = (vest.durability_units as f32 / f32::from(HEALTH_UNITS_PER_POINT))
@@ -1675,19 +1968,51 @@ fn describe_item(game: &Game, language: Language, item: InvItemKind) -> (&str, S
                     "-{}%  {dur_pts}/{max_pts}  {wt_lbl} {wt}",
                     vest.level.bullet_reduction_pct()
                 ),
+                None,
             )
         }
         InvItemKind::Backpack(kind) => (
             kind.name(language),
             format!("+{}  {wt_lbl} {wt}", kind.capacity_bonus()),
+            None,
         ),
-        InvItemKind::Ammo { caliber, count } => {
-            (caliber.name(language), format!("x{count}  {wt_lbl} {wt}"))
+        InvItemKind::Ammo { caliber, count } => (
+            caliber.name(language),
+            format!("x{count}  {wt_lbl} {wt}"),
+            None,
+        ),
+        InvItemKind::Med(m, n) => {
+            let bal = crate::balance::combat_balance();
+            let cast_s = match m {
+                crate::inventory::Medicine::Bandage => bal.bandage_time,
+                crate::inventory::Medicine::Kit => bal.kit_time,
+                crate::inventory::Medicine::Drink => bal.drink_time,
+            };
+            let warn = if matches!(
+                m,
+                crate::inventory::Medicine::Bandage | crate::inventory::Medicine::Kit
+            ) && game.player_health_ratio() >= crate::inventory::Treatment::HEAL_CAP_RATIO
+            {
+                Some(language.text(
+                    "At 70% cap · Use Energy Drink",
+                    "已达 70% 上限 · 请用能量饮料",
+                ))
+            } else {
+                None
+            };
+            (
+                m.localized(language),
+                format!(
+                    "×{n} {}  {cast_s:.1}s  {wt_lbl} {wt}",
+                    m.localized_effect(language)
+                ),
+                warn,
+            )
         }
-        InvItemKind::Med(m,n)=>(m.localized(language),format!("×{n} {}",m.localized_effect(language))),
         InvItemKind::Attachment(att) => (
             att.name(language),
             format!("{}  {wt_lbl} {wt}", att.stat_hint(language)),
+            None,
         ),
     }
 }
@@ -1727,6 +2052,10 @@ mod online_input_tests {
 }
 
 pub fn medical_icon(p: Vec2, m: crate::inventory::Medicine) {
+    medical_icon_sized(p, m, 16.0);
+}
+
+pub fn medical_icon_sized(p: Vec2, m: crate::inventory::Medicine, size: f32) {
     thread_local! {
         static ICONS: [Texture2D; 3] = [
             include_bytes!("../assets/medicine/bandage.png").as_slice(),
@@ -1738,5 +2067,17 @@ pub fn medical_icon(p: Vec2, m: crate::inventory::Medicine) {
             tex
         });
     }
-    ICONS.with(|icons| draw_texture(&icons[m as usize], p.x.round()-8., p.y.round()-8., WHITE));
+    let half = size * 0.5;
+    ICONS.with(|icons| {
+        draw_texture_ex(
+            &icons[m as usize],
+            (p.x - half).round(),
+            (p.y - half).round(),
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(size, size)),
+                ..Default::default()
+            },
+        );
+    });
 }

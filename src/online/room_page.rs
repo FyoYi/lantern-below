@@ -1,7 +1,8 @@
 use super::*;
 use crate::menu::widgets::{
-    ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, SEMANTIC_DANGER, SURFACE_0, SURFACE_1, SURFACE_2,
-    SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, draw_flat_panel,
+    ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, MicroIcon, SEMANTIC_DANGER, SEMANTIC_OK, SURFACE_0,
+    SURFACE_1, SURFACE_2, SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, draw_flat_panel,
+    draw_micro_icon,
 };
 use crate::net::directory::{Entry, State};
 
@@ -155,21 +156,25 @@ impl RoomCard<'_> {
     }
 }
 fn details(r: &Entry, lang: Language) -> (String, String, &'static str) {
-    let mode = if r.survival {
-        lang.text("Survival", "生存")
-    } else if r.control_point {
-        lang.text("Control", "据点")
+    let title = if r.is_training() {
+        lang.text("Training · Base", "训练营 · 综合训练基地").to_owned()
     } else {
-        lang.text("TDM", "团队死斗")
+        let mode = if r.is_survival() {
+            lang.text("Survival", "生存")
+        } else if r.is_control_point() {
+            lang.text("Control", "据点")
+        } else {
+            lang.text("TDM", "团队死斗")
+        };
+        let map = if r.is_survival() {
+            lang.text("Valley", "雾汀河谷").to_owned()
+        } else if r.custom {
+            lang.text("Custom", "自定义").to_owned()
+        } else {
+            format!("{} {}", lang.text("Random", "随机"), r.map_players)
+        };
+        format!("{} · {}", mode, map)
     };
-    let map = if r.survival {
-        lang.text("Valley", "雾汀河谷").to_owned()
-    } else if r.custom {
-        lang.text("Custom", "自定义").to_owned()
-    } else {
-        format!("{} {}", lang.text("Random", "随机"), r.map_players)
-    };
-    let title = format!("{} · {}", mode, map);
     let counts = format!(
         "{} {} · {} {} · {} {}",
         lang.text("Play", "参战"),
@@ -245,11 +250,11 @@ impl RoomPage {
         let available = matches!(status, Status::Ready | Status::Loading);
         let rooms = if available { &c.rooms[..] } else { &[] };
         if pages > 1 && available {
-            for (i, txt) in ["<", ">"].into_iter().enumerate() {
+            for (i, icon) in [MicroIcon::ChevronLeft, MicroIcon::ChevronRight].into_iter().enumerate() {
                 let rect = Rect::new(panel.right() - 100. + i as f32 * 72., y, 22., 14.);
-                if rpg_button(
+                let hit = rpg_button(
                     rect,
-                    txt,
+                    "",
                     ButtonStyle::Ghost,
                     false,
                     pointer,
@@ -257,8 +262,13 @@ impl RoomPage {
                     hover,
                     9008 + i as u64,
                 )
-                .0
-                {
+                .0;
+                draw_micro_icon(
+                    icon,
+                    rect.center(),
+                    if rect.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY },
+                );
+                if hit {
                     self.page = if i == 0 {
                         (self.page + pages - 1) % pages
                     } else {
@@ -335,7 +345,7 @@ impl RoomPage {
                 }
                 .draw(rect, pointer, lang);
                 if rect.contains(pointer) && !c.entering_room() && c.last_error.is_none() {
-                    fit(&counts, x, y + 18., panel.w - 15., 0.61, AQUA);
+                    fit(&counts, x, y + 18., panel.w - 15., 0.61, TEXT_SECONDARY);
                 }
             }
             let suffix = if status == Status::Loading {
@@ -353,7 +363,7 @@ impl RoomPage {
                 x,
                 y + 4.,
                 0.56,
-                AQUA,
+                SEMANTIC_OK,
             );
             if pages > 1 {
                 fit(

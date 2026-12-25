@@ -5,9 +5,10 @@ use crate::{
     localization::Language,
     menu::widgets::{
         ACCENT_GOLD, ACCENT_GOLD_HI, ACCENT_GOLD_PRESS, BG_SCRIM, BORDER_ACTIVE, BORDER_SUBTLE,
-        SEMANTIC_DANGER, SEMANTIC_DANGER_BG, SEMANTIC_DANGER_HOVER, SURFACE_0, SURFACE_1,
-        SURFACE_2, SURFACE_HOVER, TEXT_DISABLED, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-        draw_flat_panel, draw_hairline_rect, platform_accent, with_alpha,
+        MicroIcon, SEMANTIC_DANGER, SEMANTIC_DANGER_BG, SEMANTIC_DANGER_HOVER, SURFACE_0,
+        SURFACE_1, SURFACE_2, SURFACE_HOVER, TEXT_DISABLED, TEXT_MUTED, TEXT_PRIMARY,
+        TEXT_SECONDARY, draw_flat_panel, draw_hairline_rect, draw_micro_icon, platform_accent,
+        with_alpha,
     },
     pixel_text::{label, label_shadow, width},
     title::edit_seed_text,
@@ -216,6 +217,46 @@ fn fitted_button(r: Rect, text: &str, p: Vec2, primary: bool, enabled: bool) {
     } else {
         label(text, tx, ty, scale, TEXT_DISABLED);
     }
+}
+
+fn fitted_icon_button(r: Rect, icon: MicroIcon, p: Vec2, enabled: bool) {
+    let hover = enabled && r.contains(p);
+    fitted_button(r, "", p, false, enabled);
+    let color = if !enabled {
+        TEXT_DISABLED
+    } else if hover {
+        ACCENT_GOLD
+    } else {
+        TEXT_PRIMARY
+    };
+    draw_micro_icon(icon, r.center(), color);
+}
+
+fn fitted_chevron_button(r: Rect, text: &str, p: Vec2, primary: bool, enabled: bool) {
+    let hover = enabled && r.contains(p);
+    fitted_button(r, "", p, primary, enabled);
+    let max_w = (r.w - 16.).max(4.);
+    let scale = (max_w / width(text, 1.).max(1.)).min(1.);
+    let tw = width(text, scale);
+    let tx = (r.x + ((r.w - 9. - tw) * 0.5).max(4.)).round();
+    let ty = (r.center().y - crate::pixel_text::height(text, scale) * 0.5).round();
+    let col = if primary && enabled {
+        SURFACE_0
+    } else if enabled {
+        if hover { ACCENT_GOLD } else { TEXT_PRIMARY }
+    } else {
+        TEXT_DISABLED
+    };
+    if primary && enabled || !enabled {
+        label(text, tx, ty, scale, col);
+    } else {
+        label_shadow(text, tx, ty, scale, col);
+    }
+    draw_micro_icon(
+        MicroIcon::ChevronRight,
+        vec2((r.right() - 6.).round(), r.center().y.round()),
+        col,
+    );
 }
 
 fn accent_button(r: Rect, text: &str, p: Vec2, accent: Color, active: bool, enabled: bool) {
@@ -1429,9 +1470,17 @@ impl Editor {
         fitted_button(LOAD, tr("LOAD", "读取布置"), p, false, true);
 
         let ruin = super::ruins::Ruin::identify(&self.board);
-        let text = ruin.map_or_else(|| tr("Presets >", "预设地图 >").to_owned(),
-            |r| format!("{} > {}", r.title(), if super::ruins::Ruin::next(ruin).is_none() { tr("Random", "随机") } else { "" }));
-        fitted_button(MAP_PICK, &text, p, ruin.is_some(), true);
+        let text = ruin.map_or_else(
+            || tr("Presets", "预设地图").to_owned(),
+            |r| {
+                if super::ruins::Ruin::next(ruin).is_none() {
+                    format!("{} · {}", r.title(), tr("Random", "随机"))
+                } else {
+                    r.title().to_owned()
+                }
+            },
+        );
+        fitted_chevron_button(MAP_PICK, &text, p, ruin.is_some(), true);
         let seed_hov = SEED_BUTTON.contains(p);
         draw_flat_panel(
             SEED_BUTTON,
@@ -1564,8 +1613,8 @@ impl Editor {
                 let page_count = authors.len().div_ceil(8).max(1);
                 let page = self.bot_author_page.min(page_count - 1);
                 if authors.len() > 8 {
-                    fitted_button(BOT_PAGE_PREV, "<", p, false, bot);
-                    fitted_button(BOT_PAGE_NEXT, ">", p, false, bot);
+                    fitted_icon_button(BOT_PAGE_PREV, MicroIcon::ChevronLeft, p, bot);
+                    fitted_icon_button(BOT_PAGE_NEXT, MicroIcon::ChevronRight, p, bot);
                 }
                 accent_button(
                     BOT_APPLY_TEAM,
@@ -1621,7 +1670,7 @@ impl Editor {
             };
             label_shadow(tr("Faction", "阵营"), 246., 204.5, 0.88, TEXT_SECONDARY);
             let adjustable = has_role && !(ruin.is_some() && self.rules.play_mode == PlayMode::ControlPoint);
-            fitted_button(TEAM_DEC, "<", p, false, adjustable);
+            fitted_icon_button(TEAM_DEC, MicroIcon::ChevronLeft, p, adjustable);
             draw_flat_panel(
                 TEAM_BOX,
                 SURFACE_0,
@@ -1655,7 +1704,7 @@ impl Editor {
                 TEAM_BOX.w - 16.,
                 t_color,
             );
-            fitted_button(TEAM_INC, ">", p, false, adjustable);
+            fitted_icon_button(TEAM_INC, MicroIcon::ChevronRight, p, adjustable);
 
             let err_hint = if !self.board.connected_spawns(&active_spawns) && active_spawns.len() >= 2 {
                 Some(tr(
@@ -1772,8 +1821,17 @@ impl Editor {
                 TEXT_SECONDARY,
             );
             if ruin.is_some() || !is_tdm {
-                fitted_button(MODE_PICK, if is_tdm { tr("TDM >", "团竞 > 占点") }
-                    else { tr("Control >", "占点 > 团竞") }, p, false, true);
+                fitted_chevron_button(
+                    MODE_PICK,
+                    if is_tdm {
+                        tr("TDM", "团竞切占点")
+                    } else {
+                        tr("Control", "占点切团竞")
+                    },
+                    p,
+                    false,
+                    true,
+                );
             }
             let preset_trough = Rect::new(245., 68., 226., 23.);
             draw_flat_panel(preset_trough, SURFACE_0, BORDER_SUBTLE);
@@ -1919,6 +1977,13 @@ impl Editor {
         if self.preset_modal {
             draw_rectangle(0., 0., 480., 270., BG_SCRIM);
             draw_flat_panel(PRESET_MODAL_RECT, SURFACE_1, BORDER_ACTIVE);
+            draw_rectangle(
+                PRESET_MODAL_RECT.x + 1.0,
+                PRESET_MODAL_RECT.y + 1.0,
+                PRESET_MODAL_RECT.w - 2.0,
+                22.0,
+                SURFACE_2,
+            );
             draw_line(
                 PRESET_MODAL_RECT.x + 1.0,
                 PRESET_MODAL_RECT.y + 23.0,
@@ -2008,7 +2073,16 @@ impl Editor {
             draw_rectangle(0., 0., 480., 270., BG_SCRIM);
             let modal = Rect::new(121., 76., 238., 114.);
             draw_flat_panel(modal, SURFACE_1, BORDER_ACTIVE);
-            label_shadow(tr("Arena seed", "竞技场种子"), 133., 85., 1.15, ACCENT_GOLD);
+            draw_rectangle(modal.x + 1.0, modal.y + 1.0, modal.w - 2.0, 20.0, SURFACE_2);
+            draw_line(
+                modal.x + 1.0,
+                modal.y + 21.0,
+                modal.right() - 1.0,
+                modal.y + 21.0,
+                1.0,
+                BORDER_SUBTLE,
+            );
+            label_shadow(tr("Arena seed", "竞技场种子"), 133., 82.5, 1.05, ACCENT_GOLD);
             draw_flat_panel(Rect::new(133., 103., 214., 25.), SURFACE_0, ACCENT_GOLD);
             if *replace {
                 draw_rectangle(

@@ -2,9 +2,9 @@ use super::{
     ConfirmAction, MenuCommand,
     config::{AppSettings, BindAction, CareerStats},
     widgets::{
-        ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, ButtonStyle, SEMANTIC_DANGER, SEMANTIC_OXYGEN,
-        SURFACE_0, SURFACE_1, SURFACE_2, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, UiHoverTracker,
-        UiInput, draw_flat_panel, draw_rpg_panel, draw_scrim, rpg_button, rpg_scrollbar, rpg_tabs,
+        ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, ButtonStyle, SEMANTIC_DANGER, SURFACE_0,
+        SURFACE_1, SURFACE_2, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, UiHoverTracker, UiInput,
+        draw_flat_panel, draw_rpg_panel, draw_scrim, rpg_button, rpg_scrollbar, rpg_tabs,
         with_alpha,
     },
 };
@@ -18,8 +18,8 @@ use crate::weapon_art::WeaponSprites;
 use crate::weapon_settings::WeaponProfiles;
 use macroquad::prelude::*;
 
-/// Shared flat sub-tab bar for the unified Workshop section (`配置商店 | 地图存档 | 战绩 | 参数与布防`).
-/// Active indices: 0=Config Store, 1=Map Saves, 2=Stats, 3=Balance & Guards.
+/// Shared flat sub-tab bar for the unified Workshop section (`配置商店 | 地图存档 | 参数与布防`).
+/// Active indices: 0=Config Store, 1=Map Saves, 2=Balance & Guards.
 pub(crate) fn workshop_subtabs(
     active: usize,
     pointer: Vec2,
@@ -30,14 +30,12 @@ pub(crate) fn workshop_subtabs(
     let labels = [
         lang.text("Config Store", "配置商店"),
         lang.text("Map Saves", "地图存档"),
-        lang.text("Stats", "战绩"),
         lang.text("Balance & Guards", "参数与布防"),
     ];
     let rects = [
-        Rect::new(12., 3., 96., 17.),
-        Rect::new(112., 3., 96., 17.),
-        Rect::new(212., 3., 76., 17.),
-        Rect::new(292., 3., 116., 17.),
+        Rect::new(12., 3., 148., 17.),
+        Rect::new(166., 3., 148., 17.),
+        Rect::new(320., 3., 148., 17.),
     ];
     rpg_tabs(&rects, &labels, active, pointer, click, hover, 850)
 }
@@ -233,7 +231,7 @@ impl DeploymentsState {
 
         if let Some((msg, until)) = &self.notice {
             if get_time() < *until {
-                label(msg, panel.x + 14.0, panel.bottom() - 26.0, 1.0, SEMANTIC_OXYGEN);
+                label(msg, panel.x + 14.0, panel.bottom() - 26.0, 1.0, ACCENT_GOLD);
             } else {
                 self.notice = None;
             }
@@ -309,7 +307,11 @@ impl CodexState {
         tuning: &Tuning,
         profiles: &WeaponProfiles,
         hover: &mut UiHoverTracker,
-    ) -> (Option<UiSfx>, bool) {
+    ) -> (
+        Option<UiSfx>,
+        Option<(WeaponKind, crate::attachments::WeaponAttachments)>,
+        bool,
+    ) {
         let page_ui = self.preview.page_input(ui);
         let UiInput {
             pointer,
@@ -332,10 +334,10 @@ impl CodexState {
         };
         if esc_pressed {
             self.preview.show_overview();
-            return (Some(UiSfx::Cancel), true);
+            return (Some(UiSfx::Cancel), None, true);
         }
         if open_t < 0.35 {
-            return (None, false);
+            return (None, None, false);
         }
 
         let mut sfx = None;
@@ -424,7 +426,7 @@ impl CodexState {
 
         let frame = self.preview.update(self.selected, profiles, detail, ui);
         let rows = frame.rows(tuning, profiles, language, super::codex_stats::live_changes);
-        sfx = sfx.or(frame.draw(
+        let (fsfx, test_hit) = frame.draw(
             language,
             page_ui,
             ui.pointer,
@@ -433,7 +435,8 @@ impl CodexState {
             &rows,
             profiles.name(self.selected, language),
             hover,
-        ));
+        );
+        sfx = sfx.or(fsfx);
         if !frame.active {
             self.draw_info(detail, language, weapons, &rows, profiles, frame.kit);
         }
@@ -454,11 +457,14 @@ impl CodexState {
             )
         };
         sfx = sfx.or(sb);
+        if test_hit {
+            return (sfx, Some((self.selected, frame.kit)), false);
+        }
         if b_hit {
             self.preview.show_overview();
-            return (Some(UiSfx::Cancel), true);
+            return (Some(UiSfx::Cancel), None, true);
         }
-        (sfx, false)
+        (sfx, None, false)
     }
 
     fn draw_info(
@@ -496,7 +502,7 @@ impl CodexState {
             art_box.y + 36.,
             art_box.w - 139.,
             1.,
-            SEMANTIC_OXYGEN,
+            TEXT_SECONDARY,
         );
         super::preview::fit(
             desc,
@@ -552,7 +558,7 @@ fn weapon_codex_info(kind: WeaponKind, language: Language) -> (&'static str, &'s
             ),
         ),
         WeaponKind::Carbine => (
-            language.text("ASSAULT RIFLE", "突击步枪"),
+            language.text("RIFLE · AUTO / BURST", "步枪 · 全自动/连发/单点"),
             language.text(
                 "All-round auto/burst/single rifle for mid-range firefights.",
                 "支持全自动/连发/单点，中距离交火主力步枪。",
@@ -625,7 +631,7 @@ pub fn draw_and_update_stats(
         draw_scrim(0.76 * super::widgets::ease_out_cubic(open_t));
     }
     let panel = if super::nav::full_page() {
-        Rect::new(4., 22., 472., 244.)
+        Rect::new(4., 8., 472., 258.)
     } else {
         draw_rpg_panel(
             Rect::new(42.0, 22.0, 396.0, 226.0),
@@ -673,7 +679,7 @@ pub fn draw_and_update_stats(
         (
             language.text("TOTAL ELIMINATIONS", "累计击败人数"),
             stats.total_kills.to_string(),
-            SEMANTIC_OXYGEN,
+            TEXT_PRIMARY,
         ),
         (
             language.text("TOTAL DEATHS", "累计阵亡次数"),
@@ -688,7 +694,7 @@ pub fn draw_and_update_stats(
         (
             language.text("PEAK TRAINING DPS", "靶场最高 DPS"),
             format!("{:.1}", stats.best_training_dps),
-            SEMANTIC_OXYGEN,
+            ACCENT_GOLD,
         ),
     ];
 
@@ -792,10 +798,10 @@ fn guide_notes(lang: Language) -> [(&'static str, &'static str); 5] {
             ),
         ),
         (
-            lang.text("TDM / CUSTOM REGEN", "团竞与自定义模式规则"),
+            lang.text("TDM / CUSTOM / TRAINING", "团竞、自定义与联机训练场"),
             lang.text(
-                "TDM/CP: 5s respawn + 3s shield + 5s out-of-combat regen (Valley uses meds).\nDev Mode (Settings > Gameplay) customizes guns, balance & Valley guards.",
-                "团竞/占点：5秒复活带3秒无敌，脱战5秒缓回（河谷生存靠药品恢复）。\n可在「设置 > 游戏性 > 开发者模式」自定义枪械参数与河谷守卫布防。",
+                "TDM/CP: 5s respawn + 3s shield + 5s regen. Multi lobby supports Training Camp.\nWorkshop > Balance & Guards customizes guns, balance & Valley guards.",
+                "团竞/占点：5秒复活带3秒无敌，脱战5秒缓回；多人大厅支持联机训练场。\n可在「工坊 > 参数与布防」自定义枪械参数与河谷守卫布防。",
             ),
         ),
     ]
@@ -837,9 +843,10 @@ impl GuideState {
         }
 
         let mut sfx = None;
+        let tab_w = ((panel.w - 34.0) * 0.5).floor();
         let tabs = [
-            Rect::new(panel.x + 14.0, panel.y + 12.0, 140.0, 17.0),
-            Rect::new(panel.x + 160.0, panel.y + 12.0, 140.0, 17.0),
+            Rect::new(panel.x + 14.0, panel.y + 12.0, tab_w, 17.0),
+            Rect::new(panel.x + 20.0 + tab_w, panel.y + 12.0, tab_w, 17.0),
         ];
         let tab_labels = [
             lang.text("KEYBINDINGS", "当前按键表"),
@@ -874,7 +881,7 @@ impl GuideState {
                 label(action.label(lang), cell.x + 5.0, cell.y + 2.0, 0.88, TEXT_PRIMARY);
                 let key = settings.keybinds.get(action).label(lang);
                 let kw = width(key, 0.88);
-                label(key, cell.right() - kw - 5.0, cell.y + 2.0, 0.88, SEMANTIC_OXYGEN);
+                label(key, cell.right() - kw - 5.0, cell.y + 2.0, 0.88, ACCENT_GOLD);
             }
             let hint = lang.text(
                 "ESC: Pause · TAB: Bag/Loot · 5/6/7: Meds · C: Dive · F: Door/Loot · LMB/RMB: Throw/Pin",

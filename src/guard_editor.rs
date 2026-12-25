@@ -5,17 +5,17 @@ use crate::{
     },
     hero::{HeroArt, HeroSkin},
     menu::widgets::{
-        ACCENT_GOLD, ACCENT_GOLD_HI, ACCENT_GOLD_PRESS, BORDER_ACTIVE, BORDER_SUBTLE,
+        ACCENT_GOLD, ACCENT_GOLD_HI, ACCENT_GOLD_PRESS, BORDER_ACTIVE, BORDER_SUBTLE, MicroIcon,
         SEMANTIC_DANGER, SEMANTIC_DANGER_BG, SEMANTIC_DANGER_HOVER, SEMANTIC_OK, SURFACE_0,
         SURFACE_1, SURFACE_2, SURFACE_HOVER, TEXT_DISABLED, TEXT_PRIMARY, TEXT_SECONDARY,
-        draw_flat_panel, draw_hairline_rect, with_alpha,
+        draw_flat_panel, draw_hairline_rect, draw_micro_icon, with_alpha,
     },
     pixel_text::{label, label_shadow, width},
     weapon::WeaponKind,
 };
 use macroquad::prelude::*;
 const MAP: Rect = Rect::new(233., 24., 236., 236.);
-pub const TAB: Rect = Rect::new(104., 27., 70., 15.);
+pub const TAB: Rect = Rect::new(154., 3., 67., 18.);
 const UNIT_TABS: [Rect; 2] = [
     Rect::new(8., 121., 106., 15.),
     Rect::new(115., 121., 106., 15.),
@@ -90,7 +90,7 @@ impl Draft {
             (18, 8., 244., 79., 21., tr("Save", "保存生效")),
             (19, 90., 244., 64., 21., tr("Discard", "放弃修改")),
             (17, 157., 244., 64., 21., tr("Clear", "清空守卫")),
-            (20, 415., 3., 54., 17., tr("Back", "返回")),
+            (20, 414., 3., 56., 18., tr("Back", "返回")),
         ] {
             buttons[k] = (Rect::new(x, y, w, h), t.into());
         }
@@ -133,14 +133,26 @@ impl Draft {
                     .into(),
                 );
             }
-            for (k, x, w, t) in [
-                (10, 8., 12., "<"),
-                (12, 108., 12., ">"),
-                (13, 122., 13., "+"),
-                (14, 137., 13., "-"),
-                (15, 152., 69., tr("Apply all", "应用到本组全部")),
-            ] {
-                buttons[k] = (Rect::new(x, 103., w, 15.), t.into());
+            let mcount = q.members.len();
+            if mcount > 5 {
+                for (k, x, w, t) in [
+                    (10, 8., 12., "<"),
+                    (12, 108., 12., ">"),
+                    (13, 122., 13., "+"),
+                    (14, 137., 13., "-"),
+                    (15, 152., 69., tr("Apply all", "应用到本组全部")),
+                ] {
+                    buttons[k] = (Rect::new(x, 103., w, 15.), t.into());
+                }
+            } else {
+                let pill_end = 8. + mcount as f32 * 17.;
+                for (k, x, w, t) in [
+                    (13, pill_end + 2., 13., "+"),
+                    (14, pill_end + 17., 13., "-"),
+                    (15, pill_end + 32., 69., tr("Apply all", "应用到本组全部")),
+                ] {
+                    buttons[k] = (Rect::new(x, 103., w, 15.), t.into());
+                }
             }
         }
         if let Some(m) = a.and_then(|p| p.members.get(self.member)) {
@@ -202,10 +214,16 @@ impl Draft {
     }
     fn members(&self) -> impl Iterator<Item = (usize, Rect)> {
         let first = self.first_member();
-        (first..self.posts.get(self.group).map_or(0, |q| q.members.len()))
+        let q = self.posts.get(self.group);
+        let start_x = if q.is_some_and(|p| p.members.len() > 5) {
+            21.
+        } else {
+            8.
+        };
+        (first..q.map_or(0, |q| q.members.len()))
             .take(5)
             .enumerate()
-            .map(|(i, k)| (k, Rect::new(21. + 17. * i as f32, 103., 16., 15.)))
+            .map(move |(i, k)| (k, Rect::new(start_x + 17. * i as f32, 103., 16., 15.)))
     }
     pub fn update(&mut self, p: Vec2) -> crate::gun_menu::Event {
         use crate::gun_menu::Event;
@@ -545,11 +563,11 @@ impl Draft {
         let block = |r: Rect, c: Color| draw_rectangle(r.x, r.y, r.w, r.h, c);
         crate::menu::backdrop::landscape(0, get_time() as f32);
         block(Rect::new(0., 0., 480., 270.), with_alpha(SURFACE_0, 0.92));
-        // Top navigation bar
-        block(Rect::new(0., 0., 480., 21.), SURFACE_1);
-        draw_line(0., 21., 480., 21., 1., BORDER_SUBTLE);
+        // Top navigation bar (shared 0..480, y=0..24 shell with gun_menu.rs)
+        block(Rect::new(0., 0., 480., 24.), SURFACE_1);
+        draw_rectangle(0., 23., 480., 1., BORDER_SUBTLE);
         // Left inspector column container
-        draw_flat_panel(Rect::new(4., 22., 225., 246.), SURFACE_1, BORDER_SUBTLE);
+        draw_flat_panel(Rect::new(4., 24., 225., 244.), SURFACE_1, BORDER_SUBTLE);
         for (i, t) in [
             tr("Weapons", "枪械调参"),
             tr("Balance", "战斗平衡"),
@@ -559,21 +577,19 @@ impl Draft {
         .enumerate()
         {
             let x = 8. + 73. * i as f32;
-            let tab_r = Rect::new(x, 2., 67., 18.);
+            let tab_r = Rect::new(x, 3., 67., 18.);
             let active = i == 2;
             let hot = tab_r.contains(p);
             if active {
                 draw_flat_panel(tab_r, SURFACE_2, BORDER_ACTIVE);
-                draw_rectangle(x + 1., 18., 65., 2., ACCENT_GOLD);
+                draw_rectangle(x + 1., 19., 65., 2., ACCENT_GOLD);
             } else if hot {
                 block(tab_r, SURFACE_HOVER);
             }
             text(
                 tab_r,
                 t,
-                if active {
-                    TEXT_PRIMARY
-                } else if hot {
+                if active || hot {
                     TEXT_PRIMARY
                 } else {
                     TEXT_SECONDARY
@@ -582,7 +598,7 @@ impl Draft {
             );
         }
         text(
-            Rect::new(278., 2., 126., 18.),
+            Rect::new(278., 3., 126., 18.),
             &format!(
                 "{}   {} / 20",
                 tr("Guards", "总守卫"),
@@ -785,11 +801,14 @@ impl Draft {
                             if bhot { SURFACE_HOVER } else { SURFACE_2 },
                             if bhot { BORDER_ACTIVE } else { BORDER_SUBTLE },
                         );
-                        text(
-                            button,
-                            if plus { ">" } else { "<" },
+                        draw_micro_icon(
+                            if plus {
+                                MicroIcon::ChevronRight
+                            } else {
+                                MicroIcon::ChevronLeft
+                            },
+                            button.center(),
                             if bhot { ACCENT_GOLD } else { TEXT_PRIMARY },
-                            0.75,
                         );
                     }
                 }
@@ -826,23 +845,35 @@ impl Draft {
                 } else {
                     text(Rect::new(r.x + 12., r.y, r.w - 24., r.h), &t, TEXT_PRIMARY, 0.64);
                 }
-            } else if is_save {
-                let a = 0.8f32.min((r.w - 3.) / width(&t, 1.).max(1.));
-                label(
-                    &t,
-                    (r.center().x - width(&t, a) * 0.5).round(),
-                    (r.center().y - crate::pixel_text::height(&t, a) * 0.5).round(),
-                    a,
-                    c,
+            } else if matches!(k, 10 | 12) {
+                draw_micro_icon(
+                    if k == 10 {
+                        MicroIcon::ChevronLeft
+                    } else {
+                        MicroIcon::ChevronRight
+                    },
+                    r.center(),
+                    if hot { ACCENT_GOLD } else { TEXT_PRIMARY },
                 );
+            } else if is_save {
+                let dirty = self.posts != crate::profile::local();
+                let a = 0.8f32.min((r.w - if dirty { 11. } else { 3. }) / width(&t, 1.).max(1.));
+                let tw = width(&t, a);
+                let tx = (r.center().x - tw * 0.5 - if dirty { 3. } else { 0. }).round();
+                let ty = (r.center().y - crate::pixel_text::height(&t, a) * 0.5).round();
+                label(&t, tx, ty, a, c);
+                if dirty {
+                    draw_rectangle(
+                        (tx + tw + 4.).round(),
+                        (r.center().y - 1.5).round(),
+                        3.,
+                        3.,
+                        SURFACE_0,
+                    );
+                }
             } else {
                 text(r, &t, c, 0.64);
             }
-        }
-        if self.posts != crate::profile::local() {
-            let badge = Rect::new(76., 240., 11., 11.);
-            draw_flat_panel(badge, SURFACE_0, ACCENT_GOLD);
-            text(badge, "*", ACCENT_GOLD, 0.85);
         }
         for (k, r) in self.group_rows() {
             let q = &self.posts[k];
@@ -895,9 +926,9 @@ impl Draft {
             let del_r = Rect::new(204., r.y + 1., 16., r.h - 2.);
             if self.confirm_delete == Some(k) {
                 draw_flat_panel(del_r, SEMANTIC_DANGER_HOVER, SEMANTIC_DANGER);
-                text(del_r, "×", TEXT_PRIMARY, 0.75);
+                draw_micro_icon(MicroIcon::Close, del_r.center(), TEXT_PRIMARY);
             } else {
-                text(del_r, "×", SEMANTIC_DANGER, 0.75);
+                draw_micro_icon(MicroIcon::Close, del_r.center(), SEMANTIC_DANGER);
             }
         }
         if self.posts.len() > 3 {
@@ -1082,12 +1113,22 @@ impl Draft {
                 if MAP.contains(a) {
                     draw_circle(a.x, a.y, 2., col);
                     if selected {
-                        label_shadow(
-                            &(j + 1).to_string(),
-                            (a.x + 2.).min(MAP.right() - 9.),
-                            (a.y - 7.).max(MAP.y),
-                            0.52,
-                            WHITE,
+                        let idx_str = (j + 1).to_string();
+                        let bw = if idx_str.len() > 1 { 12. } else { 9. };
+                        let bh = 9.;
+                        let bx = (a.x + 2.).min(MAP.right() - bw - 1.).max(MAP.x + 1.).round();
+                        let by = (a.y - bh - 1.).max(MAP.y + 1.).round();
+                        let badge = Rect::new(bx, by, bw, bh);
+                        draw_flat_panel(badge, color_u8!(13, 17, 23, 215), BORDER_SUBTLE);
+                        let sc = 0.52;
+                        let nw = width(&idx_str, sc);
+                        let nh = crate::pixel_text::height(&idx_str, sc);
+                        label(
+                            &idx_str,
+                            (badge.center().x - nw * 0.5).round(),
+                            (badge.center().y - nh * 0.5).round(),
+                            sc,
+                            TEXT_PRIMARY,
                         );
                     }
                 }
@@ -1143,21 +1184,43 @@ impl Draft {
             "保存失败，请检查当前方案" => {
                 tr("Save failed. Check profile", "保存失败，请检查当前方案").into()
             }
+            "再点一次 × 确认删除该守卫组" => {
+                tr("Click × again to delete group", "再点一次 × 确认删除该守卫组").into()
+            }
+            "再点一次「清空守卫」确认清空" => {
+                tr("Click Clear again to remove all", "再点一次「清空守卫」确认清空").into()
+            }
+            "检查自交、可行走格和路线连通性" => {
+                tr("Invalid group. Check points", "存在无效组，请检查各组落点").into()
+            }
             "" => String::new(),
-            _ => tr("Invalid group. Check points", "存在无效组，请检查各组落点").into(),
+            other => other.into(),
         };
         if issue.is_some() || !msg.is_empty() {
             let ok = issue.is_none() && self.notice == "已保存生效";
-            draw_flat_panel(
-                Rect::new(240., 30., 222., 17.),
-                if ok { SURFACE_1 } else { SEMANTIC_DANGER_BG },
-                if ok { ACCENT_GOLD } else { SEMANTIC_DANGER },
-            );
-            text(
-                Rect::new(240., 30., 222., 17.),
-                issue.unwrap_or(&msg),
-                if ok { ACCENT_GOLD } else { SEMANTIC_DANGER },
-                0.7,
+            let warn = issue.is_none()
+                && matches!(
+                    self.notice,
+                    "再点一次 × 确认删除该守卫组" | "再点一次「清空守卫」确认清空"
+                );
+            let banner = Rect::new(240., 30., 222., 17.);
+            let (fill, border, stripe) = if ok {
+                (with_alpha(SURFACE_1, 0.96), BORDER_ACTIVE, SEMANTIC_OK)
+            } else if warn {
+                (with_alpha(SURFACE_1, 0.96), BORDER_ACTIVE, ACCENT_GOLD)
+            } else {
+                (SEMANTIC_DANGER_BG, SEMANTIC_DANGER, SEMANTIC_DANGER)
+            };
+            draw_flat_panel(banner, fill, border);
+            draw_rectangle(banner.x + 1., banner.y + 1., 2., banner.h - 2., stripe);
+            let body = issue.unwrap_or(&msg);
+            let sc = 0.68f32.min((banner.w - 11.) / width(body, 1.).max(1.));
+            label(
+                body,
+                (banner.x + 6. + (banner.w - 9. - width(body, sc)) * 0.5).round(),
+                (banner.center().y - crate::pixel_text::height(body, sc) * 0.5).round(),
+                sc,
+                TEXT_PRIMARY,
             );
         }
     }

@@ -31,6 +31,7 @@ pub(super) struct Frame {
     pub kit: WeaponAttachments,
     toggle: Option<Rect>,
     reset: Option<Rect>,
+    test_btn: Rect,
     allowed: u16,
     popup: Option<Picker>,
 }
@@ -182,13 +183,14 @@ impl Preview {
         let allowed = mask(w, profiles);
         let supports = default_attachment_slots(w).into_iter().any(|v| v);
         let footer = detail.bottom() + 5.;
-        let toggle = supports.then(|| Rect::new(detail.x, footer, 90., 20.));
+        let toggle = supports.then(|| Rect::new(detail.x, footer, 76., 20.));
         let clicked = |r: Rect| !captured && ui.click && !ui.esc && r.contains(ui.pointer);
         if toggle.is_some_and(clicked) {
             self.details = !self.details;
         }
         let active = supports && !self.details;
-        let reset = (active && allowed != 0).then(|| Rect::new(detail.x + 96., footer, 68., 20.));
+        let reset = (active && allowed != 0).then(|| Rect::new(detail.x + 82., footer, 68., 20.));
+        let test_btn = Rect::new(detail.x + 156., footer, 70., 20.);
         let kit = &mut self.kits[w as usize];
         if reset.is_some_and(clicked) {
             *kit = WeaponAttachments::new();
@@ -229,6 +231,7 @@ impl Preview {
             kit: preview_kit,
             toggle,
             reset,
+            test_btn,
             allowed,
             popup: self
                 .popup
@@ -263,26 +266,42 @@ impl Frame {
         rows: &[Row],
         name: &str,
         hover: &mut UiHoverTracker,
-    ) -> Option<UiSfx> {
-        let toggle = self.toggle?;
+    ) -> (Option<UiSfx>, bool) {
+        let mut sfx = None;
+        let (test_hit, test_sfx) = rpg_button(
+            self.test_btn,
+            lang.text("TEST RANGE", "靶场试射"),
+            ButtonStyle::Hero,
+            false,
+            ui.pointer,
+            ui.click,
+            hover,
+            532,
+        );
+        sfx = sfx.or(test_sfx);
+        let Some(toggle) = self.toggle else {
+            return (sfx, test_hit);
+        };
         let title = if self.active {
             lang.text("DETAILS", "详细信息")
         } else {
             lang.text("BACK TO KIT", "返回试装")
         };
-        let mut sfx = rpg_button(
-            toggle,
-            title,
-            ButtonStyle::Primary,
-            false,
-            ui.pointer,
-            ui.click,
-            hover,
-            530,
-        )
-        .1;
+        sfx = sfx.or(
+            rpg_button(
+                toggle,
+                title,
+                ButtonStyle::Normal,
+                false,
+                ui.pointer,
+                ui.click,
+                hover,
+                530,
+            )
+            .1,
+        );
         if !self.active {
-            return sfx;
+            return (sfx, test_hit);
         }
         let art = self.art();
         lightbox(art);
@@ -412,7 +431,7 @@ impl Frame {
         if let Some(picker) = &self.popup {
             picker.draw(lang, gear, self.kit, popup_pointer);
         }
-        sfx
+        (sfx, test_hit)
     }
 }
 
@@ -573,14 +592,50 @@ pub(super) fn draw_row(row: &Row, r: Rect) {
     };
     let split = width(row.title, 0.78).min(r.w * 0.4) + 5.;
     fit(row.title, r.x, r.center().y, split - 5., 0.78, TEXT_SECONDARY);
-    let s = ((r.w - split) / width(&row.value, 1.).max(1.)).min(0.82);
+    let shown = trim_floats_2dp(&row.value);
+    let s = ((r.w - split) / width(&shown, 1.).max(1.)).min(0.82);
     label(
-        &row.value,
-        r.right() - width(&row.value, s),
-        r.center().y - height(&row.value, s) / 2.,
+        &shown,
+        r.right() - width(&shown, s),
+        r.center().y - height(&shown, s) / 2.,
         s,
         color,
     );
+}
+
+fn trim_floats_2dp(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let chars: Vec<char> = raw.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '.' && i > 0 && chars[i - 1].is_ascii_digit() {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j - (i + 1) > 2 {
+                let mut start = i;
+                while start > 0 && chars[start - 1].is_ascii_digit() {
+                    start -= 1;
+                }
+                let num_str: String = chars[start..j].iter().collect();
+                if let Ok(v) = num_str.parse::<f32>() {
+                    let formatted = format!("{v:.2}");
+                    let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
+                    let pop_len = i - start;
+                    for _ in 0..pop_len {
+                        out.pop();
+                    }
+                    out.push_str(trimmed);
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 #[cfg(test)]

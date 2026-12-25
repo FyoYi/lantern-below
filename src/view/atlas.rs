@@ -124,16 +124,23 @@ pub fn marks(b: &Battle, origin: Vec2, w: f32, view: Option<MapView>) {
         }
     }
 }
-pub fn legend(x: f32, y: f32) {
-    let text = format!(
-        "{:.1}x  滚轮缩放 · 中键拖动 · 右键标记 · HOME 复位",
-        LENS.get().zoom
-    );
-    let tw = width(&text, 0.56);
+pub fn legend(x: f32, y: f32, lang: Language) {
+    let text = match lang {
+        Language::English => format!(
+            "{:.1}x  Wheel Zoom · LMB/MMB Drag · RMB Mark · HOME Reset",
+            LENS.get().zoom
+        ),
+        Language::SimplifiedChinese => format!(
+            "{:.1}x  滚轮缩放 · 左键/中键拖动 · 右键标记 · HOME 复位",
+            LENS.get().zoom
+        ),
+    };
+    let sc = (224.0 / width(&text, 1.0).max(1.0)).min(0.56);
+    let tw = width(&text, sc);
     let r = Rect::new((x - 4.).round(), (y - 1.5).round(), (tw + 8.).round(), 10.0);
     draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 188));
     draw_hairline_rect(r, BORDER_SUBTLE);
-    label(&text, x.round(), y.round(), 0.56, TEXT_SECONDARY);
+    label(&text, x.round(), y.round(), sc, TEXT_SECONDARY);
 }
 #[test]
 fn survival_zoom_anchor() {

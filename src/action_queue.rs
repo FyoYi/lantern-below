@@ -105,8 +105,60 @@ impl Actions {
                     break;
                 }
             }
+            if med.is_none() && free(KeyCode::H) && is_key_pressed(KeyCode::H) {
+                med = self.pick_optimal_med(game, settings.language, hp);
+            }
         }
         self.advance(game, settings, input, keys, hp, net, med)
+    }
+
+    fn pick_optimal_med(&mut self, game: &Game, lang: Language, hp: f32) -> Option<Intent> {
+        let bag = &game.player.inventory;
+        let has = |m: Medicine| {
+            bag.items
+                .iter()
+                .any(|e| matches!(e.kind, InvItemKind::Med(k, 1..) if k == m))
+        };
+        let max = crate::editor::combat::max_hp();
+        let ratio = if max > 0. { hp / max } else { 0. };
+        let boost_full = bag.treatment.boost >= crate::inventory::Treatment::BOOST_MAX;
+        let can_drink = has(Medicine::Drink) && !boost_full;
+        let chosen = if ratio < 0.45 {
+            if has(Medicine::Kit) {
+                Some(Medicine::Kit)
+            } else if has(Medicine::Bandage) {
+                Some(Medicine::Bandage)
+            } else if can_drink {
+                Some(Medicine::Drink)
+            } else {
+                None
+            }
+        } else if ratio < crate::inventory::Treatment::HEAL_CAP_RATIO {
+            if has(Medicine::Bandage) {
+                Some(Medicine::Bandage)
+            } else if has(Medicine::Kit) {
+                Some(Medicine::Kit)
+            } else if can_drink {
+                Some(Medicine::Drink)
+            } else {
+                None
+            }
+        } else if can_drink {
+            Some(Medicine::Drink)
+        } else {
+            if has(Medicine::Drink) && boost_full {
+                self.notify(lang.text("Boost bar is full", "能量条已满"));
+            } else if ratio < 1.0 && !boost_full {
+                self.notify(lang.text(
+                    "70% cap · need Energy Drink",
+                    "已达 70% 上限 · 需要能量饮料",
+                ));
+            } else {
+                self.notify(lang.text("No medicine left", "背包中没有该药品"));
+            }
+            return None;
+        };
+        chosen.map(|m| Intent::Med(m, None))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -279,33 +331,25 @@ impl Actions {
         use crate::menu::widgets::{
             ACCENT_GOLD, BORDER_SUBTLE, TEXT_PRIMARY, TEXT_SECONDARY, draw_hairline_rect,
         };
-        let mut y = if open { 244. } else { 200. };
+        // Keep closed-HUD queue line strictly single-line at y = 212.0 (clear of drowning pill
+        // at y = 184 and kill banner at y = 224). When backpack is open, float cleanly in top center
+        // above BAG_RECT (y < 14) so it never covers the synced mini HP+Boost bar inside BAG_RECT.
+        let y = if open { 3.0 } else { 212.0 };
         let line = |text: &str, y: f32, color| {
-            let w = width(text, 0.78);
+            let sc = if open { 0.62 } else { 0.72 };
+            let w = width(text, sc);
+            let h = if open { 10.0 } else { 11.0 };
             let r = Rect::new(
-                (235. - w * 0.5).round(),
-                (y - 2.).round(),
-                (w + 10.).round(),
-                12.,
+                (240. - w * 0.5 - 4.).round(),
+                (y - 1.5).round(),
+                (w + 8.).round(),
+                h,
             );
-            draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 188));
+            draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 198));
             draw_hairline_rect(r, BORDER_SUBTLE);
-            label(text, (240. - w * 0.5).round(), y, 0.78, color);
+            label(text, (240. - w * 0.5).round(), y, sc, color);
         };
-        if let Some((msg, start)) = self.notice
-            && start.elapsed().as_secs_f32() < 1.7
-        {
-            line(msg, y, ACCENT_GOLD);
-            y += 14.;
-        } else if open && let Some((_, m, left, _)) = game.player.inventory.treatment.using {
-            line(
-                &format!("{}  {:.1}s", m.localized(lang), left as f32 / 60.),
-                y,
-                TEXT_PRIMARY,
-            );
-            y += 14.;
-        }
-        if !self.pending.is_empty() {
+        let queue_txt = if !self.pending.is_empty() {
             let names = self
                 .pending
                 .iter()
@@ -318,11 +362,22 @@ impl Actions {
                 })
                 .collect::<Vec<_>>()
                 .join(" > ");
+            Some(format!("{} {} [Backspace]", lang.text("Next", "待执行"), names))
+        } else {
+            None
+        };
+        if let Some((msg, start)) = self.notice
+            && start.elapsed().as_secs_f32() < 1.7
+        {
+            line(msg, y, ACCENT_GOLD);
+        } else if open && let Some((_, m, left, _)) = game.player.inventory.treatment.using {
             line(
-                &format!("{}  {}  [Backspace]", lang.text("Next", "待执行"), names),
+                &format!("{}  {:.1}s", m.localized(lang), left as f32 / 60.),
                 y,
-                TEXT_SECONDARY,
+                TEXT_PRIMARY,
             );
+        } else if let Some(q) = queue_txt {
+            line(&q, y, TEXT_SECONDARY);
         }
     }
 }

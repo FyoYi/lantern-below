@@ -16,8 +16,63 @@ fn button(r: Rect, title: &str) {
     );
 }
 const CONFIRM: Rect = Rect::new(22., 211., 174., 28.);
-pub(super) fn confirm(p: Vec2) -> bool {
-    CONFIRM.contains(p)
+pub(super) fn confirm_double(b: &Battle, p: Vec2) -> bool {
+    if CONFIRM.contains(p) {
+        return true;
+    }
+    #[cfg(not(test))]
+    {
+        thread_local! {
+            static LAST_DOT: std::cell::Cell<Option<(usize, f64)>> = const { std::cell::Cell::new(None) };
+        }
+        if let Some(SpawnChoice::Point(i)) = point(b, p) {
+            let now = get_time();
+            if let Some((prev_i, prev_t)) = LAST_DOT.get()
+                && prev_i == i
+                && (now - prev_t) >= 0.0
+                && (now - prev_t) <= 0.34
+            {
+                LAST_DOT.set(None);
+                return true;
+            }
+            LAST_DOT.set(Some((i, now)));
+        } else {
+            LAST_DOT.set(None);
+        }
+    }
+    #[cfg(test)]
+    let _ = b;
+    false
+}
+fn sector_name(b: &Battle, tile: IVec2, lang: Language) -> &'static str {
+    let side = b.board.side() as i32;
+    let cx = side / 2;
+    let cy = side / 2;
+    let dx = tile.x - cx;
+    let dy = tile.y - cy;
+    if dx.abs() < side / 8 && dy.abs() < side / 8 {
+        lang.text("Central Crossing", "中心河桥")
+    } else if dy < -(side / 6) {
+        if dx < -(side / 8) {
+            lang.text("NW Snow Ridge", "西北雪岭")
+        } else if dx > side / 8 {
+            lang.text("NE Snowfield", "东北雪原")
+        } else {
+            lang.text("North Snow Pass", "北境雪山口")
+        }
+    } else if dy > side / 6 {
+        if dx < -(side / 8) {
+            lang.text("SW Pine Woods", "西南松林")
+        } else if dx > side / 8 {
+            lang.text("SE Outpost", "东南哨站")
+        } else {
+            lang.text("South Valley", "南谷腹地")
+        }
+    } else if dx < 0 {
+        lang.text("West Riverbank", "西岸村落")
+    } else {
+        lang.text("East Riverbank", "东岸高地")
+    }
 }
 fn project(b: &Battle, k: usize) -> Vec2 {
     ORIGIN + center(b.spawn_points[k]) * SIDE / b.board.size()
@@ -48,6 +103,53 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
         1.0,
         countdown_col,
     );
+    let mine = b.human_selected_spawn();
+    let hover_dot = point(b, p);
+    let intel_choice = match hover_dot.or(mine) {
+        Some(SpawnChoice::Point(i)) if i < b.spawn_points.len() => Some(i),
+        _ => None,
+    };
+    // Flat Drop Intel Card filling mid-left zone (y = 102..148)
+    let intel_card = Rect::new(22., 102., 174., 44.);
+    draw_flat_panel(intel_card, SURFACE_0, BORDER_SUBTLE);
+    if let Some(i) = intel_choice {
+        let tile = b.spawn_points[i];
+        let world_pos = center(tile);
+        let is_rich = round.rich.contains(&world_pos);
+        draw_rectangle(
+            intel_card.x + 1.,
+            intel_card.y + 1.,
+            2.,
+            intel_card.h - 2.,
+            if is_rich { SEMANTIC_DANGER } else { ACCENT_GOLD },
+        );
+        let head = format!("#{:02}  {}", i + 1, sector_name(b, tile, lang));
+        let hsc = ((intel_card.w - 14.) / width(&head, 1.).max(1.)).min(0.76);
+        label(&head, intel_card.x + 7., intel_card.y + 5., hsc, TEXT_PRIMARY);
+        let risk_txt = if is_rich {
+            lang.text("HIGH RISK · High-tier loot & guards", "高危红区 · 高级物资与守卫")
+        } else {
+            lang.text("STANDARD · Safer early drop", "常规落点 · 较安全")
+        };
+        let rsc = ((intel_card.w - 14.) / width(risk_txt, 1.).max(1.)).min(0.60);
+        label(
+            risk_txt,
+            intel_card.x + 7.,
+            intel_card.y + 19.,
+            rsc,
+            if is_rich { SEMANTIC_DANGER } else { SEMANTIC_OK },
+        );
+        let tip = lang.text("Double-click dot or Enter/Space", "双击圆点或按 Enter/Space 确认");
+        let tsc = ((intel_card.w - 14.) / width(tip, 1.).max(1.)).min(0.56);
+        label(tip, intel_card.x + 7., intel_card.y + 32., tsc, TEXT_MUTED);
+    } else {
+        let empty = lang.text("Hover or click a drop dot", "悬停或点击右侧圆点查看区域");
+        let esc = ((intel_card.w - 14.) / width(empty, 1.).max(1.)).min(0.64);
+        label(empty, intel_card.x + 7., intel_card.y + 10., esc, TEXT_SECONDARY);
+        let tip = lang.text("Double-click dot or Enter/Space", "双击圆点或按 Enter/Space 确认");
+        let tsc = ((intel_card.w - 14.) / width(tip, 1.).max(1.)).min(0.56);
+        label(tip, intel_card.x + 7., intel_card.y + 26., tsc, TEXT_MUTED);
+    }
     let (ready, total) = b.prep_ready_counts();
     let guards_n = crate::editor::combat::guards::total(&round.posts);
     label(
@@ -57,7 +159,7 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
             lang.text("Guards", "守卫")
         ),
         23.,
-        152.,
+        153.,
         0.66,
         TEXT_SECONDARY,
     );
@@ -68,7 +170,7 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
             lang.text("Choose a dot, confirm and wait", "点击落点，确认后等待其他玩家")
         },
         23.,
-        169.,
+        170.,
         0.62,
         TEXT_MUTED,
     );
@@ -79,7 +181,6 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
         0.64,
         SEMANTIC_DANGER,
     );
-    let mine = b.human_selected_spawn();
     let is_spectator = b.human().is_none();
     let has_pick = matches!(mine, Some(SpawnChoice::Point(_)));
     let is_ready = b.is_human_prep_ready();
@@ -126,22 +227,24 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
     );
     cache.draw_terrain(game, b, ORIGIN, SIDE, true);
 
-    let hover = point(b, p);
     for i in 0..b.spawn_points.len() {
         let at = project(b, i);
         let k = Some(SpawnChoice::Point(i));
+        let is_rich = round.rich.contains(&center(b.spawn_points[i]));
         let color = if mine == k {
             ACCENT_GOLD
-        } else if round.rich.contains(&center(b.spawn_points[i])) {
+        } else if is_rich {
             SEMANTIC_DANGER
         } else {
-            TEXT_PRIMARY
+            color_u8!(248, 246, 238, 255)
         };
-        if mine == k || hover == k {
-            draw_circle_lines(at.x, at.y, 4.5, 1., TEXT_PRIMARY);
+        // High-contrast double ring so northern snow drop-point dots always pop crisply.
+        if mine == k || hover_dot == k {
+            draw_circle(at.x, at.y, 5.2, color_u8!(10, 14, 20, 210));
+            draw_circle_lines(at.x, at.y, 4.7, 1.1, if mine == k { ACCENT_GOLD_HI } else { TEXT_PRIMARY });
         }
-        draw_circle(at.x, at.y, 3.3, SURFACE_0);
-        draw_circle(at.x, at.y, 2.3, color);
+        draw_circle(at.x, at.y, 3.8, color_u8!(10, 14, 20, 245));
+        draw_circle(at.x, at.y, 2.5, color);
     }
 }
 pub(super) fn circles(b: &Battle, map: Option<(Vec2, f32)>) {
@@ -194,8 +297,15 @@ pub(super) fn zone_bar(b: &Battle, pos: Vec2, r: Rect, lang: Language) {
     );
     // Ultra-thin line-style progress track (no filled bar) + protruding 2x6 gold tick cursor.
     let pad = 3.0;
-    let track_x = r.x + pad;
-    let track_w = (r.w - pad * 2.0 - if outside { 9.0 } else { 0.0 }).max(12.0);
+    let dot_col = if z.moving {
+        let pulse = 0.55 + 0.45 * (b.time * 6.0).sin().abs();
+        with_alpha(ACCENT_GOLD, pulse)
+    } else {
+        TEXT_MUTED
+    };
+    draw_rectangle(r.x + pad, r.y + 2.5, 3.0, 3.0, dot_col);
+    let track_x = r.x + pad + 5.0;
+    let track_w = (r.w - pad * 2.0 - 5.0 - if outside { 9.0 } else { 0.0 }).max(10.0);
     let track_y = r.y + 3.0;
     draw_rectangle(track_x, track_y, track_w, 2.0, BORDER_SUBTLE);
     let tick_x = (track_x + (track_w - 2.0) * z.progress.clamp(0.0, 1.0)).round();
@@ -229,13 +339,39 @@ pub(super) fn zone_bar(b: &Battle, pos: Vec2, r: Rect, lang: Language) {
         sc,
         if z.moving { ACCENT_GOLD } else { TEXT_SECONDARY },
     );
+
+    // Compact dark flat urgency pill directly below zone_bar when outside safe zone.
+    if outside {
+        let dist_m = ((pos.distance(z.center) - z.radius) / crate::editor::board::TILE)
+            .ceil()
+            .max(1.0) as u32;
+        let dir = (z.center - pos).normalize_or_zero();
+        let pill_txt = match lang {
+            Language::English => format!("Zone {dist_m}m"),
+            Language::SimplifiedChinese => format!("进圈 {dist_m}m"),
+        };
+        let psc = 0.58;
+        let pw = (width(&pill_txt, psc) + 14.0).max(r.w).ceil();
+        let pill = Rect::new(r.x, (r.bottom() + 1.0).round(), pw, 11.0);
+        draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 212));
+        draw_hairline_rect(pill, SEMANTIC_DANGER);
+        let arrow_c = vec2(pill.x + 6.0, pill.y + pill.h * 0.5);
+        draw_triangle(
+            arrow_c + dir * 3.0,
+            arrow_c - dir * 2.2 + dir.perp() * 2.0,
+            arrow_c - dir * 2.2 - dir.perp() * 2.0,
+            SEMANTIC_DANGER,
+        );
+        label(&pill_txt, (pill.x + 11.5).round(), (pill.y + 2.5).round(), psc, TEXT_PRIMARY);
+    }
 }
 
 pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2, lang: Language) {
     let z = b.survival.as_ref().unwrap().zone(b.time);
-    let outside = pos.distance(z.center) > z.radius;
+    let edge_dist = (pos.distance(z.center) - z.radius) / crate::editor::board::TILE;
+    let outside = edge_dist > 0.0;
     let (x, y) = (origin.x.round(), origin.y.round());
-    let h = if outside { 54. } else { 40. };
+    let h = 56.;
     draw_flat_panel(
         Rect::new(x, y, 176., h),
         SURFACE_0,
@@ -265,26 +401,25 @@ pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2, lang: Language) {
         0.66,
         if z.moving { ACCENT_GOLD } else { TEXT_SECONDARY },
     );
-    // Thin line-style track with protruding gold cursor.
+    // Dedicated stage/time progress bar (no distance marker mixed in).
     let track_x = x + 6.;
     let track_w = 164.;
     let track_y = y + 23.;
     rect(track_x, track_y, track_w, 2., BORDER_SUBTLE);
     let tick_x = (track_x + (track_w - 2.) * z.progress.clamp(0., 1.)).round();
     rect(tick_x, track_y - 2., 2., 6., ACCENT_GOLD);
-    let dist_m = (pos.distance(z.center) / z.radius.max(1.)).min(1.);
-    let player_x = (track_x + (track_w - 2.) * dist_m).round();
-    rect(player_x, track_y + 1., 2., 4., TEXT_PRIMARY);
     label(
-        lang.text("Gold = phase · White = position", "金标 = 阶段进度 · 白标 = 距圈心"),
+        lang.text("Phase progress", "当前阶段时间进度"),
         x + 6.,
         y + 30.,
         0.52,
         TEXT_MUTED,
     );
+    // Separate distance-to-zone-edge readout row.
+    draw_rectangle(x + 6., y + 39., 164., 1., BORDER_SUBTLE);
     if outside {
         let dir = (z.center - pos).normalize_or_zero();
-        let a = vec2(x + 162., y + 45.);
+        let a = vec2(x + 162., y + 48.);
         draw_triangle(
             a + dir * 4.5,
             a - dir * 3.5 + dir.perp() * 2.8,
@@ -293,15 +428,26 @@ pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2, lang: Language) {
         );
         label(
             &format!(
-                "{} {:.0} {}",
-                lang.text("OUTSIDE ZONE", "安全区外"),
-                (pos.distance(z.center) - z.radius) / crate::editor::board::TILE,
-                lang.text("tiles", "格")
+                "{} {:.0}m",
+                lang.text("OUTSIDE ZONE · To edge", "安全区外 · 距圈边"),
+                edge_dist.ceil().max(1.0)
             ),
             x + 6.,
-            y + 42.,
+            y + 44.,
             0.58,
             SEMANTIC_DANGER,
+        );
+    } else {
+        label(
+            &format!(
+                "{} {:.0}m",
+                lang.text("IN ZONE · Edge dist", "安全区内 · 距安全区边缘"),
+                (-edge_dist).max(0.0)
+            ),
+            x + 6.,
+            y + 44.,
+            0.58,
+            SEMANTIC_OK,
         );
     }
 }
@@ -352,14 +498,20 @@ fn route_lines(
     });
 }
 
-pub(super) fn debug_button(b: &Battle) {
+pub(super) fn debug_button(b: &Battle, lang: Language) {
     if let Some(r) = b.survival.as_ref().filter(|r| r.editable) {
         button(
             DEBUG,
             if r.debug_routes {
-                "[开] 卫兵路线 · 橙点为当前位置"
+                lang.text(
+                    "[ON] Guard Routes · Orange = Live",
+                    "[开] 卫兵路线 · 橙点为当前位置",
+                )
             } else {
-                "[关] 显示卫兵点位与巡逻路线"
+                lang.text(
+                    "[OFF] Show Guard Patrol Routes",
+                    "[关] 显示卫兵点位与巡逻路线",
+                )
             },
         );
     }
@@ -405,6 +557,10 @@ pub(super) fn warning_hud(b: &Battle, view: MapView, time: f32) {
         let extent = 1. / (d.abs() / vec2(214., 102.)).max_element().max(0.001);
         let p = vec2(240., 135.) + d * (extent - (*lane as f32 * 20.).min(60.));
         *lane += 1;
+        // Skip/avoid overlapping the top-left minimap + zone bar rect (x < 70 && y < 88).
+        if p.x < 70. && p.y < 88. {
+            continue;
+        }
         warning(p, percent, time);
         let c = if percent > 66 {
             SEMANTIC_DANGER
@@ -412,6 +568,12 @@ pub(super) fn warning_hud(b: &Battle, view: MapView, time: f32) {
             ACCENT_GOLD
         };
         let tip = p + d * 13.5;
+        draw_triangle(
+            tip + d * 1.2,
+            tip - d * 5.2 + d.perp() * 4.0,
+            tip - d * 5.2 - d.perp() * 4.0,
+            color_u8!(13, 17, 23, 195),
+        );
         draw_triangle(
             tip,
             tip - d * 5. + d.perp() * 3.2,
@@ -433,8 +595,9 @@ pub(super) fn warning(p: Vec2, percent: u8, time: f32) {
     };
     let col = with_alpha(c, pulse);
     let r = 8.0;
-    // Lightweight backing ring + thin alert progress arc + crisp '!' marker.
-    draw_circle_lines(p.x, p.y, r, 1.0, with_alpha(BORDER_SUBTLE, 0.75));
+    // Crisp dark disc backing so guard warning arc & arrow never wash out on white snow.
+    draw_circle(p.x, p.y, r + 2.0, color_u8!(13, 17, 23, 188));
+    draw_circle_lines(p.x, p.y, r, 1.0, with_alpha(BORDER_SUBTLE, 0.85));
     let frac = (percent as f32 / 100.).clamp(0.0, 1.0);
     let segs = (frac * 24.).ceil() as usize;
     let mut prev = p - Vec2::Y * r;

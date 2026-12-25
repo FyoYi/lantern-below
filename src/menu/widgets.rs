@@ -18,8 +18,8 @@ pub const BORDER_SUBTLE: Color = color_u8!(44, 53, 66, 255); // #2C3542 default 
 pub const BORDER_ACTIVE: Color = color_u8!(75, 88, 107, 255); // #4B586B focus / hover border
 pub const TEXT_PRIMARY: Color = color_u8!(236, 239, 244, 255); // #ECEFF4
 pub const TEXT_SECONDARY: Color = color_u8!(154, 165, 180, 255); // #9AA5B4
-pub const TEXT_MUTED: Color = color_u8!(99, 110, 123, 255); // #636E7B
-pub const TEXT_DISABLED: Color = color_u8!(74, 83, 95, 255); // #4A535F
+pub const TEXT_MUTED: Color = color_u8!(108, 120, 134, 255); // #6C7886
+pub const TEXT_DISABLED: Color = color_u8!(91, 101, 115, 255); // #5B6573 crisp flat disabled
 pub const ACCENT_GOLD: Color = color_u8!(230, 180, 80, 255); // #E6B450 primary accent
 pub const ACCENT_GOLD_HI: Color = color_u8!(240, 194, 100, 255); // #F0C264 hover accent
 pub const ACCENT_GOLD_PRESS: Color = color_u8!(201, 154, 62, 255);
@@ -51,10 +51,12 @@ pub const SPECULAR: Color = Color::new(1.0, 1.0, 1.0, 0.0);
 pub const HERO_TOP: Color = ACCENT_GOLD;
 pub const HERO_BOT: Color = ACCENT_GOLD;
 
-// Shared frame-level HUD overlay state (backpack/map visibility) so callers can coordinate
-// HUD suppression and top-left Kills fade without breaking draw_match / draw_ui signatures.
+// Shared frame-level HUD overlay state (backpack/map visibility) and contextual micro-tips mask
+// so callers can coordinate without breaking draw_match / draw_ui signatures.
 thread_local! {
     static HUD_OVERLAY_STATE: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+    static SEEN_TIPS_MASK: Cell<u16> = const { Cell::new(0) };
+    static TIPS_DIRTY: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn set_hud_overlay_state(bag_open: bool, map_open: bool) {
@@ -63,6 +65,154 @@ pub fn set_hud_overlay_state(bag_open: bool, map_open: bool) {
 
 pub fn hud_overlay_state() -> (bool, bool) {
     HUD_OVERLAY_STATE.get()
+}
+
+pub fn sync_seen_tips_mask(mask: u16) {
+    SEEN_TIPS_MASK.set(mask);
+}
+
+pub fn seen_tips_mask() -> u16 {
+    SEEN_TIPS_MASK.get()
+}
+
+pub fn mark_tip_seen(bit: u16) {
+    let cur = SEEN_TIPS_MASK.get();
+    if cur & bit == 0 {
+        SEEN_TIPS_MASK.set(cur | bit);
+        TIPS_DIRTY.set(true);
+    }
+}
+
+pub fn take_dirty_tips_mask() -> Option<u16> {
+    if TIPS_DIRTY.replace(false) {
+        Some(SEEN_TIPS_MASK.get())
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MicroIcon {
+    ChevronDown,
+    ChevronUp,
+    ChevronLeft,
+    ChevronRight,
+    Close,
+    Check,
+    Wrench,
+    Refresh,
+    Dot,
+}
+
+/// Crisp integer-snapped pixel micro-icons replacing crude ASCII `v / ^ / < / > / x` glyphs.
+pub fn draw_micro_icon(icon: MicroIcon, center: Vec2, color: Color) {
+    let bits: &[&str] = match icon {
+        MicroIcon::ChevronDown => &[
+            "X   X",
+            " X X ",
+            "  X  ",
+        ],
+        MicroIcon::ChevronUp => &[
+            "  X  ",
+            " X X ",
+            "X   X",
+        ],
+        MicroIcon::ChevronLeft => &[
+            "  X",
+            " X ",
+            "X  ",
+            " X ",
+            "  X",
+        ],
+        MicroIcon::ChevronRight => &[
+            "X  ",
+            " X ",
+            "  X",
+            " X ",
+            "X  ",
+        ],
+        MicroIcon::Close => &[
+            "X   X",
+            " X X ",
+            "  X  ",
+            " X X ",
+            "X   X",
+        ],
+        MicroIcon::Check => &[
+            "    X",
+            "   X ",
+            "X X  ",
+            " X   ",
+        ],
+        MicroIcon::Wrench => &[
+            "   XX ",
+            "  XXX ",
+            "  XX  ",
+            " XX   ",
+            "XX    ",
+            "XX    ",
+        ],
+        MicroIcon::Refresh => &[
+            " XXX ",
+            "X   X",
+            "X  XX",
+            "X    ",
+            " XXX ",
+        ],
+        MicroIcon::Dot => &[
+            "XXX",
+            "XXX",
+            "XXX",
+        ],
+    };
+    let h = bits.len() as f32;
+    let w = bits.first().map_or(0, |l| l.len()) as f32;
+    let ox = (center.x - w * 0.5).round();
+    let oy = (center.y - h * 0.5).round();
+    for (r, line) in bits.iter().enumerate() {
+        for (c, b) in line.bytes().enumerate() {
+            if b == b'X' {
+                draw_rectangle(ox + c as f32, oy + r as f32, 1.0, 1.0, color);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastTone {
+    Info,
+    Success,
+    Warn,
+    Danger,
+}
+
+/// Unified top-center flat tactical toast banner with 2px left semantic stripe.
+pub fn draw_flat_toast(text: &str, tone: ToastTone, alpha: f32) {
+    let a = alpha.clamp(0.0, 1.0);
+    if a <= 0.01 || text.is_empty() {
+        return;
+    }
+    let accent = match tone {
+        ToastTone::Info => ACCENT_GOLD,
+        ToastTone::Success => SEMANTIC_OK,
+        ToastTone::Warn => ACCENT_GOLD_HI,
+        ToastTone::Danger => SEMANTIC_DANGER,
+    };
+    let sc = (380.0 / width(text, 1.0).max(1.0)).min(0.68);
+    let tw = width(text, sc);
+    let th = height(text, sc);
+    let w = (tw + 18.0).clamp(64.0, 412.0).round();
+    let h = 15.0;
+    let r = Rect::new(((WIDTH - w) * 0.5).round(), 34.0, w, h);
+    draw_flat_panel(r, with_alpha(SURFACE_1, 0.94 * a), with_alpha(BORDER_SUBTLE, a));
+    draw_rectangle(r.x + 1.0, r.y + 1.0, 2.0, r.h - 2.0, with_alpha(accent, a));
+    label(
+        text,
+        (r.x + 9.0 + (r.w - 14.0 - tw) * 0.5).round(),
+        (r.y + (r.h - th) * 0.5).round(),
+        sc,
+        with_alpha(TEXT_PRIMARY, a),
+    );
 }
 
 pub fn with_alpha(color: Color, alpha: f32) -> Color {
@@ -288,24 +438,31 @@ pub fn draw_rpg_panel(bounds: Rect, open_t: f32, title: Option<&str>) -> Rect {
     if let Some(title) = title
         && ease > 0.45
     {
-        let scale = 0.90;
-        let text_w = width(title, scale);
-        let tw = (text_w + 18.0).min(r.w - 16.0).max(40.0).round();
-        let tx = (r.x + (r.w - tw) * 0.5).round();
-        let ty = (r.y - 7.0).round();
-        let pill = Rect::new(tx, ty, tw, 14.0);
-        draw_flat_panel(
-            pill,
-            with_alpha(SURFACE_2, alpha),
-            with_alpha(ACCENT_GOLD, 0.85 * alpha),
+        // Integrated flat 14px top header strip (zero protruding external pill).
+        let hdr = Rect::new(r.x + 1.0, r.y + 1.0, (r.w - 2.0).max(0.0), 14.0);
+        draw_rectangle(hdr.x, hdr.y, hdr.w, hdr.h, with_alpha(SURFACE_2, alpha));
+        draw_rectangle(
+            hdr.x,
+            hdr.bottom(),
+            hdr.w,
+            1.0,
+            with_alpha(BORDER_SUBTLE, alpha),
         );
-        let fit = ((tw - 10.0).max(8.0) / width(title, 1.0).max(1.0)).min(scale);
+        draw_rectangle(
+            hdr.x,
+            hdr.y,
+            2.0,
+            hdr.h,
+            with_alpha(ACCENT_GOLD, alpha),
+        );
+        let scale = 0.82;
+        let fit = ((hdr.w - 16.0).max(8.0) / width(title, 1.0).max(1.0)).min(scale);
         let sw = width(title, fit);
         let sh = height(title, fit);
         label(
             title,
-            (tx + (tw - sw) * 0.5).round(),
-            (ty + (14.0 - sh) * 0.5).round(),
+            (hdr.x + (hdr.w - sw) * 0.5).round(),
+            (hdr.y + (hdr.h - sh) * 0.5).round(),
             fit,
             with_alpha(ACCENT_GOLD, alpha),
         );
@@ -481,7 +638,7 @@ pub fn rpg_button(
     let sh = height(text, scale);
     let tx = (draw_rect.x + pad_l + (avail_w - sw) * 0.5).round();
     let ty = (draw_rect.y + (draw_rect.h - sh) * 0.5).round();
-    if style == ButtonStyle::Hero {
+    if matches!(style, ButtonStyle::Hero | ButtonStyle::Disabled) {
         label(text, tx, ty, scale, text_color);
     } else {
         label_shadow(text, tx, ty, scale, text_color);
