@@ -1357,6 +1357,7 @@ pub struct OnlineController {
     match_state: Option<OnlineMatchState>,
     browser_page: RoomPage,
     pub drawer:bool,seats_open:bool,seat_scroll:usize,copied_until:f32,kick_confirm:Option<(u8,f32)>,
+    mode_picker_open: bool,
     pending_code:Option<(String,f32)>,
     pending_match_record: Option<OnlineMatchRecord>,
     recorded_match_id: u64,
@@ -1484,7 +1485,7 @@ impl OnlineController {
             map_editor: None,
             preset: 0,
             match_state: None,
-            browser_page: RoomPage::default(),drawer:false,seats_open:false,seat_scroll:0,copied_until:0.,kick_confirm:None,pending_code:None,
+            browser_page: RoomPage::default(),drawer:false,seats_open:false,seat_scroll:0,copied_until:0.,kick_confirm:None,mode_picker_open:false,pending_code:None,
             pending_match_record: None,
             recorded_match_id: 0,
             open_character_requested: false,
@@ -1518,10 +1519,12 @@ impl OnlineController {
         if local{self.enter_lan(skin);self.pending_code=Some((code,5.));self.lan.as_mut().unwrap().scan(true);}
         else{self.enter(skin);self.room_code_text=code.clone();if let Some(c)=&mut self.client{c.join_room(code,sanitize_nickname(&self.nickname_text),skin_to_u8(skin));}}
     }
-    pub fn quick(&mut self, local: bool, skin: HeroSkin) {
+    pub fn quick_with_config(&mut self, local: bool, skin: HeroSkin, config: RoomConfig) {
+        self.room_config = config;
         if local {
             self.enter_lan(skin);
             let lan = self.lan.as_mut().unwrap();
+            lan.config = config;
             match lan.host(skin_to_u8(skin)) {
                 Ok(c) => self.client = Some(c),
                 Err(e) => lan.message = e,
@@ -1536,6 +1539,9 @@ impl OnlineController {
                 );
             }
         }
+    }
+    pub fn quick(&mut self, local: bool, skin: HeroSkin) {
+        self.quick_with_config(local, skin, self.room_config);
     }
     pub fn enter(&mut self, skin: HeroSkin) {
         self.selected_skin = skin;
@@ -1553,7 +1559,7 @@ impl OnlineController {
         let mut lan=crate::net::lan::Lan::new();lan.nickname=sanitize_nickname(&self.nickname_text);self.lan=Some(lan);
     }
 
-    pub fn leave_all(&mut self) {self.pending_code=None;self.drawer=false;self.seats_open=false;self.seat_scroll=0;self.kick_confirm=None;
+    pub fn leave_all(&mut self) {self.pending_code=None;self.drawer=false;self.mode_picker_open=false;self.seats_open=false;self.seat_scroll=0;self.kick_confirm=None;
         if let Some(c) = self.client.as_mut() {
             c.leave_room();
         }
@@ -1859,7 +1865,7 @@ impl OnlineController {
         let back_r=room_page::BACK;
         let (hit_back, sfx) = rpg_button(
             back_r,
-            lang.text("   Lobby", "   返回大厅"),
+            lang.text("  Lobby", "  返回"),
             ButtonStyle::Ghost,
             false,
             pointer,
@@ -2018,7 +2024,7 @@ impl OnlineController {
             let count=remote_profile.map_or_else(||crate::editor::combat::guards::total(&crate::profile::local()),|p|crate::editor::combat::guards::total(&p.guards));
             let unready_flash = now < self.unready_flash_until;
             room_stage(&lobby,hero,&self.preview_anim,now,ping_ms as u32,count,self.seats_open,unready_flash,lang);
-            let mut hit=|r,text:&str,id,style|rpg_button(r,text,style,false,pointer,click,&mut self.hover,id).0;
+            let mut hit_opt=|r,text:&str,id,style,sel,allow_click|rpg_button(r,text,style,sel,pointer,click && allow_click,&mut self.hover,id).0;
             label_shadow(if self.lan.is_some(){lang.text("LAN","局域网")}else{lang.text("Online","公网联机")},95.,12.,0.65,SEMANTIC_OK);
             if now<self.copied_until{
                 let a = ((self.copied_until - now) / 0.35).clamp(0.0, 1.0);
@@ -2031,7 +2037,7 @@ impl OnlineController {
             }
             let seats_r = Rect::new(365., 36., 105., 20.);
             let seats=format!("{}  {}/16   ",lang.text("Seats","席位"),lobby.slots.len());
-            if hit(seats_r,&seats,9121,ButtonStyle::Primary){self.seats_open=!self.seats_open;}
+            if hit_opt(seats_r,&seats,9121,ButtonStyle::Primary,false,true){self.seats_open=!self.seats_open;}
             draw_micro_icon(
                 if self.seats_open { MicroIcon::ChevronRight } else { MicroIcon::ChevronLeft },
                 vec2(seats_r.right() - 10., seats_r.center().y),
@@ -2118,28 +2124,242 @@ impl OnlineController {
                     TEXT_MUTED,
                 );
             }
-            if hit(Rect::new(10.,6.,76.,20.),lang.text("Leave","离开房间"),9122,ButtonStyle::Danger)||is_key_pressed(KeyCode::Escape){
+            if hit_opt(Rect::new(10.,6.,76.,20.),lang.text("Leave","离开房间"),9122,ButtonStyle::Danger,false,true)||is_key_pressed(KeyCode::Escape){
+                if self.mode_picker_open {
+                    self.mode_picker_open = false;
+                    return OnlineOutcome::Stay;
+                }
                 if let Some(lan)=&mut self.lan{lan.cancel(&mut self.client,"");}else if let Some(c)=&mut self.client{c.leave_room();c.request_room_list();}
                 return OnlineOutcome::Stay
             }
-            if hit(Rect::new(238.,6.,44.,20.),lang.text("Copy","复制"),9123,ButtonStyle::Normal){macroquad::miniquad::window::clipboard_set(&lobby.code);self.copied_until=now+1.6;}
-            let mode_btn_lbl = if lobby.config.is_training() {
-                lang.text("Training / Rules", "综合训练基地 / 规则")
+            if hit_opt(Rect::new(238.,6.,44.,20.),lang.text("Copy","复制"),9123,ButtonStyle::Normal,false,true){macroquad::miniquad::window::clipboard_set(&lobby.code);self.copied_until=now+1.6;}
+
+            // Bottom-left Room Mode Control Module — 100% visually & structurally aligned with Singleplayer Lobby!
+            let stage_mode = if lobby.config.is_training() {
+                2usize
             } else if lobby.config.is_survival() {
-                lang.text("Valley / Rules", "雾汀河谷生存 / 规则")
-            } else if lobby.config.is_control_point() {
-                lang.text("Control / Maps", "占点 / 选择地图")
+                0usize
             } else {
-                lang.text("Custom / Maps", "自定义 / 选择地图")
+                1usize
             };
-            if hit(Rect::new(12.,188.,125.,24.),mode_btn_lbl,9124,ButtonStyle::Primary){self.drawer=true;}
+            let mode_titles = [
+                lang.text("Mist Valley", "雾汀河谷"),
+                lang.text("Custom", "自定义对战"),
+                lang.text("Training", "综合训练基地"),
+            ];
+            let mode_subs = [
+                lang.text("BR · Solo/Squad", "生存 · 单/多排"),
+                lang.text("TDM / Control", "团竞 · 占点 · 自制图"),
+                lang.text("Co-op Range", "五区自由训练"),
+            ];
+            let picker_open = self.mode_picker_open && lobby.is_host;
+            let stage_panel = if picker_open {
+                Rect::new(10., 118., 136., 144.)
+            } else {
+                Rect::new(10., 144., 136., 118.)
+            };
+            draw_flat_panel(stage_panel, with_alpha(SURFACE_1, 0.94), BORDER_SUBTLE);
+
+            let draw_mode_card = |r: Rect, idx: usize, is_active: bool, show_switch: bool| -> bool {
+                let over = lobby.is_host && r.contains(pointer);
+                let fill = if over { SURFACE_HOVER } else { SURFACE_2 };
+                let border = if is_active {
+                    ACCENT_GOLD
+                } else if over {
+                    BORDER_ACTIVE
+                } else {
+                    BORDER_SUBTLE
+                };
+                draw_flat_panel(r, fill, border);
+                if is_active {
+                    draw_rectangle(r.x + 1., r.y + 3., 2., r.h - 6., ACCENT_GOLD);
+                }
+                let img_h = (r.h - 5.).clamp(16., 22.);
+                let img_w = (img_h * 39. / 22.).round();
+                crate::menu::backdrop::picture(
+                    idx,
+                    Rect::new(r.x + 4., (r.center().y - img_h * 0.5).round(), img_w, img_h),
+                    1.,
+                );
+                let tx = r.x + img_w + 8.;
+                let tw = r.w - img_w - 11.;
+                let t_str = mode_titles[idx];
+                let ts = ((tw - 2.) / width(t_str, 1.).max(1.)).min(0.66);
+                label_shadow(
+                    t_str,
+                    (tx + (tw - width(t_str, ts)) * 0.5).round(),
+                    (r.y + 2. + (r.h * 0.52 - height(t_str, ts)) * 0.5).round(),
+                    ts,
+                    if is_active { ACCENT_GOLD } else { TEXT_PRIMARY },
+                );
+                if show_switch && lobby.is_host {
+                    let sw_lbl = lang.text("Switch", "切换");
+                    let sc = 0.50f32.min((tw - 10.) / width(sw_lbl, 1.).max(1.));
+                    let sw = width(sw_lbl, sc);
+                    let total_w = sw + 8.;
+                    let sx = (tx + (tw - total_w) * 0.5).round();
+                    let sy = (r.bottom() - 12. + (10. - height(sw_lbl, sc)) * 0.5).round();
+                    label_shadow(sw_lbl, sx, sy, sc, TEXT_SECONDARY);
+                    draw_micro_icon(
+                        MicroIcon::ChevronDown,
+                        vec2(sx + sw + 5., r.bottom() - 7.),
+                        if over { ACCENT_GOLD } else { TEXT_SECONDARY },
+                    );
+                } else {
+                    let s_str = mode_subs[idx];
+                    let ss = ((tw - 2.) / width(s_str, 1.).max(1.)).min(0.48);
+                    label_shadow(
+                        s_str,
+                        (tx + (tw - width(s_str, ss)) * 0.5).round(),
+                        (r.bottom() - 11. + (9. - height(s_str, ss)) * 0.5).round(),
+                        ss,
+                        TEXT_SECONDARY,
+                    );
+                }
+                over && click
+            };
+
+            if picker_open {
+                let hdr_r = Rect::new(14., 121., 128., 14.);
+                label_shadow(lang.text("SELECT MODE", "选择游戏模式"), hdr_r.x + 2., hdr_r.y + 2., 0.54, TEXT_SECONDARY);
+                let close_r = Rect::new(hdr_r.right() - 32., hdr_r.y, 32., 14.);
+                let close_hot = close_r.contains(pointer);
+                label_shadow(lang.text("Hide", "收起"), close_r.x + 2., close_r.y + 2., 0.50, if close_hot { ACCENT_GOLD } else { TEXT_MUTED });
+                draw_micro_icon(MicroIcon::ChevronUp, vec2(close_r.right() - 5., close_r.center().y), if close_hot { ACCENT_GOLD } else { TEXT_MUTED });
+                if close_hot && click {
+                    self.mode_picker_open = false;
+                }
+                for idx in 0..3 {
+                    let r = Rect::new(14., 138. + idx as f32 * 27., 128., 25.);
+                    if draw_mode_card(r, idx, stage_mode == idx, false) {
+                        let mut next_cfg = lobby.config;
+                        match idx {
+                            0 => {
+                                next_cfg.survival = true;
+                                next_cfg.control_point = false;
+                            }
+                            2 => {
+                                next_cfg = RoomConfig::training();
+                            }
+                            _ => {
+                                next_cfg.survival = false;
+                                next_cfg.control_point = false;
+                            }
+                        }
+                        if let Some(c) = &self.client {
+                            c.host_set_config(next_cfg);
+                        }
+                        self.mode_picker_open = false;
+                        audio.play_ui_sfx(UiSfx::Click, now);
+                    }
+                }
+            } else {
+                // Collapsed Visual Mode Thumbnail Card (identical to Singleplayer!)
+                if draw_mode_card(Rect::new(14., 148., 128., 36.), stage_mode, false, true) {
+                    self.mode_picker_open = true;
+                    audio.play_ui_sfx(UiSfx::Click, now);
+                }
+
+                // Context-sensitive 1-click sub-rule strip right beneath the thumbnail card
+                let sub_y = 188.;
+                if stage_mode == 0 {
+                    // Mist Valley Survival: 1-click Solo / Duo / Squad pills
+                    let presets = [
+                        (0u8, lang.text("Solo", "单排")),
+                        (1u8, lang.text("Duo", "双排")),
+                        (2u8, lang.text("Squad", "四排")),
+                    ];
+                    for (k, (p_id, p_lbl)) in presets.into_iter().enumerate() {
+                        let r = Rect::new(14. + k as f32 * 43.5, sub_y, 41., 16.);
+                        let active = lobby.config.team_preset == p_id;
+                        let st = if active {
+                            ButtonStyle::Primary
+                        } else if lobby.is_host {
+                            ButtonStyle::Normal
+                        } else {
+                            ButtonStyle::Disabled
+                        };
+                        if hit_opt(r, p_lbl, 9130 + k as u64, st, active, lobby.is_host)
+                            && let Some(c) = &self.client
+                        {
+                            let mut next_cfg = lobby.config;
+                            next_cfg.team_preset = p_id;
+                            c.host_set_config(next_cfg);
+                            audio.play_ui_sfx(UiSfx::Click, now);
+                        }
+                    }
+                } else if stage_mode == 1 {
+                    // Custom Match: 1-click TDM | Control + Map/Rules shortcut
+                    let is_cp = lobby.config.is_control_point();
+                    let tdm_r = Rect::new(14., sub_y, 42., 16.);
+                    let cp_r = Rect::new(58., sub_y, 42., 16.);
+                    let map_r = Rect::new(102., sub_y, 40., 16.);
+                    if hit_opt(
+                        tdm_r,
+                        lang.text("TDM", "团竞"),
+                        9135,
+                        if !is_cp { ButtonStyle::Primary } else if lobby.is_host { ButtonStyle::Normal } else { ButtonStyle::Disabled },
+                        !is_cp,
+                        lobby.is_host,
+                    ) && let Some(c) = &self.client
+                    {
+                        let mut next_cfg = lobby.config;
+                        next_cfg.survival = false;
+                        next_cfg.control_point = false;
+                        c.host_set_config(next_cfg);
+                        audio.play_ui_sfx(UiSfx::Click, now);
+                    }
+                    if hit_opt(
+                        cp_r,
+                        lang.text("Control", "占点"),
+                        9136,
+                        if is_cp { ButtonStyle::Primary } else if lobby.is_host { ButtonStyle::Normal } else { ButtonStyle::Disabled },
+                        is_cp,
+                        lobby.is_host,
+                    ) && let Some(c) = &self.client
+                    {
+                        let mut next_cfg = lobby.config;
+                        next_cfg.survival = false;
+                        next_cfg.control_point = true;
+                        c.host_set_config(next_cfg);
+                        audio.play_ui_sfx(UiSfx::Click, now);
+                    }
+                    if hit_opt(map_r, lang.text("Maps", "选图"), 9137, ButtonStyle::Normal, false, true) {
+                        self.drawer = true;
+                    }
+                } else {
+                    // Training Camp: clean flat status tag
+                    let info_r = Rect::new(14., sub_y, 128., 16.);
+                    draw_flat_panel(info_r, SURFACE_0, BORDER_SUBTLE);
+                    let info_txt = lang.text("5 Zones · Free Supply", "五区自由训练 · 无限补给");
+                    let isc = ((info_r.w - 8.) / width(info_txt, 1.).max(1.)).min(0.50);
+                    label(
+                        info_txt,
+                        (info_r.center().x - width(info_txt, isc) * 0.5).round(),
+                        (info_r.center().y - height(info_txt, isc) * 0.5).round(),
+                        isc,
+                        TEXT_SECONDARY,
+                    );
+                }
+
+                // Compact secondary Rules / Map Preview button
+                let rules_lbl = if lobby.is_host {
+                    lang.text("Map & Rules", "地图与高级规则")
+                } else {
+                    lang.text("View Map & Rules", "查看地图与规则")
+                };
+                if hit_opt(Rect::new(14., 208., 128., 16.), rules_lbl, 9124, ButtonStyle::Normal, false, true) {
+                    self.drawer = true;
+                }
+            }
+
             // Compact flat quick-skin switcher right on the room stage bottom-center
-            let skin_bar = Rect::new(148., 228., 118., 22.);
+            let skin_bar = Rect::new(152., 234., 118., 22.);
             draw_flat_panel(skin_bar, with_alpha(SURFACE_1, 0.92), BORDER_SUBTLE);
             let sp_r = Rect::new(skin_bar.x + 2., skin_bar.y + 2., 18., 18.);
             let sn_r = Rect::new(skin_bar.right() - 20., skin_bar.y + 2., 18., 18.);
-            let hsp = hit(sp_r, "", 9126, ButtonStyle::Ghost);
-            let hsn = hit(sn_r, "", 9127, ButtonStyle::Ghost);
+            let hsp = hit_opt(sp_r, "", 9126, ButtonStyle::Ghost, false, true);
+            let hsn = hit_opt(sn_r, "", 9127, ButtonStyle::Ghost, false, true);
             draw_micro_icon(MicroIcon::ChevronLeft, sp_r.center(), if sp_r.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY });
             draw_micro_icon(MicroIcon::ChevronRight, sn_r.center(), if sn_r.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY });
             let sname = self.selected_skin.label(lang);
@@ -2156,7 +2376,7 @@ impl OnlineController {
                 c.update_player(skin_to_u8(self.selected_skin), Some(my_team), ready);
                 audio.play_ui_sfx(UiSfx::Click, now);
             }
-            // Start / Ready button with live ready counter
+            // Start / Ready button anchored identically to Singleplayer PLAY (`14, 228, 128, 30`)
             let active_humans: Vec<_> = lobby.slots.iter().filter(|s| s.is_human && !s.spectator).collect();
             let ready_count = active_humans.iter().filter(|s| s.ready).count();
             let total_humans = active_humans.len();
@@ -2178,7 +2398,7 @@ impl OnlineController {
             } else {
                 lang.text("Ready", "准备").to_owned()
             };
-            if hit(Rect::new(12.,217.,125.,34.),&start_lbl,9125,ButtonStyle::Hero)&& let Some(c)=&self.client{
+            if hit_opt(Rect::new(14.,228.,128.,30.),&start_lbl,9125,ButtonStyle::Hero,false,true)&& let Some(c)=&self.client{
                 if lobby.is_host {
                     if !all_ready {
                         self.unready_flash_until = now + 2.2;
@@ -2197,7 +2417,14 @@ impl OnlineController {
             if let Some(e)=self.client.as_ref().and_then(|c|c.last_error.as_ref()){label_shadow(e,150.,254.,0.56,SEMANTIC_DANGER);}
             return OnlineOutcome::Stay
         }
-        crate::menu::backdrop::landscape(0,now);
+        let drawer_bg = if lobby.config.is_training() {
+            2
+        } else if lobby.config.is_survival() {
+            0
+        } else {
+            1
+        };
+        crate::menu::backdrop::landscape(drawer_bg, now);
         draw_rectangle(0.,0.,480.,270.,with_alpha(SURFACE_0, 0.85));
         let panel = Rect::new(14.0, 12.0, WIDTH - 28.0, HEIGHT - 24.0);
         draw_flat_panel(panel, SURFACE_1, BORDER_SUBTLE);
@@ -2477,65 +2704,108 @@ impl OnlineController {
         // Right: Host rules + Add Bot + Start button
         let rx = roster.right() + 8.0;
         let rw = panel.right() - rx - 10.0;
-        let cfg_box = Rect::new(rx, panel.y + 34.0, rw, 152.0);
+        let cfg_box = Rect::new(rx, panel.y + 34.0, rw, 158.0);
         draw_flat_panel(cfg_box, SURFACE_2, BORDER_SUBTLE);
         let mut cfg = lobby.config;
         let mut cfg_changed = false;
 
-        let preset_name = match team_preset_from_u8(cfg.team_preset) {
-            TeamPreset::Solo => lang.text("Solo","1人单排"),
-            TeamPreset::Duo => lang.text("Duo","2人双排"),
-            TeamPreset::Squad => lang.text("Squad","4人四排"),
-            TeamPreset::Custom => lang.text("Teams","自定义阵营"),
-        };
-        let mode = if cfg.is_training() {
-            lang.text("Training Base", "综合训练基地").to_owned()
+        // 3 clear Solo-aligned primary mode tabs right at the top of the rules card:
+        // Valley (Survival) | Custom (TDM/Control) | Training (Base)
+        let cur_primary = if cfg.is_training() {
+            2usize
         } else if cfg.is_survival() {
-            format!("{} · {preset_name}", lang.text("Survival", "雾汀河谷"))
-        } else if cfg.is_control_point() {
-            lang.text("Control","占点 · 双方").to_owned()
+            0usize
         } else {
-            format!("{} · {preset_name}",lang.text("TDM","团竞"))
+            1usize
         };
-        let mode_btn_r = Rect::new(rx + 4., cfg_box.y + 3., rw - 60., 17.);
-        let mode_hot = lobby.is_host && mode_btn_r.contains(pointer);
-        draw_flat_panel(
-            mode_btn_r,
-            if mode_hot { SURFACE_HOVER } else { SURFACE_0 },
-            if mode_hot { ACCENT_GOLD } else { BORDER_ACTIVE },
-        );
-        let ms = ((mode_btn_r.w - 18.) / width(&mode, 1.).max(1.)).min(0.56);
-        label_shadow(
-            &mode,
-            mode_btn_r.x + 5.,
-            (mode_btn_r.y + (mode_btn_r.h - height(&mode, ms)) * 0.5).round(),
-            ms,
-            if lobby.is_host { TEXT_PRIMARY } else { TEXT_SECONDARY },
-        );
-        draw_micro_icon(
-            MicroIcon::ChevronDown,
-            vec2(mode_btn_r.right() - 8., mode_btn_r.center().y),
-            if mode_hot { ACCENT_GOLD } else { TEXT_SECONDARY },
-        );
-        if mode_hot && click {
-            // Cycle: TDM (F,F) -> ControlPoint (F,T) -> Survival (T,F) -> Training Camp (T,T) -> TDM (F,F)
-            let (s, c) = match (cfg.survival, cfg.control_point) {
-                (false, false) => (false, true),
-                (false, true) => (true, false),
-                (true, false) => (true, true),
-                (true, true) => (false, false),
+        let tab_w = ((rw - 12.) / 3.).floor();
+        let tab_labels = [
+            lang.text("Valley", "河谷"),
+            lang.text("Custom", "自定义"),
+            lang.text("Training", "训练营"),
+        ];
+        for (idx, lbl) in tab_labels.into_iter().enumerate() {
+            let tr = Rect::new(rx + 4. + idx as f32 * (tab_w + 2.), cfg_box.y + 3., tab_w, 15.);
+            let active = cur_primary == idx;
+            let st = if active {
+                ButtonStyle::Primary
+            } else if lobby.is_host {
+                ButtonStyle::Normal
+            } else {
+                ButtonStyle::Disabled
             };
-            cfg.survival = s;
-            cfg.control_point = c;
-            if cfg.is_training() {
-                cfg.fog_of_war = false;
-                cfg.team_preset = 0;
+            if rpg_button(tr, lbl, st, active, pointer, click && lobby.is_host, &mut self.hover, 9101 + idx as u64).0 {
+                match idx {
+                    0 => {
+                        cfg.survival = true;
+                        cfg.control_point = false;
+                    }
+                    2 => {
+                        cfg = RoomConfig::training();
+                    }
+                    _ => {
+                        cfg.survival = false;
+                        cfg.control_point = false;
+                    }
+                }
+                cfg_changed = true;
             }
-            cfg_changed = true;
+        }
+        // Sub-mode row (y = +21..35): TDM/Control toggle on Custom, or Squad preset on Valley
+        let preset_name = match team_preset_from_u8(cfg.team_preset) {
+            TeamPreset::Solo => lang.text("Solo", "1人单排"),
+            TeamPreset::Duo => lang.text("Duo", "2人双排"),
+            TeamPreset::Squad => lang.text("Squad", "4人四排"),
+            TeamPreset::Custom => lang.text("Teams", "自定义阵营"),
+        };
+        if cur_primary == 1 {
+            let is_cp = cfg.is_control_point();
+            if rpg_button(
+                Rect::new(rx + 4., cfg_box.y + 21., 40., 14.),
+                lang.text("TDM", "团竞"),
+                if !is_cp { ButtonStyle::Primary } else if lobby.is_host { ButtonStyle::Ghost } else { ButtonStyle::Disabled },
+                !is_cp,
+                pointer,
+                click && lobby.is_host,
+                &mut self.hover,
+                9104,
+            ).0 {
+                cfg.control_point = false;
+                cfg_changed = true;
+            }
+            if rpg_button(
+                Rect::new(rx + 46., cfg_box.y + 21., 40., 14.),
+                lang.text("CP", "占点"),
+                if is_cp { ButtonStyle::Primary } else if lobby.is_host { ButtonStyle::Ghost } else { ButtonStyle::Disabled },
+                is_cp,
+                pointer,
+                click && lobby.is_host,
+                &mut self.hover,
+                9108,
+            ).0 {
+                cfg.control_point = true;
+                cfg_changed = true;
+            }
+        } else if cur_primary == 0 {
+            label(
+                &format!("{} · {preset_name}", lang.text("Survival", "生存")),
+                cfg_box.x + 6.0,
+                cfg_box.y + 24.0,
+                0.54,
+                ACCENT_GOLD,
+            );
+        } else {
+            label(
+                lang.text("5 Zones · Free Practice", "五区自由练习"),
+                cfg_box.x + 6.0,
+                cfg_box.y + 24.0,
+                0.54,
+                ACCENT_GOLD,
+            );
         }
         let watching = my_slot_info.is_some_and(|s| s.spectator);
         if rpg_button(
-            Rect::new(rx + 4., cfg_box.y + 127., rw - 8., 18.),
+            Rect::new(rx + 4., cfg_box.y + 136., rw - 8., 17.),
             if watching {
                 lang.text("Play","返回参战")
             } else {
@@ -2553,7 +2823,7 @@ impl OnlineController {
             c.send(&crate::net::protocol::ClientPacket::Spectate(!watching));
         }
         if lobby.is_host && !cfg.is_control_point() && !cfg.is_training() {
-            let mode_r = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 4.0, 46.0, 14.0);
+            let mode_r = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 21.0, 46.0, 14.0);
             let (hm, _) = rpg_button(mode_r, lang.text("Squad","阵营"), ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9105);
             if hm {
                 let count = lobby.slots.iter().filter(|s| !s.spectator).count();
@@ -2581,10 +2851,10 @@ impl OnlineController {
         } else {
             format!("{} {}",lang.text("Kills","目标击杀"), cfg.target_kills)
         };
-        label(&goal, cfg_box.x + 6.0, cfg_box.y + 25.0, 0.56, IVORY);
+        label(&goal, cfg_box.x + 6.0, cfg_box.y + 41.0, 0.54, IVORY);
         if lobby.is_host && !cfg.is_control_point() && !cfg.survival {
-            let km = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 22.0, 21.0, 14.0);
-            let kp = Rect::new(cfg_box.right() - 27.0, cfg_box.y + 22.0, 21.0, 14.0);
+            let km = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 38.0, 21.0, 14.0);
+            let kp = Rect::new(cfg_box.right() - 27.0, cfg_box.y + 38.0, 21.0, 14.0);
             let (hkm, _) = rpg_button(km, "-", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9106);
             let (hkp, _) = rpg_button(kp, "+", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9107);
             if hkm {
@@ -2605,9 +2875,9 @@ impl OnlineController {
             ruin.map_or_else(|| if lobby.custom_map.is_some() { lang.text("Custom","自制图").into() }
                 else { format!("{} #{}",lang.text("Seed","随机"), cfg.seed % 1_000_000) }, |r| lang.text(match r{Ruin::Delta=>"Valley",Ruin::Moon=>"Dock",Ruin::Kiln=>"Kiln",Ruin::Bridge=>"Bridge",Ruin::Court=>"Court"},r.title()).to_owned())
         };
-        label(&caption, cfg_box.x + 4., cfg_box.y + 44., 0.50, TEXT_SECONDARY);
+        label(&caption, cfg_box.x + 6., cfg_box.y + 58., 0.50, TEXT_SECONDARY);
         if lobby.is_host && !cfg.survival {
-            let pick = Rect::new(cfg_box.right()-93., cfg_box.y+41., 39., 14.);
+            let pick = Rect::new(cfg_box.right()-93., cfg_box.y+55., 39., 14.);
             if rpg_button(pick, lang.text("Map >","预设 >"), ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9160).0
                 && let Some(c) = &mut self.client {
                 let next=Ruin::next(ruin).unwrap_or(Ruin::Kiln);
@@ -2617,7 +2887,7 @@ impl OnlineController {
             }
         }
         if lobby.is_host && !cfg.survival {
-            let sr = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 41.0, 46.0, 14.0);
+            let sr = Rect::new(cfg_box.right() - 52.0, cfg_box.y + 55.0, 46.0, 14.0);
             let (hs, _) = rpg_button(sr, lang.text("Random","随机图"), ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9108);
             if hs {
                 cfg.seed = cfg.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -2634,22 +2904,22 @@ impl OnlineController {
 
         // Host Add Bot picker
         if cfg.is_training() {
-            label(lang.text("Dummies + Sparring AI", "含3靶场假人 + 2陪练AI"), cfg_box.x + 8., cfg_box.y + 72., 0.56, ACCENT_GOLD);
-            label(lang.text("All loot auto-replenishes", "军械库全物资自动刷新"), cfg_box.x + 8., cfg_box.y + 88., 0.52, TEXT_SECONDARY);
+            label(lang.text("Dummies + Sparring AI", "含3靶场假人 + 2陪练AI"), cfg_box.x + 8., cfg_box.y + 80., 0.54, ACCENT_GOLD);
+            label(lang.text("All loot auto-replenishes", "军械库全物资自动刷新"), cfg_box.x + 8., cfg_box.y + 96., 0.50, TEXT_SECONDARY);
         } else if cfg.is_survival() {
-            label(lang.text("Players + Guards","仅真人参战 · 支持组队"), cfg_box.x + 8., cfg_box.y + 72., 0.56, GOLD);
+            label(lang.text("Players + Guards","仅真人参战 · 支持组队"), cfg_box.x + 8., cfg_box.y + 80., 0.54, GOLD);
         } else if lobby.is_host {
             draw_accent_divider(
                 cfg_box.x + 6.0,
-                cfg_box.y + 60.0,
+                cfg_box.y + 73.0,
                 cfg_box.w - 12.0,
                 HAIRLINE,
             );
             let bot_name = crate::view::short_bot_label(bot_preset_name(self.selected_bot_preset));
-            label(&format!("AI  {bot_name}"), cfg_box.x + 6.0, cfg_box.y + 66.0, 0.54, GOLD);
-            let bp = Rect::new(cfg_box.x + 6.0, cfg_box.y + 82.0, 22.0, 16.0);
-            let bn = Rect::new(cfg_box.x + 31.0, cfg_box.y + 82.0, 22.0, 16.0);
-            let ba = Rect::new(cfg_box.x + 58.0, cfg_box.y + 82.0, cfg_box.w - 64.0, 16.0);
+            label(&format!("AI  {bot_name}"), cfg_box.x + 6.0, cfg_box.y + 77.0, 0.52, GOLD);
+            let bp = Rect::new(cfg_box.x + 6.0, cfg_box.y + 90.0, 22.0, 15.0);
+            let bn = Rect::new(cfg_box.x + 31.0, cfg_box.y + 90.0, 22.0, 15.0);
+            let ba = Rect::new(cfg_box.x + 58.0, cfg_box.y + 90.0, cfg_box.w - 64.0, 15.0);
             let (hbp, _) = rpg_button(bp, "", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9109);
             let (hbn, _) = rpg_button(bn, "", ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9110);
             draw_micro_icon(MicroIcon::ChevronLeft, bp.center(), if bp.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY });
@@ -2672,11 +2942,11 @@ impl OnlineController {
                 audio.play_ui_sfx(UiSfx::Click, now);
             }
         } else {
-            label(lang.text("Waiting for host","等待房主配置并开始对局..."), cfg_box.x + 8.0, cfg_box.y + 72.0, 0.56, MUTED);
+            label(lang.text("Waiting for host","等待房主配置并开始对局..."), cfg_box.x + 8.0, cfg_box.y + 80.0, 0.54, MUTED);
         }
 
         if lobby.is_host && !cfg.survival {
-            let y = cfg_box.y + 104.;
+            let y = cfg_box.y + 112.;
             let btn = |x, w| Rect::new(rx + x, y, w, 17.);
             if rpg_button(
                 btn(3., 47.),
@@ -2776,7 +3046,7 @@ impl OnlineController {
             }
         }
         // Start button (Host only) with live ready counter
-        let start_r = Rect::new(rx, cfg_box.bottom() + 8.0, rw, 26.0);
+        let start_r = Rect::new(rx, cfg_box.bottom() + 6.0, rw, 24.0);
         if lobby.is_host {
             let active_humans: Vec<_> = lobby.slots.iter().filter(|s| s.is_human && !s.spectator).collect();
             let ready_count = active_humans.iter().filter(|s| s.ready).count();
@@ -4425,7 +4695,14 @@ fn training_match_armor_snapshot() {
 
 pub fn room_stage(lobby:&crate::net::protocol::LobbySnapshot,hero:&HeroArt,anim:&HeroAnimation,t:f32,ping:u32,count:usize,compact:bool,unready_flash:bool,lang:Language){
  use crate::menu::backdrop::*;
- landscape(0,t);
+ let stage_mode = if lobby.config.is_training() {
+     2
+ } else if lobby.config.is_survival() {
+     0
+ } else {
+     1
+ };
+ landscape(stage_mode,t);
  draw_rectangle(0.,0.,480.,32.,SURFACE_1);
  draw_rectangle(0.,31.,480.,1.,BORDER_SUBTLE);
  draw_flat_panel(Rect::new(340.,3.,134.,26.),SURFACE_0,BORDER_SUBTLE);
@@ -4444,8 +4721,8 @@ pub fn room_stage(lobby:&crate::net::protocol::LobbySnapshot,hero:&HeroArt,anim:
  // and draw nameplates in a second pass after hero sprites so no sprite ever covers a teammate's nameplate!
  let mut placed = Vec::with_capacity(4);
  for (i,s) in seats.iter().take(4).enumerate().rev(){
- let (x,y,z)=if compact{[(228.,212.,1.85),(168.,196.,1.40),(286.,198.,1.40),(274.,254.,1.30)][i]}
- else{[(236.,218.,2.0),(164.,206.,2.0),(304.,208.,2.0),(364.,212.,1.5)][i]};
+ let (x,y,z)=if compact{[(232.,212.,1.85),(174.,198.,1.40),(288.,198.,1.40),(276.,254.,1.30)][i]}
+ else{[(246.,218.,2.0),(178.,206.,2.0),(312.,208.,2.0),(374.,212.,1.5)][i]};
  let bob = ((t * 2.4 + i as f32 * 1.37).sin() * 0.6).round();
  let h=y-z*32.-14.+bob;
  actor(hero,skin_from_u8(s.skin),anim,vec2(x,y+bob),z);

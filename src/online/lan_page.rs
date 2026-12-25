@@ -68,7 +68,7 @@ impl OnlineController {
             10.,
             9.,
             60.,
-            lang.text("   Lobby", "   返回大厅"),
+            lang.text("  Lobby", "  返回"),
             ButtonStyle::Ghost,
             9501,
         );

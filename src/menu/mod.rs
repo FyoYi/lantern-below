@@ -93,7 +93,7 @@ pub enum ConfirmAction {
 pub enum MenuCommand {
     Hub,
     None,
-    QuickHost(bool),
+    QuickHost(bool, usize),
     QuickJoin(bool, String),
     OpenOnline,
     OpenLan,
@@ -933,9 +933,14 @@ impl MenuSystem {
         }
 
         // Strict Parent -> Child Bottom-Left Control Module
-        // Top-level `单人 | 多人` segmented switcher ALWAYS anchors the TOP of this module.
+        // Top-level `单人 | 多人` segmented switcher ALWAYS anchors the TOP of this module,
+        // and BOTH Solo & Multi share the exact same 3-mode visual thumbnail selector & live backdrop!
         let panel_rect = if self.multi {
-            Rect::new(10., 151., 136., 111.)
+            if expanded {
+                Rect::new(10., 92., 136., 170.)
+            } else {
+                Rect::new(10., 116., 136., 146.)
+            }
         } else if expanded {
             Rect::new(10., 111., 136., 151.)
         } else {
@@ -983,10 +988,95 @@ impl MenuSystem {
             }
         }
 
+        let titles = [
+            tr("Mist Valley", "雾汀河谷"),
+            tr("Custom", "自定义对战"),
+            tr("Training", "综合训练基地"),
+        ];
+        let subs = if self.multi {
+            [
+                tr("BR · Solo/Squad", "生存 · 单/多排"),
+                tr("TDM / Control", "团竞 · 占点 · 自制图"),
+                tr("Co-op Range", "联机训练营"),
+            ]
+        } else {
+            [
+                tr("Survival", "生存演练"),
+                tr("Editor", "战术编辑器"),
+                tr("Practice", "自由练习"),
+            ]
+        };
+        let selected = self.selection;
+        let tile = |r: Rect, i: usize, id: u64, is_active: bool, sfx: &mut Vec<UiSfx>| {
+            let over = r.contains(pointer);
+            let fill = if over { SURFACE_HOVER } else { SURFACE_2 };
+            let border = if is_active {
+                ACCENT_GOLD
+            } else if over {
+                BORDER_ACTIVE
+            } else {
+                BORDER_SUBTLE
+            };
+            draw_flat_panel(r, fill, border);
+            if is_active {
+                draw_rectangle(r.x + 1., r.y + 3., 2., r.h - 6., ACCENT_GOLD);
+            }
+            let img_h = (r.h - 5.).clamp(16., 22.);
+            let img_w = (img_h * 39. / 22.).round();
+            backdrop::picture(
+                i,
+                Rect::new(r.x + 4., (r.center().y - img_h * 0.5).round(), img_w, img_h),
+                1.,
+            );
+            let tx = r.x + img_w + 8.;
+            let tw = r.w - img_w - 11.;
+            center(
+                Rect::new(tx, r.y + 1., tw, r.h * 0.56),
+                titles[i],
+                if is_active { ACCENT_GOLD } else { TEXT_PRIMARY },
+                0.66,
+            );
+            if id == 16 {
+                let sub_lbl = if expanded {
+                    tr("Hide", "收起")
+                } else {
+                    tr("Switch", "切换")
+                };
+                let sc = 0.50f32.min((tw - 10.) / width(sub_lbl, 1.).max(1.));
+                let sw = width(sub_lbl, sc);
+                let total_w = sw + 8.;
+                let sx = (tx + (tw - total_w) * 0.5).round();
+                let sy = (r.bottom() - 12. + (10. - height(sub_lbl, sc)) * 0.5).round();
+                label_shadow(sub_lbl, sx, sy, sc, TEXT_SECONDARY);
+                draw_micro_icon(
+                    if expanded {
+                        MicroIcon::ChevronUp
+                    } else {
+                        MicroIcon::ChevronDown
+                    },
+                    vec2(sx + sw + 5., r.bottom() - 7.),
+                    if over { ACCENT_GOLD } else { TEXT_SECONDARY },
+                );
+            } else {
+                center(
+                    Rect::new(tx, r.bottom() - 12., tw, 10.),
+                    subs[i],
+                    TEXT_SECONDARY,
+                    0.50,
+                );
+            }
+            let hit = over && allow_click;
+            if hit {
+                sfx.push(UiSfx::Click);
+            }
+            hit
+        };
+
         if self.multi {
-            // Child 1: Network scope switcher (Public | LAN)
+            // Child 1: Slim Network scope switcher (Public | LAN)
+            let net_y = sw_y + 22.;
             if flat_btn(
-                Rect::new(14., sw_y + 24., 63., 17.),
+                Rect::new(14., net_y, 63., 15.),
                 tr("Public", "公网服务器"),
                 if !self.lan {
                     ButtonStyle::Normal
@@ -1001,7 +1091,7 @@ impl MenuSystem {
                 self.lan = false;
             }
             if flat_btn(
-                Rect::new(79., sw_y + 24., 63., 17.),
+                Rect::new(79., net_y, 63., 15.),
                 tr("LAN", "局域网"),
                 if self.lan {
                     ButtonStyle::Normal
@@ -1016,85 +1106,103 @@ impl MenuSystem {
                 self.lan = true;
             }
 
-            // Child 2: Flat room-code input box + Join button
-            let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
-            if ctrl && is_key_pressed(KeyCode::V) {
-                if let Some(clip) = macroquad::miniquad::window::clipboard_get() {
-                    let clean: String = clip
-                        .chars()
-                        .filter(char::is_ascii_alphanumeric)
-                        .take(4)
-                        .map(|c| c.to_ascii_uppercase())
-                        .collect();
-                    if !clean.is_empty() {
-                        self.code = clean;
+            // Child 2: Exact same Visual Mode Thumbnail Card / 3-card selector as Singleplayer!
+            if expanded {
+                for i in 0..3 {
+                    let r = card(i);
+                    if r.contains(pointer) {
+                        self.hover_mode = Some(i);
+                    }
+                    if tile(r, i, 50 + i as u64, selected == i, sfx_queue) {
+                        self.selection = i;
+                        self.stack.pop();
                     }
                 }
-            }
-            while let Some(c) = get_char_pressed() {
-                if !ctrl && c.is_ascii_alphanumeric() && self.code.len() < 4 {
-                    self.code.push(c.to_ascii_uppercase());
+            } else {
+                if tile(Rect::new(14., 160., 128., 36.), self.selection, 16, false, sfx_queue) {
+                    self.stack.push(MenuPage::Solo);
+                }
+
+                // Child 3: Compact Room-code quick join bar
+                let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+                if ctrl && is_key_pressed(KeyCode::V) {
+                    if let Some(clip) = macroquad::miniquad::window::clipboard_get() {
+                        let clean: String = clip
+                            .chars()
+                            .filter(char::is_ascii_alphanumeric)
+                            .take(4)
+                            .map(|c| c.to_ascii_uppercase())
+                            .collect();
+                        if !clean.is_empty() {
+                            self.code = clean;
+                        }
+                    }
+                }
+                while let Some(c) = get_char_pressed() {
+                    if !ctrl && c.is_ascii_alphanumeric() && self.code.len() < 4 {
+                        self.code.push(c.to_ascii_uppercase());
+                    }
+                }
+                if is_key_pressed(KeyCode::Backspace) {
+                    self.code.pop();
+                }
+                let input_r = Rect::new(14., 201., 90., 20.);
+                let code_ready = self.code.len() == 4;
+                draw_flat_panel(
+                    input_r,
+                    SURFACE_0,
+                    if code_ready || !self.code.is_empty() {
+                        ACCENT_GOLD
+                    } else if input_r.contains(pointer) {
+                        BORDER_ACTIVE
+                    } else {
+                        BORDER_SUBTLE
+                    },
+                );
+                if self.code.is_empty() {
+                    let ph = tr("Room code / Ctrl+V", "输入房间号 / 粘贴 Ctrl+V");
+                    let ps = ((input_r.w - 8.) / width(ph, 1.).max(1.)).min(0.56);
+                    label_shadow(
+                        ph,
+                        input_r.x + 4.,
+                        (input_r.y + (input_r.h - height(ph, ps)) * 0.5).round(),
+                        ps,
+                        TEXT_MUTED,
+                    );
+                } else {
+                    let caret = if self.code.len() < 4 && (get_time() * 2.0) as u32 % 2 == 0 {
+                        "_"
+                    } else {
+                        ""
+                    };
+                    let disp = format!("{}{caret}", self.code);
+                    label_shadow(
+                        &disp,
+                        (input_r.x + (input_r.w - width(&disp, 0.85)) * 0.5).round(),
+                        (input_r.y + (input_r.h - height(&disp, 0.85)) * 0.5).round(),
+                        0.85,
+                        ACCENT_GOLD,
+                    );
+                }
+                let join = flat_btn(
+                    Rect::new(107., 201., 35., 20.),
+                    tr("Join", "加入"),
+                    if code_ready {
+                        ButtonStyle::Primary
+                    } else {
+                        ButtonStyle::Disabled
+                    },
+                    code_ready,
+                    18,
+                    &mut self.hover,
+                    sfx_queue,
+                );
+                if (join || is_key_pressed(KeyCode::Enter)) && code_ready {
+                    return MenuCommand::QuickJoin(self.lan, std::mem::take(&mut self.code));
                 }
             }
-            if is_key_pressed(KeyCode::Backspace) {
-                self.code.pop();
-            }
-            let input_r = Rect::new(14., sw_y + 46., 90., 20.);
-            let code_ready = self.code.len() == 4;
-            draw_flat_panel(
-                input_r,
-                SURFACE_0,
-                if code_ready || !self.code.is_empty() {
-                    ACCENT_GOLD
-                } else if input_r.contains(pointer) {
-                    BORDER_ACTIVE
-                } else {
-                    BORDER_SUBTLE
-                },
-            );
-            if self.code.is_empty() {
-                let ph = tr("Room code / Ctrl+V", "输入房间号 / 粘贴 Ctrl+V");
-                let ps = ((input_r.w - 8.) / width(ph, 1.).max(1.)).min(0.56);
-                label_shadow(
-                    ph,
-                    input_r.x + 4.,
-                    (input_r.y + (input_r.h - height(ph, ps)) * 0.5).round(),
-                    ps,
-                    TEXT_MUTED,
-                );
-            } else {
-                let caret = if self.code.len() < 4 && (get_time() * 2.0) as u32 % 2 == 0 {
-                    "_"
-                } else {
-                    ""
-                };
-                let disp = format!("{}{caret}", self.code);
-                label_shadow(
-                    &disp,
-                    (input_r.x + (input_r.w - width(&disp, 0.85)) * 0.5).round(),
-                    (input_r.y + (input_r.h - height(&disp, 0.85)) * 0.5).round(),
-                    0.85,
-                    ACCENT_GOLD,
-                );
-            }
-            let join = flat_btn(
-                Rect::new(107., sw_y + 46., 35., 20.),
-                tr("Join", "加入"),
-                if code_ready {
-                    ButtonStyle::Primary
-                } else {
-                    ButtonStyle::Disabled
-                },
-                code_ready,
-                18,
-                &mut self.hover,
-                sfx_queue,
-            );
-            if (join || is_key_pressed(KeyCode::Enter)) && code_ready {
-                return MenuCommand::QuickJoin(self.lan, std::mem::take(&mut self.code));
-            }
 
-            // Child 3: Primary Create (Hero) + Browse (Normal)
+            // Bottom CTA: Primary Create Room (with selected mode!) + Room Browser
             if flat_btn(
                 Rect::new(14., 228., 63., 30.),
                 tr("Create", "创建房间"),
@@ -1104,7 +1212,7 @@ impl MenuSystem {
                 &mut self.hover,
                 sfx_queue,
             ) {
-                return MenuCommand::QuickHost(self.lan);
+                return MenuCommand::QuickHost(self.lan, self.selection);
             }
             if flat_btn(
                 Rect::new(81., 228., 61., 30.),
@@ -1122,94 +1230,18 @@ impl MenuSystem {
                 };
             }
         } else {
-            let titles = [
-                tr("Mist Valley", "雾汀河谷"),
-                tr("Custom", "自定义对战"),
-                tr("Training", "综合训练基地"),
-            ];
-            let subs = [
-                tr("Survival", "生存演练"),
-                tr("Editor", "战术编辑器"),
-                tr("Practice", "自由练习"),
-            ];
-            let selected = self.selection;
-            let mut tile = |r: Rect, i: usize, id: u64, is_active: bool| {
-                let over = r.contains(pointer);
-                let fill = if over { SURFACE_HOVER } else { SURFACE_2 };
-                let border = if is_active {
-                    ACCENT_GOLD
-                } else if over {
-                    BORDER_ACTIVE
-                } else {
-                    BORDER_SUBTLE
-                };
-                draw_flat_panel(r, fill, border);
-                if is_active {
-                    draw_rectangle(r.x + 1., r.y + 3., 2., r.h - 6., ACCENT_GOLD);
-                }
-                let img_h = (r.h - 5.).clamp(16., 22.);
-                let img_w = (img_h * 39. / 22.).round();
-                backdrop::picture(
-                    i,
-                    Rect::new(r.x + 4., (r.center().y - img_h * 0.5).round(), img_w, img_h),
-                    1.,
-                );
-                let tx = r.x + img_w + 8.;
-                let tw = r.w - img_w - 11.;
-                center(
-                    Rect::new(tx, r.y + 1., tw, r.h * 0.56),
-                    titles[i],
-                    if is_active { ACCENT_GOLD } else { TEXT_PRIMARY },
-                    0.66,
-                );
-                if id == 16 {
-                    let sub_lbl = if expanded {
-                        tr("Hide", "收起")
-                    } else {
-                        tr("Switch", "切换")
-                    };
-                    let sc = 0.50f32.min((tw - 10.) / width(sub_lbl, 1.).max(1.));
-                    let sw = width(sub_lbl, sc);
-                    let total_w = sw + 8.;
-                    let sx = (tx + (tw - total_w) * 0.5).round();
-                    let sy = (r.bottom() - 12. + (10. - height(sub_lbl, sc)) * 0.5).round();
-                    label_shadow(sub_lbl, sx, sy, sc, TEXT_SECONDARY);
-                    draw_micro_icon(
-                        if expanded {
-                            MicroIcon::ChevronUp
-                        } else {
-                            MicroIcon::ChevronDown
-                        },
-                        vec2(sx + sw + 5., r.bottom() - 7.),
-                        if over { ACCENT_GOLD } else { TEXT_SECONDARY },
-                    );
-                } else {
-                    center(
-                        Rect::new(tx, r.bottom() - 12., tw, 10.),
-                        subs[i],
-                        TEXT_SECONDARY,
-                        0.50,
-                    );
-                }
-                let hit = over && allow_click;
-                if hit {
-                    sfx_queue.push(UiSfx::Click);
-                }
-                hit
-            };
-
             if expanded {
                 for i in 0..3 {
                     let r = card(i);
                     if r.contains(pointer) {
                         self.hover_mode = Some(i);
                     }
-                    if tile(r, i, 50 + i as u64, selected == i) {
+                    if tile(r, i, 50 + i as u64, selected == i, sfx_queue) {
                         self.selection = i;
                         self.stack.pop();
                     }
                 }
-            } else if tile(Rect::new(14., 184., 128., 38.), self.selection, 16, false) {
+            } else if tile(Rect::new(14., 184., 128., 38.), self.selection, 16, false, sfx_queue) {
                 self.stack.push(MenuPage::Solo);
             }
 

@@ -123,7 +123,8 @@ mod browser {
         last_scan: Option<Instant>,
         attempt: Option<Attempt>,
         host: Option<Host>,
-        pub nickname:String,
+        pub nickname: String,
+        pub config: RoomConfig,
         pub rooms: Vec<Entry>,
         pub message: String,
         pub input: String,
@@ -165,7 +166,9 @@ mod browser {
                 last_scan: None,
                 attempt: None,
                 host: None,
-                nickname:String::new(),rooms: vec![],
+                nickname: String::new(),
+                config: RoomConfig::default(),
+                rooms: vec![],
                 message: String::new(),
                 input: String::new(),
                 page: 0,
@@ -268,7 +271,7 @@ mod browser {
             });
             self.begin(target, None, skin);
             self.socket = None;
-            c.create_room(if self.nickname.is_empty(){"Host".into()}else{self.nickname.clone()}, skin, RoomConfig::default());
+            c.create_room(if self.nickname.is_empty(){"Host".into()}else{self.nickname.clone()}, skin, self.config);
             Ok(c)
         }
         fn begin(&mut self, target: SocketAddr, code: Option<String>, skin: u8) {
@@ -406,7 +409,7 @@ mod browser {
                         if let Some(code) = &a.code {
                             c.join_room(code.clone(), if self.nickname.is_empty() { "Guest".into() } else { self.nickname.clone() }, a.skin)
                         } else {
-                            c.create_room(if self.nickname.is_empty() { "Host".into() } else { self.nickname.clone() }, a.skin, RoomConfig::default())
+                            c.create_room(if self.nickname.is_empty() { "Host".into() } else { self.nickname.clone() }, a.skin, self.config)
                         }
                     } else {
                         let addr = a.target;

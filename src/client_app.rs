@@ -959,10 +959,19 @@ pub async fn run_client() {
                         screen=AppScreen::Online;
                         menu_sys.stack.clear();
                     }
-                    MenuCommand::QuickHost(local) => {
+                    MenuCommand::QuickHost(local, mode_idx) => {
                         discovery = None;
                         let _scope=crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile{guards:crate::profile::local(),combat:balance::combat_balance(),tuning,targets,weapons:profiles.clone()})));
-                        online.quick(local, selected_player_skin);
+                        let cfg = match mode_idx {
+                            0 => crate::net::protocol::RoomConfig {
+                                survival: true,
+                                control_point: false,
+                                ..crate::net::protocol::RoomConfig::default()
+                            },
+                            2 => crate::net::protocol::RoomConfig::training(),
+                            _ => crate::net::protocol::RoomConfig::default(),
+                        };
+                        online.quick_with_config(local, selected_player_skin, cfg);
                         screen = AppScreen::Online;
                         menu_sys.stack.clear();
                     }

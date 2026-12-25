@@ -123,7 +123,7 @@ pub fn stage(
     time: f32,
 ) {
     let m = menu_sys;
-    let mode = if m.character || m.multi {
+    let mode = if m.character {
         0
     } else {
         m.hover_mode.unwrap_or(m.selection)
