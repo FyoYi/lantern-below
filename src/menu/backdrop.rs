@@ -185,11 +185,16 @@ pub fn stage(
         } else {
             crate::weapon::WeaponKind::Carbine
         };
+        let weapon_scale = if kind == crate::weapon::WeaponKind::Shotgun {
+            1.8
+        } else {
+            2.0
+        };
         weapons.draw_sprite_box(
             kind,
-            vec2(x + 11., y - 15.),
-            vec2(44., 11.),
-            2.,
+            vec2(x + 14., y - 16.),
+            vec2(96., 32.),
+            weapon_scale,
             false,
             WHITE,
         );

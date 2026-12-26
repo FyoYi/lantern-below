@@ -8199,11 +8199,6 @@ fn draw_loadout_hud(
     }
 
     let right_edge = WIDTH - 8.0;
-    draw_hgrad_rect(
-        Rect::new(WIDTH - 122.0, y - 16.0, 120.0, 38.0),
-        Color::new(0.05, 0.07, 0.09, 0.0),
-        Color::new(0.05, 0.07, 0.09, 0.86),
-    );
     let big_scale = 2.0;
     let sub_scale = 1.0;
     let big_y = y + 4.0;

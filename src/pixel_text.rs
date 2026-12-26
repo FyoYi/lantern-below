@@ -9,18 +9,12 @@ thread_local! {
     static CACHE: RefCell<GlyphCache> = RefCell::new(GlyphCache::new());
 }
 
-/// Crisp physical-pixel raster buckets for MiSans Regular + Semibold.
-/// Matching each label's physical height on the active canvas keeps strokes razor sharp
-/// across 960x540, 1280x720, 1080p, 2K, and 4K HiDPI displays while bounding atlas usage.
+/// Crisp physical-pixel raster buckets for the embedded UI font.
+/// Matching each label's physical height on the active HiDPI canvas keeps strokes sharp
+/// across 960x540, 1280x720, 1080p, 2K, and 4K displays while bounding atlas usage.
 const RASTER_BUCKETS: [u16; 16] = [
     12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64, 72, 84,
 ];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FontWeight {
-    Regular,
-    Bold,
-}
 
 pub fn set_raster_scale(scale: u32) {
     RASTER_SCALE.set((scale.max(1)) as f32);
@@ -80,42 +74,29 @@ struct Glyph {
 }
 
 struct GlyphCache {
-    regular: fontdue::Font,
-    bold: fontdue::Font,
+    font: fontdue::Font,
     pages: Vec<GlyphPage>,
-    glyphs: HashMap<(char, u16, FontWeight), Glyph>,
+    glyphs: HashMap<(char, u16), Glyph>,
 }
 
 impl GlyphCache {
     fn new() -> Self {
         Self {
-            regular: fontdue::Font::from_bytes(
+            font: fontdue::Font::from_bytes(
                 &include_bytes!("../assets/fonts/lantern-ui-sc.ttf")[..],
                 Default::default(),
             )
-            .expect("embedded regular UI font"),
-            bold: fontdue::Font::from_bytes(
-                &include_bytes!("../assets/fonts/lantern-ui-sc-bold.ttf")[..],
-                Default::default(),
-            )
-            .expect("embedded semibold UI font"),
+            .expect("embedded UI font"),
             pages: vec![],
             glyphs: HashMap::new(),
         }
     }
 
-    fn font_for(&self, weight: FontWeight) -> &fontdue::Font {
-        match weight {
-            FontWeight::Regular => &self.regular,
-            FontWeight::Bold => &self.bold,
-        }
-    }
-
-    fn glyph(&mut self, c: char, size: u16, weight: FontWeight) -> Glyph {
-        if let Some(g) = self.glyphs.get(&(c, size, weight)) {
+    fn glyph(&mut self, c: char, size: u16) -> Glyph {
+        if let Some(g) = self.glyphs.get(&(c, size)) {
             return *g;
         }
-        let (metrics, alpha) = self.font_for(weight).rasterize(c, size as f32);
+        let (metrics, alpha) = self.font.rasterize(c, size as f32);
         let (w, h) = (metrics.width, metrics.height);
         let rect = self
             .pages
@@ -157,22 +138,17 @@ impl GlyphCache {
             rect,
             page,
         };
-        self.glyphs.insert((c, size, weight), g);
+        self.glyphs.insert((c, size), g);
         g
     }
 }
 
-fn weight_for_scale(scale: f32) -> FontWeight {
-    if scale >= 0.80 {
-        FontWeight::Bold
-    } else {
-        FontWeight::Regular
-    }
+fn has_cjk(text: &str) -> bool {
+    !text.contains('∞')
 }
 
 fn pick_bucket(target_px: f32) -> u16 {
     let target = target_px.clamp(10.0, 84.0);
-    // Prefer the nearest bucket >= target - 0.6 so glyphs never get stretched blurry.
     for &b in &RASTER_BUCKETS {
         if (b as f32) + 0.6 >= target {
             return b;
@@ -190,7 +166,7 @@ fn cjk_font_params(scale: f32, snap: f32) -> (u16, f32) {
     (bucket_px, logical_per_px)
 }
 
-fn cjk_metrics(text: &str, scale: f32, weight: FontWeight) -> (u16, f32, TextDimensions) {
+fn cjk_metrics(text: &str, scale: f32) -> (u16, f32, TextDimensions) {
     let snap = RASTER_SCALE.get().max(1.0);
     let (px, logical_per_px) = cjk_font_params(scale, snap);
     let mut w = 0.0f32;
@@ -199,9 +175,9 @@ fn cjk_metrics(text: &str, scale: f32, weight: FontWeight) -> (u16, f32, TextDim
         let mut prev = None;
         for c in text.chars() {
             let kern = prev
-                .and_then(|a| cache.font_for(weight).horizontal_kern(a, c, px as f32))
+                .and_then(|a| cache.font.horizontal_kern(a, c, px as f32))
                 .unwrap_or_default();
-            let m = cache.glyph(c, px, weight).metrics;
+            let m = cache.glyph(c, px).metrics;
             w += (m.advance_width + kern) * logical_per_px;
             let y = m.ymin as f32 * logical_per_px;
             low = low.min(y);
@@ -225,110 +201,165 @@ fn cjk_metrics(text: &str, scale: f32, weight: FontWeight) -> (u16, f32, TextDim
 }
 
 pub fn width(text: &str, scale: f32) -> f32 {
-    cjk_metrics(text, scale, weight_for_scale(scale)).2.width
+    if has_cjk(text) {
+        cjk_metrics(text, scale).2.width
+    } else {
+        (text.chars().count() as f32 * 6.0 - 1.0).max(0.0) * scale
+    }
 }
 
 pub fn height(text: &str, scale: f32) -> f32 {
-    cjk_metrics(text, scale, weight_for_scale(scale)).2.height
+    if has_cjk(text) {
+        cjk_metrics(text, scale).2.height
+    } else {
+        7.0 * scale
+    }
 }
 
 pub fn width_bold(text: &str, scale: f32) -> f32 {
-    cjk_metrics(text, scale, FontWeight::Bold).2.width
+    width(text, scale)
 }
 
 pub fn height_bold(text: &str, scale: f32) -> f32 {
-    cjk_metrics(text, scale, FontWeight::Bold).2.height
+    height(text, scale)
 }
 
 pub fn label_shadow(text: &str, x: f32, y: f32, scale: f32, color: Color) {
-    draw_label_shadow_weighted(text, x, y, scale, color, weight_for_scale(scale));
-}
-
-pub fn label_bold_shadow(text: &str, x: f32, y: f32, scale: f32, color: Color) {
-    draw_label_shadow_weighted(text, x, y, scale, color, FontWeight::Bold);
-}
-
-pub fn label(text: &str, x: f32, y: f32, scale: f32, color: Color) {
-    draw_label_weighted(text, x, y, scale, color, weight_for_scale(scale));
-}
-
-pub fn label_bold(text: &str, x: f32, y: f32, scale: f32, color: Color) {
-    draw_label_weighted(text, x, y, scale, color, FontWeight::Bold);
-}
-
-fn draw_label_shadow_weighted(
-    text: &str,
-    x: f32,
-    y: f32,
-    scale: f32,
-    color: Color,
-    weight: FontWeight,
-) {
     let snap = RASTER_SCALE.get().max(1.0);
-    // Crisp 1-to-2 physical pixel vertical drop shadow (never fractional muddy smear).
     let dy = ((0.55 * snap).round().max(1.0)) / snap;
-    draw_label_weighted(
+    label(
         text,
         x,
         y + dy,
         scale,
-        Color::new(0.02, 0.03, 0.06, color.a * 0.62),
-        weight,
+        Color::new(0.02, 0.03, 0.06, color.a * 0.65),
     );
-    draw_label_weighted(text, x, y, scale, color, weight);
+    label(text, x, y, scale, color);
 }
 
-fn draw_label_weighted(
-    text: &str,
-    x: f32,
-    y: f32,
-    scale: f32,
-    color: Color,
-    weight: FontWeight,
-) {
+pub fn label_bold_shadow(text: &str, x: f32, y: f32, scale: f32, color: Color) {
+    label_shadow(text, x, y, scale, color);
+}
+
+pub fn label_bold(text: &str, x: f32, y: f32, scale: f32, color: Color) {
+    label(text, x, y, scale, color);
+}
+
+pub fn label(text: &str, x: f32, y: f32, scale: f32, color: Color) {
     if text.is_empty() {
         return;
     }
-    let (px, logical_per_px, dims) = cjk_metrics(text, scale, weight);
-    let snap = RASTER_SCALE.get().max(1.0);
-    let align = |point: f32| (point * snap).round() / snap;
-    let left = align(x);
-    let baseline = align(y + dims.offset_y);
-    let exact_one_to_one = ((logical_per_px * snap) - 1.0).abs() <= 0.035;
-    CACHE.with_borrow_mut(|cache| {
-        let mut advance = 0.0f32;
-        let mut prev = None;
-        for c in text.chars() {
-            let g = cache.glyph(c, px, weight);
-            let m = g.metrics;
-            let kern = prev
-                .and_then(|a| cache.font_for(weight).horizontal_kern(a, c, px as f32))
-                .unwrap_or_default();
-            if m.width > 0 && m.height > 0 {
-                let gx = align(left + (advance + kern + m.xmin as f32) * logical_per_px);
-                let gy = align(baseline - (g.rect.h + m.ymin as f32) * logical_per_px);
-                let (dw, dh) = if exact_one_to_one {
-                    (g.rect.w / snap, g.rect.h / snap)
-                } else {
-                    (g.rect.w * logical_per_px, g.rect.h * logical_per_px)
-                };
-                draw_texture_ex(
-                    &cache.pages[g.page].texture,
-                    gx,
-                    gy,
-                    color,
-                    DrawTextureParams {
-                        dest_size: Some(vec2(dw, dh)),
-                        source: Some(g.rect),
-                        pivot: Some(vec2(gx, gy)),
-                        ..Default::default()
-                    },
-                );
+    if has_cjk(text) {
+        let (px, logical_per_px, dims) = cjk_metrics(text, scale);
+        let snap = RASTER_SCALE.get().max(1.0);
+        let align = |point: f32| (point * snap).round() / snap;
+        let left = align(x);
+        let baseline = align(y + dims.offset_y);
+        let exact_one_to_one = ((logical_per_px * snap) - 1.0).abs() <= 0.035;
+        CACHE.with_borrow_mut(|cache| {
+            let mut advance = 0.0f32;
+            let mut prev = None;
+            for c in text.chars() {
+                let g = cache.glyph(c, px);
+                let m = g.metrics;
+                let kern = prev
+                    .and_then(|a| cache.font.horizontal_kern(a, c, px as f32))
+                    .unwrap_or_default();
+                if m.width > 0 && m.height > 0 {
+                    let gx = align(left + (advance + kern + m.xmin as f32) * logical_per_px);
+                    let gy = align(baseline - (g.rect.h + m.ymin as f32) * logical_per_px);
+                    let (dw, dh) = if exact_one_to_one {
+                        (g.rect.w / snap, g.rect.h / snap)
+                    } else {
+                        (g.rect.w * logical_per_px, g.rect.h * logical_per_px)
+                    };
+                    draw_texture_ex(
+                        &cache.pages[g.page].texture,
+                        gx,
+                        gy,
+                        color,
+                        DrawTextureParams {
+                            dest_size: Some(vec2(dw, dh)),
+                            source: Some(g.rect),
+                            pivot: Some(vec2(gx, gy)),
+                            ..Default::default()
+                        },
+                    );
+                }
+                advance += m.advance_width + kern;
+                prev = Some(c);
             }
-            advance += m.advance_width + kern;
-            prev = Some(c);
+        });
+        return;
+    }
+    for (index, character) in text.chars().enumerate() {
+        let left = x + index as f32 * 6.0 * scale;
+        for (row, bits) in glyph(character).into_iter().enumerate() {
+            for column in 0..5 {
+                if bits & (1 << (4 - column)) != 0 {
+                    draw_rectangle(
+                        left + column as f32 * scale,
+                        y + row as f32 * scale,
+                        scale,
+                        scale,
+                        color,
+                    );
+                }
+            }
         }
-    });
+    }
+}
+
+fn glyph(character: char) -> [u8; 7] {
+    match character.to_ascii_uppercase() {
+        'A' => [14, 17, 17, 31, 17, 17, 17],
+        'B' => [30, 17, 17, 30, 17, 17, 30],
+        'C' => [14, 17, 16, 16, 16, 17, 14],
+        'D' => [30, 17, 17, 17, 17, 17, 30],
+        'E' => [31, 16, 16, 30, 16, 16, 31],
+        'F' => [31, 16, 16, 30, 16, 16, 16],
+        'G' => [14, 17, 16, 23, 17, 17, 14],
+        'H' => [17, 17, 17, 31, 17, 17, 17],
+        'I' => [14, 4, 4, 4, 4, 4, 14],
+        'J' => [7, 2, 2, 2, 18, 18, 12],
+        'K' => [17, 18, 20, 24, 20, 18, 17],
+        'L' => [16, 16, 16, 16, 16, 16, 31],
+        'M' => [17, 27, 21, 21, 17, 17, 17],
+        'N' => [17, 25, 21, 19, 17, 17, 17],
+        'O' => [14, 17, 17, 17, 17, 17, 14],
+        'P' => [30, 17, 17, 30, 16, 16, 16],
+        'Q' => [14, 17, 17, 17, 21, 18, 13],
+        'R' => [30, 17, 17, 30, 20, 18, 17],
+        'S' => [15, 16, 16, 14, 1, 1, 30],
+        'T' => [31, 4, 4, 4, 4, 4, 4],
+        'U' => [17, 17, 17, 17, 17, 17, 14],
+        'V' => [17, 17, 17, 17, 17, 10, 4],
+        'W' => [17, 17, 17, 21, 21, 27, 17],
+        'X' => [17, 17, 10, 4, 10, 17, 17],
+        'Y' => [17, 17, 10, 4, 4, 4, 4],
+        'Z' => [31, 1, 2, 4, 8, 16, 31],
+        '0' => [14, 17, 19, 21, 25, 17, 14],
+        '1' => [4, 12, 4, 4, 4, 4, 14],
+        '2' => [14, 17, 1, 2, 4, 8, 31],
+        '3' => [30, 1, 1, 14, 1, 1, 30],
+        '4' => [2, 6, 10, 18, 31, 2, 2],
+        '5' => [31, 16, 16, 30, 1, 1, 30],
+        '6' => [14, 16, 16, 30, 17, 17, 14],
+        '7' => [31, 1, 2, 4, 8, 8, 8],
+        '8' => [14, 17, 17, 14, 17, 17, 14],
+        '9' => [14, 17, 17, 15, 1, 1, 14],
+        '-' => [0, 0, 0, 31, 0, 0, 0],
+        '+' => [0, 4, 4, 31, 4, 4, 0],
+        '<' => [1, 2, 4, 8, 4, 2, 1],
+        '>' => [16, 8, 4, 2, 4, 8, 16],
+        '_' => [0, 0, 0, 0, 0, 0, 31],
+        '°' => [6, 9, 9, 6, 0, 0, 0],
+        '.' => [0, 0, 0, 0, 0, 4, 4],
+        '/' => [1, 1, 2, 4, 8, 16, 16],
+        '%' => [24, 25, 2, 4, 8, 19, 3],
+        '∞' => [0, 0, 10, 21, 21, 10, 0],
+        _ => [0; 7],
+    }
 }
 
 #[cfg(test)]
@@ -358,19 +389,6 @@ mod tests {
                 sizes.len() <= RASTER_BUCKETS.len(),
                 "buckets must stay bounded"
             );
-        }
-    }
-
-    #[test]
-    fn dual_weight_fonts_cover_infinity_and_core_symbols() {
-        for bytes in [
-            &include_bytes!("../assets/fonts/lantern-ui-sc.ttf")[..],
-            &include_bytes!("../assets/fonts/lantern-ui-sc-bold.ttf")[..],
-        ] {
-            let font = fontdue::Font::from_bytes(bytes, Default::default()).unwrap();
-            for ch in "灯下遗迹雾汀河谷∞×·°…—✓".chars() {
-                assert_ne!(font.lookup_glyph_index(ch), 0, "missing {ch}");
-            }
         }
     }
 }

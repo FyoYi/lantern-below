@@ -850,50 +850,6 @@ impl MenuSystem {
             return MenuCommand::None;
         }
 
-        // Top-left active profile chip (wrench icon + label + chevron for clear clickability)
-        let count = crate::editor::combat::guards::total(&crate::profile::local());
-        let profile_label = format!(
-            "{} · {} {}",
-            if matches!(self.profile_name.as_str(), "Valley" | "" | "Official") {
-                tr("Official", "官方配置")
-            } else {
-                &self.profile_name
-            },
-            tr("Guards", "守卫"),
-            count
-        );
-        let prof_r = Rect::new(10., 35., 144., 19.);
-        let prof_over = prof_r.contains(pointer);
-        if flat_btn(
-            prof_r,
-            " ",
-            ButtonStyle::Normal,
-            false,
-            5,
-            &mut self.hover,
-            sfx_queue,
-        ) {
-            return MenuCommand::Hub;
-        }
-        draw_micro_icon(
-            MicroIcon::Wrench,
-            vec2(prof_r.x + 8., prof_r.center().y),
-            if prof_over { ACCENT_GOLD } else { TEXT_SECONDARY },
-        );
-        let ps = ((prof_r.w - 28.) / width(&profile_label, 1.).max(1.)).min(0.68);
-        label_shadow(
-            &profile_label,
-            (prof_r.x + 15. + (prof_r.w - 28. - width(&profile_label, ps)) * 0.5).round(),
-            (prof_r.y + (prof_r.h - height(&profile_label, ps)) * 0.5).round(),
-            ps,
-            if prof_over { ACCENT_GOLD } else { TEXT_PRIMARY },
-        );
-        draw_micro_icon(
-            MicroIcon::ChevronRight,
-            vec2(prof_r.right() - 8., prof_r.center().y),
-            if prof_over { ACCENT_GOLD } else { TEXT_MUTED },
-        );
-
         // Top-right personal player badge (navigates to Character) + Stats chip
         let display_nick = if self.nick.trim().is_empty() {
             self.skin.label(language)
