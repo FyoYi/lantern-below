@@ -106,18 +106,18 @@ fn draw_utility_icon(idx: usize, rect: Rect, color: Color) {
             "     XX    ",
             "           ",
         ],
-        // Settings gear (11x11)
+        // Clean symmetric 8-tooth gear (11x11) with crisp 3x3 center bore
         5 => &[
             "    XXX    ",
-            "  X XXX X  ",
-            " XXX   XXX ",
+            " X  XXX  X ",
+            " XXXXXXXX  ",
             "  XX   XX  ",
             "XXX     XXX",
             "XXX     XXX",
             "XXX     XXX",
             "  XX   XX  ",
-            " XXX   XXX ",
-            "  X XXX X  ",
+            "  XXXXXXXX ",
+            " X  XXX  X ",
             "    XXX    ",
         ],
         // Power / Quit (11x11)
@@ -167,11 +167,11 @@ pub fn header(page: MenuPage, p: Vec2, lang: Language, click: bool) -> Option<us
     lantern();
 
     let title = lang.text("LANTERN BELOW", "灯下遗迹");
-    let title_scale = (82. / width(title, 1.).max(1.)).min(0.86);
-    label_shadow(
+    let title_scale = (82. / crate::pixel_text::width_bold(title, 1.).max(1.)).min(0.84);
+    crate::pixel_text::label_bold_shadow(
         title,
         26.,
-        ((NAV_BAR_H - height(title, title_scale)) * 0.5).round(),
+        ((NAV_BAR_H - crate::pixel_text::height_bold(title, title_scale)) * 0.5).round(),
         title_scale,
         ACCENT_GOLD,
     );
@@ -216,14 +216,25 @@ pub fn header(page: MenuPage, p: Vec2, lang: Language, click: bool) -> Option<us
             draw_rectangle((cur - bar_w * 0.5).round(), NAV_BAR_H - 2., bar_w, 2., ACCENT_GOLD);
         }
         let text = lang.text(en, zh);
-        let a = ((w - 8.) / width(text, 1.).max(1.)).min(0.80);
-        label_shadow(
-            text,
-            (x + (w - width(text, a)) * 0.5).round(),
-            ((NAV_BAR_H - height(text, a)) * 0.5).round(),
-            a,
-            col,
-        );
+        if active {
+            let a = ((w - 8.) / crate::pixel_text::width_bold(text, 1.).max(1.)).min(0.78);
+            crate::pixel_text::label_bold_shadow(
+                text,
+                (x + (w - crate::pixel_text::width_bold(text, a)) * 0.5).round(),
+                ((NAV_BAR_H - crate::pixel_text::height_bold(text, a)) * 0.5).round(),
+                a,
+                col,
+            );
+        } else {
+            let a = ((w - 8.) / width(text, 1.).max(1.)).min(0.78);
+            label_shadow(
+                text,
+                (x + (w - width(text, a)) * 0.5).round(),
+                ((NAV_BAR_H - height(text, a)) * 0.5).round(),
+                a,
+                col,
+            );
+        }
         if click && over {
             hit = Some(i);
         }
@@ -248,7 +259,7 @@ pub fn header(page: MenuPage, p: Vec2, lang: Language, click: bool) -> Option<us
             SURFACE_1
         };
         let border = if active {
-            ACCENT_GOLD
+            BORDER_ACTIVE
         } else if over {
             if is_quit {
                 SEMANTIC_DANGER

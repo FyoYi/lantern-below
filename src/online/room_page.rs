@@ -1,6 +1,6 @@
 use super::*;
 use crate::menu::widgets::{
-    ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, MicroIcon, SEMANTIC_DANGER, SEMANTIC_OK, SURFACE_0,
+    ACCENT_GOLD, BORDER_ACTIVE, BORDER_SUBTLE, MicroIcon, SEMANTIC_DANGER, SURFACE_0,
     SURFACE_1, SURFACE_2, SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, draw_flat_panel,
     draw_micro_icon,
 };
@@ -363,7 +363,7 @@ impl RoomPage {
                 x,
                 y + 4.,
                 0.56,
-                SEMANTIC_OK,
+                TEXT_SECONDARY,
             );
             if pages > 1 {
                 fit(

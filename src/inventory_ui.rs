@@ -17,7 +17,7 @@ use crate::menu::widgets::{
     SEMANTIC_OK, SURFACE_0, SURFACE_1, SURFACE_2, SURFACE_HOVER, TEXT_DISABLED, TEXT_MUTED,
     TEXT_PRIMARY, TEXT_SECONDARY, draw_flat_panel, with_alpha,
 };
-use crate::pixel_text::{label, width};
+use crate::pixel_text::{label, label_shadow, width};
 use crate::weapon::{HEALTH_UNITS_PER_POINT, WeaponKind};
 use crate::weapon_art::WeaponSprites;
 
@@ -316,6 +316,8 @@ impl InventoryUi {
     }
 
     fn handle_right_click(&mut self, game: &mut Game, vicinity: &[VicinityEntry], pointer: Vec2) {
+        let ctrl_down =
+            is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
         let source = if let Some(entry) = hit_vicinity(vicinity, self.vicinity_scroll, pointer) {
             PendingOrigin::Vicinity(entry.reference)
         } else if let Some(id) = hit_bag_item(game, self.bag_scroll, pointer) {
@@ -343,6 +345,16 @@ impl InventoryUi {
         } else {
             return;
         };
+        if ctrl_down && let PendingOrigin::BagItem(id) = source {
+            let drop_pt = [VICINITY_LIST_RECT.x + 12.0, VICINITY_LIST_RECT.y + 12.0];
+            let action = InventoryAction::Drag(PendingOrigin::BagItem(id), drop_pt);
+            if self.online {
+                self.outgoing = Some(action);
+            } else {
+                action.apply(game);
+            }
+            return;
+        }
         if let PendingOrigin::BagItem(id) = source
             && let Some(InvItemKind::Med(m, _)) = game.player.inventory.items.iter()
                 .find(|e| e.id == id).map(|e| e.kind)
@@ -403,15 +415,33 @@ impl InventoryUi {
         }
 
         self.last_click = None;
+        let alt_down = is_key_down(KeyCode::LeftAlt) || is_key_down(KeyCode::RightAlt);
         if let Some(bag_id) = hit_bag_item(game, self.bag_scroll, pointer)
             && let Some(entry) = game.player.inventory.items.iter().find(|it| it.id == bag_id)
         {
-            if ctrl_down && matches!(entry.kind, InvItemKind::Ammo { .. }) {
-                let action = InventoryAction::Quick(PendingOrigin::BagItem(bag_id));
+            let drop_pt = [VICINITY_LIST_RECT.x + 12.0, VICINITY_LIST_RECT.y + 12.0];
+            if alt_down {
+                let action = InventoryAction::Drag(PendingOrigin::BagItem(bag_id), drop_pt);
                 if self.online {
                     self.outgoing = Some(action);
                 } else {
                     action.apply(game);
+                }
+                return;
+            }
+            if ctrl_down
+                && matches!(
+                    entry.kind,
+                    InvItemKind::Ammo { .. }
+                        | InvItemKind::Med(..)
+                        | InvItemKind::Throwable { .. }
+                )
+            {
+                if self.online {
+                    self.outgoing =
+                        Some(InventoryAction::Drag(PendingOrigin::BagItem(bag_id), drop_pt));
+                } else {
+                    game.inv_split_bag_item(bag_id);
                 }
                 return;
             }
@@ -510,16 +540,24 @@ impl InventoryUi {
             ACCENT_GOLD,
         );
         crate::view::draw_alive_kills_on_bag(game, language);
-        let keycaps = language.text(
-            "LMB DRAG / RMB QUICK / TAB CLOSE",
-            "LMB 拖拽 / RMB 快捷 / TAB 关闭",
-        );
-        label(
-            keycaps,
-            WIDTH - 8.0 - width(keycaps, 0.68),
+        let inv_key = crate::view::inventory_key_label();
+        let keycaps = match language {
+            Language::English => format!("LMB DRAG / RMB USE / CTRL SPLIT / ALT DROP / {inv_key} CLOSE"),
+            Language::SimplifiedChinese => {
+                format!("LMB 拖拽 / RMB 快捷 / CTRL 拆分 / ALT 丢弃 / {inv_key} 关闭")
+            }
+        };
+        let ksc = (260.0 / width(&keycaps, 1.0).max(1.0)).min(0.62);
+        let kw = width(&keycaps, ksc);
+        let pill = Rect::new(WIDTH - 10.0 - kw - 6.0, 2.0, kw + 6.0, 10.5);
+        draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 198));
+        draw_rectangle_lines(pill.x, pill.y, pill.w, pill.h, 0.75, BORDER_SUBTLE);
+        label_shadow(
+            &keycaps,
+            WIDTH - 10.0 - kw - 3.0,
             4.0,
-            0.68,
-            TEXT_MUTED,
+            ksc,
+            TEXT_SECONDARY,
         );
         let hovered_att = if self.drag.is_none() {
             hovered_attachment(game, vicinity, self.vicinity_scroll, self.bag_scroll, pointer)
@@ -1610,7 +1648,7 @@ fn draw_combat_slot_contents(
                 (GrenadeKind::Incendiary, Language::SimplifiedChinese) => "燃烧瓶",
             };
             label(name, rect.x + 7.0, rect.bottom() - 10.0, 0.68, TEXT_PRIMARY);
-            let s = format!("x{}", entry.count);
+            let s = format!("×{}", entry.count);
             label(
                 &s,
                 rect.right() - width(&s, 0.75) - 6.0,
@@ -1901,7 +1939,7 @@ fn describe_item_compact(game: &Game, language: Language, item: InvItemKind) -> 
                 (GrenadeKind::Incendiary, Language::English) => "MOLOTOV",
                 (GrenadeKind::Incendiary, Language::SimplifiedChinese) => "燃烧瓶",
             };
-            (title, format!("x{count}"))
+            (title, format!("×{count}"))
         }
         InvItemKind::Armor(vest) => {
             let dur_pts = (vest.durability_units as f32 / f32::from(HEALTH_UNITS_PER_POINT))
@@ -1913,7 +1951,7 @@ fn describe_item_compact(game: &Game, language: Language, item: InvItemKind) -> 
             (kind.name(language), format!("+{}", kind.capacity_bonus()))
         }
         InvItemKind::Ammo { caliber, count } => {
-            (caliber.short_name(language), format!("x{count}"))
+            (caliber.short_name(language), format!("×{count}"))
         }
         InvItemKind::Med(m, n) => {
             let eff = match m {
@@ -1956,7 +1994,7 @@ fn describe_item(
                 (GrenadeKind::Incendiary, Language::English) => "MOLOTOV",
                 (GrenadeKind::Incendiary, Language::SimplifiedChinese) => "燃烧瓶",
             };
-            (title, format!("x{count}  {wt_lbl} {wt}"), None)
+            (title, format!("×{count}  {wt_lbl} {wt}"), None)
         }
         InvItemKind::Armor(vest) => {
             let dur_pts = (vest.durability_units as f32 / f32::from(HEALTH_UNITS_PER_POINT))
@@ -1978,7 +2016,7 @@ fn describe_item(
         ),
         InvItemKind::Ammo { caliber, count } => (
             caliber.name(language),
-            format!("x{count}  {wt_lbl} {wt}"),
+            format!("×{count}  {wt_lbl} {wt}"),
             None,
         ),
         InvItemKind::Med(m, n) => {

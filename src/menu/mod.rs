@@ -95,8 +95,8 @@ pub enum MenuCommand {
     None,
     QuickHost(bool, usize),
     QuickJoin(bool, String),
-    OpenOnline,
-    OpenLan,
+    OpenOnline(usize),
+    OpenLan(usize),
     OpenEditor(Option<Setup>),
     StartTraining,
     TestInTraining(crate::weapon::WeaponKind, crate::attachments::WeaponAttachments),
@@ -260,6 +260,7 @@ pub struct MenuSystem {
     pub nick: String,
     pub naming: bool,
     pub code: String,
+    pub code_focused: bool,
     pub anim: crate::hero::HeroAnimation,
     pub profile_name: String,
     pub status: [String; 2],
@@ -292,6 +293,7 @@ impl MenuSystem {
             nick: String::new(),
             naming: false,
             code: String::new(),
+            code_focused: false,
             anim: Default::default(),
             profile_name: String::new(),
             status: ["尚未发现房间".into(), "等待连接".into()],
@@ -316,7 +318,12 @@ impl MenuSystem {
     }
 
     pub fn editing_text(&self) -> bool {
-        self.naming || self.multi && !self.character && self.stack.top() == Some(MenuPage::MainMenu)
+        self.naming
+            || (self.code_focused
+                && self.multi
+                && !self.character
+                && !self.stack.has_confirm()
+                && matches!(self.stack.top(), Some(MenuPage::MainMenu | MenuPage::Multiplayer)))
     }
 
     pub fn draw_and_update(
@@ -395,6 +402,7 @@ impl MenuSystem {
                     ctx.pointer,
                     page_click,
                     page_esc,
+                    !has_confirm,
                     settings.language,
                     open_t,
                     &mut sfx_queue,
@@ -609,6 +617,7 @@ impl MenuSystem {
         pointer: Vec2,
         click: bool,
         esc_pressed: bool,
+        allow_input: bool,
         language: Language,
         open_t: f32,
         sfx_queue: &mut Vec<UiSfx>,
@@ -616,10 +625,13 @@ impl MenuSystem {
         let tr = |en, zh| language.text(en, zh);
         let expanded = self.stack.top() == Some(MenuPage::Solo);
         let network = self.stack.top() == Some(MenuPage::Multiplayer);
-        let allow_click = click && open_t > 0.3;
+        let allow_click = allow_input && click && open_t > 0.3;
         self.hover_mode = None;
         if network {
             self.multi = true;
+        }
+        if !self.multi || expanded || self.character {
+            self.code_focused = false;
         }
         let center = |r: Rect, t: &str, c: Color, a: f32| {
             let a = a.min((r.w - 4.) / width(t, 1.).max(1.));
@@ -690,13 +702,13 @@ impl MenuSystem {
                     tr("Antlers", "鹿角"),
                 ][i];
                 center(
-                    Rect::new(r.x + 29., r.y + 4., 49., 14.),
+                    Rect::new(r.x + 31., r.y + 4., 47., 14.),
                     name,
                     if on { ACCENT_GOLD } else { TEXT_PRIMARY },
                     0.67,
                 );
                 center(
-                    Rect::new(r.x + 29., r.y + 18., 49., 13.),
+                    Rect::new(r.x + 31., r.y + 18., 47., 13.),
                     ["DeepSeek", "Gemini", "Gemini", "GPT", "MiniMax"][i],
                     if on { TEXT_PRIMARY } else { TEXT_MUTED },
                     0.52,
@@ -722,7 +734,7 @@ impl MenuSystem {
             {
                 let active = self.pose == i;
                 if flat_btn(
-                    Rect::new(86. + i as f32 * 52., 237., 50., 20.),
+                    Rect::new(86. + i as f32 * 52., 240., 50., 20.),
                     name,
                     if active {
                         ButtonStyle::Primary
@@ -739,8 +751,8 @@ impl MenuSystem {
             }
             if self.pose == 2 {
                 let all = crate::weapon::WeaponKind::ALL;
-                let prev_r = Rect::new(86., 213., 22., 19.);
-                let next_r = Rect::new(218., 213., 22., 19.);
+                let prev_r = Rect::new(86., 216., 22., 19.);
+                let next_r = Rect::new(218., 216., 22., 19.);
                 if flat_btn(
                     prev_r,
                     " ",
@@ -774,7 +786,7 @@ impl MenuSystem {
                     if next_r.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY },
                 );
                 flat_btn(
-                    Rect::new(109., 213., 108., 19.),
+                    Rect::new(109., 216., 108., 19.),
                     WeaponProfiles::default().name(all[self.weapon], language),
                     ButtonStyle::Normal,
                     false,
@@ -822,7 +834,7 @@ impl MenuSystem {
                     sfx_queue.push(UiSfx::Click);
                 }
             }
-            if self.naming {
+            if allow_input && self.naming {
                 while let Some(c) = get_char_pressed() {
                     if !c.is_control() && self.nick.chars().count() < 12 {
                         self.nick.push(c);
@@ -924,6 +936,10 @@ impl MenuSystem {
             return MenuCommand::None;
         }
 
+        if esc_pressed && self.code_focused {
+            self.code_focused = false;
+            return MenuCommand::None;
+        }
         if (expanded || network) && esc_pressed {
             self.stack.pop();
             return MenuCommand::None;
@@ -965,6 +981,7 @@ impl MenuSystem {
             sfx_queue,
         ) {
             self.multi = false;
+            self.code_focused = false;
             if expanded || network {
                 self.stack.pop();
             }
@@ -1025,11 +1042,11 @@ impl MenuSystem {
             let img_w = (img_h * 39. / 22.).round();
             backdrop::picture(
                 i,
-                Rect::new(r.x + 4., (r.center().y - img_h * 0.5).round(), img_w, img_h),
+                Rect::new(r.x + 6., (r.center().y - img_h * 0.5).round(), img_w, img_h),
                 1.,
             );
-            let tx = r.x + img_w + 8.;
-            let tw = r.w - img_w - 11.;
+            let tx = r.x + img_w + 10.;
+            let tw = r.w - img_w - 13.;
             center(
                 Rect::new(tx, r.y + 1., tw, r.h * 0.56),
                 titles[i],
@@ -1073,37 +1090,47 @@ impl MenuSystem {
         };
 
         if self.multi {
-            // Child 1: Slim Network scope switcher (Public | LAN)
-            let net_y = sw_y + 22.;
-            if flat_btn(
-                Rect::new(14., net_y, 63., 15.),
-                tr("Public", "公网服务器"),
-                if !self.lan {
-                    ButtonStyle::Normal
-                } else {
-                    ButtonStyle::Ghost
-                },
-                !self.lan,
-                13,
-                &mut self.hover,
-                sfx_queue,
-            ) {
-                self.lan = false;
-            }
-            if flat_btn(
-                Rect::new(79., net_y, 63., 15.),
-                tr("LAN", "局域网"),
-                if self.lan {
-                    ButtonStyle::Normal
-                } else {
-                    ButtonStyle::Ghost
-                },
-                self.lan,
-                14,
-                &mut self.hover,
-                sfx_queue,
-            ) {
-                self.lan = true;
+            // Child 1: Flat secondary network scope tab trough (Public | LAN)
+            let net_y = sw_y + 23.;
+            let net_trough = Rect::new(14., net_y, 128., 15.);
+            draw_flat_panel(net_trough, SURFACE_0, BORDER_SUBTLE);
+            for (ni, (is_lan, lbl, id)) in [
+                (false, tr("Public", "公网"), 13u64),
+                (true, tr("LAN", "局域网"), 14u64),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let nr = Rect::new(15. + ni as f32 * 63., net_y + 1., 63., 13.);
+                let active = self.lan == is_lan;
+                let over = nr.contains(pointer);
+                if over && allow_input {
+                    if let Some(h) = self.hover.mark_hover(id) {
+                        sfx_queue.push(h);
+                    }
+                }
+                if active {
+                    draw_rectangle(nr.x, nr.y, nr.w, nr.h, SURFACE_2);
+                    draw_rectangle(nr.x + 4., nr.bottom() - 2., nr.w - 8., 2., ACCENT_GOLD);
+                } else if over {
+                    draw_rectangle(nr.x, nr.y, nr.w, nr.h, SURFACE_HOVER);
+                }
+                center(
+                    nr,
+                    lbl,
+                    if active {
+                        ACCENT_GOLD
+                    } else if over {
+                        TEXT_PRIMARY
+                    } else {
+                        TEXT_SECONDARY
+                    },
+                    0.56,
+                );
+                if over && allow_click && !active {
+                    self.lan = is_lan;
+                    sfx_queue.push(UiSfx::Click);
+                }
             }
 
             // Child 2: Exact same Visual Mode Thumbnail Card / 3-card selector as Singleplayer!
@@ -1119,39 +1146,52 @@ impl MenuSystem {
                     }
                 }
             } else {
-                if tile(Rect::new(14., 160., 128., 36.), self.selection, 16, false, sfx_queue) {
+                if tile(Rect::new(14., 162., 128., 35.), self.selection, 16, false, sfx_queue) {
                     self.stack.push(MenuPage::Solo);
                 }
 
-                // Child 3: Compact Room-code quick join bar
-                let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
-                if ctrl && is_key_pressed(KeyCode::V) {
-                    if let Some(clip) = macroquad::miniquad::window::clipboard_get() {
-                        let clean: String = clip
-                            .chars()
-                            .filter(char::is_ascii_alphanumeric)
-                            .take(4)
-                            .map(|c| c.to_ascii_uppercase())
-                            .collect();
-                        if !clean.is_empty() {
-                            self.code = clean;
+                // Child 3: Compact Room-code quick join bar (focus-gated, paste-friendly)
+                let input_r = Rect::new(14., 201., 90., 20.);
+                if allow_click {
+                    let was = self.code_focused;
+                    self.code_focused = input_r.contains(pointer);
+                    if self.code_focused && !was {
+                        sfx_queue.push(UiSfx::Click);
+                    }
+                }
+                if allow_input {
+                    let ctrl =
+                        is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+                    if ctrl && is_key_pressed(KeyCode::V) {
+                        if let Some(clip) = macroquad::miniquad::window::clipboard_get() {
+                            let clean: String = clip
+                                .chars()
+                                .filter(char::is_ascii_alphanumeric)
+                                .take(4)
+                                .map(|c| c.to_ascii_uppercase())
+                                .collect();
+                            if !clean.is_empty() {
+                                self.code = clean;
+                                self.code_focused = true;
+                            }
+                        }
+                    }
+                    if self.code_focused {
+                        while let Some(c) = get_char_pressed() {
+                            if !ctrl && c.is_ascii_alphanumeric() && self.code.len() < 4 {
+                                self.code.push(c.to_ascii_uppercase());
+                            }
+                        }
+                        if is_key_pressed(KeyCode::Backspace) {
+                            self.code.pop();
                         }
                     }
                 }
-                while let Some(c) = get_char_pressed() {
-                    if !ctrl && c.is_ascii_alphanumeric() && self.code.len() < 4 {
-                        self.code.push(c.to_ascii_uppercase());
-                    }
-                }
-                if is_key_pressed(KeyCode::Backspace) {
-                    self.code.pop();
-                }
-                let input_r = Rect::new(14., 201., 90., 20.);
                 let code_ready = self.code.len() == 4;
                 draw_flat_panel(
                     input_r,
                     SURFACE_0,
-                    if code_ready || !self.code.is_empty() {
+                    if self.code_focused || code_ready {
                         ACCENT_GOLD
                     } else if input_r.contains(pointer) {
                         BORDER_ACTIVE
@@ -1159,7 +1199,7 @@ impl MenuSystem {
                         BORDER_SUBTLE
                     },
                 );
-                if self.code.is_empty() {
+                if self.code.is_empty() && !self.code_focused {
                     let ph = tr("Room code / Ctrl+V", "输入房间号 / 粘贴 Ctrl+V");
                     let ps = ((input_r.w - 8.) / width(ph, 1.).max(1.)).min(0.56);
                     label_shadow(
@@ -1170,7 +1210,10 @@ impl MenuSystem {
                         TEXT_MUTED,
                     );
                 } else {
-                    let caret = if self.code.len() < 4 && (get_time() * 2.0) as u32 % 2 == 0 {
+                    let caret = if self.code_focused
+                        && self.code.len() < 4
+                        && (get_time() * 2.0) as u32 % 2 == 0
+                    {
                         "_"
                     } else {
                         ""
@@ -1181,7 +1224,11 @@ impl MenuSystem {
                         (input_r.x + (input_r.w - width(&disp, 0.85)) * 0.5).round(),
                         (input_r.y + (input_r.h - height(&disp, 0.85)) * 0.5).round(),
                         0.85,
-                        ACCENT_GOLD,
+                        if self.code.is_empty() {
+                            TEXT_MUTED
+                        } else {
+                            ACCENT_GOLD
+                        },
                     );
                 }
                 let join = flat_btn(
@@ -1197,14 +1244,15 @@ impl MenuSystem {
                     &mut self.hover,
                     sfx_queue,
                 );
-                if (join || is_key_pressed(KeyCode::Enter)) && code_ready {
+                if allow_input && code_ready && (join || (self.code_focused && is_key_pressed(KeyCode::Enter))) {
+                    self.code_focused = false;
                     return MenuCommand::QuickJoin(self.lan, std::mem::take(&mut self.code));
                 }
             }
 
             // Bottom CTA: Primary Create Room (with selected mode!) + Room Browser
             if flat_btn(
-                Rect::new(14., 228., 63., 30.),
+                Rect::new(14., 225., 63., 33.),
                 tr("Create", "创建房间"),
                 ButtonStyle::Hero,
                 false,
@@ -1215,7 +1263,7 @@ impl MenuSystem {
                 return MenuCommand::QuickHost(self.lan, self.selection);
             }
             if flat_btn(
-                Rect::new(81., 228., 61., 30.),
+                Rect::new(81., 225., 61., 33.),
                 tr("Browse", "房间列表"),
                 ButtonStyle::Normal,
                 false,
@@ -1224,9 +1272,9 @@ impl MenuSystem {
                 sfx_queue,
             ) {
                 return if self.lan {
-                    MenuCommand::OpenLan
+                    MenuCommand::OpenLan(self.selection)
                 } else {
-                    MenuCommand::OpenOnline
+                    MenuCommand::OpenOnline(self.selection)
                 };
             }
         } else {
@@ -1276,7 +1324,7 @@ impl MenuSystem {
             (472. - width(&ver, 0.52)).round(),
             256.,
             0.52,
-            TEXT_MUTED,
+            with_alpha(TEXT_SECONDARY, 0.88),
         );
         MenuCommand::None
     }

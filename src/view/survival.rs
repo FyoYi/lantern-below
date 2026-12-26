@@ -3,20 +3,36 @@ use crate::editor::board::center;
 const ORIGIN: Vec2 = Vec2::new(222., 13.);
 pub(super) const SIDE: f32 = 244.;
 pub(super) const DEBUG: Rect = Rect::new(28., 174., 176., 22.);
-fn button(r: Rect, title: &str) {
-    draw_flat_panel(r, SURFACE_2, BORDER_SUBTLE);
-    let sc = ((r.w - 10.) / width(title, 1.).max(1.)).min(0.68);
+fn toggle_button(r: Rect, title: &str, active: bool) {
+    let (fill, border, text_col, sq_col) = if active {
+        (SURFACE_2, ACCENT_GOLD, ACCENT_GOLD, ACCENT_GOLD)
+    } else {
+        (SURFACE_0, BORDER_SUBTLE, TEXT_SECONDARY, TEXT_MUTED)
+    };
+    draw_flat_panel(r, fill, border);
+    let sq = Rect::new((r.x + 6.).round(), (r.y + (r.h - 5.) * 0.5).round(), 5., 5.);
+    if active {
+        draw_rectangle(sq.x, sq.y, sq.w, sq.h, sq_col);
+    } else {
+        draw_hairline_rect(sq, sq_col);
+    }
+    let tx = (sq.right() + 5.).round();
+    let max_w = (r.right() - tx - 5.).max(12.);
+    let sc = (max_w / width(title, 1.).max(1.)).min(0.68);
     let th = crate::pixel_text::height(title, sc);
     label(
         title,
-        (r.x + 6.).round(),
+        tx,
         (r.y + (r.h - th) * 0.5).round(),
         sc,
-        ACCENT_GOLD,
+        text_col,
     );
 }
 const CONFIRM: Rect = Rect::new(22., 211., 174., 28.);
 pub(super) fn confirm_double(b: &Battle, p: Vec2) -> bool {
+    if b.human_selected_spawn().is_none() {
+        return false;
+    }
     if CONFIRM.contains(p) {
         return true;
     }
@@ -93,7 +109,21 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
     let panel = Rect::new(10., 12., 198., 246.);
     draw_flat_panel(panel, SURFACE_1, BORDER_SUBTLE);
     label(lang.text("Mist Valley","雾汀河谷"), 22., 26., 1.45, TEXT_PRIMARY);
-    label(lang.text("Survival  /  Solo","生存模式  /  个人单排"), 23., 51., 0.78, ACCENT_GOLD);
+    let mode_sub = match b.rules.team_preset {
+        crate::editor::combat::TeamPreset::Solo => {
+            lang.text("Survival  /  Solo", "生存模式  /  个人单排")
+        }
+        crate::editor::combat::TeamPreset::Duo => {
+            lang.text("Survival  /  Duo", "生存模式  /  双人双排")
+        }
+        crate::editor::combat::TeamPreset::Squad => {
+            lang.text("Survival  /  Squad", "生存模式  /  四人四排")
+        }
+        crate::editor::combat::TeamPreset::Custom => {
+            lang.text("Survival  /  Custom", "生存模式  /  自定义阵营")
+        }
+    };
+    label(mode_sub, 23., 51., 0.78, ACCENT_GOLD);
     rect(22., 69., 174., 1., BORDER_SUBTLE);
     let countdown_col = if b.prep_timer <= 5.0 { SEMANTIC_DANGER } else { ACCENT_GOLD };
     label(
@@ -151,7 +181,12 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
         label(tip, intel_card.x + 7., intel_card.y + 26., tsc, TEXT_MUTED);
     }
     let (ready, total) = b.prep_ready_counts();
-    let guards_n = crate::editor::combat::guards::total(&round.posts);
+    let plan_guards = crate::editor::combat::guards::total(&round.posts);
+    let guards_n = if plan_guards > 0 {
+        plan_guards
+    } else {
+        crate::editor::combat::guards::total(&crate::profile::local())
+    };
     label(
         &format!(
             "{} {ready}/{total}  ·  {} {guards_n}",
@@ -225,7 +260,34 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
         SURFACE_0,
         BORDER_SUBTLE,
     );
-    cache.draw_terrain(game, b, ORIGIN, SIDE, true);
+    cache.draw_terrain(game, b, ORIGIN, SIDE, true, lang);
+
+    let my_slot = match game.map {
+        Map::Skirmish(setup) => setup.human(),
+        _ => None,
+    };
+    let my_team = my_slot.map(|i| b.team_of(i));
+    let mut ally_picks: Vec<(usize, usize, usize)> = Vec::new();
+    if let (Some(hi), Some(team)) = (my_slot, my_team) {
+        let mut ord = 1usize;
+        for slot in 0..crate::editor::combat::guards::FIRST {
+            if slot == hi || b.team_of(slot) != team {
+                continue;
+            }
+            let occupied = b.fighters[slot]
+                .as_ref()
+                .is_some_and(|f| f.slot.role != crate::editor::combat::Role::Empty);
+            if !occupied {
+                continue;
+            }
+            if let Some(SpawnChoice::Point(pt)) = b.selected_spawn[slot]
+                && pt < b.spawn_points.len()
+            {
+                ally_picks.push((pt, slot, ord));
+            }
+            ord += 1;
+        }
+    }
 
     for i in 0..b.spawn_points.len() {
         let at = project(b, i);
@@ -245,6 +307,24 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
         }
         draw_circle(at.x, at.y, 3.8, color_u8!(10, 14, 20, 245));
         draw_circle(at.x, at.y, 2.5, color);
+        // Teammate drop markers beside the chosen spawn dot for Duo/Squad coordination.
+        let mut stack_i = 0usize;
+        for &(pt, slot, ord) in &ally_picks {
+            if pt != i {
+                continue;
+            }
+            let tc = crate::editor::team_color(b.team_of(slot));
+            let badge = format!("{ord}");
+            let offset_y = stack_i as f32 * 8.0;
+            let bx = (at.x + 5.5).min(ORIGIN.x + SIDE - 9.0).round();
+            let by = (at.y - 4.0 + offset_y).clamp(ORIGIN.y + 1.0, ORIGIN.y + SIDE - 9.0).round();
+            let br = Rect::new(bx, by, 8.0, 8.0);
+            draw_rectangle(br.x, br.y, br.w, br.h, color_u8!(10, 14, 20, 235));
+            draw_hairline_rect(br, tc);
+            let bw = width(&badge, 0.52);
+            label(&badge, (br.x + (br.w - bw) * 0.5).round(), (br.y + 1.5).round(), 0.52, tc);
+            stack_i += 1;
+        }
     }
 }
 pub(super) fn circles(b: &Battle, map: Option<(Vec2, f32)>) {
@@ -286,7 +366,7 @@ pub(super) fn zone_bar(b: &Battle, pos: Vec2, r: Rect, lang: Language) {
     let z = b.survival.as_ref().unwrap().zone(b.time);
     let outside = pos.distance(z.center) > z.radius;
     let r = Rect::new(r.x.round(), r.y.round(), r.w.round(), r.h.round());
-    draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 188));
+    draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 218));
     draw_hairline_rect(
         r,
         if outside {
@@ -337,7 +417,7 @@ pub(super) fn zone_bar(b: &Battle, pos: Vec2, r: Rect, lang: Language) {
         (r.right() - pad - tw).round(),
         text_y,
         sc,
-        if z.moving { ACCENT_GOLD } else { TEXT_SECONDARY },
+        if z.moving { ACCENT_GOLD } else { TEXT_PRIMARY },
     );
 
     // Compact dark flat urgency pill directly below zone_bar when outside safe zone.
@@ -454,19 +534,21 @@ pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2, lang: Language) {
 #[test]
 fn survival_click_targets() {
     let p = crate::profile::Profile::legacy();
-    let g = Game::with_tuning(
+    let mut g = Game::with_tuning(
         crate::editor::combat::survival::solo(),
         p.tuning,
         p.targets,
         p.weapons,
     );
-    let b = g.battle.as_ref().unwrap();
+    let b = g.battle.as_mut().unwrap();
     for i in 0..b.spawn_points.len() {
         assert_eq!(
             super::respawn_spawn_hit(b, project(b, i)),
             Some(SpawnChoice::Point(i))
         );
     }
+    assert!(!super::respawn_confirm_hit(b, vec2(100., 220.)));
+    let _ = b.set_slot_spawn_choice(0, SpawnChoice::Point(0));
     assert!(super::respawn_confirm_hit(b, vec2(100., 220.)));
 }
 
@@ -500,19 +582,20 @@ fn route_lines(
 
 pub(super) fn debug_button(b: &Battle, lang: Language) {
     if let Some(r) = b.survival.as_ref().filter(|r| r.editable) {
-        button(
+        toggle_button(
             DEBUG,
             if r.debug_routes {
                 lang.text(
-                    "[ON] Guard Routes · Orange = Live",
-                    "[开] 卫兵路线 · 橙点为当前位置",
+                    "Guard Routes · Orange = Live",
+                    "卫兵路线 · 橙点为当前位置",
                 )
             } else {
                 lang.text(
-                    "[OFF] Show Guard Patrol Routes",
-                    "[关] 显示卫兵点位与巡逻路线",
+                    "Show Guard Patrol Routes",
+                    "显示卫兵点位与巡逻路线",
                 )
             },
+            r.debug_routes,
         );
     }
 }

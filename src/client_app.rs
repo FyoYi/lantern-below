@@ -39,6 +39,7 @@ impl RulesReturn {
 }
 
 async fn startup_frame(label: &str, progress: f32) {
+    pixel_text::set_raster_scale_f32(screen_dpi_scale().max(1.0));
     clear_background(menu::widgets::SURFACE_0);
     let scale = (screen_width() / WIDTH).min(screen_height() / HEIGHT);
     let px = screen_width() * 0.5 - 98. * scale;
@@ -74,6 +75,7 @@ pub fn client_window() -> Conf {
         window_width: (WIDTH * 2.0) as i32,
         window_height: (HEIGHT * 2.0) as i32,
         window_resizable: true,
+        high_dpi: true,
         sample_count: 1,
         ..Default::default()
     }
@@ -319,23 +321,23 @@ pub async fn run_client() {
     let mut stats = CareerStats::load();
     let mut stats_dirty = false;
 
-    startup_frame("正在加载角色与装备…", 0.15).await;
+    startup_frame(settings.language.text("Loading heroes & gear...", "正在加载角色与装备…"), 0.15).await;
     let hero = hero::HeroArt::load();
     let weapons = weapon_art::WeaponSprites::load();
     let gear = gear_art::GearSprites::load();
     let mut fog_renderer = view::FogRenderer::new();
-    startup_frame("正在加载声音…", 0.55).await;
+    startup_frame(settings.language.text("Loading audio...", "正在加载声音…"), 0.55).await;
     let mut game_audio = audio::GameAudio::load().await;
     game_audio.apply_settings(settings.master_volume, settings.sfx_volume, settings.muted);
 
     let mut capture = capture::Capture::default();
-    let mut canvas_scale = 0u32;
+    let mut canvas_size = (0u32, 0u32);
     let mut canvas_filter = settings.scale_mode;
     let mut canvas_camera = Camera2D::from_display_rect(Rect::new(0.0, 0.0, WIDTH, HEIGHT));
     let base_zoom = canvas_camera.zoom;
     let canvas_center = canvas_camera.target;
 
-    startup_frame("正在准备方案与地图…", 0.8).await;
+    startup_frame(settings.language.text("Preparing profiles & maps...", "正在准备方案与地图…"), 0.8).await;
     let mut hub = crate::hub::Hub::new();
     let startup = hub.store.startup();
     balance::set_combat_balance(startup.combat);
@@ -422,25 +424,29 @@ pub async fn run_client() {
             let _ = settings.save();
         }
         let dt = get_frame_time().min(0.125);
-        let (origin, scale) = viewport(settings.scale_mode);
-        let raster_scale = (scale as u32).clamp(1, 8);
-        if raster_scale != canvas_scale || canvas_filter != settings.scale_mode {
-            let canvas = render_target(WIDTH as u32 * raster_scale, HEIGHT as u32 * raster_scale);
+        let dpi = screen_dpi_scale().max(1.0);
+        let (origin, scale) = viewport(settings.scale_mode, dpi);
+        let phys_w = (WIDTH * scale * dpi).round().clamp(WIDTH, 7680.0) as u32;
+        let phys_h = (HEIGHT * scale * dpi).round().clamp(HEIGHT, 4320.0) as u32;
+        let phys_scale = (scale * dpi).clamp(1.0, 16.0);
+        if (phys_w, phys_h) != canvas_size || canvas_filter != settings.scale_mode {
+            let canvas = render_target(phys_w, phys_h);
             canvas.texture.set_filter(if settings.scale_mode == ScaleMode::FitLinear {
                 FilterMode::Linear
             } else {
                 FilterMode::Nearest
             });
             canvas_camera.render_target = Some(canvas);
-            pixel_text::set_raster_scale(raster_scale);
-            canvas_scale = raster_scale;
+            canvas_size = (phys_w, phys_h);
             canvas_filter = settings.scale_mode;
         }
+        pixel_text::set_raster_scale_f32(phys_scale);
         let mouse = Vec2::from(mouse_position());
         let pointer = (mouse - origin) / scale;
 
         macro_rules! loading {
-            ($msg:expr) => {{
+            ($en:expr, $zh:expr) => {{
+                let msg = settings.language.text($en, $zh);
                 canvas_camera.zoom = base_zoom;
                 canvas_camera.rotation = 0.;
                 canvas_camera.target = canvas_center;
@@ -452,7 +458,7 @@ pub async fn run_client() {
                         menu::widgets::SURFACE_1,
                         menu::widgets::BORDER_SUBTLE,
                     );
-                    pixel_text::label_shadow($msg, 154., 118., 0.85, menu::widgets::ACCENT_GOLD);
+                    pixel_text::label_bold_shadow(msg, 154., 118., 0.82, menu::widgets::ACCENT_GOLD);
                     draw_rectangle(154., 143., 172., 3., menu::widgets::SURFACE_0);
                     draw_rectangle(154., 143., 72. + step as f32 * 88., 3., menu::widgets::ACCENT_GOLD);
                     present(
@@ -549,7 +555,7 @@ pub async fn run_client() {
                 let lobby=screen==AppScreen::MainMenu&&menu_sys.stack.top()==Some(MenuPage::Workshop);
                 let change=if lobby{hub.draw_lobby(pointer,&current,&mut menu_sys,settings.language)}else{hub.draw(pointer,&current)};
                 if hub.take_open_dev() {
-                    loading!("正在准备开发者模式…");
+                    loading!("Opening Developer Mode...", "正在准备开发者模式…");
                     gun_menu.open_developer(tuning, &profiles, targets);
                 }
                 if let Some(p) = change {
@@ -658,7 +664,7 @@ pub async fn run_client() {
                     draft: std::mem::replace(&mut gun_menu, Menu::new(tuning, settings.language)),
                 });
                 overlay = false;
-                loading!("正在打开对局规则…");
+                loading!("Opening Match Rules...", "正在打开对局规则…");
                 screen = AppScreen::Editor;
                 menu_sys.stack.clear();
             }
@@ -685,17 +691,17 @@ pub async fn run_client() {
         }
 
         let shortcut = Rect::new(428., 0., 51., 11.);
+        let editor_shortcut_hit = screen == AppScreen::Editor
+            && shortcut.contains(pointer)
+            && is_mouse_button_pressed(MouseButton::Left);
         if matches!(screen, AppScreen::Editor | AppScreen::Online)
             && !dev_blocking
             && !menu_sys.is_open()
-            && (screen == AppScreen::Editor || online.in_lobby())
-            && (is_key_pressed(KeyCode::F2)
-                || shortcut.contains(pointer) && is_mouse_button_pressed(MouseButton::Left))
+            && (screen == AppScreen::Editor || (online.in_lobby() && !online.editing_text()))
+            && (is_key_pressed(KeyCode::F2) || editor_shortcut_hit)
         {
             overlay = true;
             menu_sys.stack.push(MenuPage::Settings);
-            next_frame().await;
-            continue;
         }
         if overlay && !dev_blocking {
             if screen == AppScreen::Online {
@@ -719,7 +725,7 @@ pub async fn run_client() {
             match cmd {
                 MenuCommand::Hub => hub.show(),
                 MenuCommand::OpenDevWeapons if screen != AppScreen::Online => {
-                    loading!("正在准备开发者模式…");
+                    loading!("Opening Developer Mode...", "正在准备开发者模式…");
                     gun_menu.open_developer(tuning, &profiles, targets);
                 }
                 MenuCommand::SettingsChanged {
@@ -777,9 +783,6 @@ pub async fn run_client() {
             if gun_menu.open() {
                 gun_menu.draw(pointer, &weapons, false, game_audio.volume);
             }
-            if online.in_lobby() {
-                pixel_text::label_shadow(settings.language.text("F2 Menu","F2 设置"), 430., 1., 0.5, menu::widgets::GOLD);
-            }
             if online.paused() {
                 let just_opened_pause = !menu_sys.is_open();
                 if just_opened_pause {
@@ -801,6 +804,16 @@ pub async fn run_client() {
                     },
                     &mut settings,
                 );
+                if matches!(menu_sys.stack.top(), Some(MenuPage::Pause(_)))
+                    && !menu_sys.stack.has_confirm()
+                {
+                    online.draw_host_return_overlay(
+                        pointer,
+                        now_clock,
+                        settings.language,
+                        &mut game_audio,
+                    );
+                }
                 for sfx in sfx_list {
                     game_audio.play_ui_sfx(sfx, now_clock);
                 }
@@ -864,7 +877,7 @@ pub async fn run_client() {
                 }
                 editor::Action::Training => {
                     training_from_editor = true;
-                    loading!("正在准备训练场…");
+                    loading!("Loading Training Base...", "正在准备训练场…");
                     enter_playing(
                         Map::Training,
                         tuning,
@@ -879,7 +892,7 @@ pub async fn run_client() {
                     game_audio.play_ui_sfx(UiSfx::Confirm, now_clock);
                 }
                 editor::Action::Start(setup) => {
-                    loading!("正在准备地图与对局…");
+                    loading!("Preparing Map & Match...", "正在准备地图与对局…");
                     enter_playing(
                         Map::Skirmish(setup),
                         tuning,
@@ -962,36 +975,28 @@ pub async fn run_client() {
                     MenuCommand::QuickHost(local, mode_idx) => {
                         discovery = None;
                         let _scope=crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile{guards:crate::profile::local(),combat:balance::combat_balance(),tuning,targets,weapons:profiles.clone()})));
-                        let cfg = match mode_idx {
-                            0 => crate::net::protocol::RoomConfig {
-                                survival: true,
-                                control_point: false,
-                                ..crate::net::protocol::RoomConfig::default()
-                            },
-                            2 => crate::net::protocol::RoomConfig::training(),
-                            _ => crate::net::protocol::RoomConfig::default(),
-                        };
+                        let cfg = room_config_for_mode(mode_idx);
                         online.quick_with_config(local, selected_player_skin, cfg);
                         screen = AppScreen::Online;
                         menu_sys.stack.clear();
                     }
-                    MenuCommand::OpenLan => {
+                    MenuCommand::OpenLan(mode_idx) => {
                         discovery = None;
-                        loading!("正在准备局域网大厅…");
-                        online.enter_lan(selected_player_skin);
+                        loading!("Opening LAN Lobby...", "正在准备局域网大厅…");
+                        online.enter_lan_with_config(selected_player_skin, room_config_for_mode(mode_idx));
                         screen = AppScreen::Online;
                         menu_sys.stack.clear();
                     }
-                    MenuCommand::OpenOnline => {
+                    MenuCommand::OpenOnline(mode_idx) => {
                         discovery = None;
-                        loading!("正在准备服务器大厅…");
-                        online.enter(selected_player_skin);
+                        loading!("Opening Server Lobby...", "正在准备服务器大厅…");
+                        online.enter_with_config(selected_player_skin, room_config_for_mode(mode_idx));
                         screen = AppScreen::Online;
                         menu_sys.stack.clear();
                     }
                     MenuCommand::OpenEditor(opt) => {
                         return_to_codex_from_training = false;
-                        loading!("正在准备单人游戏…");
+                        loading!("Opening Tactical Editor...", "正在准备单人游戏…");
                         editor_return = Some(std::mem::take(&mut menu_sys.stack));
                         if let Some(s) = opt {
                             editor.load_setup(s);
@@ -1017,7 +1022,7 @@ pub async fn run_client() {
                     MenuCommand::StartTraining => {
                         return_to_codex_from_training = false;
                         training_from_editor = false;
-                        loading!("正在准备训练场…");
+                        loading!("Loading Training Base...", "正在准备训练场…");
                         enter_playing(
                             Map::Training,
                             tuning,
@@ -1033,7 +1038,7 @@ pub async fn run_client() {
                     MenuCommand::TestInTraining(kind, kit) => {
                         training_from_editor = false;
                         return_to_codex_from_training = true;
-                        loading!("正在准备靶场试射…");
+                        loading!("Loading Range Test...", "正在准备靶场试射…");
                         enter_playing(
                             Map::Training,
                             tuning,
@@ -1064,7 +1069,7 @@ pub async fn run_client() {
                         menu_sys.deployments.show_notice(msg);
                     }
                     MenuCommand::LoadPresetToEditor(slot) => {
-                        loading!("正在准备地图预设…");
+                        loading!("Loading Map Preset...", "正在准备地图预设…");
                         if let Ok(setup) = editor::preset::load(slot) {
                             editor_return = Some(std::mem::take(&mut menu_sys.stack));
                             editor.load_setup(setup);
@@ -1073,7 +1078,7 @@ pub async fn run_client() {
                         }
                     }
                     MenuCommand::PlayPreset(slot) => {
-                        loading!("正在准备预设对局…");
+                        loading!("Loading Preset Match...", "正在准备预设对局…");
                         if let Ok(setup) = editor::preset::load(slot) {
                             editor_return = Some(std::mem::take(&mut menu_sys.stack));
                             editor.load_setup(setup);
@@ -1120,7 +1125,7 @@ pub async fn run_client() {
                         );
                     }
                     MenuCommand::OpenDevWeapons => {
-                        loading!("正在准备开发者模式…");
+                        loading!("Opening Developer Mode...", "正在准备开发者模式…");
                         gun_menu.open_developer(tuning, &profiles, targets);
                     }
                     MenuCommand::Quit => {
@@ -1186,10 +1191,22 @@ pub async fn run_client() {
         }
 
         let was_menu_open = menu_sys.is_open() || dev_blocking;
+        let mut esc_closed_map = false;
+        if !dev_blocking
+            && !menu_sys.is_open()
+            && !esc_closed_inventory
+            && session.atlas.is_open()
+            && is_key_pressed(KeyCode::Escape)
+        {
+            session.atlas.close();
+            esc_closed_map = true;
+            game_audio.play_ui_sfx(UiSfx::Click, now_clock);
+        }
         let mut just_opened_pause = false;
         if !dev_blocking
             && !menu_sys.is_open()
             && !esc_closed_inventory
+            && !esc_closed_map
             && is_key_pressed(KeyCode::Escape)
         {
             menu_sys.stack.replace(MenuPage::Pause(PauseContext {
@@ -1272,7 +1289,7 @@ pub async fn run_client() {
                 Map::Combat
             };
             let weapon = session.game.player.weapon.unwrap_or_default();
-            loading!("正在切换训练与战斗地图…");
+            loading!("Switching Arena...", "正在切换训练与战斗地图…");
             stats_dirty |= record_visit(map, &mut stats);
             session = PlaySession::launch(map, tuning, targets, &profiles, &settings.keybinds);
             if map == Map::Combat {
@@ -2045,7 +2062,7 @@ pub async fn run_client() {
                     }
                 }
                 MenuCommand::OpenDevWeapons => {
-                    loading!("正在准备开发者模式…");
+                    loading!("Opening Developer Mode...", "正在准备开发者模式…");
                     gun_menu.open_developer(tuning, &profiles, targets);
                 }
                 MenuCommand::SettingsChanged {
@@ -2085,7 +2102,7 @@ pub async fn run_client() {
                 stats_dirty = false;
                 let _ = stats.save();
             }
-            loading!("正在重新准备对局…");
+            loading!("Restarting Match...", "正在重新准备对局…");
             session = PlaySession::launch(
                 session.game.restart_map(),
                 tuning,
@@ -2254,8 +2271,29 @@ fn movement(keybinds: &KeyBindings) -> Vec2 {
     .normalize_or_zero()
 }
 
-fn viewport(mode: ScaleMode) -> (Vec2, f32) {
-    fit_viewport(mode, vec2(screen_width(), screen_height()))
+fn room_config_for_mode(mode_idx: usize) -> crate::net::protocol::RoomConfig {
+    match mode_idx {
+        0 => crate::net::protocol::RoomConfig {
+            survival: true,
+            control_point: false,
+            fog_of_war: true,
+            ..crate::net::protocol::RoomConfig::default()
+        },
+        2 => crate::net::protocol::RoomConfig::training(),
+        _ => crate::net::protocol::RoomConfig {
+            survival: false,
+            control_point: false,
+            fog_of_war: true,
+            ..crate::net::protocol::RoomConfig::default()
+        },
+    }
+}
+
+fn viewport(mode: ScaleMode, dpi: f32) -> (Vec2, f32) {
+    let dpi = dpi.max(1.0);
+    let win = vec2(screen_width(), screen_height());
+    let (origin, scale) = fit_viewport(mode, win * dpi);
+    (origin / dpi, scale / dpi)
 }
 
 pub(crate) fn fit_viewport(mode: ScaleMode, window_size: Vec2) -> (Vec2, f32) {

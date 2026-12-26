@@ -26,7 +26,8 @@ impl OnlineController {
         #[cfg(feature = "review")] fixture: Option<u8>,
     ) -> OnlineOutcome {
         let click = is_mouse_button_pressed(MouseButton::Left);
-        let esc = is_key_pressed(KeyCode::Escape);
+        let esc = is_key_pressed(KeyCode::Escape) && !self.esc_consumed;
+        let submitted = std::mem::replace(&mut self.submitted_field, TextField::None);
         if click && room_page::PUBLIC.contains(pointer) {
             self.room_code_text.clear();
             self.leave_all();
@@ -239,8 +240,8 @@ impl OnlineController {
             0.56,
             MUTED,
         );
-        let code = Rect::new(303., 66., 94., 21.);
-        let addr = Rect::new(303., 122., 158., 19.);
+        let code = Rect::new(302., 62., 96., 19.);
+        let addr = Rect::new(302., 110., 160., 19.);
         if click {
             self.editing = if code.contains(pointer) {
                 TextField::RoomCode
@@ -250,12 +251,12 @@ impl OnlineController {
                 TextField::None
             };
         }
-        label_shadow(
+        label(
             lang.text("Quick join · 4 characters", "快速加入 · 四位房号"),
-            303.,
+            302.,
             48.,
-            0.72,
-            IVORY,
+            0.62,
+            TEXT_SECONDARY,
         );
         draw_text_input_box(
             code,
@@ -263,53 +264,67 @@ impl OnlineController {
             self.editing == TextField::RoomCode,
             now,
         );
-        if button(
-            401.,
-            67.,
+        let can_join_code = self.room_code_text.len() == 4;
+        if (button(
+            402.,
+            62.,
             60.,
             lang.text("Join", "加入"),
-            if self.room_code_text.len() == 4 {
+            if can_join_code {
                 ButtonStyle::Primary
             } else {
                 ButtonStyle::Disabled
             },
             9507,
-        ) {
+        ) || submitted == TextField::RoomCode)
+            && can_join_code
+        {
             self.pending_code = Some((self.room_code_text.clone(), 5.));
             lan.scan(true);
         }
-        draw_accent_divider(303., 96., 158., BORDER_SUBTLE);
+        draw_accent_divider(302., 89., 160., BORDER_SUBTLE);
         label(
             lang.text("Host IPv4 · optional port", "房主地址 · 端口可省略"),
-            303.,
-            105.,
-            0.68,
-            IVORY,
+            302.,
+            96.,
+            0.62,
+            TEXT_SECONDARY,
         );
         draw_text_input_box(addr, &lan.input, self.editing == TextField::LanAddr, now);
-        if button(
-            303.,
-            146.,
-            158.,
+        if (button(
+            302.,
+            134.,
+            160.,
             lang.text("Direct join", "地址直连"),
             ButtonStyle::Primary,
             9506,
-        ) && let Err(e) = lan.direct(skin)
+        ) || submitted == TextField::LanAddr)
+            && let Err(e) = lan.direct(skin)
         {
             lan.message = e;
         }
-        draw_accent_divider(303., 176., 158., BORDER_SUBTLE);
+        draw_accent_divider(302., 160., 160., BORDER_SUBTLE);
+        if button(
+            302.,
+            166.,
+            160.,
+            lang.text("Hero & Nickname >", "编辑昵称与形象 >"),
+            ButtonStyle::Ghost,
+            9508,
+        ) {
+            self.open_character_requested = true;
+        }
         label(
             lang.text("Trusted private networks only", "仅在可信的私有网络中联机"),
-            303.,
-            184.,
-            0.62,
+            302.,
+            196.,
+            0.58,
             MUTED,
         );
         if button(
-            303.,
-            201.,
-            158.,
+            302.,
+            216.,
+            160.,
             lang.text("Create LAN room", "创建局域网房间"),
             ButtonStyle::Hero,
             9502,
@@ -346,9 +361,9 @@ impl OnlineController {
         };
         label(
             msg,
-            303.,
-            230.,
-            (157. / width(msg, 1.).max(1.)).min(0.6),
+            302.,
+            246.,
+            (158. / width(msg, 1.).max(1.)).min(0.58),
             CORAL,
         );
         OnlineOutcome::Stay

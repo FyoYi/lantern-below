@@ -111,6 +111,7 @@ mod browser {
         target: SocketAddr,
         code: Option<String>,
         skin: u8,
+        spectate: bool,
     }
     pub struct Lan {
         #[cfg(test)]
@@ -184,7 +185,7 @@ mod browser {
             }
             let i = self.card % self.nets.len();
             format!(
-                "{}:{}  网卡 {}/{}",
+                "{}:{}  #{}/{}",
                 self.nets[i].0,
                 self.port,
                 i + 1,
@@ -269,12 +270,12 @@ mod browser {
                 stop: tx,
                 thread: Some(thread),
             });
-            self.begin(target, None, skin);
+            self.begin(target, None, skin, false);
             self.socket = None;
             c.create_room(if self.nickname.is_empty(){"Host".into()}else{self.nickname.clone()}, skin, self.config);
             Ok(c)
         }
-        fn begin(&mut self, target: SocketAddr, code: Option<String>, skin: u8) {
+        fn begin(&mut self, target: SocketAddr, code: Option<String>, skin: u8, spectate: bool) {
             let start = Instant::now();
             self.message.clear();
             self.attempt = Some(Attempt {
@@ -283,6 +284,7 @@ mod browser {
                 target,
                 code,
                 skin,
+                spectate,
             });
         }
         pub fn direct(&mut self, skin: u8) -> Result<(), String> {
@@ -295,7 +297,7 @@ mod browser {
                 return Err("请使用同网段的私有 IPv4 和有效端口".into());
             }
             self.probe(Some(addr))?;
-            self.begin(addr, None, skin);
+            self.begin(addr, None, skin, false);
             Ok(())
         }
         pub fn join(&mut self, r: &Entry, skin: u8) -> Result<NetClient, String> {
@@ -303,7 +305,7 @@ mod browser {
                 return Err(e.into());
             }
             let mut c = NetClient::connect(&r.addr.to_string())?;
-            self.begin(r.addr, Some(r.code.clone()), skin);
+            self.begin(r.addr, Some(r.code.clone()), skin, r.playing);
             self.socket = None;
             c.join_as(r.code.clone(), if self.nickname.is_empty(){"Guest".into()}else{self.nickname.clone()}, skin, r.playing);
             Ok(c)
@@ -407,7 +409,12 @@ mod browser {
                     a.last = Instant::now();
                     if let Some(c) = c {
                         if let Some(code) = &a.code {
-                            c.join_room(code.clone(), if self.nickname.is_empty() { "Guest".into() } else { self.nickname.clone() }, a.skin)
+                            c.join_as(
+                                code.clone(),
+                                if self.nickname.is_empty() { "Guest".into() } else { self.nickname.clone() },
+                                a.skin,
+                                a.spectate,
+                            )
                         } else {
                             c.create_room(if self.nickname.is_empty() { "Host".into() } else { self.nickname.clone() }, a.skin, self.config)
                         }

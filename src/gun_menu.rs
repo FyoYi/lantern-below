@@ -466,7 +466,8 @@ struct Edit {
 }
 
 pub struct Menu {
-    pub guards:Option<crate::guard_editor::Draft>,
+    pub guards: Option<crate::guard_editor::Draft>,
+    guard_tab_active: bool,
     page: Page,
     category: usize,
     weapon: WeaponKind,
@@ -496,7 +497,9 @@ pub struct Menu {
 impl Menu {
     pub fn new(tuning: Tuning, language: Language) -> Self {
         Self {
-            page: Page::Closed,guards:None,
+            page: Page::Closed,
+            guards: None,
+            guard_tab_active: false,
             category: 0,
             weapon: WeaponKind::Carbine,
             section: Section::Ballistics,
@@ -538,7 +541,9 @@ impl Menu {
     pub fn resume_draft(&mut self) {
         self.page = Page::Developer;
     }
-    pub fn close(&mut self) {self.guards=None;
+    pub fn close(&mut self) {
+        self.guards = None;
+        self.guard_tab_active = false;
         self.choosing = None;
         self.dragged = None;
         self.drag_scroll = None;
@@ -905,9 +910,11 @@ impl Menu {
     }
 
     pub fn editing_name(&self) -> bool {
-        self.guards.as_ref().is_some_and(|d|d.renaming.is_some()) || self.edit
-            .as_ref()
-            .is_some_and(|edit| edit.field == Setting::Name)
+        (self.guard_tab_active && self.guards.as_ref().is_some_and(|d| d.renaming.is_some()))
+            || self
+                .edit
+                .as_ref()
+                .is_some_and(|edit| edit.field == Setting::Name)
     }
 
     pub fn report_saved(&mut self, saved: bool) {
@@ -938,12 +945,13 @@ impl Menu {
         target_settings: TargetSettings,
         profiles: &WeaponProfiles,
     ) -> Event {
-        if let Some(d) = &mut self.guards {
+        if self.guard_tab_active && let Some(d) = &mut self.guards {
             if d.renaming.is_none()
                 && is_mouse_button_pressed(MouseButton::Left)
                 && (TOP_TAB_WEAPONS.contains(pointer) || TOP_TAB_BALANCE.contains(pointer))
             {
-                self.guards = None;
+                // Keep self.guards draft alive when switching top tabs so unsaved edits aren't lost!
+                self.guard_tab_active = false;
                 if TOP_TAB_WEAPONS.contains(pointer) {
                     self.category = 0;
                     self.weapon = CATEGORIES[0].2[0];
@@ -958,16 +966,26 @@ impl Menu {
                 self.clamp_scrolls();
                 return Event::Changed;
             }
-            return d.update(pointer);
+            let ev = d.update(pointer);
+            if matches!(ev, Event::CloseGuards) {
+                self.close();
+                return Event::Changed;
+            }
+            return ev;
         }
         if self.developer()
             && !self.from_console
             && is_mouse_button_pressed(MouseButton::Left)
         {
             if crate::guard_editor::TAB.contains(pointer) {
-                let mut draft = crate::guard_editor::Draft::new();
-                draft.names = profiles.clone();
-                self.guards = Some(draft);
+                if self.guards.is_none() {
+                    let mut draft = crate::guard_editor::Draft::new();
+                    draft.names = profiles.clone();
+                    self.guards = Some(draft);
+                } else if let Some(d) = &mut self.guards {
+                    d.names = profiles.clone();
+                }
+                self.guard_tab_active = true;
                 return Event::Changed;
             }
             if TOP_TAB_WEAPONS.contains(pointer) {
@@ -1703,7 +1721,7 @@ impl Menu {
             return;
         }
 
-        if let Some(d) = &self.guards {
+        if self.guard_tab_active && let Some(d) = &self.guards {
             d.draw(pointer, self.language);
             return;
         }

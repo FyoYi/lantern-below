@@ -141,8 +141,13 @@ impl DeploymentsState {
                     MatchMode::LootDeathmatch => language.text("LOOT", "空投"),
                     MatchMode::LoadoutDeathmatch => language.text("TDM", "团竞"),
                 };
+                let stamp_shown = if stamp == "内置预设" {
+                    language.text("Built-in", "内置预设")
+                } else {
+                    stamp.as_str()
+                };
                 let head_info = format!(
-                    "{fighters_n}{} · {mode_text} · {} · {stamp}",
+                    "{fighters_n}{} · {mode_text} · {} · {stamp_shown}",
                     language.text("P", "人"),
                     crate::editor::board::tier_label(setup.board.side())
                 );
@@ -231,7 +236,7 @@ impl DeploymentsState {
 
         if let Some((msg, until)) = &self.notice {
             if get_time() < *until {
-                label(msg, panel.x + 14.0, panel.bottom() - 26.0, 1.0, ACCENT_GOLD);
+                label(msg, panel.x + 12.0, panel.bottom() - 22.0, 0.68, ACCENT_GOLD);
             } else {
                 self.notice = None;
             }
@@ -241,10 +246,10 @@ impl DeploymentsState {
                     "Saves map seed, walls, spawns, fighters & deathmatch rules.",
                     "包含地形、掩体、角色武器配置及团竞规则。",
                 ),
-                panel.x + 14.0,
-                panel.bottom() - 26.0,
-                1.0,
-                TEXT_SECONDARY,
+                panel.x + 12.0,
+                panel.bottom() - 22.0,
+                0.60,
+                TEXT_MUTED,
             );
         }
 
@@ -344,10 +349,16 @@ impl CodexState {
         let all = WeaponKind::ALL;
         let visible = 8usize;
         let list_rect = Rect::new(panel.x + 8., panel.y + 17., 124., 199.);
+        let list_click = ui.click && !ui.esc && list_rect.contains(ui.pointer);
+        let list_pointer = if list_rect.contains(ui.pointer) {
+            ui.pointer
+        } else {
+            pointer
+        };
         draw_flat_panel(list_rect, SURFACE_0, BORDER_SUBTLE);
 
         let max_scroll = all.len().saturating_sub(visible);
-        if list_rect.contains(pointer) {
+        if list_rect.contains(list_pointer) {
             let wheel = mouse_wheel().1;
             if wheel > 0.0 && self.scroll > 0 {
                 self.scroll -= 1;
@@ -365,7 +376,7 @@ impl CodexState {
             let btn = Rect::new(
                 list_rect.x + 4.0,
                 list_rect.y + 4.0 + row as f32 * 24.,
-                list_rect.w - 18.,
+                list_rect.w - 15.,
                 22.,
             );
             let (hit, bsfx) = rpg_button(
@@ -377,8 +388,8 @@ impl CodexState {
                     ButtonStyle::Normal
                 },
                 self.selected == kind,
-                pointer,
-                click,
+                list_pointer,
+                list_click,
                 hover,
                 500 + idx as u64,
             );
@@ -406,9 +417,9 @@ impl CodexState {
         }
         rpg_scrollbar(
             Rect::new(
-                list_rect.right() - 11.0,
+                list_rect.right() - 8.5,
                 list_rect.y + 4.0,
-                7.0,
+                4.0,
                 list_rect.h - 8.0,
             ),
             self.scroll,
@@ -698,12 +709,39 @@ pub fn draw_and_update_stats(
         ),
     ];
 
-    let tile_top = if super::nav::full_page() { 10. } else { 18. };
-    let tile_h = if super::nav::full_page() { 82. } else { 79. };
+    let full = super::nav::full_page();
+    let mut header_sfx = None;
+    if full {
+        crate::pixel_text::label_bold_shadow(
+            language.text("CAREER STATS", "个人战绩"),
+            panel.x + 10.0,
+            panel.y + 4.0,
+            0.92,
+            ACCENT_GOLD,
+        );
+        let top_back_r = Rect::new(panel.right() - 82.0, panel.y + 2.0, 72.0, 17.0);
+        let (hb, hbs) = rpg_button(
+            top_back_r,
+            language.text("< Lobby", "< 返回大厅"),
+            ButtonStyle::Ghost,
+            false,
+            pointer,
+            click,
+            hover,
+            612,
+        );
+        if hb {
+            return (None, Some(UiSfx::Cancel), true);
+        }
+        header_sfx = hbs;
+    }
+    let tile_top = if full { 24. } else { 18. };
+    let tile_h = if full { 78. } else { 79. };
+    let card_w = (panel.w - 44.) / 4.;
     for (idx, (caption, value, color)) in entries.into_iter().enumerate() {
         let col = idx % 4;
         let row = idx / 4;
-        let w = (panel.w - 44.) / 4.;
+        let w = card_w;
         let tile = Rect::new(
             panel.x + 10. + col as f32 * (w + 8.),
             panel.y + tile_top + row as f32 * (tile_h + 8.),
@@ -728,7 +766,7 @@ pub fn draw_and_update_stats(
         );
     }
 
-    let reset_r = Rect::new(panel.x + 14.0, panel.bottom() - 32.0, 130.0, 20.0);
+    let reset_r = Rect::new(panel.x + 10.0, panel.bottom() - 32.0, card_w, 20.0);
     let back_r = Rect::new(panel.right() - 102.0, panel.bottom() - 32.0, 88.0, 20.0);
     let (rst_hit, s0) = rpg_button(
         reset_r,
@@ -740,8 +778,8 @@ pub fn draw_and_update_stats(
         hover,
         610,
     );
-    let (back_hit, s1) = if super::nav::full_page() {
-        (false, None)
+    let (back_hit, s1) = if full {
+        (false, header_sfx)
     } else {
         rpg_button(
             back_r,
@@ -779,8 +817,8 @@ fn guide_notes(lang: Language) -> [(&'static str, &'static str); 5] {
         (
             lang.text("STEALTH, WATER & MEDS", "草丛隐蔽、潜水与药品机制"),
             lang.text(
-                "Stay still 2s in grass to conceal; hold C in deep water to dive (watch O2).\n5 Bandage / 6 First Aid cap at 70% HP; 7 Energy Drink stacks PUBG boost to 100%.",
-                "高草丛静止 2 秒隐蔽；深水按住 C 潜入水底避弹（注意氧气，仅可用副武器）。\n5 绷带 / 6 急救包最高补至 70% 血；7 能量饮料叠加四段能量条回满血并加速。",
+                "Stay still 2s in grass to conceal; hold C in deep water to dive (watch O2).\nH Smart Heal (auto-pick med/boost); 5/6 cap at 70% HP, 7 boosts to 100%.",
+                "高草丛静止 2 秒隐蔽；深水按住 C 潜入水底避弹（注意氧气，仅可用副武器）。\nH — 智能用药（自动选最优药品/能量）；5/6 最高至 70% 血，7 能量回满并加速。",
             ),
         ),
         (
@@ -844,9 +882,10 @@ impl GuideState {
 
         let mut sfx = None;
         let tab_w = ((panel.w - 34.0) * 0.5).floor();
+        let tab_y = if full { panel.y + 12.0 } else { panel.y + 21.0 };
         let tabs = [
-            Rect::new(panel.x + 14.0, panel.y + 12.0, tab_w, 17.0),
-            Rect::new(panel.x + 20.0 + tab_w, panel.y + 12.0, tab_w, 17.0),
+            Rect::new(panel.x + 14.0, tab_y, tab_w, 17.0),
+            Rect::new(panel.x + 20.0 + tab_w, tab_y, tab_w, 17.0),
         ];
         let tab_labels = [
             lang.text("KEYBINDINGS", "当前按键表"),
@@ -858,10 +897,11 @@ impl GuideState {
             self.tab = t;
         }
 
-        let body_bottom_pad = if full { 42.0 } else { 68.0 };
+        let body_y = if full { panel.y + 34.0 } else { panel.y + 43.0 };
+        let body_bottom_pad = if full { 42.0 } else { 77.0 };
         let body = Rect::new(
             panel.x + 14.0,
-            panel.y + 34.0,
+            body_y,
             panel.w - 28.0,
             panel.h - body_bottom_pad,
         );
@@ -884,8 +924,8 @@ impl GuideState {
                 label(key, cell.right() - kw - 5.0, cell.y + 2.0, 0.88, ACCENT_GOLD);
             }
             let hint = lang.text(
-                "ESC: Pause · TAB: Bag/Loot · 5/6/7: Meds · C: Dive · F: Door/Loot · LMB/RMB: Throw/Pin",
-                "ESC：暂停 · TAB：背包/开箱 · 5/6/7：快捷用药 · C：潜水 · F：开门/拾取",
+                "H — Smart Heal (Auto-pick med/boost) · 5/6/7: Meds · TAB: Bag/Loot · C: Dive · F: Door/Loot",
+                "H — 智能用药（自动选最优药品/能量） · 5/6/7：快捷用药 · TAB：背包 · C：潜水 · F：开门",
             );
             let hs = ((body.w - 16.0) / width(hint, 1.0).max(1.0)).min(0.84);
             label(hint, body.x + 8.0, body.bottom() - 12.0, hs, ACCENT_GOLD);
@@ -927,7 +967,7 @@ impl GuideState {
         } else {
             rpg_button(
                 back_r,
-                lang.text("RETURN TO GAME", "返回游戏"),
+                lang.text("Back", "返回"),
                 ButtonStyle::Normal,
                 false,
                 pointer,
@@ -971,8 +1011,8 @@ fn ui_font_covers_guide_and_menu_glyphs() {
         assert_text(lang.text("Stats", "战绩"));
         assert_text(lang.text("Balance & Guards", "参数与布防"));
         assert_text(lang.text(
-            "ESC: Pause · TAB: Bag/Loot · 5/6/7: Meds · C: Dive · F: Door/Loot · LMB/RMB: Throw/Pin",
-            "ESC：暂停 · TAB：背包/开箱 · 5/6/7：快捷用药 · C：潜水 · F：开门/拾取",
+            "H — Smart Heal (Auto-pick med/boost) · 5/6/7: Meds · TAB: Bag/Loot · C: Dive · F: Door/Loot",
+            "H — 智能用药（自动选最优药品/能量） · 5/6/7：快捷用药 · TAB：背包 · C：潜水 · F：开门",
         ));
         for (title, body) in guide_notes(lang) {
             assert_text(title);

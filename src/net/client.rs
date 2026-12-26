@@ -345,7 +345,12 @@ impl NetClient {
                             self.ping_ms = rtt.min(9999) as u16;
                         }
                         ServerPacket::RoomList(_) => continue,
-                        ServerPacket::Error(msg) => {if msg=="已被房主移出房间"{self.lobby=None;}
+                        ServerPacket::Error(msg) => {
+                            if msg == "已被房主移出房间" {
+                                self.lobby = None;
+                                self.download = crate::transfer::Download::default();
+                                self.profile_started = None;
+                            }
                             if self.entering.take().is_some() {
                                 self.browser.refresh_after_change();
                             }

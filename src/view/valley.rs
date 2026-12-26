@@ -60,24 +60,39 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                 r(u + 2., v, 9., 2., if path { 0xa7bbc0 } else { 0xdce6df });
             }
             // Subtle pixel-dither drift transitions wherever snow meets non-snow terrain.
-            let is_snow = |dx: i32, dy: i32| {
+            let is_natural_green = |dx: i32, dy: i32| {
                 let (nx, ny) = (p.x + dx, p.y + dy);
                 if nx < 0 || ny < 0 || nx >= side as i32 || ny >= side as i32 {
-                    return true;
+                    return false;
                 }
-                matches!(material(side, nx, ny), b'S' | b'P')
+                let m = material(side, nx, ny);
+                if !matches!(m, b'g' | b'u' | b'm' | b's' | b'r' | b'p') {
+                    return false;
+                }
+                // Obstacles seated on snow terrain never trigger a green grass skirt.
+                true
             };
-            let is_water = |dx: i32, dy: i32| {
+            let is_path_neighbor = |dx: i32, dy: i32| {
                 let (nx, ny) = (p.x + dx, p.y + dy);
                 nx >= 0
                     && ny >= 0
                     && nx < side as i32
                     && ny < side as i32
-                    && matches!(material(side, nx, ny), b'W' | b'~' | b'D')
+                    && material(side, nx, ny) == b'P'
+            };
+            let is_snow_neighbor = |dx: i32, dy: i32| {
+                let (nx, ny) = (p.x + dx, p.y + dy);
+                nx >= 0
+                    && ny >= 0
+                    && nx < side as i32
+                    && ny < side as i32
+                    && material(side, nx, ny) == b'S'
             };
             let frost_mid = 0x94aca9;
             let grass_edge = 0x627c5e;
-            if !is_snow(0, -1) && !is_water(0, -1) {
+            let drift_a = 0xa3bcc4;
+            let drift_b = 0x9bb2bc;
+            if is_natural_green(0, -1) {
                 for i in (0..32).step_by(2) {
                     let h = ((p.x * 7 + i * 3).rem_euclid(5)) as f32;
                     if h > 0. {
@@ -88,7 +103,7 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                     }
                 }
             }
-            if !is_snow(0, 1) && !is_water(0, 1) {
+            if is_natural_green(0, 1) {
                 for i in (0..32).step_by(2) {
                     let h = ((p.x * 11 + i * 5).rem_euclid(5)) as f32;
                     if h > 0. {
@@ -99,7 +114,7 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                     }
                 }
             }
-            if !is_snow(-1, 0) && !is_water(-1, 0) {
+            if is_natural_green(-1, 0) {
                 for i in (0..32).step_by(2) {
                     let w = ((p.y * 7 + i * 3).rem_euclid(5)) as f32;
                     if w > 0. {
@@ -110,7 +125,7 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                     }
                 }
             }
-            if !is_snow(1, 0) && !is_water(1, 0) {
+            if is_natural_green(1, 0) {
                 for i in (0..32).step_by(2) {
                     let w = ((p.y * 11 + i * 5).rem_euclid(5)) as f32;
                     if w > 0. {
@@ -118,6 +133,46 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                         if w >= 2. && (i + p.y) % 4 == 0 {
                             r(30. - w, i as f32, 2., 2., frost_mid);
                         }
+                    }
+                }
+            }
+            // Broken snow scatter where snow (S) meets gray stone snow-path (P).
+            let path_edge = |dx: i32, dy: i32| {
+                if path { is_snow_neighbor(dx, dy) } else { is_path_neighbor(dx, dy) }
+            };
+            if path_edge(0, -1) {
+                for i in (0..32).step_by(2) {
+                    let h = 2. + ((p.x * 5 + i * 7).rem_euclid(3)) as f32;
+                    if (p.x * 3 + i).rem_euclid(4) != 0 {
+                        let c = if (i + p.x) % 4 == 0 { drift_a } else { drift_b };
+                        r(i as f32, 0., 2., h, c);
+                    }
+                }
+            }
+            if path_edge(0, 1) {
+                for i in (0..32).step_by(2) {
+                    let h = 2. + ((p.x * 9 + i * 3).rem_euclid(3)) as f32;
+                    if (p.x * 5 + i).rem_euclid(4) != 0 {
+                        let c = if (i + p.x) % 4 == 0 { drift_a } else { drift_b };
+                        r(i as f32, 32. - h, 2., h, c);
+                    }
+                }
+            }
+            if path_edge(-1, 0) {
+                for i in (0..32).step_by(2) {
+                    let w = 2. + ((p.y * 5 + i * 7).rem_euclid(3)) as f32;
+                    if (p.y * 3 + i).rem_euclid(4) != 0 {
+                        let c = if (i + p.y) % 4 == 0 { drift_a } else { drift_b };
+                        r(0., i as f32, w, 2., c);
+                    }
+                }
+            }
+            if path_edge(1, 0) {
+                for i in (0..32).step_by(2) {
+                    let w = 2. + ((p.y * 9 + i * 3).rem_euclid(3)) as f32;
+                    if (p.y * 5 + i).rem_euclid(4) != 0 {
+                        let c = if (i + p.y) % 4 == 0 { drift_a } else { drift_b };
+                        r(32. - w, i as f32, w, 2., c);
                     }
                 }
             }

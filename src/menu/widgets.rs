@@ -104,65 +104,75 @@ pub enum MicroIcon {
     Dot,
 }
 
-/// Crisp integer-snapped pixel micro-icons replacing crude ASCII `v / ^ / < / > / x` glyphs.
+/// Crisp 2px connected pixel micro-icons replacing crude scattered 1px dots & ASCII `< >`.
 pub fn draw_micro_icon(icon: MicroIcon, center: Vec2, color: Color) {
     let bits: &[&str] = match icon {
         MicroIcon::ChevronDown => &[
-            "X   X",
-            " X X ",
-            "  X  ",
+            "XX   XX",
+            " XX XX ",
+            "  XXX  ",
+            "   X   ",
         ],
         MicroIcon::ChevronUp => &[
-            "  X  ",
-            " X X ",
-            "X   X",
+            "   X   ",
+            "  XXX  ",
+            " XX XX ",
+            "XX   XX",
         ],
         MicroIcon::ChevronLeft => &[
-            "  X",
-            " X ",
-            "X  ",
-            " X ",
-            "  X",
+            "   XX",
+            "  XX ",
+            " XX  ",
+            "XX   ",
+            " XX  ",
+            "  XX ",
+            "   XX",
         ],
         MicroIcon::ChevronRight => &[
-            "X  ",
-            " X ",
-            "  X",
-            " X ",
-            "X  ",
+            "XX   ",
+            " XX  ",
+            "  XX ",
+            "   XX",
+            "  XX ",
+            " XX  ",
+            "XX   ",
         ],
         MicroIcon::Close => &[
-            "X   X",
-            " X X ",
-            "  X  ",
-            " X X ",
-            "X   X",
+            "XX   XX",
+            " XX XX ",
+            "  XXX  ",
+            "  XXX  ",
+            " XX XX ",
+            "XX   XX",
         ],
         MicroIcon::Check => &[
-            "    X",
-            "   X ",
-            "X X  ",
-            " X   ",
+            "     XX",
+            "    XX ",
+            "XX XX  ",
+            " XXX   ",
+            "  X    ",
         ],
         MicroIcon::Wrench => &[
-            "   XX ",
-            "  XXX ",
-            "  XX  ",
-            " XX   ",
-            "XX    ",
-            "XX    ",
+            "   XXX ",
+            "  XX XX",
+            "  XXXX ",
+            " XX    ",
+            "XX     ",
+            "XX     ",
         ],
         MicroIcon::Refresh => &[
-            " XXX ",
-            "X   X",
-            "X  XX",
-            "X    ",
-            " XXX ",
+            " XXXX ",
+            "XX  XX",
+            "X   XX",
+            "X     ",
+            "XX  XX",
+            " XXXX ",
         ],
         MicroIcon::Dot => &[
-            "XXX",
-            "XXX",
-            "XXX",
+            " XX ",
+            "XXXX",
+            "XXXX",
+            " XX ",
         ],
     };
     let h = bits.len() as f32;
@@ -426,20 +436,22 @@ pub fn draw_rpg_panel(bounds: Rect, open_t: f32, title: Option<&str>) -> Rect {
     );
 
     draw_flat_panel(r, with_alpha(SURFACE_1, alpha), with_alpha(BORDER_SUBTLE, alpha));
-    // Crisp 1px top accent hairline.
-    draw_rectangle(
-        r.x + 1.0,
-        r.y,
-        (r.w - 2.0).max(0.0),
-        1.0,
-        with_alpha(BORDER_ACTIVE, 0.80 * alpha),
-    );
+    // Only draw top accent hairline when there is no header bar (eliminates 1px corner nubs).
+    if title.is_none() {
+        draw_rectangle(
+            r.x + 1.0,
+            r.y + 1.0,
+            (r.w - 2.0).max(0.0),
+            1.0,
+            with_alpha(BORDER_ACTIVE, 0.72 * alpha),
+        );
+    }
 
     if let Some(title) = title
         && ease > 0.45
     {
-        // Integrated flat 14px top header strip (zero protruding external pill).
-        let hdr = Rect::new(r.x + 1.0, r.y + 1.0, (r.w - 2.0).max(0.0), 14.0);
+        // Integrated flat 15px top header strip (zero protruding external pill).
+        let hdr = Rect::new(r.x + 1.0, r.y + 1.0, (r.w - 2.0).max(0.0), 15.0);
         draw_rectangle(hdr.x, hdr.y, hdr.w, hdr.h, with_alpha(SURFACE_2, alpha));
         draw_rectangle(
             hdr.x,
@@ -455,11 +467,11 @@ pub fn draw_rpg_panel(bounds: Rect, open_t: f32, title: Option<&str>) -> Rect {
             hdr.h,
             with_alpha(ACCENT_GOLD, alpha),
         );
-        let scale = 0.82;
-        let fit = ((hdr.w - 16.0).max(8.0) / width(title, 1.0).max(1.0)).min(scale);
-        let sw = width(title, fit);
-        let sh = height(title, fit);
-        label(
+        let scale = 0.78;
+        let fit = ((hdr.w - 16.0).max(8.0) / crate::pixel_text::width_bold(title, 1.0).max(1.0)).min(scale);
+        let sw = crate::pixel_text::width_bold(title, fit);
+        let sh = crate::pixel_text::height_bold(title, fit);
+        crate::pixel_text::label_bold(
             title,
             (hdr.x + (hdr.w - sw) * 0.5).round(),
             (hdr.y + (hdr.h - sh) * 0.5).round(),
@@ -622,8 +634,17 @@ pub fn rpg_button(
         }
     };
 
-    let tw = width(text, 1.0).max(1.0);
-    let th = height(text, 1.0).max(1.0);
+    let use_bold = matches!(style, ButtonStyle::Hero | ButtonStyle::Primary) || selected;
+    let tw = if use_bold {
+        crate::pixel_text::width_bold(text, 1.0).max(1.0)
+    } else {
+        width(text, 1.0).max(1.0)
+    };
+    let th = if use_bold {
+        crate::pixel_text::height_bold(text, 1.0).max(1.0)
+    } else {
+        height(text, 1.0).max(1.0)
+    };
     let pad_l = if selected && matches!(style, ButtonStyle::Primary | ButtonStyle::Normal) {
         6.0
     } else {
@@ -631,15 +652,34 @@ pub fn rpg_button(
     };
     let pad_r = 4.0;
     let avail_w = (draw_rect.w - pad_l - pad_r).max(6.0);
+    let max_scale = if draw_rect.h <= 19.0 {
+        0.72
+    } else if matches!(style, ButtonStyle::Hero) {
+        0.92
+    } else {
+        0.84
+    };
     let scale = (avail_w / tw)
         .min((draw_rect.h - 4.0).max(6.0) / th)
-        .min(1.0);
-    let sw = width(text, scale);
-    let sh = height(text, scale);
+        .min(max_scale);
+    let sw = if use_bold {
+        crate::pixel_text::width_bold(text, scale)
+    } else {
+        width(text, scale)
+    };
+    let sh = if use_bold {
+        crate::pixel_text::height_bold(text, scale)
+    } else {
+        height(text, scale)
+    };
     let tx = (draw_rect.x + pad_l + (avail_w - sw) * 0.5).round();
     let ty = (draw_rect.y + (draw_rect.h - sh) * 0.5).round();
-    if matches!(style, ButtonStyle::Hero | ButtonStyle::Disabled) {
+    if matches!(style, ButtonStyle::Hero) {
+        crate::pixel_text::label_bold(text, tx, ty, scale, text_color);
+    } else if matches!(style, ButtonStyle::Disabled) {
         label(text, tx, ty, scale, text_color);
+    } else if use_bold {
+        crate::pixel_text::label_bold_shadow(text, tx, ty, scale, text_color);
     } else {
         label_shadow(text, tx, ty, scale, text_color);
     }
@@ -897,7 +937,12 @@ pub fn rpg_cycle(
     let mid_r = Rect::new(ctrl_x + 20.0, bounds.y + 1.0, ctrl_w - 40.0, bounds.h - 2.0);
     let right_r = Rect::new(bounds.right() - 18.0, bounds.y + 1.0, 18.0, bounds.h - 2.0);
 
-    let (dec, sfx_l) = rpg_button(left_r, "<", ButtonStyle::Normal, false, pointer, click, hover, id);
+    let (dec, sfx_l) = rpg_button(left_r, "", ButtonStyle::Normal, false, pointer, click, hover, id);
+    draw_micro_icon(
+        MicroIcon::ChevronLeft,
+        left_r.center(),
+        if left_r.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY },
+    );
     let (inc_mid, sfx_m) = rpg_button(
         mid_r,
         value_text,
@@ -910,13 +955,18 @@ pub fn rpg_cycle(
     );
     let (inc_r, sfx_r) = rpg_button(
         right_r,
-        ">",
+        "",
         ButtonStyle::Normal,
         false,
         pointer,
         click,
         hover,
         id + 2,
+    );
+    draw_micro_icon(
+        MicroIcon::ChevronRight,
+        right_r.center(),
+        if right_r.contains(pointer) { ACCENT_GOLD } else { TEXT_PRIMARY },
     );
 
     let delta = if dec {
@@ -934,10 +984,11 @@ pub fn rpg_scrollbar(track: Rect, scroll: usize, visible: usize, total: usize) {
     if total <= visible || total == 0 {
         return;
     }
+    let w = 4.0;
     let tr = Rect::new(
-        track.x.round(),
+        (track.x + (track.w - w).max(0.0) * 0.5).round(),
         track.y.round(),
-        track.w.round().max(3.0),
+        w,
         track.h.round(),
     );
     draw_flat_panel(tr, SURFACE_0, BORDER_SUBTLE);

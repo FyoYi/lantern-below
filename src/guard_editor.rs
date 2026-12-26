@@ -40,6 +40,9 @@ pub struct Draft {
     pub notice: &'static str,
     confirm_clear: bool,
     confirm_delete: Option<usize>,
+    confirm_example_until: Option<f64>,
+    confirm_discard_until: Option<f64>,
+    confirm_exit_until: Option<f64>,
 }
 impl Draft {
     pub fn new() -> Self {
@@ -63,6 +66,9 @@ impl Draft {
             notice: "",
             confirm_clear: false,
             confirm_delete: None,
+            confirm_example_until: None,
+            confirm_discard_until: None,
+            confirm_exit_until: None,
         }
     }
     pub fn focus(&mut self) {
@@ -82,13 +88,38 @@ impl Draft {
         let a = self.posts.get(self.group);
         let tr = |e, z| lang.text(e, z);
         let mut buttons = vec![(Rect::new(-20., 0., 0., 0.), String::new()); 21];
+        let now = get_time();
+        let ex_confirming = self.confirm_example_until.is_some_and(|u| now < u);
+        let disc_confirming = self.confirm_discard_until.is_some_and(|u| now < u);
         for (k, x, y, w, h, t) in [
             (0, 8., 25., 64., 15., tr("+ Post", "+ 驻地")),
             (1, 75., 25., 64., 15., tr("+ Path", "+ 路线")),
-            (16, 142., 25., 79., 15., tr("Example", "随机示例")),
+            (
+                16,
+                142.,
+                25.,
+                79.,
+                15.,
+                if ex_confirming {
+                    tr("Confirm?", "确认随机?")
+                } else {
+                    tr("Example", "随机示例")
+                },
+            ),
             (3, 416., 242., 50., 15., tr("Reset", "复位视图")),
             (18, 8., 244., 79., 21., tr("Save", "保存生效")),
-            (19, 90., 244., 64., 21., tr("Discard", "放弃修改")),
+            (
+                19,
+                90.,
+                244.,
+                64.,
+                21.,
+                if disc_confirming {
+                    tr("Confirm?", "确认放弃?")
+                } else {
+                    tr("Discard", "放弃修改")
+                },
+            ),
             (17, 157., 244., 64., 21., tr("Clear", "清空守卫")),
             (20, 414., 3., 56., 18., tr("Back", "返回")),
         ] {
@@ -334,7 +365,16 @@ impl Draft {
             }
         }
         if esc {
-            return Event::CloseGuards;
+            let now = get_time();
+            if self.posts == crate::profile::local()
+                || self.confirm_exit_until.is_some_and(|u| now < u)
+            {
+                self.confirm_exit_until = None;
+                return Event::CloseGuards;
+            }
+            self.confirm_exit_until = Some(now + 2.5);
+            self.notice = "再按一次确认放弃未保存布防";
+            return Event::None;
         }
         if !is_mouse_button_down(MouseButton::Left) {
             self.drag = None;
@@ -430,13 +470,25 @@ impl Draft {
                 16 => {
                     self.confirm_clear = false;
                     self.confirm_delete = None;
-                    self.posts = guards::defaults(board, crate::editor::combat::survival::seed());
-                    self.group = 0;
-                    self.scroll = 0;
-                    self.member = 0;
+                    self.confirm_discard_until = None;
+                    self.confirm_exit_until = None;
+                    let now = get_time();
+                    if self.confirm_example_until.is_some_and(|u| now < u) {
+                        self.confirm_example_until = None;
+                        self.posts = guards::defaults(board, crate::editor::combat::survival::seed());
+                        self.group = 0;
+                        self.scroll = 0;
+                        self.member = 0;
+                    } else {
+                        self.confirm_example_until = Some(now + 2.5);
+                        self.notice = "再点一次「随机示例」确认覆盖";
+                    }
                 }
                 17 => {
                     self.confirm_delete = None;
+                    self.confirm_example_until = None;
+                    self.confirm_discard_until = None;
+                    self.confirm_exit_until = None;
                     if self.posts.is_empty() {
                         self.confirm_clear = false;
                     } else if self.confirm_clear {
@@ -453,6 +505,9 @@ impl Draft {
                 18 => {
                     self.confirm_clear = false;
                     self.confirm_delete = None;
+                    self.confirm_example_until = None;
+                    self.confirm_discard_until = None;
+                    self.confirm_exit_until = None;
                     if guards::valid_plan(&self.posts) {
                         return Event::Guards(self.posts.clone());
                     } else {
@@ -460,12 +515,33 @@ impl Draft {
                     }
                 }
                 19 => {
-                    self.posts = crate::profile::local();
-                    self.group = 0;
-                    self.scroll = 0;
-                    self.member = 0;
+                    self.confirm_clear = false;
+                    self.confirm_delete = None;
+                    self.confirm_example_until = None;
+                    self.confirm_exit_until = None;
+                    let now = get_time();
+                    if self.confirm_discard_until.is_some_and(|u| now < u) {
+                        self.confirm_discard_until = None;
+                        self.posts = crate::profile::local();
+                        self.group = 0;
+                        self.scroll = 0;
+                        self.member = 0;
+                    } else {
+                        self.confirm_discard_until = Some(now + 2.5);
+                        self.notice = "再点一次「放弃修改」确认还原";
+                    }
                 }
-                20 => return Event::CloseGuards,
+                20 => {
+                    let now = get_time();
+                    if self.posts == crate::profile::local()
+                        || self.confirm_exit_until.is_some_and(|u| now < u)
+                    {
+                        self.confirm_exit_until = None;
+                        return Event::CloseGuards;
+                    }
+                    self.confirm_exit_until = Some(now + 2.5);
+                    self.notice = "再按一次确认放弃未保存布防";
+                }
                 _ => {
                     if let Some(q) = self.posts.get_mut(self.group) {
                         let j = self.member;
@@ -700,8 +776,21 @@ impl Draft {
             let pressed = hot && is_mouse_button_down(MouseButton::Left);
             let is_clear = k == 17;
             let is_save = k == 18;
+            let is_confirming_ex =
+                k == 16 && self.confirm_example_until.is_some_and(|u| get_time() < u);
+            let is_confirming_disc =
+                k == 19 && self.confirm_discard_until.is_some_and(|u| get_time() < u);
             let c = match k {
-                0 | 1 | 15 => ACCENT_GOLD,
+                0 | 1 => {
+                    if hot {
+                        ACCENT_GOLD
+                    } else {
+                        TEXT_PRIMARY
+                    }
+                }
+                15 => ACCENT_GOLD,
+                16 if is_confirming_ex => ACCENT_GOLD,
+                19 if is_confirming_disc => ACCENT_GOLD,
                 17 => {
                     if hot || self.confirm_clear {
                         TEXT_PRIMARY
@@ -745,10 +834,16 @@ impl Draft {
                 } else {
                     SURFACE_2
                 };
-                let border = if hot {
-                    BORDER_ACTIVE
+                let border = if is_confirming_ex || is_confirming_disc {
+                    ACCENT_GOLD
                 } else if matches!(k, 0 | 1) {
-                    with_alpha(ACCENT_GOLD, 0.65)
+                    if hot {
+                        ACCENT_GOLD
+                    } else {
+                        BORDER_SUBTLE
+                    }
+                } else if hot {
+                    BORDER_ACTIVE
                 } else {
                     BORDER_SUBTLE
                 };
@@ -895,7 +990,13 @@ impl Draft {
                     BORDER_SUBTLE
                 },
             );
-            draw_rectangle(r.x, r.y, 2., r.h, accent);
+            draw_rectangle(
+                r.x + 1.,
+                r.y + 2.,
+                2.,
+                r.h - 4.,
+                if is_sel { ACCENT_GOLD } else { accent },
+            );
             let name = format!(
                 "{:02}    {}   {}",
                 k + 1,
@@ -1004,43 +1105,6 @@ impl Draft {
         let project = |x: f32, y: f32| {
             MAP.point() + ((vec2(x, y) + 0.5) / 384. - self.origin) * MAP.w * self.zoom
         };
-        for (index, (x, y, t)) in delta::TOWNS.into_iter().enumerate() {
-            let text = lang.text(
-                [
-                    "Pine", "Mill", "Port", "Clay", "Fields", "Beacon", "Salt", "Quarry", "Reeds",
-                    "South",
-                ][index],
-                t,
-            );
-            let a = project(x as f32, y as f32);
-            if !MAP.contains(a) {
-                continue;
-            }
-            let w = width(text, 0.56) + 4.;
-            for dy in [-15., 6., -28., 20.] {
-                let r = Rect::new(
-                    (a.x - w / 2.).clamp(MAP.x, MAP.right() - w),
-                    a.y + dy,
-                    w,
-                    10.,
-                );
-                if r.y < MAP.y || r.bottom() > MAP.bottom() {
-                    continue;
-                }
-                let blocked = Rect::new(r.x - 9., r.y - 4., r.w + 13., r.h + 13.);
-                if self
-                    .posts
-                    .iter()
-                    .flat_map(|q| &q.points)
-                    .any(|v| blocked.contains(project(v[0] as f32, v[1] as f32)))
-                {
-                    continue;
-                }
-                draw_rectangle(r.x, r.y, w, 10., with_alpha(SURFACE_0, 0.85));
-                label_shadow(text, r.x + 2., r.y + 1., 0.56, TEXT_PRIMARY);
-                break;
-            }
-        }
         for (i, q) in self.posts.iter().enumerate() {
             let selected = self.group == i;
             let col = if selected && (q.points.len() < 2 || !q.valid(&delta::map().board)) {
@@ -1134,6 +1198,44 @@ impl Draft {
                 }
             }
         }
+        // Draw all 10 landmark name capsules above polygons, outlines & patrol lines.
+        for (index, (x, y, t)) in delta::TOWNS.into_iter().enumerate() {
+            let text = lang.text(
+                [
+                    "Pine", "Mill", "Port", "Clay", "Fields", "Beacon", "Salt", "Quarry", "Reeds",
+                    "South",
+                ][index],
+                t,
+            );
+            let a = project(x as f32, y as f32);
+            if !MAP.contains(a) {
+                continue;
+            }
+            let w = width(text, 0.56) + 4.;
+            for dy in [-15., 6., -28., 20.] {
+                let r = Rect::new(
+                    (a.x - w / 2.).clamp(MAP.x, MAP.right() - w),
+                    a.y + dy,
+                    w,
+                    10.,
+                );
+                if r.y < MAP.y || r.bottom() > MAP.bottom() {
+                    continue;
+                }
+                let blocked = Rect::new(r.x - 9., r.y - 4., r.w + 13., r.h + 13.);
+                if self
+                    .posts
+                    .iter()
+                    .flat_map(|q| &q.points)
+                    .any(|v| blocked.contains(project(v[0] as f32, v[1] as f32)))
+                {
+                    continue;
+                }
+                draw_rectangle(r.x, r.y, w, 10., with_alpha(SURFACE_0, 0.85));
+                label_shadow(text, r.x + 2., r.y + 1., 0.56, TEXT_PRIMARY);
+                break;
+            }
+        }
         draw_flat_panel(
             Rect::new(235., 241., 180., 17.),
             with_alpha(SURFACE_0, 0.92),
@@ -1190,6 +1292,15 @@ impl Draft {
             "再点一次「清空守卫」确认清空" => {
                 tr("Click Clear again to remove all", "再点一次「清空守卫」确认清空").into()
             }
+            "再点一次「随机示例」确认覆盖" => {
+                tr("Click Example again to replace", "再点一次「随机示例」确认覆盖").into()
+            }
+            "再点一次「放弃修改」确认还原" => {
+                tr("Click Discard again to revert", "再点一次「放弃修改」确认还原").into()
+            }
+            "再按一次确认放弃未保存布防" => {
+                tr("Confirm discard?", "再按一次确认放弃未保存布防").into()
+            }
             "检查自交、可行走格和路线连通性" => {
                 tr("Invalid group. Check points", "存在无效组，请检查各组落点").into()
             }
@@ -1201,7 +1312,11 @@ impl Draft {
             let warn = issue.is_none()
                 && matches!(
                     self.notice,
-                    "再点一次 × 确认删除该守卫组" | "再点一次「清空守卫」确认清空"
+                    "再点一次 × 确认删除该守卫组"
+                        | "再点一次「清空守卫」确认清空"
+                        | "再点一次「随机示例」确认覆盖"
+                        | "再点一次「放弃修改」确认还原"
+                        | "再按一次确认放弃未保存布防"
                 );
             let banner = Rect::new(240., 30., 222., 17.);
             let (fill, border, stripe) = if ok {

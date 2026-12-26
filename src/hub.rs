@@ -80,6 +80,7 @@ pub struct Hub {
     local_meta: Vec<LocalMeta>,
     index: usize,
     input: String,
+    local_input_focused: bool,
     password: Option<String>,
     password_purpose: PasswordPurpose,
     admin_password: Option<String>,
@@ -251,6 +252,7 @@ impl Hub {
             local_meta: vec![],
             index: 0,
             input: String::new(),
+            local_input_focused: false,
             password: None,
             password_purpose: PasswordPurpose::PublishOfficial,
             admin_password: None,
@@ -565,6 +567,8 @@ impl Hub {
         } else if self.importing.take().is_some() {
             self.input.clear();
             self.notice.clear();
+        } else if self.tab == HubTab::Local && self.local_input_focused {
+            self.local_input_focused = false;
         } else {
             self.open = false;
         }
@@ -1620,30 +1624,55 @@ impl Hub {
         let box_y = panel_rect.y + 92.0;
         text_c(self.language.text("New name for copy or rename","新名称（另存为 / 重命名）"), ix, box_y, 0.54, MUTED);
         let input_r = Rect::new(ix, box_y + 11.0, iw, 18.0);
+        if click {
+            self.local_input_focused = input_r.contains(p);
+        }
         draw_rectangle(input_r.x, input_r.y, input_r.w, input_r.h, WELL_BG);
-        draw_hairline_rect(input_r, with_alpha(GOLD, 0.65));
-        let shown = if self.input.is_empty() {
-            self.language.text("Type name...","直接键盘输入名称…").to_owned()
-        } else {
+        draw_hairline_rect(
+            input_r,
+            if self.local_input_focused {
+                ACCENT_GOLD
+            } else if input_r.contains(p) {
+                BORDER_ACTIVE
+            } else {
+                BORDER_SUBTLE
+            },
+        );
+        let shown = if self.input.is_empty() && !self.local_input_focused {
+            self.language.text("Click to type name...","点击输入名称…").to_owned()
+        } else if self.local_input_focused && (get_time() * 2.0) as u32 % 2 == 0 {
             format!("{}_", self.input)
+        } else {
+            self.input.clone()
         };
         text_c(
             &clip_text(&shown, iw - 10.0, 0.60),
             input_r.x + 5.0,
             input_r.y + 3.5,
             0.60,
-            if self.input.is_empty() { MUTED } else { IVORY },
+            if self.input.is_empty() && !self.local_input_focused { MUTED } else { IVORY },
         );
 
+        let sel_is_active = selected_meta.as_ref().is_some_and(|m| m.name == active_name);
+        let name_empty = self.input.trim().is_empty();
         let third = (iw - 8.0) / 3.0;
-        let row1_y = box_y + 34.0;
-        let row2_y = row1_y + 21.0;
-        let row3_y = row2_y + 21.0;
+        let row1_y = box_y + 32.0;
+        let row2_y = row1_y + 20.0;
+        let row3_y = row2_y + 20.0;
 
-        for (col, (act_i, lbl, style)) in [
-            (0usize, self.language.text("Use","切换启用"), ButtonStyle::Hero),
-            (1, self.language.text("Save as","另存为"), ButtonStyle::Ghost),
-            (2, self.language.text("Rename","重命名"), ButtonStyle::Ghost),
+        for (col, (act_i, lbl, style, disabled)) in [
+            (
+                0usize,
+                if sel_is_active {
+                    self.language.text("Active", "当前生效")
+                } else {
+                    self.language.text("Use", "切换启用")
+                },
+                ButtonStyle::Hero,
+                sel_is_active || selected_meta.is_none(),
+            ),
+            (1, self.language.text("Save as","另存为"), ButtonStyle::Normal, name_empty),
+            (2, self.language.text("Rename","重命名"), ButtonStyle::Normal, name_empty),
         ]
         .into_iter()
         .enumerate()
@@ -1654,7 +1683,7 @@ impl Hub {
                 Rect::new(ix + col as f32 * (third + 4.0), row1_y, third, 18.0),
                 lbl,
                 style,
-                false,
+                disabled,
             ) {
                 self.confirm = false;
                 match self.action(act_i, profile) {
@@ -1695,6 +1724,12 @@ impl Hub {
         }
 
         self.mode_button(p, Rect::new(ix + iw * 0.37, row3_y, iw * 0.63, 18.));
+        let patch_hint = self.language.text(
+            "Patch only saves changes vs defaults",
+            "仅记录相对默认参数的改动，跨版本更兼容",
+        );
+        let ph_sc = ((iw - 2.0) / text_width(patch_hint, 1.0).max(1.0)).min(0.48);
+        text_c(patch_hint, ix, row3_y + 19.5, ph_sc, TEXT_MUTED);
         if self.btn_styled(
             p,
             220,
@@ -1722,9 +1757,7 @@ impl Hub {
         draw_flat_panel(
             r,
             if hovered { SURFACE_HOVER } else { SURFACE_2 },
-            if self.patch {
-                with_alpha(ACCENT_GOLD, 0.72)
-            } else if hovered {
+            if hovered {
                 BORDER_ACTIVE
             } else {
                 BORDER_SUBTLE
@@ -2031,10 +2064,16 @@ impl Hub {
             return None;
         }
 
-        self.edit(
-            std::iter::from_fn(get_char_pressed),
-            is_key_pressed(KeyCode::Backspace),
-        );
+        if self.password.is_some()
+            || self.importing.is_some()
+            || self.tab == HubTab::Upload
+            || (self.tab == HubTab::Local && self.local_input_focused)
+        {
+            self.edit(
+                std::iter::from_fn(get_char_pressed),
+                is_key_pressed(KeyCode::Backspace),
+            );
+        }
 
         // 3. Password prompt modal (Publish Official or Unlock Admin Mode)
         if let Some(field) = &self.password {
@@ -2224,6 +2263,7 @@ impl Hub {
             if hovered && click {
                 self.tab = t;
                 self.fresh_focus = true;
+                self.local_input_focused = false;
                 self.confirm = false;
                 self.confirm_admin_delete = None;
                 if t == HubTab::Store && !self.store_loaded {
@@ -2236,10 +2276,10 @@ impl Hub {
 
         // Inline sort pills + Refresh button on the SAME row in full-page Store mode!
         if full && self.tab == HubTab::Store {
-            let mut sx = 172.0;
+            let mut sx = 168.0;
             for mode in SortMode::ALL {
                 let active = self.sort == mode;
-                let bw = 42.0;
+                let bw = 41.0;
                 let r = Rect::new(sx, hdr_y, bw, hdr_h);
                 let hovered = r.contains(p);
                 draw_flat_panel(
@@ -2251,14 +2291,15 @@ impl Hub {
                     } else {
                         SURFACE_0
                     },
-                    if active {
-                        ACCENT_GOLD
-                    } else if hovered {
+                    if hovered && !active {
                         BORDER_ACTIVE
                     } else {
                         BORDER_SUBTLE
                     },
                 );
+                if active {
+                    draw_rectangle(r.x + 2.0, r.bottom() - 2.0, r.w - 4.0, 2.0, ACCENT_GOLD);
+                }
                 let lbl = mode.short_label(self.language);
                 let tw = text_width(lbl, 0.58);
                 text_c(
@@ -2266,7 +2307,7 @@ impl Hub {
                     r.x + (r.w - tw) * 0.5,
                     r.y + (hdr_h - 8.5) * 0.5,
                     0.58,
-                    if active { TEXT_PRIMARY } else { TEXT_SECONDARY },
+                    if active { ACCENT_GOLD } else { TEXT_SECONDARY },
                 );
                 if hovered && click {
                     self.sort = mode;
@@ -2274,8 +2315,15 @@ impl Hub {
                 }
                 sx += bw + 3.0;
             }
-            let count_lbl = format!("{}", self.entries.len());
-            text_c(&count_lbl, 355.0, hdr_y + 4.0, 0.54, TEXT_MUTED);
+            let count_lbl = format!("{} {}", self.entries.len(), self.language.text("items", "项"));
+            let cw = text_width(&count_lbl, 0.50);
+            text_c(
+                &count_lbl,
+                346.0 + (32.0 - cw).max(0.0) * 0.5,
+                hdr_y + (hdr_h - 7.5) * 0.5,
+                0.50,
+                TEXT_MUTED,
+            );
             if self.btn_styled(
                 p,
                 101,
@@ -2301,7 +2349,7 @@ impl Hub {
             90,
             Rect::new(admin_x, hdr_y, 38.0, hdr_h),
             if admin_on { self.language.text("Admin","管理中") } else { self.language.text("Admin","管理") },
-            if admin_on { ButtonStyle::Primary } else { ButtonStyle::Ghost },
+            if admin_on { ButtonStyle::Primary } else { ButtonStyle::Normal },
             false,
         ) {
             if admin_on {
@@ -2464,6 +2512,7 @@ pub fn offline(store: Store) -> Hub {
         local_meta: vec![],
         index: 0,
         input: String::new(),
+        local_input_focused: false,
         password: None,
         password_purpose: PasswordPurpose::PublishOfficial,
         admin_password: None,

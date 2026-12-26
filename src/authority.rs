@@ -1746,6 +1746,8 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 && room.host_addr == src
                                 && room.running.is_none()
                             {
+                                let was_training = room.config.is_training();
+                                let was_survival = room.config.is_survival();
                                 if config.seed != room.config.seed {
                                     room.custom_map = None;
                                 }
@@ -1759,9 +1761,38 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     room.bots.clear();
                                 } else if config.is_survival() {
                                     room.config.control_point = false;
+                                    if was_training {
+                                        room.config.fog_of_war = true;
+                                    }
                                     room.custom_map =
                                         Some(crate::editor::ruins::Ruin::Delta.packet());
                                     room.bots.clear();
+                                } else {
+                                    if was_training {
+                                        room.config.fog_of_war = true;
+                                    }
+                                    let has_survival_map = room
+                                        .custom_map
+                                        .as_ref()
+                                        .is_some_and(|m| matches!(m.side, 193 | 384));
+                                    if was_survival || was_training || has_survival_map {
+                                        room.custom_map = None;
+                                        if was_survival || was_training {
+                                            room.config.seed = room.config.seed.wrapping_add(137);
+                                        }
+                                    }
+                                    if (was_survival || was_training)
+                                        && room.humans.iter().filter(|h| !h.spectator).count() == 1
+                                        && room.bots.is_empty()
+                                        && let Some(slot) = room.first_free_slot()
+                                    {
+                                        let count = crate::net::protocol::bot_preset_count().max(1);
+                                        room.bots.push(BotMember {
+                                            slot,
+                                            bot_preset: (1 % count) as u8,
+                                            team: (slot as u8) % 4,
+                                        });
+                                    }
                                 }
                                 broadcast_lobby(&socket, room);
                             }
@@ -1893,8 +1924,8 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 if room.custom_map.is_none() {
                                     room.config.seed = room.config.seed.wrapping_add(137);
                                 }
-                                if local.is_some() {
-                                    for h in &mut room.humans { h.ready = h.addr == room.host_addr; }
+                                for h in &mut room.humans {
+                                    h.ready = h.addr == room.host_addr;
                                 }
                                 for h in &room.humans {
                                     let snap = room.lobby_snapshot_for(h.addr);

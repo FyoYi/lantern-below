@@ -135,12 +135,14 @@ pub fn legend(x: f32, y: f32, lang: Language) {
             LENS.get().zoom
         ),
     };
-    let sc = (224.0 / width(&text, 1.0).max(1.0)).min(0.56);
+    let pill_w = FIELD.w;
+    let sc = ((pill_w - 8.0) / width(&text, 1.0).max(1.0)).min(0.56);
     let tw = width(&text, sc);
-    let r = Rect::new((x - 4.).round(), (y - 1.5).round(), (tw + 8.).round(), 10.0);
-    draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 188));
+    let r = Rect::new(x.round(), (y - 1.5).round(), pill_w, 10.0);
+    draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 200));
     draw_hairline_rect(r, BORDER_SUBTLE);
-    label(&text, x.round(), y.round(), sc, TEXT_SECONDARY);
+    let tx = (r.x + (r.w - tw) * 0.5).round();
+    label(&text, tx, y.round(), sc, TEXT_SECONDARY);
 }
 #[test]
 fn survival_zoom_anchor() {
@@ -161,6 +163,9 @@ pub struct MapInput {
     pub blocked: bool,
 }
 impl MapInput {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
     pub fn close(&mut self) {
         self.open = false;
         self.blocked = true;

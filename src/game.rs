@@ -1371,6 +1371,7 @@ pub struct Game {
     pub time: f32,
     pub health_trail: f32,
     health_trail_hold: f32,
+    pub last_hit_from: Option<(Vec2, f32)>,
     wave_announced: bool,
 }
 
@@ -1585,6 +1586,7 @@ impl Game {
             time: 0.0,
             health_trail: 1.0,
             health_trail_hold: 0.0,
+            last_hit_from: None,
             wave_announced: false,
         };
         game.refresh_fog();
@@ -2272,6 +2274,7 @@ impl Game {
                 None
             };
             let mut hurt_player = false;
+            let mut hit_from: Option<Vec2> = None;
             for &(attacker, i, units) in &b.impacts {
                 if units == 0 {
                     continue;
@@ -2282,6 +2285,16 @@ impl Game {
                 burst(&mut self.sparks, f.pos - Vec2::Y * 8., SparkKind::Enemy, 3);
                 if Some(i) == human_slot {
                     hurt_player = true;
+                    // Only record genuine hostile entity attacks (never burn/zone/drown/self).
+                    if attacker != i
+                        && !b.same_team(attacker, i)
+                        && let Some(src) = b.fighters.get(attacker).and_then(|s| s.as_ref())
+                    {
+                        let in_fire = b.grenades.point_in_fire(f.pos, PLAYER_RADIUS).is_some();
+                        if !in_fire || b.time - src.last_attack < 0.3 {
+                            hit_from = Some(src.pos);
+                        }
+                    }
                 } else if Some(attacker) == human_slot
                     && attacker != i
                     && !b.same_team(attacker, i)
@@ -2317,10 +2330,16 @@ impl Game {
                 self.player.grenade_hand.reset();
             }
             if hurt_player {
+                if let Some(pos) = hit_from {
+                    self.last_hit_from = Some((pos, self.time));
+                }
                 if self.player.invulnerable <= 0. {
                     self.sounds.push(SoundCue::PlayerHurt);
                 }
                 self.player.invulnerable = 0.12;
+            }
+            if let Some(f) = b.human() && f.hp <= 0.0 {
+                self.last_hit_from = None;
             }
             if let Some(f) = b.human() {
                 self.player.health =
@@ -2612,6 +2631,7 @@ impl Game {
                                 true,
                             )
                         {
+                            self.last_hit_from = Some((det.pos, self.time));
                             self.sounds.push(SoundCue::PlayerHurt);
                         }
                     }
@@ -4687,6 +4707,45 @@ impl Game {
         }
     }
 
+    /// Splits half of a stackable bag item (ammo, med, or throwable) onto the ground.
+    pub fn inv_split_bag_item(&mut self, item_id: u32) -> bool {
+        let Some(entry) = self.player.inventory.take_item(item_id) else {
+            return false;
+        };
+        let split = match entry.kind {
+            InvItemKind::Ammo { caliber, count } if count >= 2 => {
+                let half = count / 2;
+                let keep = count - half;
+                Some((
+                    InvItemKind::Ammo { caliber, count: keep },
+                    InvItemKind::Ammo { caliber, count: half },
+                ))
+            }
+            InvItemKind::Med(m, count) if count >= 2 => {
+                let half = count / 2;
+                let keep = count - half;
+                Some((InvItemKind::Med(m, keep), InvItemKind::Med(m, half)))
+            }
+            InvItemKind::Throwable { kind, count } if count >= 2 => {
+                let half = count / 2;
+                let keep = count - half;
+                Some((
+                    InvItemKind::Throwable { kind, count: keep },
+                    InvItemKind::Throwable { kind, count: half },
+                ))
+            }
+            _ => None,
+        };
+        if let Some((keep, drop_half)) = split {
+            self.inv_store_or_drop(keep);
+            self.inv_drop_to_ground(drop_half);
+            true
+        } else {
+            self.inv_drop_to_ground(entry.kind);
+            true
+        }
+    }
+
     pub fn inv_quick_move_equipped(&mut self, source: EquippedSlotRef) -> bool {
         match source {
             EquippedSlotRef::Armor => {
@@ -4960,6 +5019,7 @@ impl Game {
             if enemy.pos.distance_squared(self.player.pos) < (radius + PLAYER_RADIUS).powi(2)
                 && damage_player(&mut self.player, &mut self.sparks, self.time)
             {
+                self.last_hit_from = Some((enemy.pos, self.time));
                 self.sounds.push(SoundCue::PlayerHurt);
             }
         }
@@ -4973,6 +5033,7 @@ impl Game {
             player,
             sparks,
             sounds,
+            last_hit_from,
             ..
         } = self;
         bolts.retain_mut(|bolt| {
@@ -4998,6 +5059,10 @@ impl Game {
                 }
                 if player.height < 9.0 && bolt.pos.distance_squared(player.pos) < 64.0 {
                     if damage_player(player, sparks, time) {
+                        *last_hit_from = Some((
+                            bolt.pos - bolt.velocity.normalize_or_zero() * 48.0,
+                            time,
+                        ));
                         sounds.push(SoundCue::PlayerHurt);
                     }
                     return false;

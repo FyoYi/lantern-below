@@ -168,7 +168,7 @@ pub fn stage(
             hero.stage(
                 skin,
                 &Default::default(),
-                vec2(r.x + 17., r.bottom() - 4.),
+                vec2(r.x + 19., r.bottom() - 4.),
                 0.85,
             );
         }

@@ -1,6 +1,6 @@
 use super::codex_stats::{self, Row};
 use super::widgets::{
-    ACCENT_GOLD, ACCENT_GOLD_HI, BORDER_ACTIVE, BORDER_SUBTLE, ButtonStyle, SEMANTIC_DANGER,
+    ACCENT_GOLD, ACCENT_GOLD_HI, BORDER_SUBTLE, ButtonStyle, SEMANTIC_DANGER,
     SEMANTIC_DANGER_BG, SEMANTIC_OK, SURFACE_0, SURFACE_1, SURFACE_2, SURFACE_HOVER,
     TEXT_DISABLED, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, UiHoverTracker, UiInput,
     draw_flat_panel, rpg_button, with_alpha,
@@ -190,7 +190,7 @@ impl Preview {
         }
         let active = supports && !self.details;
         let reset = (active && allowed != 0).then(|| Rect::new(detail.x + 82., footer, 68., 20.));
-        let test_btn = Rect::new(detail.x + 156., footer, 70., 20.);
+        let test_btn = Rect::new(detail.right() - 84., footer, 84., 20.);
         let kit = &mut self.kits[w as usize];
         if reset.is_some_and(clicked) {
             *kit = WeaponAttachments::new();
@@ -411,12 +411,13 @@ impl Frame {
                         },
                     );
                 }
+                let slot_text = installed.map_or(slot.label(lang), |a| a.short_name(lang));
                 fit(
-                    slot.label(lang),
+                    slot_text,
                     r.right() + 3.,
                     r.center().y,
-                    38.,
-                    0.76,
+                    41.,
+                    0.74,
                     if !on {
                         TEXT_DISABLED
                     } else if hot || installed.is_some() {
@@ -426,7 +427,11 @@ impl Frame {
                     },
                 );
             }
-            fit(hint, toggle.x - 126., toggle.y + 10., 116., 1., TEXT_MUTED);
+            let hint_x = self.reset.map_or(toggle.right() + 6., |r| r.right() + 6.);
+            let hint_w = (self.test_btn.x - hint_x - 6.).max(0.);
+            if hint_w > 18. {
+                fit(hint, hint_x, toggle.y + 10., hint_w, 0.72, TEXT_MUTED);
+            }
         }
         if let Some(picker) = &self.popup {
             picker.draw(lang, gear, self.kit, popup_pointer);
@@ -545,13 +550,6 @@ pub(super) fn fit(text: &str, x: f32, cy: f32, limit: f32, max: f32, color: Colo
 
 pub(super) fn lightbox(r: Rect) {
     draw_flat_panel(r, SURFACE_0, BORDER_SUBTLE);
-    draw_rectangle(
-        (r.x + 8.).round(),
-        (r.bottom() - 4.).round(),
-        (r.w - 16.).max(0.).round(),
-        1.,
-        with_alpha(BORDER_ACTIVE, 0.55),
-    );
 }
 pub(super) fn draw_row(row: &Row, r: Rect) {
     let mut r = r;

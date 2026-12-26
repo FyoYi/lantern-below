@@ -380,33 +380,34 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView, lang: Lan
     outlined_label(&msg, mini().right() + 9., 10., 0.8, GOLD);
 }
 pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
-    tiles(visible);
+    tiles(visible, language);
     // A subtle per-room tint, clipped to the visible world.
     let tint = Color {
         a: if d.room == 2 { 0.09 } else { 0.045 },
         ..COLORS[d.room]
     };
     rect(visible.x, visible.y, visible.w, visible.h, tint);
-    for (x, y, s) in [
-        (20, 6, "> 靶场"),
-        (23, 6, "< 军械"),
-        (3, 13, "暗室 v"),
-        (3, 15, "军械 ^"),
-        (17, 23, "> 靶场"),
-        (20, 23, "< 暗室"),
-        (9, 26, "赛场 v"),
-        (8, 28, "暗室 ^"),
-        (39, 26, "道具 v"),
-        (39, 28, "靶场 ^"),
-        (20, 38, "> 道具"),
-        (23, 38, "< 赛场"),
+    for (x, y, en, zh) in [
+        (20, 6, "> Range", "> 靶场"),
+        (23, 6, "< Armory", "< 军械"),
+        (3, 13, "Sound v", "暗室 v"),
+        (3, 15, "Armory ^", "军械 ^"),
+        (17, 23, "> Range", "> 靶场"),
+        (20, 23, "< Sound", "< 暗室"),
+        (9, 26, "Arena v", "赛场 v"),
+        (8, 28, "Sound ^", "暗室 ^"),
+        (39, 26, "Gadgets v", "道具 v"),
+        (39, 28, "Range ^", "靶场 ^"),
+        (20, 38, "> Gadgets", "> 道具"),
+        (23, 38, "< Arena", "< 赛场"),
     ] {
         let p = crate::editor::board::center(ivec2(x, y));
         if visible.contains(p) {
-            outlined_label(s, p.x - 12., p.y, 0.65, IVORY)
+            outlined_label(language.text(en, zh), p.x - 12., p.y, 0.65, IVORY)
         }
     }
-    for (i, name) in NAMES.iter().enumerate() {
+    for i in 0..5 {
+        let name = room_name(i, language);
         let p = match i {
             0 => vec2(365., 244.),
             3 => vec2(217., 985.),
@@ -418,7 +419,8 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
         }
         rect(p.x - 4., p.y - 4., 92., 19., INK);
         rect(p.x - 4., p.y - 4., 3., 19., COLORS[i]);
-        label(name, p.x + 4., p.y, 0.9, COLORS[i]);
+        let sc = (60. / width(name, 1.).max(1.)).min(0.9);
+        label(name, p.x + 4., p.y, sc, COLORS[i]);
         label(">>", p.x + 65., p.y, 0.8, COLORS[i]);
     }
     if d.room == 0 {
@@ -432,9 +434,9 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
                     SlotItem::Throwable(g) => grenade_label(g, language),
                 },
                 DropItem::Armor(a) => a.level.short_label(),
-                DropItem::Backpack(_) => "背包",
+                DropItem::Backpack(_) => language.text("Bag", "背包"),
                 DropItem::Ammo { caliber, .. } => caliber.short_name(language),
-                DropItem::Med(m,_)=>m.name(),
+                DropItem::Med(m, _) => m.localized(language),
                 DropItem::Attachment(a) => a.short_name(language),
             };
             rect(p.x - 22., p.y - 11., 44., 23., color_u8!(22, 40, 52, 185));
@@ -468,23 +470,23 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
                 IVORY,
             );
         }
-        for (x, y, s) in [
-            (65., 60., "近战"),
-            (266., 60., "手枪 / 冲锋"),
-            (390., 60., "步枪 / 霰弹"),
-            (519., 60., "狙击 / 弩"),
-            (64., 138., "口径补给"),
-            (470., 138., "防护"),
-            (88., 226., "投掷物"),
-            (470., 226., "背包"),
-            (65., 329., "枪口"),
-            (130., 329., "倍镜"),
-            (318., 329., "握把"),
-            (386., 329., "弹匣"),
-            (578., 329., "枪托"),
-            (642., 329., "下挂"),
+        for (x, y, en, zh) in [
+            (65., 60., "Melee", "近战"),
+            (266., 60., "Pistols / SMG", "手枪 / 冲锋"),
+            (390., 60., "Rifles / Shotgun", "步枪 / 霰弹"),
+            (519., 60., "Sniper / Bow", "狙击 / 弩"),
+            (64., 138., "Ammo", "口径补给"),
+            (470., 138., "Armor", "防护"),
+            (88., 226., "Throwables", "投掷物"),
+            (470., 226., "Backpacks", "背包"),
+            (65., 329., "Muzzle", "枪口"),
+            (130., 329., "Optics", "倍镜"),
+            (318., 329., "Grip", "握把"),
+            (386., 329., "Mag", "弹匣"),
+            (578., 329., "Stock", "枪托"),
+            (642., 329., "Rail", "下挂"),
         ] {
-            outlined_label(s, x, y, 0.72, AQUA)
+            outlined_label(language.text(en, zh), x, y, 0.72, AQUA)
         }
     }
     if d.room == 1 {
@@ -504,8 +506,8 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
             rect(a.x, a.y - 1., b.x - a.x, 1., AQUA);
         }
         rect(line.x + 16., line.y, 434., 2., GOLD);
-        outlined_label("经典固定靶", line.x + 114., line.y - 16., 0.8, IVORY);
-        outlined_label("移动靶", line.x + 320., line.y - 16., 0.8, AQUA);
+        outlined_label(language.text("Static Targets", "经典固定靶"), line.x + 114., line.y - 16., 0.8, IVORY);
+        outlined_label(language.text("Moving", "移动靶"), line.x + 320., line.y - 16., 0.8, AQUA);
         for i in 0..4 {
             let x = 912. + 64. * i as f32;
             rect(x - 17., 550., 34., 17., INK);
@@ -523,17 +525,18 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
         for x in (1008..1330).step_by(32) {
             rect(x as f32, 426., 3., 15., EDGE);
         }
-        for (x, y, name) in [
-            (940., 583., "四甲实测"),
-            (1120., 458., "移动跟枪靶"),
-            (806., 118., "近距"),
-            (806., 380., "中距"),
-            (806., 648., "射击区"),
-            (806., 838., "远距狙击"),
-            (810., 688., "向北射击"),
-            (832., 235., "固定靶"),
-            (1130., 581., "北侧  经典靶 ↑"),
+        for (x, y, en, zh) in [
+            (940., 583., "Armor Test", "四甲实测"),
+            (1120., 458., "Tracking Target", "移动跟枪靶"),
+            (806., 118., "Close", "近距"),
+            (806., 380., "Mid", "中距"),
+            (806., 648., "Firing Line", "射击区"),
+            (806., 838., "Long Sniper", "远距狙击"),
+            (810., 688., "Fire North", "向北射击"),
+            (832., 235., "Static", "固定靶"),
+            (1130., 581., "North · Classic ↑", "北侧  经典靶 ↑"),
         ] {
+            let name = language.text(en, zh);
             rect(x - 4., y - 3., width(name, 0.78) + 9., 16., INK);
             outlined_label(name, x, y, 0.78, GOLD);
         }
@@ -653,7 +656,7 @@ fn lamp(x: f32, y: f32, c: Color) {
     rect(x - 8., y - 1., 16., 3., c);
     rect(x - 6., y, 12., 1., WHITE);
 }
-fn tiles(v: Rect) {
+fn tiles(v: Rect, language: Language) {
     let lo = cell(v.point()).max(IVec2::ZERO);
     let hi = cell(v.point() + v.size()).min(IVec2::splat(43));
     for j in lo.y..=hi.y {
@@ -758,18 +761,18 @@ fn tiles(v: Rect) {
     for r in [32., 48., 52.] {
         draw_circle_lines(304., 656., r, 1.5, with_alpha(COLORS[2], 0.65));
     }
-    for (x, y, s) in [
-        (120., 980., "A  01"),
-        (480., 980., "A  02"),
-        (120., 1220., "B  03"),
-        (480., 1220., "B  04"),
-        (995., 970., "爆破试验"),
-        (960., 1180., "投掷线"),
-        (830., 610., "长道 <"),
-        (1104., 608., "跟枪 ^"),
+    for (x, y, en, zh) in [
+        (120., 980., "A  01", "A  01"),
+        (480., 980., "A  02", "A  02"),
+        (120., 1220., "B  03", "B  03"),
+        (480., 1220., "B  04", "B  04"),
+        (995., 970., "Blast Test", "爆破试验"),
+        (960., 1180., "Throw Line", "投掷线"),
+        (830., 610., "Range <", "长道 <"),
+        (1104., 608., "Track ^", "跟枪 ^"),
     ] {
         if v.contains(vec2(x, y)) {
-            outlined_label(s, x, y, 0.85, GOLD);
+            outlined_label(language.text(en, zh), x, y, 0.85, GOLD);
         }
     }
     for x in [952., 1008., 1064.] {

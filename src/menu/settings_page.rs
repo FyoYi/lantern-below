@@ -131,11 +131,11 @@ impl SettingsState {
         ];
         // Unified flat left-sidebar vertical tabs for both full-page and in-match Pause Settings.
         let side_w = 78.0;
-        let side_top = if full { panel.y + 8.0 } else { panel.y + 14.0 };
+        let side_top = if full { panel.y + 8.0 } else { panel.y + 21.0 };
         let body = if full {
             Rect::new(panel.x + side_w + 16.0, side_top, panel.w - side_w - 26.0, panel.h - 48.0)
         } else {
-            Rect::new(panel.x + side_w + 16.0, side_top, panel.w - side_w - 26.0, panel.h - 54.0)
+            Rect::new(panel.x + side_w + 16.0, side_top, panel.w - side_w - 26.0, panel.h - 60.0)
         };
         let sidebar = Rect::new(panel.x + 10.0, side_top, side_w, body.h);
         draw_flat_panel(sidebar, SURFACE_0, BORDER_SUBTLE);
@@ -255,15 +255,36 @@ impl SettingsState {
                     out.fullscreen_changed = true;
                     out.settings_changed = true;
                 }
-                let (d_res, sfx1) = rpg_cycle(
-                    r1,
-                    lang.text("WINDOW SIZE", "窗口分辨率"),
-                    settings.resolution.label(),
-                    pointer,
-                    row_click,
-                    hover,
-                    212,
-                );
+                let (d_res, sfx1) = if settings.fullscreen {
+                    let row = r1;
+                    draw_flat_panel(row, SURFACE_2, BORDER_SUBTLE);
+                    label(
+                        lang.text("WINDOW SIZE", "窗口分辨率"),
+                        row.x + 8.0,
+                        (row.y + (row.h - height(lang.text("WINDOW SIZE", "窗口分辨率"), 0.88)) * 0.5).round(),
+                        0.88,
+                        TEXT_DISABLED,
+                    );
+                    let arrow_l = Rect::new(row.right() - 122.0, row.y + 2.0, 18.0, row.h - 4.0);
+                    let val_r = Rect::new(arrow_l.right() + 3.0, row.y + 2.0, 80.0, row.h - 4.0);
+                    let arrow_r = Rect::new(val_r.right() + 3.0, row.y + 2.0, 18.0, row.h - 4.0);
+                    let _ = rpg_button(arrow_l, " ", ButtonStyle::Disabled, false, pointer, false, hover, 213);
+                    draw_micro_icon(MicroIcon::ChevronLeft, arrow_l.center(), TEXT_DISABLED);
+                    let _ = rpg_button(val_r, settings.resolution.label(), ButtonStyle::Disabled, false, pointer, false, hover, 214);
+                    let _ = rpg_button(arrow_r, " ", ButtonStyle::Disabled, false, pointer, false, hover, 215);
+                    draw_micro_icon(MicroIcon::ChevronRight, arrow_r.center(), TEXT_DISABLED);
+                    (0, None)
+                } else {
+                    rpg_cycle(
+                        r1,
+                        lang.text("WINDOW SIZE", "窗口分辨率"),
+                        settings.resolution.label(),
+                        pointer,
+                        row_click,
+                        hover,
+                        212,
+                    )
+                };
                 if d_res != 0 {
                     settings.resolution = settings.resolution.cycle(d_res);
                     out.resolution_changed = true;
@@ -407,7 +428,7 @@ impl SettingsState {
                     }
                 }
 
-                let track = Rect::new(body.right() - 12.0, body.y + 22.0, 6.0, body.h - 46.0);
+                let track = Rect::new(body.right() - 11.0, body.y + 22.0, 4.0, body.h - 46.0);
                 rpg_scrollbar(track, self.bind_scroll, visible, actions.len());
                 let up_r = Rect::new(body.right() - 15.0, body.y + 7.0, 12.0, 13.0);
                 let dn_r = Rect::new(body.right() - 15.0, body.bottom() - 22.0, 12.0, 13.0);
@@ -512,34 +533,52 @@ impl SettingsState {
                         "自定义键优先 · 背包右键用药 · 背包内退格清空（最多 5 项）")
                 };
                 label(queue_help, r0.x, body.y + 99., 0.80, TEXT_DISABLED);
-                let dev_r = Rect::new(body.x + 14.0, body.y + 118.0, 148.0, 24.0);
+                let pair_gap = 6.0;
+                let half_w = ((body.w - 28.0 - pair_gap) * 0.5).floor();
+                let dev_r = Rect::new(body.x + 14.0, body.y + 118.0, half_w, 24.0);
+                let hub_r = Rect::new(dev_r.right() + pair_gap, dev_r.y, body.w - 28.0 - pair_gap - half_w, 24.0);
+                let (dev_hit, sfx1) = rpg_button(
+                    dev_r,
+                    if self.online {
+                        lang.text("HOST PROFILE ACTIVE", "联机使用房主配置")
+                    } else {
+                        lang.text("Tuning & Guards", "参数与布防")
+                    },
+                    if self.online {
+                        ButtonStyle::Disabled
+                    } else {
+                        ButtonStyle::Normal
+                    },
+                    false,
+                    pointer,
+                    row_click && !self.online,
+                    hover,
+                    272,
+                );
                 if !self.online {
-                    out.open_hub = rpg_button(
-                        Rect::new(dev_r.right() + 6., dev_r.y, (body.w - 182.).max(60.), 24.),
-                        lang.text("PROFILES", "配置中心"),
+                    draw_micro_icon(
+                        MicroIcon::ChevronRight,
+                        vec2(dev_r.right() - 8.0, dev_r.center().y),
+                        if dev_r.contains(pointer) { ACCENT_GOLD } else { TEXT_SECONDARY },
+                    );
+                    let (hub_hit, sfx_hub) = rpg_button(
+                        hub_r,
+                        lang.text("Config Store", "配置商店"),
                         ButtonStyle::Normal,
                         false,
                         pointer,
                         row_click,
                         hover,
                         273,
-                    )
-                    .0;
+                    );
+                    draw_micro_icon(
+                        MicroIcon::ChevronRight,
+                        vec2(hub_r.right() - 8.0, hub_r.center().y),
+                        if hub_r.contains(pointer) { ACCENT_GOLD } else { TEXT_SECONDARY },
+                    );
+                    out.open_hub = hub_hit;
+                    out.sfx = out.sfx.or(sfx_hub);
                 }
-                let (dev_hit, sfx1) = rpg_button(
-                    dev_r,
-                    if self.online {
-                        lang.text("HOST PROFILE ACTIVE", "联机使用房主配置")
-                    } else {
-                        lang.text("DEVELOPER MODE", "开发者模式")
-                    },
-                    ButtonStyle::Primary,
-                    false,
-                    pointer,
-                    row_click,
-                    hover,
-                    272,
-                );
                 out.sfx = out.sfx.or(sfx0).or(sfx1);
                 if dev_hit && !self.online {
                     out.open_dev_weapons = true;
@@ -547,11 +586,11 @@ impl SettingsState {
             }
         }
 
-        let reset_r = Rect::new(panel.x + 10.0, panel.bottom() - 30.0, 128.0, 20.0);
+        let reset_r = Rect::new(panel.x + 10.0, panel.bottom() - 30.0, side_w, 20.0);
         let back_r = Rect::new(panel.right() - 106.0, panel.bottom() - 30.0, 96.0, 20.0);
         let (reset_hit, s_reset) = rpg_button(
             reset_r,
-            lang.text("RESET TAB", "恢复本页默认"),
+            lang.text("Reset", "重置本页"),
             ButtonStyle::Danger,
             false,
             pointer,
@@ -564,7 +603,7 @@ impl SettingsState {
         } else {
             rpg_button(
                 back_r,
-                lang.text("RETURN TO GAME", "返回游戏"),
+                lang.text("Back", "返回"),
                 ButtonStyle::Normal,
                 false,
                 pointer,
