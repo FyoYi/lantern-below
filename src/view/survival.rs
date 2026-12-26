@@ -366,30 +366,33 @@ pub(super) fn zone_bar(b: &Battle, pos: Vec2, r: Rect, lang: Language) {
     let z = b.survival.as_ref().unwrap().zone(b.time);
     let outside = pos.distance(z.center) > z.radius;
     let r = Rect::new(r.x.round(), r.y.round(), r.w.round(), r.h.round());
-    draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 218));
+    let ink = color_u8!(22, 28, 36, 245);
+    let amber = color_u8!(196, 126, 16, 255);
+    let crimson = color_u8!(204, 48, 52, 240);
+    draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(238, 243, 248, 168));
     draw_hairline_rect(
         r,
         if outside {
-            SEMANTIC_DANGER
+            crimson
         } else {
-            BORDER_SUBTLE
+            color_u8!(38, 48, 60, 140)
         },
     );
     // Ultra-thin line-style progress track (no filled bar) + protruding 2x6 gold tick cursor.
     let pad = 3.0;
     let dot_col = if z.moving {
         let pulse = 0.55 + 0.45 * (b.time * 6.0).sin().abs();
-        with_alpha(ACCENT_GOLD, pulse)
+        with_alpha(amber, pulse)
     } else {
-        TEXT_MUTED
+        color_u8!(88, 100, 114, 210)
     };
     draw_rectangle(r.x + pad, r.y + 2.5, 3.0, 3.0, dot_col);
     let track_x = r.x + pad + 5.0;
     let track_w = (r.w - pad * 2.0 - 5.0 - if outside { 9.0 } else { 0.0 }).max(10.0);
     let track_y = r.y + 3.0;
-    draw_rectangle(track_x, track_y, track_w, 2.0, BORDER_SUBTLE);
+    draw_rectangle(track_x, track_y, track_w, 2.0, color_u8!(48, 60, 74, 120));
     let tick_x = (track_x + (track_w - 2.0) * z.progress.clamp(0.0, 1.0)).round();
-    draw_rectangle(tick_x, track_y - 2.0, 2.0, 6.0, ACCENT_GOLD);
+    draw_rectangle(tick_x, track_y - 2.0, 2.0, 6.0, amber);
 
     if outside {
         let dir = (z.center - pos).normalize_or_zero();
@@ -398,7 +401,7 @@ pub(super) fn zone_bar(b: &Battle, pos: Vec2, r: Rect, lang: Language) {
             c + dir * 3.0,
             c - dir * 2.2 + dir.perp() * 2.0,
             c - dir * 2.2 - dir.perp() * 2.0,
-            SEMANTIC_DANGER,
+            crimson,
         );
     }
 
@@ -410,17 +413,17 @@ pub(super) fn zone_bar(b: &Battle, pos: Vec2, r: Rect, lang: Language) {
     let time_txt = format!("{:02}:{:02}", secs / 60, secs % 60);
     let sc = 0.56;
     let text_y = (r.y + 8.5).round();
-    label(&stage_txt, (r.x + pad).round(), text_y, sc, TEXT_PRIMARY);
+    label(&stage_txt, (r.x + pad).round(), text_y, sc, ink);
     let tw = width(&time_txt, sc);
     label(
         &time_txt,
         (r.right() - pad - tw).round(),
         text_y,
         sc,
-        if z.moving { ACCENT_GOLD } else { TEXT_PRIMARY },
+        if z.moving { amber } else { ink },
     );
 
-    // Compact dark flat urgency pill directly below zone_bar when outside safe zone.
+    // Compact light-frosted urgency pill directly below zone_bar when outside safe zone.
     if outside {
         let dist_m = ((pos.distance(z.center) - z.radius) / crate::editor::board::TILE)
             .ceil()
@@ -433,16 +436,16 @@ pub(super) fn zone_bar(b: &Battle, pos: Vec2, r: Rect, lang: Language) {
         let psc = 0.58;
         let pw = (width(&pill_txt, psc) + 14.0).max(r.w).ceil();
         let pill = Rect::new(r.x, (r.bottom() + 1.0).round(), pw, 11.0);
-        draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 212));
-        draw_hairline_rect(pill, SEMANTIC_DANGER);
+        draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(250, 234, 234, 182));
+        draw_hairline_rect(pill, crimson);
         let arrow_c = vec2(pill.x + 6.0, pill.y + pill.h * 0.5);
         draw_triangle(
             arrow_c + dir * 3.0,
             arrow_c - dir * 2.2 + dir.perp() * 2.0,
             arrow_c - dir * 2.2 - dir.perp() * 2.0,
-            SEMANTIC_DANGER,
+            crimson,
         );
-        label(&pill_txt, (pill.x + 11.5).round(), (pill.y + 2.5).round(), psc, TEXT_PRIMARY);
+        label(&pill_txt, (pill.x + 11.5).round(), (pill.y + 2.5).round(), psc, color_u8!(158, 26, 32, 250));
     }
 }
 

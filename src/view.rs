@@ -3731,18 +3731,34 @@ fn draw_alive_kills_boxes(
 
     let sc = if box_h <= 11.5 { 0.58 } else { 0.64 };
     let th = crate::pixel_text::height("A", sc);
+    let light_hud = box_h > 11.5;
+    let (bg_base, border_base, alive_col, kills_col) = if light_hud {
+        (
+            color_u8!(238, 243, 248, 168),
+            color_u8!(38, 48, 60, 140),
+            color_u8!(22, 28, 36, 245),
+            color_u8!(176, 114, 14, 250),
+        )
+    } else {
+        (
+            with_alpha(SURFACE_1, 0.88),
+            BORDER_SUBTLE,
+            TEXT_PRIMARY,
+            ACCENT_GOLD,
+        )
+    };
     let mut next_x = x.round();
     if show_alive && b.facility.is_none() {
         let alive_txt = format!("{} {}", language.text("ALIVE", "存活"), b.survivors());
         let alive_w = (width(&alive_txt, sc) + 8.0).ceil();
         let alive_r = Rect::new(next_x, y.round(), alive_w, box_h);
-        draw_flat_panel(alive_r, with_alpha(SURFACE_1, 0.88), BORDER_SUBTLE);
+        draw_flat_panel(alive_r, bg_base, border_base);
         label(
             &alive_txt,
             (alive_r.x + 4.0).round(),
             (alive_r.y + (alive_r.h - th) * 0.5).round(),
             sc,
-            TEXT_PRIMARY,
+            alive_col,
         );
         next_x = (alive_r.right() + 4.0).round();
     }
@@ -3753,15 +3769,15 @@ fn draw_alive_kills_boxes(
         let kills_r = Rect::new(next_x, y.round(), kills_w, box_h);
         draw_flat_panel(
             kills_r,
-            with_alpha(SURFACE_1, 0.88 * alpha),
-            with_alpha(BORDER_SUBTLE, alpha),
+            Color::new(bg_base.r, bg_base.g, bg_base.b, bg_base.a * alpha),
+            Color::new(border_base.r, border_base.g, border_base.b, border_base.a * alpha),
         );
         label(
             &kills_txt,
             (kills_r.x + 4.0).round(),
             (kills_r.y + (kills_r.h - th) * 0.5).round(),
             sc,
-            with_alpha(ACCENT_GOLD, alpha),
+            Color::new(kills_col.r, kills_col.g, kills_col.b, kills_col.a * alpha),
         );
     }
 }
@@ -5016,15 +5032,6 @@ fn draw_kill_feed(b: &Battle, map: Map, weapons: &WeaponSprites, language: Langu
         let ix = kx + kw + gap + icon_w * 0.5;
         let vx = kx + kw + gap + icon_w + gap;
 
-        let pill = Rect::new(start_x - 3.0, y - 0.5, total_w + 6.0, row_h + 1.0);
-        draw_rectangle(
-            pill.x,
-            pill.y,
-            pill.w,
-            pill.h,
-            color_u8!(13, 17, 23, (218.0 * opacity) as u8),
-        );
-        draw_hairline_rect(pill, with_alpha(BORDER_SUBTLE, opacity));
         outlined_label(
             &killer_str,
             kx,
