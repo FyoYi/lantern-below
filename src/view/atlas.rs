@@ -118,9 +118,32 @@ pub fn marks(b: &Battle, origin: Vec2, w: f32, view: Option<MapView>) {
             } else {
                 origin + *p * w / b.board.size()
             };
-            draw_circle(a.x, a.y, 3.8, INK);
-            draw_circle_lines(a.x, a.y, 3., 1.5, c);
-            draw_line(a.x, a.y - 2., a.x, a.y - 8., 1.5, c);
+            // Sleek teardrop tactical map pin anchored sharply at (a.x, a.y)
+            let on_map = view.is_none();
+            let s = if on_map && w < 90.0 { 0.82 } else { 1.0 };
+            let head = vec2(a.x, a.y - 6.2 * s);
+            let hr = 3.2 * s;
+            let outline = color_u8!(10, 14, 20, 240);
+            // Subtle ground contact anchor ellipse
+            draw_ellipse(a.x, a.y + 0.4 * s, 2.4 * s, 0.9 * s, 0.0, color_u8!(10, 14, 20, 125));
+            // Dark outline teardrop
+            draw_triangle(
+                vec2(a.x, a.y + 0.6 * s),
+                vec2(head.x - (hr + 0.85 * s), head.y + 0.8 * s),
+                vec2(head.x + (hr + 0.85 * s), head.y + 0.8 * s),
+                outline,
+            );
+            draw_circle(head.x, head.y, hr + 0.95 * s, outline);
+            // Colored pin body
+            draw_triangle(
+                vec2(a.x, a.y - 0.6 * s),
+                vec2(head.x - hr * 0.92, head.y + 0.7 * s),
+                vec2(head.x + hr * 0.92, head.y + 0.7 * s),
+                c,
+            );
+            draw_circle(head.x, head.y, hr, c);
+            // Crisp ivory inner pin hole
+            draw_circle(head.x, head.y, 1.3 * s, color_u8!(252, 250, 244, 255));
         }
     }
 }

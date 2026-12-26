@@ -2256,9 +2256,6 @@ pub fn draw_ui(
                     let vw = 104.0;
                     let vh = 6.0;
                     let vy = HEIGHT - 32.0;
-                    if f.armor.is_intact() {
-                        armor_strip(f.armor, vx, vy - 3.5, vw, 2.0);
-                    }
                     draw_rectangle(vx, vy, vw, vh, color_u8!(12, 16, 22, 205));
                     let max_hp = crate::editor::combat::max_hp().max(1.0);
                     let hp_frac = (f.hp / max_hp).clamp(0.0, 1.0);
@@ -4135,14 +4132,9 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language, shatter_flash: 
         );
     }
 
-    // Permanent Armor Position: ALWAYS draw armor_strip ABOVE the HP bar (bar_y - 3.5)
-    // so drinking an Energy Drink NEVER causes armor strip or teammate bars to jump vertically!
-    let mut stack_bottom = bar_y - 4.0;
+    let stack_bottom = bar_y - 4.0;
     let mut right_cursor = bar_x + bar_w + 4.0;
     if game.player.armor.is_intact() {
-        let armor_y = bar_y - 3.5;
-        armor_strip(game.player.armor, bar_x, armor_y, bar_w, 2.0);
-        stack_bottom = armor_y - 3.0;
         draw_armor_vest_icon(
             vec2(right_cursor, bar_y - 1.0),
             bar_h + 2.0,
@@ -4263,6 +4255,122 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language, shatter_flash: 
     }
 
     draw_loadout_hud(game, weapons, language, y);
+    draw_fire_mode_toast(language);
+}
+
+thread_local! {
+    /// Bottom-center fire-mode fade toast: (mode_code, age_secs).
+    /// mode_code: 0 = Disabled, 1 = Single, 2 = Burst, 3 = Auto.
+    static FIRE_MODE_TOAST: std::cell::Cell<Option<(u8, f32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Trigger bottom-center fire-mode fade banner (fade-in -> 1.5s hold -> fade-out),
+/// even for firearms that only have a single enabled fire mode.
+pub fn trigger_fire_mode_toast(game: &Game) {
+    use crate::gun_settings::FireMode;
+    let mode = match game.player.weapon {
+        Some(WeaponKind::Shotgun) => Some(game.player.shotgun.fire_control.mode()),
+        Some(WeaponKind::Crossbow) => Some(game.player.crossbow.fire_control.mode()),
+        Some(w) if w.magazine_fed() => Some(game.player.carbine.fire_control.mode()),
+        _ => None,
+    };
+    let Some(active_mode) = mode else {
+        return;
+    };
+    let code = match active_mode {
+        Some(FireMode::Single) => 1,
+        Some(FireMode::Burst) => 2,
+        Some(FireMode::Auto) => 3,
+        None => 0,
+    };
+    FIRE_MODE_TOAST.set(Some((code, 0.0)));
+}
+
+fn draw_fire_mode_toast(language: Language) {
+    let Some((code, age)) = FIRE_MODE_TOAST.get() else {
+        return;
+    };
+    let dt = get_frame_time().clamp(0.0, 0.1);
+    let next_age = age + dt;
+    const FADE_IN: f32 = 0.15;
+    const HOLD: f32 = 1.50;
+    const FADE_OUT: f32 = 0.35;
+    const TOTAL: f32 = FADE_IN + HOLD + FADE_OUT;
+    if next_age >= TOTAL {
+        FIRE_MODE_TOAST.set(None);
+        return;
+    }
+    FIRE_MODE_TOAST.set(Some((code, next_age)));
+
+    let alpha = if next_age < FADE_IN {
+        (next_age / FADE_IN).clamp(0.0, 1.0)
+    } else if next_age < FADE_IN + HOLD {
+        1.0
+    } else {
+        (1.0 - (next_age - FADE_IN - HOLD) / FADE_OUT).clamp(0.0, 1.0)
+    };
+    let slide = if next_age < FADE_IN {
+        (1.0 - alpha) * 3.0
+    } else {
+        0.0
+    };
+
+    let txt = match code {
+        1 => language.text("SINGLE", "单发"),
+        2 => language.text("BURST", "三连发"),
+        3 => language.text("AUTO", "全自动"),
+        _ => language.text("DISABLED", "射击已停用"),
+    };
+    let sc = 0.66;
+    let tw = width(txt, sc);
+    let th = crate::pixel_text::height(txt, sc);
+    let icon_w = 11.0;
+    let pad_x = 6.0;
+    let pill_w = (pad_x * 2.0 + icon_w + 4.0 + tw).ceil();
+    let pill_h = 15.0;
+    let px = ((WIDTH - pill_w) * 0.5).round();
+    let py = (HEIGHT - 25.0 + slide).round();
+    let r = Rect::new(px, py, pill_w, pill_h);
+
+    let bg = Color::new(238. / 255., 243. / 255., 248. / 255., (178. / 255.) * alpha);
+    let border = Color::new(38. / 255., 48. / 255., 60. / 255., (145. / 255.) * alpha);
+    let ink = Color::new(22. / 255., 28. / 255., 36. / 255., (245. / 255.) * alpha);
+    let accent = if code == 0 {
+        Color::new(204. / 255., 48. / 255., 52. / 255., alpha)
+    } else {
+        Color::new(196. / 255., 126. / 255., 16. / 255., alpha)
+    };
+    draw_flat_panel(r, bg, border);
+
+    // Compact bullet-pip indicator inside the toast
+    let ix = (r.x + pad_x).round();
+    let iy = (r.y + (r.h - 7.0) * 0.5).round();
+    match code {
+        1 => {
+            draw_rectangle(ix + 4.0, iy + 0.5, 2.5, 6.0, accent);
+        }
+        2 => {
+            for k in 0..3 {
+                draw_rectangle(ix + k as f32 * 3.5, iy + 0.5, 2.0, 6.0, accent);
+            }
+        }
+        3 => {
+            for k in 0..4 {
+                draw_rectangle(ix + k as f32 * 2.6, iy + 0.5, 1.8, 6.0, accent);
+            }
+        }
+        _ => {
+            draw_line(ix + 2.0, iy + 1.0, ix + 8.0, iy + 6.0, 1.4, accent);
+            draw_line(ix + 8.0, iy + 1.0, ix + 2.0, iy + 6.0, 1.4, accent);
+        }
+    }
+    label(
+        txt,
+        (ix + icon_w + 4.0).round(),
+        (r.y + (r.h - th) * 0.5).round(),
+        sc,
+        ink,
+    );
 }
 
 fn draw_tactical_map_layer(
@@ -4361,21 +4469,53 @@ fn draw_tactical_map_layer(
         if !visible {
             continue;
         }
-        let pos = (origin + f.pos * extent / world_size).round();
+        let pos = origin + f.pos * extent / world_size;
         let color = fighter_accent(b, i);
-        let rad = if extent >= 90.0 { 2 } else { 1 };
-        diamond(pos.x, pos.y, rad + 1, INK);
-        diamond(pos.x, pos.y, rad, color);
+        let large = extent >= 90.0;
         if Some(i) == observer {
             let aim = if Some(i) == human && game.has_live_player() {
                 game.player.aim
             } else {
                 f.facing
+            }
+            .normalize_or_zero();
+            let fwd = if aim.length_squared() > 0.01 { aim } else { Vec2::X };
+            let perp = fwd.perp();
+            // Soft translucent field-of-view fan ahead of the player
+            let cone_len = if large { 15.0 } else { 11.0 };
+            let half_angle = 0.46f32; // ~26 deg each side
+            let dir_l = fwd * half_angle.cos() - perp * half_angle.sin();
+            let dir_r = fwd * half_angle.cos() + perp * half_angle.sin();
+            let cone_col = color_u8!(255, 248, 224, 54);
+            let cone_clear = color_u8!(255, 248, 224, 0);
+            draw_mesh(&Mesh {
+                vertices: vec![
+                    Vertex::new(pos.x, pos.y, 0.0, 0.0, 0.0, cone_col),
+                    Vertex::new(pos.x + dir_l.x * cone_len, pos.y + dir_l.y * cone_len, 0.0, 1.0, 0.0, cone_clear),
+                    Vertex::new(pos.x + fwd.x * cone_len * 1.06, pos.y + fwd.y * cone_len * 1.06, 0.0, 1.0, 0.5, cone_clear),
+                    Vertex::new(pos.x + dir_r.x * cone_len, pos.y + dir_r.y * cone_len, 0.0, 1.0, 1.0, cone_clear),
+                ],
+                indices: vec![0, 1, 2, 0, 2, 3],
+                texture: None,
+            });
+            // Sleek concave tactical chevron arrow pointing along aim direction
+            let s = if large { 1.15 } else { 0.92 };
+            let draw_chevron = |scale: f32, col: Color| {
+                let tip = pos + fwd * (5.2 * scale);
+                let wing_l = pos - fwd * (3.1 * scale) - perp * (3.3 * scale);
+                let wing_r = pos - fwd * (3.1 * scale) + perp * (3.3 * scale);
+                let notch = pos - fwd * (1.0 * scale);
+                draw_triangle(tip, wing_l, notch, col);
+                draw_triangle(tip, notch, wing_r, col);
             };
-            let len = if extent >= 90.0 { 6.0 } else { 5.0 };
-            let tip = vec2(pos.x + len * aim.x, pos.y + len * aim.y);
-            draw_line(pos.x, pos.y, tip.x, tip.y, 2.0, INK);
-            draw_line(pos.x, pos.y, tip.x, tip.y, 1.0, ACCENT_GOLD);
+            draw_chevron(s * 1.28, color_u8!(10, 14, 20, 245));
+            draw_chevron(s, color_u8!(255, 252, 242, 255));
+            draw_circle(pos.x + fwd.x * 0.6 * s, pos.y + fwd.y * 0.6 * s, 1.1 * s, ACCENT_GOLD);
+        } else {
+            let r = if large { 2.5 } else { 1.9 };
+            draw_circle(pos.x, pos.y, r + 1.0, color_u8!(10, 14, 20, 235));
+            draw_circle(pos.x, pos.y, r, color);
+            draw_circle(pos.x - 0.3, pos.y - 0.3, r * 0.38, color_u8!(255, 255, 255, 190));
         }
     }
 }
@@ -8191,7 +8331,7 @@ pub(crate) fn draw_throwable_silhouette_outlined(
 fn draw_loadout_hud(
     game: &Game,
     weapons: &WeaponSprites,
-    language: Language,
+    _language: Language,
     y: f32,
 ) {
     let player = &game.player;
@@ -8307,16 +8447,9 @@ fn draw_loadout_hud(
                 IVORY,
             );
 
-            if let Some((rounds, reserve, mode, reload, big_txt, sub_txt, big_x, sub_x)) =
+            if let Some((rounds, reserve, _mode, reload, big_txt, sub_txt, big_x, sub_x)) =
                 firearm_layout
             {
-                if let Some(m) = mode {
-                    mode_icon(WIDTH - 27.0, y - 10.0, m, ACCENT_GOLD, SURFACE_0);
-                } else {
-                    let off = language.text("FIRING DISABLED", "射击已停用");
-                    outlined_label(off, right_edge - width(off, 1.0), y - 8.0, 1.0, ACCENT_GOLD);
-                }
-
                 let big_col = if rounds == 0 { GOLD } else { IVORY };
                 let sub_col = match reserve {
                     Some(0) => SEMANTIC_DANGER,

@@ -1945,6 +1945,9 @@ pub async fn run_client() {
                     }
                 }
             });
+            if input.cycle_fire_mode {
+                view::trigger_fire_mode_toast(&session.game);
+            }
             if picking_respawn_early
                 && session.game.has_live_player()
                 && session

@@ -3809,7 +3809,23 @@ impl OnlineController {
                 ));
                 ms.resend_at = 0.;
             }
-            if cycle_mode { flags |= INPUT_CYCLE_MODE; }
+            if cycle_mode {
+                flags |= INPUT_CYCLE_MODE;
+                let p = &mut ms.game.player;
+                match p.weapon {
+                    Some(WeaponKind::Shotgun) => {
+                        p.shotgun.fire_control.cycle(p.shotgun.settings);
+                    }
+                    Some(WeaponKind::Crossbow) => {
+                        p.crossbow.fire_control.cycle(p.crossbow.settings);
+                    }
+                    Some(w) if w.magazine_fed() => {
+                        p.carbine.fire_control.cycle(p.carbine.settings);
+                    }
+                    _ => {}
+                }
+                view::trigger_fire_mode_toast(&ms.game);
+            }
             if drop_spare { flags |= INPUT_DROP_SPARE; }
             if throw_now { flags |= INPUT_HAS_THROW; }
             let (ping_signal, ping_x, ping_y) = if let Some((sig, ppos)) = ping_out {
