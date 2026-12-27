@@ -321,11 +321,7 @@ impl Player {
         let before = self.pos;
         let airborne = self.height > 0. || self.vault_glide > 0.;
         let desired = if airborne {
-            if self.air_velocity == Vec2::ZERO {
-                velocity
-            } else {
-                self.air_velocity
-            }
+            self.air_velocity
         } else {
             velocity
         };
@@ -8134,6 +8130,41 @@ fn wood_fire_gradual_spread_fire_ads_interrupt_and_jump_inertia_vault() {
         assert!(g.player.pos.x >= prev_x - 0.001, "must keep +X inertia mid-air");
         assert!((g.player.pos.y - start_y).abs() < 0.01, "must not steer Y mid-air");
         prev_x = g.player.pos.x;
+    }
+
+    // 3a-2. Standing jump (zero takeoff velocity): holding directional keys mid-air must NOT move horizontally.
+    for _ in 0..30 {
+        g.update(dt, Controls::default());
+        if g.player.height == 0.0 {
+            break;
+        }
+    }
+    let stand_origin = g.player.pos;
+    g.update(
+        dt,
+        Controls {
+            movement: Vec2::ZERO,
+            jump: true,
+            ..Controls::default()
+        },
+    );
+    assert!(g.player.height > 0.0);
+    for _ in 0..35 {
+        if g.player.height <= 0.0 {
+            break;
+        }
+        g.update(
+            dt,
+            Controls {
+                movement: vec2(1.0, 1.0).normalize(),
+                ..Controls::default()
+            },
+        );
+        assert!(
+            g.player.pos.distance(stand_origin) < 0.01,
+            "standing jump must not allow mid-air directional steering: origin={stand_origin}, pos={}",
+            g.player.pos
+        );
     }
 
     // 3b. Smooth low-obstacle vault: jumping slightly short onto StoneLow glides smoothly over with ZERO backward bounce.
