@@ -94,14 +94,16 @@ impl Flights {
         if snap.tick <= self.latest {
             return;
         }
-        let reset = self.latest == 0 || snap.tick - self.latest > 6;
+        let gap = snap.tick - self.latest;
+        let reset = self.latest == 0 || gap > 6;
+        let recover = reset && self.latest != 0 && gap <= crate::net::protocol::TERMINAL_HISTORY;
         if reset {
             self.queue.clear();
             self.cursor = snap.tick.saturating_sub(2) as f64;
             self.last_gap = None;
             // An isolated eight-tick hole invalidates the old history, but
             // it is also strong evidence that the next packet may be late.
-            self.jitter_until = if self.latest != 0 && snap.tick - self.latest <= 16 {
+            self.jitter_until = if recover {
                 snap.tick.saturating_add(60)
             } else {
                 0
@@ -120,7 +122,12 @@ impl Flights {
         } else {
             self.latest + 1
         };
-        for &s in &snap.trails {
+        for mut s in snap.trails.iter().copied() {
+            // Show a missed endpoint once at the start of the new playback
+            // window. Never rewind the cursor or bridge the unobserved gap.
+            if recover && s.terminal && s.tick > self.latest && s.tick < first {
+                s.tick = first;
+            }
             if s.lane == u16::MAX {
                 continue;
             }

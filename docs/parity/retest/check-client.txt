@@ -1,0 +1,3 @@
+Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\battle-parity-20261227)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 05s

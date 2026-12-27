@@ -528,4 +528,30 @@ fn playback_probe(template: &WorldSnapshot) {
     game.battle.as_mut().unwrap().trails.clear();
     q.draw_frame(&mut game, DT, 0);
     assert!(game.battle.as_ref().unwrap().trails.is_empty());
+
+    // Three lost broadcasts. Recover only the missing final segment, never
+    // the previously displayed sweep or a duplicate of the terminal packet.
+    packet.tick = 30;
+    let mut end = first;
+    end.tick = 23;
+    end.terminal = true;
+    end.x0 = first.x1;
+    end.x1 = first.x1 + 20.;
+    assert!(!first.in_history(packet.tick));
+    assert!(end.in_history(packet.tick));
+    assert!(!end.in_history(end.tick + 16));
+    packet.trails = vec![first, end];
+    q.receive(&packet, true);
+    let mut x = end.x0;
+    for _ in 0..12 {
+        q.receive(&packet, true);
+        game.battle.as_mut().unwrap().trails.clear();
+        q.draw_frame(&mut game, DT, 0);
+        for t in &game.battle.as_ref().unwrap().trails {
+            assert_eq!(t.from.x, x);
+            assert!(t.to.x > x && t.to.x <= end.x1);
+            x = t.to.x;
+        }
+    }
+    assert_eq!(x, end.x1);
 }

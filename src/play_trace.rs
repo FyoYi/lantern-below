@@ -279,48 +279,118 @@ impl crate::bots::sdk::BotController for Stationary {
     }
 }
 
+fn continuous_fixture(server: bool, legacy: bool) -> Game {
+    let mut s = fixture();
+    s.slots[0].tile = ivec2(0, 10);
+    s.slots[1].role = Role::Bot(crate::editor::Level::Easy);
+    s.slots[1].tile = ivec2(2, 10);
+    s.slots[1].armor = ArmorLevel::Lv2;
+    s.config.mode = crate::editor::combat::MatchMode::LoadoutDeathmatch;
+    s.config.target_kills = 5;
+    s.rules = MatchRules::legacy(&s.slots, s.config);
+    let mut g = Game::with_tuning(
+        Map::Skirmish(s),
+        {
+            let mut t = Tuning::load();
+            if legacy {
+                t.carbine.set(Field::Damage, 10.);
+                t.carbine.set(Field::AutoInterval, 0.1);
+            }
+            t
+        },
+        TargetSettings::default(),
+        WeaponProfiles::factory(),
+    );
+    let b = g.battle.as_mut().unwrap();
+    b.set_custom_bot(1, Box::new(Stationary));
+    // Back against the arena edge so recoil cannot lengthen the flight.
+    g.player.pos.x = 6.;
+    g.player.last_clear_pos = g.player.pos;
+    let shooter = b.fighters[0].as_mut().unwrap();
+    shooter.pos = g.player.pos;
+    shooter.previous = shooter.pos;
+    if server {
+        b.enable_server_authoritative();
+    }
+    g
+}
+
+#[test]
+fn trigger_release_does_not_emit_a_makeup_shot() {
+    use crate::editor::ai::BotInput;
+    // Keep the original feet pointer. Hits are allowed to miss the silhouette,
+    // but no hit or miss may ever schedule another trigger or consume ammo.
+    for (legacy, interval) in [(true, 6), (false, 7)] {
+        let mut solo = continuous_fixture(false, legacy);
+        let mut remote = continuous_fixture(true, legacy);
+        let aim = solo.battle.as_ref().unwrap().fighters[1]
+            .as_ref()
+            .unwrap()
+            .pos;
+        let mut shots = 0;
+        for t in 0..120 {
+            let held = t <= 84;
+            if held && t % interval == 0 {
+                shots += 1;
+            }
+            solo.advance_frame(
+                DT,
+                Controls {
+                    attack: held,
+                    attack_pressed: t == 0,
+                    aim_at: Some(AimTarget::Pointer(aim)),
+                    ..Default::default()
+                },
+                |_| {},
+            );
+            let b = remote.battle.as_mut().unwrap();
+            b.set_slot_input(
+                0,
+                BotInput {
+                    held,
+                    pressed: t == 0,
+                    aim: Vec2::X,
+                    ..Default::default()
+                },
+            );
+            b.set_slot_pointer(0, Some(aim));
+            remote.advance_frame(DT, Default::default(), |_| {});
+            let a = solo.battle.as_ref().unwrap();
+            let b = remote.battle.as_ref().unwrap();
+            let rounds = b.fighters[0].as_ref().unwrap().ammo_and_cap().0;
+            assert_eq!(rounds, 30 - shots, "server ammo at {t}");
+            assert_eq!(
+                u16::from(solo.player.carbine.rounds()),
+                rounds,
+                "local ammo at {t}"
+            );
+            assert_eq!(solo.launch_id, u64::from(shots));
+            assert_eq!(a.impacts, b.impacts, "contact at {t}");
+            assert_eq!(a.stats[0].damage, b.stats[0].damage, "damage at {t}");
+            if t % interval == 0 || t == 85 || t == 119 {
+                println!(
+                    "release legacy={legacy} tick={t} held={held} rounds={rounds} damage={}",
+                    a.stats[0].damage
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn server_authoritative_balance_continuous_duel() {
     for (damage_per_hit, step, count, legacy) in [(550, 6, 19, true), (825, 7, 13, false)] {
         for server in [false, true] {
-            let mut s = fixture();
-            s.slots[0].tile = ivec2(0, 10);
-            s.slots[1].role = Role::Bot(crate::editor::Level::Easy);
-            s.slots[1].tile = ivec2(2, 10);
-            s.slots[1].armor = ArmorLevel::Lv2;
-            s.config.mode = crate::editor::combat::MatchMode::LoadoutDeathmatch;
-            s.config.target_kills = 5;
-            s.rules = MatchRules::legacy(&s.slots, s.config);
-            let mut g = Game::with_tuning(
-                Map::Skirmish(s),
-                {
-                    let mut t = Tuning::load();
-                    if legacy {
-                        t.carbine.set(Field::Damage, 10.);
-                        t.carbine.set(Field::AutoInterval, 0.1);
-                    }
-                    t
-                },
-                TargetSettings::default(),
-                WeaponProfiles::factory(),
-            );
-            let b = g.battle.as_mut().unwrap();
-            b.set_custom_bot(1, Box::new(Stationary));
-            // Back against the arena edge so recoil cannot lengthen the flight.
-            g.player.pos.x = 6.;
-            g.player.last_clear_pos = g.player.pos;
-            let shooter = b.fighters[0].as_mut().unwrap();
-            shooter.pos = g.player.pos;
-            shooter.previous = shooter.pos;
-            if server {
-                b.enable_server_authoritative();
-            }
+            let mut g = continuous_fixture(server, legacy);
+            let b = g.battle.as_ref().unwrap();
             let target = b.fighters[1].as_ref().unwrap();
             assert_eq!(
                 (target.hp, target.armor.level, target.armor.durability_units),
                 (100., ArmorLevel::Lv2, 10000)
             );
-            let aim = target.pos;
+            // Measure continuous fire against the torso. Feet are the lower
+            // edge of the pixel mask, so legal hip spread can miss below it.
+            let aim = target.pos - Vec2::Y * crate::weapon::GRIP_HEIGHT;
             let mut shots = Vec::new();
             let mut hits = Vec::new();
             let mut ammo = 30;
@@ -413,6 +483,83 @@ fn target_input(t: usize) -> Controls {
     c
 }
 
+// Reference trajectory from input, sprite measurements and an independent
+// seeded draw. Never consult ShotOrigin, Pellet, RoundVolley or the hit log.
+#[derive(Default)]
+struct ReplayReference {
+    pressure: crate::gun_settings::Aim,
+    shots: u64,
+    flight: Option<(Vec2, Vec2, f32, f32)>,
+    segment: Option<(Vec2, Vec2)>,
+    damage: u32,
+    absorbed: u32,
+}
+
+impl ReplayReference {
+    fn step(
+        &mut self,
+        t: usize,
+        fire: bool,
+        p: &Player,
+        target: &crate::editor::combat::Fighter,
+    ) -> Option<u32> {
+        let gun = p.carbine.settings;
+        self.pressure.advance(DT, false, p.height > 0., 1.);
+        if fire {
+            self.shots += 1;
+            let sample = |lane: u64, half: f32| {
+                let rng = quad_rand::RandGenerator::new();
+                rng.srand(1234567 ^ (self.shots << 1) ^ lane);
+                rng.gen_range(-half, half)
+            };
+            let hip = sample(0, self.pressure.half_angle(gun));
+            let cone = sample(1, gun[Field::MuzzleSpread].to_radians() * 0.5);
+            self.pressure.fired(gun);
+            let lift = Vec2::Y * (10. + p.height);
+            let anchor = (p.pos - lift).round();
+            let Some(AimTarget::Screen(mouse, view)) = target_input(t).aim_at else {
+                unreachable!()
+            };
+            let axis = (view.world_at(mouse) - anchor).normalize();
+            assert!(p.aim.distance(axis) < 0.00001, "axis {t}");
+            // Right-facing default skin, hand x=-3.5, ready offset 8+3.
+            // The native carbine bore runs from column 8 to edge 26.
+            let kick = (axis * 2. + Vec2::Y * 0.4) * gun[Field::Recoil];
+            let tip = anchor + axis * ((vec2(7.5, 0.) - kick).dot(axis) + 18. * 1.25);
+            let dir = axis
+                .rotate(Vec2::from_angle(hip))
+                .rotate(Vec2::from_angle(cone));
+            let hidden = (tip + lift - p.pos).dot(dir).max(0.);
+            self.flight = Some((tip - dir * hidden, dir, hidden, 0.));
+        }
+        let (origin, dir, hidden, distance) = self.flight.take()?;
+        let stride = gun[Field::Speed] * DT;
+        let from = origin + dir * distance;
+        let to = origin + dir * (distance + stride);
+        let contact = crate::hero::frame_contour_hit_fraction_skin(
+            crate::hero::HeroSkin::for_role(target.slot.role),
+            target.animation.frame(),
+            target.facing.x < 0.,
+            target.pos,
+            target.pos,
+            from,
+            to,
+            0.75,
+        );
+        let traveled = distance + stride * contact.unwrap_or(1.);
+        self.segment = Some((origin + dir * distance.max(hidden), origin + dir * traveled));
+        if contact.is_none() || self.damage == 1200 {
+            self.flight = Some((origin, dir, hidden, traveled));
+            return None;
+        }
+        let raw = (160. * gun.curve.sample(traveled / gun[Field::Range])).round() as u32;
+        let reduction = ((raw * 20 + 50) / 100).min(500 - self.absorbed);
+        self.absorbed += reduction;
+        self.damage = (self.damage + raw - reduction).min(1200);
+        Some(self.damage)
+    }
+}
+
 #[test]
 fn unified_play_stationary_target() {
     // Macroquad shares a process-wide RNG. Keep the historical seed sequence
@@ -440,24 +587,10 @@ fn unified_play_stationary_target() {
     legacy.armor_bullet_reduction_pct[1] = 20;
     legacy.armor_durability_points[1] = 5;
     crate::balance::set_combat_balance(legacy);
-    // Measured in the isolated 1233553 replay, including armor and damage window.
-    let expected = [
-        (36, 76),
-        (101, 170),
-        (110, 262),
-        (119, 354),
-        (128, 444),
-        (137, 532),
-        (146, 620),
-        (155, 706),
-        (164, 792),
-        (173, 874),
-        (182, 956),
-        (191, 1037),
-        (200, 1117),
-        (209, 1195),
-        (218, 1200),
-    ];
+    // The old replay predates per-shot seeds and the corrected muzzle.
+    let mut reference = ReplayReference::default();
+    let mut expected = Vec::new();
+    let mut death = None;
     let mut hits = Vec::new();
     let mut shots = Vec::new();
     let mut g = target_game();
@@ -497,6 +630,16 @@ fn unified_play_stationary_target() {
         let f = b.fighters[1].as_ref().unwrap();
         let p = &g.player;
         let rounds = p.carbine.rounds();
+        let fired = t == 35 || ((100..265).contains(&t) && (t - 100) % 9 == 0);
+        if let Some(damage) = reference.step(t, fired, p, f) {
+            expected.push((t, damage));
+            if damage == 1200 {
+                assert!(death.replace(t).is_none());
+            }
+        }
+        let killed = death == Some(t);
+        assert_eq!(b.stats[0].damage, reference.damage, "damage at frame {t}");
+        assert_eq!(u64::from(30 - rounds), reference.shots, "ammo at frame {t}");
         let feedback = g
             .sounds
             .iter()
@@ -549,8 +692,8 @@ fn unified_play_stationary_target() {
             .collect();
         assert_eq!(confirms.len(), feedback);
         if feedback != 0 {
-            assert_eq!(confirms, [t == 218]);
-            assert_eq!(g.hit_marker.as_ref().unwrap().kill, t == 218);
+            assert_eq!(confirms, [killed]);
+            assert_eq!(g.hit_marker.as_ref().unwrap().kill, killed);
         }
         assert_eq!(b.impacts, r.impacts, "impacts at {t}");
         assert_eq!(b.impacts.len(), feedback, "feedback at {t}");
@@ -597,17 +740,17 @@ fn unified_play_stationary_target() {
             );
             hits.push((t, b.stats[0].damage));
         }
-        assert_eq!(b.kill_feed.len(), usize::from(t >= 218));
+        assert_eq!(b.kill_feed.len(), usize::from(death.is_some()));
         assert_eq!(r.kill_feed.len(), b.kill_feed.len());
         assert_eq!(
             g.sounds
                 .iter()
                 .filter(|s| matches!(s, SoundCue::EnemyDeath { .. }))
                 .count(),
-            usize::from(t == 218)
+            usize::from(killed)
         );
-        assert_eq!(f.hp == 0., (218..518).contains(&t));
-        if t == 518 {
+        assert_eq!(f.hp == 0., death.is_some_and(|tick| t < tick + 300));
+        if death.is_some_and(|tick| t == tick + 300) {
             assert_eq!((f.pos, f.hp), (vec2(752., 688.), 12.));
         }
         if t == 35 || t == 36 {
@@ -622,15 +765,9 @@ fn unified_play_stationary_target() {
                 l.from.distance(line.from - lift) < 0.0001
                     && l.to.distance(line.to - lift) < 0.0001
             );
-            let end = if t == 35 {
-                vec2(372.10196, 308.86115)
-            } else {
-                vec2(449.25003, 318.14005)
-            };
-            assert!(l.to.distance(end) < 0.0001);
-            if t == 35 {
-                assert!(l.from.distance(vec2(299.91632, 300.17908)) < 0.0001);
-            }
+            let (start, end) = reference.segment.unwrap();
+            assert!(l.to.distance(end) < 0.0001, "frame {t} end {:?} vs {end:?}", l.to);
+            assert!(l.from.distance(start) < 0.0001, "frame {t} start {:?} vs {start:?}", l.from);
             println!(
                 "remote_segment_target {t} {:?} {:?}",
                 line.from - lift,
@@ -641,6 +778,9 @@ fn unified_play_stationary_target() {
         ammo = rounds;
     }
     assert_eq!(hits, expected);
+    assert!(death.is_some_and(|t| t + 300 < 620));
+    assert_eq!(hits.len(), 15);
+    assert_eq!(hits.last().unwrap().1, 1200);
     assert_eq!(
         shots,
         std::iter::once(35)

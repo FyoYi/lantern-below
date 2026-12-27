@@ -1942,8 +1942,8 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                             samples.clear();
                         }
                     }
-                    // Retain three snapshots, including flights that ended between broadcasts.
-                    rm.paths.retain(|(p, _)| rm.tick.saturating_sub(p.tick) < 6);
+                    // Preserve the original visibility mask, even for late endpoints.
+                    rm.paths.retain(|(p, _)| p.in_history(rm.tick));
                     for mut path in rm.battle.paths.iter().copied() {
                         path.tick = rm.tick;
                         let mut mask = 0u32;

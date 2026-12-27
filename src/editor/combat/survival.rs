@@ -1045,6 +1045,77 @@ mod tests {
     }
 
     #[test]
+    fn shore_walk_preserves_full_east_route() {
+        // Retain the original 164 -> 177 route in fixed simulation time.
+        // Derive every expected step from the map and walk/run settings.
+        let mut tracks = Vec::new();
+        for server in [false, true] {
+            let mut g = game(57, server);
+            let b = g.battle.as_mut().unwrap();
+            b.survival.as_mut().unwrap().posts.clear();
+            b.deploy_survival(21.);
+            let mut at = center(ivec2(164, 125));
+            let f = b.fighters[0].as_mut().unwrap();
+            f.pos = at;
+            f.previous = at;
+            g.player.pos = at;
+            g.player.last_clear_pos = at;
+            let mut track = Vec::new();
+            let bal = crate::balance::combat_balance();
+            let mut shallow = 0;
+            while !g.battle.as_ref().unwrap().board.deep(at) {
+                let dir = if at.x < center(ivec2(177, 125)).x {
+                    Vec2::X
+                } else {
+                    -Vec2::Y
+                };
+                let b = g.battle.as_mut().unwrap();
+                let speed = if b.board.water(at) {
+                    shallow += 1;
+                    bal.walk_speed * 0.8
+                } else {
+                    bal.run_speed
+                };
+                if server {
+                    b.set_slot_input(
+                        0,
+                        BotInput {
+                            movement: dir,
+                            aim: Vec2::X,
+                            run: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+                step(
+                    &mut g,
+                    Controls {
+                        movement: dir,
+                        run: true,
+                        ..Default::default()
+                    },
+                );
+                at += dir * speed * SIM_STEP;
+                let b = g.battle.as_ref().unwrap();
+                let actual = b.fighters[0].as_ref().unwrap().pos;
+                assert!(
+                    at.distance(actual) < 0.001,
+                    "server={server} expected={at:?} actual={actual:?}"
+                );
+                assert!(!b.board.blocked(actual, 5.));
+                track.push(actual);
+            }
+            assert!(shallow > 0 && at.y < center(ivec2(177, 124)).y);
+            println!(
+                "shore server={server} ticks={} shallow={shallow} end={at:?}",
+                track.len()
+            );
+            tracks.push(track);
+        }
+        assert_eq!(tracks[0], tracks[1]);
+    }
+
+    #[test]
     fn swim_and_dive() {
         use crate::authority::fighter_visible_to_team;
         for server in [false,true] {

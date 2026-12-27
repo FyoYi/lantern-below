@@ -934,15 +934,23 @@ mod browser {
                 "v{PROTOCOL_VERSION} late spectator + follow, reveal tick {tick}, hidden again after {elapsed} ticks"
             );
             assert!((116..=126).contains(&elapsed));
+            let mut crossed_shallow = false;
+            let shore_tick = snap(&cs[0]).tick;
             wait(||{
                 for c in &mut cs {c.poll();}
                 let f=target(&cs[0]).unwrap();
-                // Follow the reed bank east, then turn north off the new coastal shelf.
-                let north=f.x>=center(ivec2(177,125)).x;
+                // First column with deep water two rows north. The full
+                // eastward route is covered by shore_walk_preserves_full_east_route.
+                let here = vec2(f.x, f.y);
+                crossed_shallow |= board.water(here) && !board.deep(here);
+                let north=f.x>=center(ivec2(174,125)).x;
                 for c in &mut cs {c.send_input(NetInput{move_x:if north{0}else{100},move_y:if north{-100}else{0},aim_x:1.,flags:INPUT_RUN,..Default::default()});}
                 board.deep(vec2(f.x,f.y))
             });
-            println!("water reached");
+            assert!(crossed_shallow);
+            let travel = snap(&cs[0]).tick - shore_tick;
+            assert!(travel <= 5 * 60, "crossing took {travel} ticks");
+            println!("water reached via shallow bank in {travel} ticks");
             cs[1].send_input(NetInput{aim_x:1.,..Default::default()});
             wait(||{
                 for c in &mut cs {c.poll();}

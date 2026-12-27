@@ -239,25 +239,28 @@ pub fn route(
     let loss = transmission(board, listener_pos, event.pos);
     let direct = (1. - (d + loss) / l).max(0.);
     let straight = crate::editor::fog::has_line_of_sight(board, listener_pos, event.pos, true);
-    let (dir, around) = if straight {
+    let (dir, around, bearing) = if straight {
         if !path.is_empty() {
             path.push(event.pos);
         }
-        (Vec2::ZERO, 0.)
-    } else if let Some((p, cost)) = detour(board, listener_pos, event, path) {
+        (Vec2::ZERO, 0., 0.)
+    } else if let Some((p, cost, length)) = detour(board, listener_pos, event, path) {
+        // Loss and bend penalties determine audibility, not the location of
+        // an audible opening. Use its geometric path for the directional cue.
         (
             (p - listener_pos).normalize_or_zero(),
             0.45 * (1. - cost / l).max(0.),
+            (1. - length / l).max(0.),
         )
     } else {
-        (Vec2::ZERO, 0.)
+        (Vec2::ZERO, 0., 0.)
     };
     let energy = direct.hypot(around).min(1.);
     if energy <= 0. {
         return None;
     }
     let effective = (l * (1. - energy)).max(d);
-    let direction = (v.normalize_or_zero() * direct + dir * around)
+    let direction = (v.normalize_or_zero() * direct + dir * bearing)
         .try_normalize()
         .unwrap_or(v.normalize_or_zero());
     Some((listener_pos + direction * effective, effective))
@@ -267,7 +270,7 @@ fn detour(
     listener_pos: Vec2,
     event: SoundEvent,
     path: &mut Vec<Vec2>,
-) -> Option<(Vec2, f32)> {
+) -> Option<(Vec2, f32, f32)> {
     use crate::editor::board::{CELLS, TILE, cell, center};
     if event.loudness <= 0.0 {
         return None;
@@ -275,7 +278,7 @@ fn detour(
     let straight_delta = event.pos - listener_pos;
     let straight_dist = straight_delta.length();
     if straight_dist < 2.0 {
-        return Some((event.pos, straight_dist));
+        return Some((event.pos, straight_dist, straight_dist));
     }
     let src_tile = cell(event.pos);
     let dst_tile = cell(listener_pos);
@@ -403,7 +406,7 @@ fn detour(
             base_dir.x * sin_j + base_dir.y * cos_j,
         )
         .normalize_or_zero();
-        return Some((listener_pos + dir * effective_dist, effective_dist));
+        return Some((listener_pos + dir * effective_dist, effective_dist, path_px));
     }
 
     None
@@ -808,7 +811,7 @@ fn survival_materials_and_energy() {
     let sealed = propagate_sound_on_board(&b, eye, e).unwrap().1;
     assert!((sealed - 194.).abs() < 0.01);
     b.set_cell(ivec2(8, 11), Floor);
-    let (_, via) = detour(&b, eye, e, &mut vec![]).unwrap();
+    let (_, via, _) = detour(&b, eye, e, &mut vec![]).unwrap();
     let (pos, d) = propagate_sound_on_board(&b, eye, e).unwrap();
     assert!(
         (1. - d / e.loudness - (1. - sealed / e.loudness).hypot(0.45 * (1. - via / e.loudness)))
@@ -848,4 +851,33 @@ fn dda_cost() {
     if !cfg!(debug_assertions) {
         assert!(ns < 1000);
     }
+}
+
+#[test]
+fn openings_localize_both_ways_without_changing_attenuation() {
+    use crate::editor::board::{Board, CellKind, center};
+    let eye = center(ivec2(5, 9));
+    let source = center(ivec2(9, 9));
+    let mut distances = Vec::new();
+    for sign in [-1, 1] {
+        let mut b = Board::blank();
+        for y in 0..b.side() as i32 {
+            if sign * (y - 9) < 6 {
+                b.set_cell(ivec2(7, y), CellKind::StoneHigh);
+            }
+        }
+        let event = SoundEvent::with_loudness(Some(1), source, SoundKind::Gunshot, 600.);
+        let (point, dist) = propagate_sound_on_board(&b, eye, event).unwrap();
+        let dir = (point - eye).normalize();
+        assert!(dir.x > 0. && dir.y * sign as f32 > 0.25);
+        // Ten axial steps, two diagonals, then two steps over the wall.
+        let path = (12. + 2. * 1.4) * 32.;
+        let cost = path + (path - 128.) * crate::balance::combat_balance().sound_detour_penalty;
+        let direct = 1. - (128. + 130.) / 600.;
+        let expected = 600. * (1. - f32::hypot(direct, 0.45 * (1. - cost / 600.)));
+        assert!((dist - expected).abs() < 0.0001);
+        distances.push(dist);
+        println!("opening sign={sign} direction={dir:?} effective={dist} path={path}");
+    }
+    assert_eq!(distances[0], distances[1]);
 }

@@ -24,6 +24,9 @@ pub const PROTOCOL_VERSION: u16 = 24;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
+/// Match the playback jitter window. Keep only endpoints beyond the normal
+/// three broadcasts so a delayed snapshot can still retire a predicted round.
+pub(crate) const TERMINAL_HISTORY: u32 = 8 * SNAPSHOT_EVERY_TICKS;
 pub const MAX_PACKET_BYTES: usize = 60_000;
 pub(crate) const MAX_WORLD: usize = 2 * 1024 * 1024;
 const CHUNK: usize = 1152;
@@ -673,6 +676,13 @@ pub struct NetTrail {
     pub y1: f32,
     pub height: f32,
     pub is_human: bool,
+}
+
+impl NetTrail {
+    pub(crate) fn in_history(&self, now: u32) -> bool {
+        let ticks = if self.terminal { TERMINAL_HISTORY } else { 3 * SNAPSHOT_EVERY_TICKS };
+        now.saturating_sub(self.tick) < ticks
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

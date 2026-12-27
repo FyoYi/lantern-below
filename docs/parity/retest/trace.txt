@@ -1,0 +1,103 @@
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\battle-parity-20261227)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.96s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/8dc3562d5e248412\out\lantern_below-8dc3562d5e248412
+.exe)
+
+running 1 test
+
+running 1 test
+target 0 pos=Vec2(272.0, 336.0) lift=0 aim=Vec2(0.96945137, 0.24528353) ammo=30 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=12 dmg=0 kills=0 feedback=0 respawn=0
+target 15 pos=Vec2(272.0, 336.0) lift=2.0333335 aim=Vec2(0.9922779, -0.12403474) ammo=30 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=12 dmg=0 kills=0 feedback=0 respawn=0
+remote 15 pos=Vec2(272.0, 336.0) aim=Vec2(0.9922779, -0.12403474) ammo=30 victim=Vec2(464.0, 336.0) hp=12 damage=0 kills=0 impacts=[] cues=1
+target 35 pos=Vec2(272.0, 336.0) lift=22.283329 aim=Vec2(0.99990356, 0.01388755) ammo=29 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=12 dmg=0 kills=0 feedback=0 respawn=0
+segment 35 Vec2(296.983, 304.347) Vec2(371.89255, 298.3998)
+remote 35 pos=Vec2(272.0, 336.0) aim=Vec2(0.99990356, 0.01388755) ammo=29 victim=Vec2(464.0, 336.0) hp=12 damage=0 kills=0 impacts=[] cues=1
+remote_segment_target 35 Vec2(296.983, 304.347) Vec2(371.89255, 298.3998)
+segment 36 Vec2(371.89255, 298.3998) Vec2(471.5789, 290.48553)
+remote_segment_target 36 Vec2(371.89255, 298.3998) Vec2(471.5789, 290.48553)
+segment 37 Vec2(471.5789, 290.48553) Vec2(571.26526, 282.5713)
+segment 38 Vec2(571.26526, 282.5713) Vec2(660.9829, 275.44846)
+remote 57 pos=Vec2(269.50024, 335.96527) aim=Vec2(0.99074745, -0.13571882) ammo=29 victim=Vec2(464.0, 336.0) hp=12 damage=0 kills=0 impacts=[] cues=1
+target 60 pos=Vec2(269.50024, 335.96527) lift=2.0333335 aim=Vec2(0.9924857, -0.12236125) ammo=29 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=12 dmg=0 kills=0 feedback=0 respawn=0
+remote 60 pos=Vec2(269.50024, 335.96527) aim=Vec2(0.9924856, -0.122361235) ammo=29 victim=Vec2(464.0, 336.0) hp=12 damage=0 kills=0 impacts=[] cues=1
+target 85 pos=Vec2(299.10034, 335.96527) lift=21.269438 aim=Vec2(0.9994199, 0.03405752) ammo=29 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=12 dmg=0 kills=0 feedback=0 respawn=0
+remote 85 pos=Vec2(299.10034, 335.96527) aim=Vec2(0.9994198, 0.034057517) ammo=29 victim=Vec2(464.0, 336.0) hp=12 damage=0 kills=0 impacts=[] cues=0
+target 95 pos=Vec2(310.20038, 335.96527) lift=11.949991 aim=Vec2(0.99354744, 0.113416985) ammo=29 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=12 dmg=0 kills=0 feedback=0 respawn=0
+target 100 pos=Vec2(310.20038, 335.96527) lift=3.6444323 aim=Vec2(0.99840194, 0.056513317) ammo=28 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=12 dmg=0 kills=0 feedback=0 respawn=0
+remote 100 pos=Vec2(310.20038, 335.96527) aim=Vec2(0.9984018, 0.05651331) ammo=28 victim=Vec2(464.0, 336.0) hp=12 damage=0 kills=0 impacts=[] cues=1
+target 101 pos=Vec2(310.20038, 335.96527) lift=1.6916538 aim=Vec2(0.99928886, 0.037709013) ammo=28 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=11.06 dmg=94 kills=0 feedback=1 respawn=0
+remote 101 pos=Vec2(310.20038, 335.96527) aim=Vec2(0.99928874, 0.03770901) ammo=28 victim=Vec2(464.0, 336.0) hp=11.06 damage=94 kills=0 impacts=[(0, 1, 94)] cues=0
+remote 102 pos=Vec2(310.20038, 335.96527) aim=Vec2(0.999822, 0.018864566) ammo=28 victim=Vec2(464.0, 336.0) hp=11.06 damage=94 kills=0 impacts=[] cues=1
+target 109 pos=Vec2(307.70438, 335.82397) lift=0 aim=Vec2(0.99982864, 0.018515345) ammo=27 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=11.06 dmg=94 kills=0 feedback=0 respawn=0
+remote 109 pos=Vec2(307.70438, 335.82397) aim=Vec2(0.99982864, 0.018515345) ammo=27 victim=Vec2(464.0, 336.0) hp=11.06 damage=94 kills=0 impacts=[] cues=1
+target 110 pos=Vec2(307.70438, 335.82397) lift=0 aim=Vec2(0.99982864, 0.018515345) ammo=27 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=10.15 dmg=185 kills=0 feedback=1 respawn=0
+remote 110 pos=Vec2(307.70438, 335.82397) aim=Vec2(0.99982864, 0.018515345) ammo=27 victim=Vec2(464.0, 336.0) hp=10.15 damage=185 kills=0 impacts=[(0, 1, 91)] cues=0
+target 118 pos=Vec2(305.2048, 335.77768) lift=0 aim=Vec2(0.9998378, 0.018015096) ammo=26 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=10.15 dmg=185 kills=0 feedback=0 respawn=0
+remote 118 pos=Vec2(305.2048, 335.77768) aim=Vec2(0.9998377, 0.018015094) ammo=26 victim=Vec2(464.0, 336.0) hp=10.15 damage=185 kills=0 impacts=[] cues=1
+target 119 pos=Vec2(305.2048, 335.77768) lift=0 aim=Vec2(0.9998378, 0.018015096) ammo=26 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=9.25 dmg=275 kills=0 feedback=1 respawn=0
+remote 119 pos=Vec2(305.2048, 335.77768) aim=Vec2(0.9998377, 0.018015094) ammo=26 victim=Vec2(464.0, 336.0) hp=9.25 damage=275 kills=0 impacts=[(0, 1, 90)] cues=0
+target 127 pos=Vec2(302.70523, 335.73267) lift=0 aim=Vec2(0.9998434, 0.017696343) ammo=25 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=9.25 dmg=275 kills=0 feedback=0 respawn=0
+remote 127 pos=Vec2(302.70523, 335.73267) aim=Vec2(0.9998434, 0.017696343) ammo=25 victim=Vec2(464.0, 336.0) hp=9.25 damage=275 kills=0 impacts=[] cues=1
+target 128 pos=Vec2(302.70523, 335.73267) lift=0 aim=Vec2(0.9998434, 0.017696343) ammo=25 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=8.35 dmg=365 kills=0 feedback=1 respawn=0
+remote 128 pos=Vec2(302.70523, 335.73267) aim=Vec2(0.9998434, 0.017696343) ammo=25 victim=Vec2(464.0, 336.0) hp=8.35 damage=365 kills=0 impacts=[(0, 1, 90)] cues=0
+target 136 pos=Vec2(300.20563, 335.68842) lift=0 aim=Vec2(0.99985147, 0.017238818) ammo=24 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=8.35 dmg=365 kills=0 feedback=0 respawn=0
+remote 136 pos=Vec2(300.20563, 335.68842) aim=Vec2(0.99985135, 0.017238816) ammo=24 victim=Vec2(464.0, 336.0) hp=8.35 damage=365 kills=0 impacts=[] cues=1
+target 137 pos=Vec2(300.20563, 335.68842) lift=0 aim=Vec2(0.99985147, 0.017238818) ammo=24 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=7.47 dmg=453 kills=0 feedback=1 respawn=0
+remote 137 pos=Vec2(300.20563, 335.68842) aim=Vec2(0.99985135, 0.017238816) ammo=24 victim=Vec2(464.0, 336.0) hp=7.47 damage=453 kills=0 impacts=[(0, 1, 88)] cues=0
+target 145 pos=Vec2(297.706, 335.64532) lift=0 aim=Vec2(0.9998565, 0.01694672) ammo=23 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=7.47 dmg=453 kills=0 feedback=0 respawn=0
+remote 145 pos=Vec2(297.706, 335.64532) aim=Vec2(0.99985635, 0.016946718) ammo=23 victim=Vec2(464.0, 336.0) hp=7.47 damage=453 kills=0 impacts=[] cues=1
+target 146 pos=Vec2(297.706, 335.64532) lift=0 aim=Vec2(0.9998565, 0.01694672) ammo=23 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=6.59 dmg=541 kills=0 feedback=1 respawn=0
+remote 146 pos=Vec2(297.706, 335.64532) aim=Vec2(0.99985635, 0.016946718) ammo=23 victim=Vec2(464.0, 336.0) hp=6.59 damage=541 kills=0 impacts=[(0, 1, 88)] cues=0
+target 154 pos=Vec2(295.20633, 335.60297) lift=0 aim=Vec2(0.9998635, 0.01652667) ammo=22 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=6.59 dmg=541 kills=0 feedback=0 respawn=0
+remote 154 pos=Vec2(295.20633, 335.60297) aim=Vec2(0.9998635, 0.01652667) ammo=22 victim=Vec2(464.0, 336.0) hp=6.59 damage=541 kills=0 impacts=[] cues=1
+target 155 pos=Vec2(295.20633, 335.60297) lift=0 aim=Vec2(0.9998635, 0.01652667) ammo=22 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=5.73 dmg=627 kills=0 feedback=1 respawn=0
+remote 155 pos=Vec2(295.20633, 335.60297) aim=Vec2(0.9998635, 0.01652667) ammo=22 victim=Vec2(464.0, 336.0) hp=5.73 damage=627 kills=0 impacts=[(0, 1, 86)] cues=0
+target 163 pos=Vec2(292.70667, 335.56168) lift=0 aim=Vec2(0.99986786, 0.016258014) ammo=21 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=5.73 dmg=627 kills=0 feedback=0 respawn=0
+remote 163 pos=Vec2(292.70667, 335.56168) aim=Vec2(0.99986786, 0.016258014) ammo=21 victim=Vec2(464.0, 336.0) hp=5.73 damage=627 kills=0 impacts=[] cues=1
+target 164 pos=Vec2(292.70667, 335.56168) lift=0 aim=Vec2(0.99986786, 0.016258014) ammo=21 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=4.9 dmg=710 kills=0 feedback=1 respawn=0
+remote 164 pos=Vec2(292.70667, 335.56168) aim=Vec2(0.99986786, 0.016258014) ammo=21 victim=Vec2(464.0, 336.0) hp=4.9 damage=710 kills=0 impacts=[(0, 1, 83)] cues=0
+target 172 pos=Vec2(290.207, 335.52106) lift=0 aim=Vec2(0.99987406, 0.015871016) ammo=20 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=4.9 dmg=710 kills=0 feedback=0 respawn=0
+remote 172 pos=Vec2(290.207, 335.52106) aim=Vec2(0.99987406, 0.015871016) ammo=20 victim=Vec2(464.0, 336.0) hp=4.9 damage=710 kills=0 impacts=[] cues=1
+target 173 pos=Vec2(290.207, 335.52106) lift=0 aim=Vec2(0.99987406, 0.015871016) ammo=20 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=4.06 dmg=794 kills=0 feedback=1 respawn=0
+remote 173 pos=Vec2(290.207, 335.52106) aim=Vec2(0.99987406, 0.015871016) ammo=20 victim=Vec2(464.0, 336.0) hp=4.06 damage=794 kills=0 impacts=[(0, 1, 84)] cues=0
+target 181 pos=Vec2(287.70734, 335.48135) lift=0 aim=Vec2(0.9997255, 0.023431066) ammo=19 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=4.06 dmg=794 kills=0 feedback=0 respawn=0
+remote 181 pos=Vec2(287.70734, 335.48135) aim=Vec2(0.9997254, 0.023431065) ammo=19 victim=Vec2(464.0, 336.0) hp=4.06 damage=794 kills=0 impacts=[] cues=1
+target 182 pos=Vec2(287.70734, 335.48135) lift=0 aim=Vec2(0.9997255, 0.023431066) ammo=19 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=3.22 dmg=878 kills=0 feedback=1 respawn=0
+remote 182 pos=Vec2(287.70734, 335.48135) aim=Vec2(0.9997254, 0.023431065) ammo=19 victim=Vec2(464.0, 336.0) hp=3.22 damage=878 kills=0 impacts=[(0, 1, 84)] cues=0
+target 190 pos=Vec2(285.208, 335.4228) lift=0 aim=Vec2(0.999738, 0.022894762) ammo=18 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=3.22 dmg=878 kills=0 feedback=0 respawn=0
+remote 190 pos=Vec2(285.208, 335.4228) aim=Vec2(0.99973786, 0.02289476) ammo=18 victim=Vec2(464.0, 336.0) hp=3.22 damage=878 kills=0 impacts=[] cues=1
+target 199 pos=Vec2(282.70868, 335.36554) lift=0 aim=Vec2(0.9997457, 0.022550656) ammo=17 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=3.22 dmg=878 kills=0 feedback=0 respawn=0
+remote 199 pos=Vec2(282.70868, 335.36554) aim=Vec2(0.9997457, 0.022550656) ammo=17 victim=Vec2(464.0, 336.0) hp=3.22 damage=878 kills=0 impacts=[] cues=1
+target 200 pos=Vec2(282.70868, 335.36554) lift=0 aim=Vec2(0.9997457, 0.022550656) ammo=17 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=2.44 dmg=956 kills=0 feedback=1 respawn=0
+remote 200 pos=Vec2(282.70868, 335.36554) aim=Vec2(0.9997457, 0.022550656) ammo=17 victim=Vec2(464.0, 336.0) hp=2.44 damage=956 kills=0 impacts=[(0, 1, 78)] cues=0
+target 208 pos=Vec2(280.20932, 335.30917) lift=0 aim=Vec2(0.9997568, 0.02205346) ammo=16 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=2.44 dmg=956 kills=0 feedback=0 respawn=0
+remote 208 pos=Vec2(280.20932, 335.30917) aim=Vec2(0.9997568, 0.02205346) ammo=16 victim=Vec2(464.0, 336.0) hp=2.44 damage=956 kills=0 impacts=[] cues=1
+target 209 pos=Vec2(280.20932, 335.30917) lift=0 aim=Vec2(0.9997568, 0.02205346) ammo=16 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=1.66 dmg=1034 kills=0 feedback=1 respawn=0
+remote 209 pos=Vec2(280.20932, 335.30917) aim=Vec2(0.9997568, 0.02205346) ammo=16 victim=Vec2(464.0, 336.0) hp=1.66 damage=1034 kills=0 impacts=[(0, 1, 78)] cues=0
+target 217 pos=Vec2(277.7099, 335.25403) lift=0 aim=Vec2(0.9997638, 0.021733996) ammo=15 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=1.66 dmg=1034 kills=0 feedback=0 respawn=0
+remote 217 pos=Vec2(277.7099, 335.25403) aim=Vec2(0.9997638, 0.021733996) ammo=15 victim=Vec2(464.0, 336.0) hp=1.66 damage=1034 kills=0 impacts=[] cues=1
+target 218 pos=Vec2(277.7099, 335.25403) lift=0 aim=Vec2(0.9997638, 0.021733996) ammo=15 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=0.91 dmg=1109 kills=0 feedback=1 respawn=0
+remote 218 pos=Vec2(277.7099, 335.25403) aim=Vec2(0.9997638, 0.021733996) ammo=15 victim=Vec2(464.0, 336.0) hp=0.91 damage=1109 kills=0 impacts=[(0, 1, 75)] cues=0
+target 226 pos=Vec2(275.21048, 335.19968) lift=0 aim=Vec2(0.9997738, 0.021271782) ammo=14 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=0.91 dmg=1109 kills=0 feedback=0 respawn=0
+remote 226 pos=Vec2(275.21048, 335.19968) aim=Vec2(0.9997738, 0.021271782) ammo=14 victim=Vec2(464.0, 336.0) hp=0.91 damage=1109 kills=0 impacts=[] cues=1
+target 227 pos=Vec2(275.21048, 335.19968) lift=0 aim=Vec2(0.9997738, 0.021271782) ammo=14 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=0.14 dmg=1186 kills=0 feedback=1 respawn=0
+remote 227 pos=Vec2(275.21048, 335.19968) aim=Vec2(0.9997738, 0.021271782) ammo=14 victim=Vec2(464.0, 336.0) hp=0.14 damage=1186 kills=0 impacts=[(0, 1, 77)] cues=0
+target 235 pos=Vec2(272.71103, 335.1465) lift=0 aim=Vec2(0.99978006, 0.020974407) ammo=13 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=0.14 dmg=1186 kills=0 feedback=0 respawn=0
+remote 235 pos=Vec2(272.71103, 335.1465) aim=Vec2(0.99978006, 0.020974407) ammo=13 victim=Vec2(464.0, 336.0) hp=0.14 damage=1186 kills=0 impacts=[] cues=1
+target 236 pos=Vec2(272.71103, 335.1465) lift=0 aim=Vec2(0.99978006, 0.020974407) ammo=13 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=0 dmg=1200 kills=1 feedback=1 respawn=5
+remote 236 pos=Vec2(272.71103, 335.1465) aim=Vec2(0.99978006, 0.020974407) ammo=13 victim=Vec2(464.0, 336.0) hp=0 damage=1200 kills=1 impacts=[(0, 1, 14)] cues=0
+target 244 pos=Vec2(270.21155, 335.09406) lift=0 aim=Vec2(0.99978894, 0.020543609) ammo=12 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=0 dmg=1200 kills=1 feedback=0 respawn=4.866665
+remote 244 pos=Vec2(270.21155, 335.09406) aim=Vec2(0.99978894, 0.020543609) ammo=12 victim=Vec2(464.0, 336.0) hp=0 damage=1200 kills=1 impacts=[] cues=1
+target 253 pos=Vec2(267.71207, 335.0427) lift=0 aim=Vec2(0.99979466, 0.020266108) ammo=11 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=0 dmg=1200 kills=1 feedback=0 respawn=4.716663
+remote 253 pos=Vec2(267.71207, 335.0427) aim=Vec2(0.99979466, 0.020266108) ammo=11 victim=Vec2(464.0, 336.0) hp=0 damage=1200 kills=1 impacts=[] cues=1
+target 262 pos=Vec2(265.2126, 334.992) lift=0 aim=Vec2(0.9998027, 0.01986363) ammo=10 victim=Vec2(464.0, 336.0) facing=Vec2(-0.857493, 0.5144958) hp=0 dmg=1200 kills=1 feedback=0 respawn=4.566661
+remote 262 pos=Vec2(265.2126, 334.992) aim=Vec2(0.9998027, 0.01986363) ammo=10 victim=Vec2(464.0, 336.0) hp=0 damage=1200 kills=1 impacts=[] cues=1
+remote 518 pos=Vec2(262.71304, 334.94235) aim=Vec2(0.99980783, 0.019604076) ammo=10 victim=Vec2(464.0, 336.0) hp=0 damage=1200 kills=1 impacts=[] cues=0
+target 536 pos=Vec2(262.71304, 334.94235) lift=0 aim=Vec2(0.99980783, 0.019604076) ammo=10 victim=Vec2(752.0, 688.0) facing=Vec2(-0.77096176, -0.6368815) hp=12 dmg=1200 kills=1 feedback=0 respawn=0
+test game::play_trace::unified_play_stationary_target ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 311 filtered out; finished in 4.18s
+
+test game::play_trace::unified_play_stationary_target ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 311 filtered out; finished in 4.20s
