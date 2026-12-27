@@ -2,7 +2,7 @@ use super::*;
 use crate::editor::board::center;
 const ORIGIN: Vec2 = Vec2::new(222., 13.);
 pub(super) const SIDE: f32 = 244.;
-pub(super) const DEBUG: Rect = Rect::new(28., 174., 176., 22.);
+pub(super) const DEBUG: Rect = Rect::new(204., 6., 66., 13.);
 fn toggle_button(r: Rect, title: &str, active: bool) {
     let (fill, border, text_col, sq_col) = if active {
         (SURFACE_2, ACCENT_GOLD, ACCENT_GOLD, ACCENT_GOLD)
@@ -260,7 +260,7 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
         SURFACE_0,
         BORDER_SUBTLE,
     );
-    cache.draw_terrain(game, b, ORIGIN, SIDE, true, lang);
+    cache.draw_terrain(game, b, ORIGIN, SIDE, true, true, lang);
 
     let my_slot = match game.map {
         Map::Skirmish(setup) => setup.human(),
@@ -449,6 +449,7 @@ pub(super) fn zone_bar(b: &Battle, pos: Vec2, r: Rect, lang: Language) {
     }
 }
 
+#[allow(dead_code)]
 pub(super) fn hud(b: &Battle, pos: Vec2, origin: Vec2, lang: Language) {
     let z = b.survival.as_ref().unwrap().zone(b.time);
     let edge_dist = (pos.distance(z.center) - z.radius) / crate::editor::board::TILE;
@@ -587,17 +588,7 @@ pub(super) fn debug_button(b: &Battle, lang: Language) {
     if let Some(r) = b.survival.as_ref().filter(|r| r.editable) {
         toggle_button(
             DEBUG,
-            if r.debug_routes {
-                lang.text(
-                    "Guard Routes · Orange = Live",
-                    "卫兵路线 · 橙点为当前位置",
-                )
-            } else {
-                lang.text(
-                    "Show Guard Patrol Routes",
-                    "显示卫兵点位与巡逻路线",
-                )
-            },
+            lang.text("Guards", "卫兵路线"),
             r.debug_routes,
         );
     }

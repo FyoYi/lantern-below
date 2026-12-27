@@ -13,6 +13,8 @@ const COLORS: [Color; 5] = [
 ];
 fn nav(i: usize, map: bool) -> Rect {
     if map {
+        let base = atlas::TRAIN;
+        let step = base.w / 44.0;
         let (x, y, w, h) = [
             (0., 0., 22., 14.),
             (22., 0., 22., 27.),
@@ -20,24 +22,30 @@ fn nav(i: usize, map: bool) -> Rect {
             (0., 27., 22., 17.),
             (22., 27., 22., 17.),
         ][i];
-        Rect::new(112. + x * 5., 18. + y * 5., w * 5. - 2., h * 5. - 2.)
+        Rect::new(base.x + x * step, base.y + y * step, w * step - 2., h * step - 2.)
     } else {
-        Rect::new(12., 38. + i as f32 * 32., 90., 26.)
+        let col = (i % 2) as f32;
+        let row = (i / 2) as f32;
+        Rect::new(362. + col * 56., 19. + row * 17., 52., 15.)
     }
 }
 fn west_entry() -> Rect {
-    Rect::new(112. + 19. * 5., 18. + 14. * 5., 15., 13. * 5.)
+    let base = atlas::TRAIN;
+    let step = base.w / 44.0;
+    Rect::new(base.x + 19. * step, base.y + 14. * step, 3. * step, 13. * step)
 }
 fn lane() -> Rect {
-    Rect::new(112. + 23. * 5., 18. + 27. * 5., 15., 50.)
+    let base = atlas::TRAIN;
+    let step = base.w / 44.0;
+    Rect::new(base.x + 23. * step, base.y + 27. * step, 3. * step, 10. * step)
 }
 fn option(i: usize) -> Rect {
-    Rect::new(
-        343.,
-        37. + i as f32 * 20. + if i >= 6 { 24. } else { 0. },
-        124.,
-        17.,
-    )
+    let y = if i >= 6 {
+        204. + (i - 6) as f32 * 17.
+    } else {
+        88. + i as f32 * 16.5
+    };
+    Rect::new(362., y, 108., 14.5)
 }
 fn choices(d: &Facility) -> Vec<String> {
     let e = &d.ear;
@@ -81,7 +89,7 @@ pub fn hit(d: &Facility, p: Vec2, map: bool) -> Option<(bool, usize)> {
     }
     let a = atlas::bounds(atlas::TRAIN);
     let p = if atlas::TRAIN.contains(p) {
-        atlas::TRAIN.point() + (p - a.point()) * 220. / a.w
+        atlas::TRAIN.point() + (p - a.point()) * atlas::TRAIN.w / a.w
     } else {
         p
     };
@@ -142,7 +150,7 @@ pub(super) fn seen(game: &Game, pos: Vec2) -> bool {
     })
 }
 fn mini() -> Rect {
-    Rect::new(4., 4., 62., 62.)
+    Rect::new(2., 2., 62., 62.)
 }
 fn room_name(i: usize, lang: Language) -> &'static str {
     match lang {
@@ -183,16 +191,24 @@ fn choices_lang(d: &Facility, lang: Language) -> Vec<String> {
     }
 }
 fn plan(game: &Game, map: bool, lang: Language) {
+    let view_rect = if map { atlas::TRAIN } else { mini() };
+    let frame = Rect::new(
+        view_rect.x - 1.0,
+        view_rect.y - 1.0,
+        view_rect.w + 2.0,
+        view_rect.h + 2.0,
+    );
+    if !map {
+        draw_flat_panel(frame, SURFACE_1, BORDER_SUBTLE);
+    }
     let r = if map {
-        Rect::new(112., 18., 220., 220.)
+        atlas::clip(Some(view_rect));
+        atlas::bounds(view_rect)
     } else {
-        mini()
-    };
-    let r = if map {
-        atlas::clip(Some(r));
-        atlas::bounds(r)
-    } else {
-        r
+        let (origin, full_extent) =
+            super::local_minimap_window(44, game.player.pos, view_rect);
+        atlas::clip(Some(view_rect));
+        Rect::new(origin.x, origin.y, full_extent, full_extent)
     };
     let scale = r.w / 44.;
     let b = game.battle.as_ref().unwrap();
@@ -204,37 +220,38 @@ fn plan(game: &Game, map: bool, lang: Language) {
         if map {
             SURFACE_0
         } else {
-            with_alpha(SURFACE_0, 0.78)
+            with_alpha(SURFACE_0, 0.84)
         },
     );
+    let base_step = atlas::TRAIN.w / 44.0;
     for i in 0..5 {
         let z = nav(i, true);
-        let a = r.point() + (z.point() - vec2(112., 18.)) * scale / 5.;
+        let a = r.point() + (z.point() - atlas::TRAIN.point()) * (scale / base_step);
         rect(
             a.x,
             a.y,
-            z.w * scale / 5.,
-            z.h * scale / 5.,
-            with_alpha(COLORS[i], if map { 0.32 } else { 0.14 }),
+            z.w * (scale / base_step),
+            z.h * (scale / base_step),
+            with_alpha(COLORS[i], if map { 0.30 } else { 0.16 }),
         );
     }
     let z = west_entry();
-    let a = r.point() + (z.point() - vec2(112., 18.)) * scale / 5.;
+    let a = r.point() + (z.point() - atlas::TRAIN.point()) * (scale / base_step);
     rect(
         a.x,
         a.y,
-        z.w * scale / 5.,
-        z.h * scale / 5.,
-        with_alpha(COLORS[1], if map { 0.32 } else { 0.14 }),
+        z.w * (scale / base_step),
+        z.h * (scale / base_step),
+        with_alpha(COLORS[1], if map { 0.30 } else { 0.16 }),
     );
     if map {
         let z = lane();
-        let q = r.point() + (z.point() - atlas::TRAIN.point()) * scale / 5.;
+        let q = r.point() + (z.point() - atlas::TRAIN.point()) * (scale / base_step);
         rect(
             q.x,
             q.y,
-            z.w * scale / 5.,
-            z.h * scale / 5.,
+            z.w * (scale / base_step),
+            z.h * (scale / base_step),
             with_alpha(GOLD, 0.65),
         );
     }
@@ -269,7 +286,9 @@ fn plan(game: &Game, map: bool, lang: Language) {
         .filter(|f| f.hp > 0. && seen(game, f.pos))
     {
         let p = at(f.pos);
-        draw_circle(p.x, p.y, if map { 2. } else { 1. }, CORAL);
+        let rad = if map { 2.4 } else { 1.8 };
+        draw_circle(p.x, p.y, rad + 0.9, color_u8!(10, 14, 20, 235));
+        draw_circle(p.x, p.y, rad, CORAL);
     }
     for target in game
         .drill()
@@ -279,43 +298,48 @@ fn plan(game: &Game, map: bool, lang: Language) {
         .filter(|t| t.knocked_at.is_none() && seen(game, t.pos))
     {
         let p = at(target.pos);
-        draw_circle(p.x, p.y, if map { 1.4 } else { 0.75 }, GOLD);
+        draw_circle(p.x, p.y, if map { 1.4 } else { 0.9 }, GOLD);
     }
     if map {
         for i in 0..5 {
             let rname = room_name(i, lang);
-            let p = r.point() + (nav(i, true).center() - atlas::TRAIN.point()) * scale / 5.
-                - Vec2::Y * 16.;
-            let w = width(rname, 0.72);
-            rect(p.x - w / 2. - 4., p.y - 7., w + 8., 14., PANEL);
-            label(rname, p.x - w / 2., p.y - 4., 0.72, COLORS[i]);
+            let p = r.point()
+                + (nav(i, true).center() - atlas::TRAIN.point()) * (scale / base_step)
+                - Vec2::Y * 14.;
+            let w = width(rname, 0.68);
+            rect(p.x - w / 2. - 4., p.y - 6., w + 8., 12., PANEL);
+            label(rname, p.x - w / 2., p.y - 3.5, 0.68, COLORS[i]);
         }
     }
     let p = at(game.player.pos);
-    let tip = p + game.player.aim * 6.;
-    draw_line(p.x, p.y, tip.x, tip.y, 1.5, TEXT_PRIMARY);
-    draw_circle(p.x, p.y, 3., SURFACE_0);
-    draw_circle(p.x, p.y, 2., ACCENT_GOLD);
-    draw_hairline_rect(r, BORDER_SUBTLE);
-    atlas::marks(b, r.point(), r.w, None);
+    super::draw_map_player_arrow(p, game.player.aim, map);
     if map {
+        atlas::marks(b, r.point(), r.w, None);
         atlas::clip(None);
-        atlas::legend(112., 5., lang);
+        draw_hairline_rect(frame, BORDER_SUBTLE);
+        atlas::legend(view_rect.x, 246.5, lang);
+    } else {
+        atlas::clip(None);
+        atlas::marks_in_clip(b, r.point(), r.w, Some(view_rect), None);
+        draw_hairline_rect(frame, BORDER_SUBTLE);
     }
 }
 pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView, lang: Language) {
     if map {
-        rect(0., 0., WIDTH, HEIGHT, color_u8!(10, 14, 20, 238));
+        super::draw_unified_map_frame(
+            lang.text("Training Base", "综合训练基地"),
+            "44x44",
+        );
         plan(game, true, lang);
-        label(lang.text("TELEPORT", "区域传送"), 13., 18., 0.84, ACCENT_GOLD);
+        label(lang.text("TELEPORT", "区域传送"), 362., 6., 0.72, ACCENT_GOLD);
         for i in 0..5 {
             chip(nav(i, false), room_name(i, lang), COLORS[i], p);
         }
-        label(room_name(d.room, lang), 344., 18., 0.84, COLORS[d.room]);
+        label(room_name(d.room, lang), 362., 75., 0.72, COLORS[d.room]);
         for (i, s) in choices_lang(d, lang).iter().enumerate() {
             chip(option(i), s, COLORS[d.room], p);
         }
-        label(lang.text("ASSISTS", "训练辅助"), 344., 164., 0.78, ACCENT_GOLD);
+        label(lang.text("ASSISTS", "训练辅助"), 362., 192., 0.70, ACCENT_GOLD);
         for (i, on, name) in [
             (6, d.ammo, lang.text("Inf Ammo", "无限子弹")),
             (7, d.throws, lang.text("Inf Throw", "无限投掷物")),
@@ -324,7 +348,7 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView, lang: Lan
             chip(
                 r,
                 &format!(
-                    "{}   {}",
+                    "{} {}",
                     name,
                     if on {
                         lang.text("ON", "开")
@@ -336,21 +360,23 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView, lang: Lan
                 p,
             );
         }
-        if d.room != 0 {
-            center_label(
-                lang.text(
-                    "Map key for options  ·  Click zone to teleport",
-                    "按地图键设置  ·  点击区域直达",
-                ),
-                248.,
-                0.72,
-                TEXT_SECONDARY,
-            );
-        }
         return;
     }
     plan(game, false, lang);
-    outlined_label(lang.text("MAP", "战术地图"), 14., 70., 0.63, IVORY);
+    // Unified light-frosted top-left zone pill matching Survival/Custom `ALIVE` box.
+    let zone_txt = room_name(d.room, lang);
+    let sc = 0.64;
+    let th = crate::pixel_text::height("A", sc);
+    let zw = (width(zone_txt, sc) + 8.0).ceil();
+    let zr = Rect::new(68.0, 1.0, zw, 14.0);
+    draw_flat_panel(zr, color_u8!(238, 243, 248, 168), color_u8!(38, 48, 60, 140));
+    label(
+        zone_txt,
+        (zr.x + 4.0).round(),
+        (zr.y + (zr.h - th) * 0.5).round(),
+        sc,
+        color_u8!(22, 28, 36, 245),
+    );
     let msg = match d.room {
         2 if d.feedback > 0. => match lang {
             Language::English => format!("CLEAR  {:.1}s  STREAK {}", d.split, d.clears),
@@ -377,7 +403,16 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView, lang: Lan
         }
         _ => return,
     };
-    outlined_label(&msg, mini().right() + 9., 10., 0.8, GOLD);
+    let mw = (width(&msg, sc) + 8.0).ceil();
+    let mr = Rect::new(zr.right() + 4.0, 1.0, mw, 14.0);
+    draw_flat_panel(mr, color_u8!(238, 243, 248, 168), color_u8!(38, 48, 60, 140));
+    label(
+        &msg,
+        (mr.x + 4.0).round(),
+        (mr.y + (mr.h - th) * 0.5).round(),
+        sc,
+        color_u8!(176, 114, 14, 250),
+    );
 }
 pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
     tiles(visible, language);

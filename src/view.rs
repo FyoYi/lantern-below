@@ -101,6 +101,7 @@ impl MinimapCache {
         origin: Vec2,
         extent: f32,
         ignore_fog: bool,
+        show_labels: bool,
         lang: Language,
     ) {
         let side = b.board.side().max(1);
@@ -136,7 +137,16 @@ impl MinimapCache {
                     let kind = b.board.cell_kind(tile);
                     let color = if let Some(fog) = active_fog {
                         match fog.tile_state(tile) {
-                            Visibility::Unexplored => color_u8!(5, 8, 13, 255),
+                            Visibility::Unexplored => match kind {
+                                CellKind::Floor => color_u8!(13, 20, 25, 255),
+                                CellKind::Void => color_u8!(6, 9, 14, 255),
+                                CellKind::WoodLow | CellKind::WoodHigh => {
+                                    color_u8!(44, 34, 26, 255)
+                                }
+                                CellKind::StoneLow
+                                | CellKind::StoneHigh
+                                | CellKind::Boundary => color_u8!(30, 38, 44, 255),
+                            },
                             Visibility::Explored => match kind {
                                 CellKind::Floor => color_u8!(17, 27, 32, 255),
                                 CellKind::Void => color_u8!(7, 10, 15, 255),
@@ -207,34 +217,36 @@ impl MinimapCache {
                 draw_rectangle(origin.x+(x-w-1)as f32*unit,origin.y+y as f32*unit,(w*2+3)as f32*unit,1.5,col);
             }
 
-            for (index, (x, y, name)) in crate::editor::delta::TOWNS.into_iter().enumerate() {
-                let text = lang.text(
-                    [
-                        "Pine", "Mill", "Port", "Clay", "Fields", "Beacon", "Salt", "Quarry",
-                        "Reeds", "South",
-                    ][index],
-                    name,
-                );
-                let at = origin + vec2(x as f32, y as f32) * unit;
-                if extent >= 140. {
-                    let tw = width(text, 0.42);
-                    let th = crate::pixel_text::height(text, 0.42);
-                    let pill = Rect::new(
-                        (at.x - tw * 0.5 - 2.5).round(),
-                        (at.y - th * 0.5 - 1.5).round(),
-                        (tw + 5.0).round(),
-                        (th + 3.0).round(),
+            if show_labels {
+                for (index, (x, y, name)) in crate::editor::delta::TOWNS.into_iter().enumerate() {
+                    let text = lang.text(
+                        [
+                            "Pine", "Mill", "Port", "Clay", "Fields", "Beacon", "Salt", "Quarry",
+                            "Reeds", "South",
+                        ][index],
+                        name,
                     );
-                    draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 178));
-                    label(
-                        text,
-                        (at.x - tw * 0.5).round(),
-                        (at.y - th * 0.5).round(),
-                        0.42,
-                        TEXT_PRIMARY,
-                    );
-                } else {
-                    draw_rectangle(at.x - 1., at.y - 1., 2., 2., TEXT_PRIMARY);
+                    let at = origin + vec2(x as f32, y as f32) * unit;
+                    if extent >= 140. {
+                        let tw = width(text, 0.42);
+                        let th = crate::pixel_text::height(text, 0.42);
+                        let pill = Rect::new(
+                            (at.x - tw * 0.5 - 2.5).round(),
+                            (at.y - th * 0.5 - 1.5).round(),
+                            (tw + 5.0).round(),
+                            (th + 3.0).round(),
+                        );
+                        draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 178));
+                        label(
+                            text,
+                            (at.x - tw * 0.5).round(),
+                            (at.y - th * 0.5).round(),
+                            0.42,
+                            TEXT_PRIMARY,
+                        );
+                    } else {
+                        draw_rectangle(at.x - 1., at.y - 1., 2., 2., TEXT_PRIMARY);
+                    }
                 }
             }
         }
@@ -2184,14 +2196,16 @@ pub fn draw_ui(
                     let box_h = (20.0_f32 + b.zones.len() as f32 * 9.0 + if has_gold { 10.0 } else { 2.0 })
                         .min((170.0_f32 - score_top).max(20.0));
                     let cp_card = Rect::new(score_x, score_top, 136.0, box_h);
-                    draw_flat_panel(cp_card, with_alpha(SURFACE_1, 0.88), BORDER_SUBTLE);
+                    let ink = color_u8!(22, 28, 36, 245);
+                    let amber = color_u8!(176, 114, 14, 250);
+                    draw_flat_panel(cp_card, color_u8!(238, 243, 248, 168), color_u8!(38, 48, 60, 140));
                     let head0 = format!("{}1 {:.0}/{:.0}", language.text("T", "阵营"), s0, target);
                     let head1 = format!("{}2 {:.0}/{:.0}", language.text("T", "阵营"), s1, target);
-                    label(&head0, score_x + 3.0, score_top + 1.5, 0.72, t1c);
-                    label(&head1, score_x + 70.0, score_top + 1.5, 0.72, t2c);
-                    rect(score_x + 3.0, score_top + 10.5, 60.0, 2.5, SURFACE_0);
+                    label(&head0, score_x + 3.0, score_top + 1.5, 0.72, ink);
+                    label(&head1, score_x + 70.0, score_top + 1.5, 0.72, ink);
+                    rect(score_x + 3.0, score_top + 10.5, 60.0, 2.5, color_u8!(48, 60, 74, 110));
                     rect(score_x + 3.0, score_top + 10.5, 60.0 * (s0 / target).clamp(0., 1.), 2.0, t1c);
-                    rect(score_x + 70.0, score_top + 10.5, 60.0, 2.5, SURFACE_0);
+                    rect(score_x + 70.0, score_top + 10.5, 60.0, 2.5, color_u8!(48, 60, 74, 110));
                     rect(score_x + 70.0, score_top + 10.5, 60.0 * (s1 / target).clamp(0., 1.), 2.0, t2c);
                     let mut ly = score_top + 15.5;
                     for (idx, z) in b.zones.iter().enumerate() {
@@ -2200,8 +2214,8 @@ pub fn draw_ui(
                         }
                         let zc = match z.owner {
                             Some(t) if !z.contested => crate::editor::team_color(t),
-                            _ if z.contested => ACCENT_GOLD,
-                            _ => TEXT_SECONDARY,
+                            _ if z.contested => amber,
+                            _ => color_u8!(56, 68, 82, 230),
                         };
                         let ztxt = format!(
                             "{}{} {:.0}s  {}:{}",
@@ -2219,7 +2233,7 @@ pub fn draw_ui(
                         && ly + 7.5 <= cp_card.bottom() - 1.0
                     {
                         let gtxt = format!("{}: {}", language.text("GOLD", "金币"), b.gold[hi]);
-                        label(&gtxt, score_x + 3.0, ly, 0.68, ACCENT_GOLD);
+                        label(&gtxt, score_x + 3.0, ly, 0.68, amber);
                     }
                     kb_top = (score_top + box_h + 2.5).min(170.0);
                 }
@@ -2371,11 +2385,11 @@ pub fn draw_ui(
                 }
             }
             if !bag_open
-                && !show_map
                 && !matches!(game.phase, Phase::Won | Phase::Lost)
                 && respawn_rem.is_none()
             {
-                draw_alive_kills_boxes(game, b, language, 68.0, 1.0, map_open, true, 14.0);
+                let (ax, ay) = if show_map { (6.0, 4.0) } else { (68.0, 1.0) };
+                draw_alive_kills_boxes(game, b, language, ax, ay, map_open || show_map, true, 14.0);
             }
         }
         return;
@@ -2418,9 +2432,9 @@ pub fn draw_ui(
 }
 
 pub fn training_skin_picker_rects() -> (Rect, Rect, Rect) {
-    let panel = Rect::new(138.0, 243.0, 168.0, 22.0);
-    let prev = Rect::new(panel.x + 3.0, panel.y + 3.0, 16.0, 16.0);
-    let next = Rect::new(panel.right() - 19.0, panel.y + 3.0, 16.0, 16.0);
+    let panel = Rect::new(362.0, 240.0, 108.0, 20.0);
+    let prev = Rect::new(panel.x + 2.0, panel.y + 2.0, 16.0, 16.0);
+    let next = Rect::new(panel.right() - 18.0, panel.y + 2.0, 16.0, 16.0);
     (panel, prev, next)
 }
 
@@ -4373,6 +4387,43 @@ fn draw_fire_mode_toast(language: Language) {
     );
 }
 
+pub(super) fn draw_map_player_arrow(pos: Vec2, aim: Vec2, large: bool) {
+    let aim = aim.normalize_or_zero();
+    let fwd = if aim.length_squared() > 0.01 { aim } else { Vec2::X };
+    let perp = fwd.perp();
+    // Soft translucent field-of-view fan ahead of the player
+    let cone_len = if large { 15.0 } else { 11.0 };
+    let half_angle = 0.46f32;
+    let dir_l = fwd * half_angle.cos() - perp * half_angle.sin();
+    let dir_r = fwd * half_angle.cos() + perp * half_angle.sin();
+    let cone_col = color_u8!(255, 248, 224, 54);
+    let cone_clear = color_u8!(255, 248, 224, 0);
+    draw_mesh(&Mesh {
+        vertices: vec![
+            Vertex::new(pos.x, pos.y, 0.0, 0.0, 0.0, cone_col),
+            Vertex::new(pos.x + dir_l.x * cone_len, pos.y + dir_l.y * cone_len, 0.0, 1.0, 0.0, cone_clear),
+            Vertex::new(pos.x + fwd.x * cone_len * 1.06, pos.y + fwd.y * cone_len * 1.06, 0.0, 1.0, 0.5, cone_clear),
+            Vertex::new(pos.x + dir_r.x * cone_len, pos.y + dir_r.y * cone_len, 0.0, 1.0, 1.0, cone_clear),
+        ],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        texture: None,
+    });
+    // Sleek concave tactical chevron arrow pointing along aim direction
+    let s = if large { 1.15 } else { 0.92 };
+    let draw_chevron = |scale: f32, col: Color| {
+        let tip = pos + fwd * (5.2 * scale);
+        let wing_l = pos - fwd * (3.1 * scale) - perp * (3.3 * scale);
+        let wing_r = pos - fwd * (3.1 * scale) + perp * (3.3 * scale);
+        let notch = pos - fwd * (1.0 * scale);
+        draw_triangle(tip, wing_l, notch, col);
+        draw_triangle(tip, notch, wing_r, col);
+    };
+    draw_chevron(s * 1.28, color_u8!(10, 14, 20, 245));
+    draw_chevron(s, color_u8!(255, 252, 242, 255));
+    draw_circle(pos.x + fwd.x * 0.6 * s, pos.y + fwd.y * 0.6 * s, 1.1 * s, ACCENT_GOLD);
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_tactical_map_layer(
     game: &Game,
     b: &Battle,
@@ -4383,6 +4434,8 @@ fn draw_tactical_map_layer(
     ignore_fog: bool,
     minimap_cache: &mut MinimapCache,
     lang: Language,
+    draw_marks: bool,
+    large_icons: bool,
 ) {
     let world_size = b.board.size();
     let active_fog = if ignore_fog || game.dev_overlay.disable_player_fog || matches!(game.phase, Phase::Won | Phase::Lost) {
@@ -4390,8 +4443,10 @@ fn draw_tactical_map_layer(
     } else {
         game.fog.as_ref()
     };
-    minimap_cache.draw_terrain(game, b, origin, extent, ignore_fog, lang);
-    atlas::marks(b, origin, extent, None);
+    minimap_cache.draw_terrain(game, b, origin, extent, ignore_fog, large_icons, lang);
+    if draw_marks {
+        atlas::marks(b, origin, extent, None);
+    }
     survival::circles(b, Some((origin, extent)));
     let human = setup.human();
     let observer = if ignore_fog {
@@ -4471,53 +4526,39 @@ fn draw_tactical_map_layer(
         }
         let pos = origin + f.pos * extent / world_size;
         let color = fighter_accent(b, i);
-        let large = extent >= 90.0;
         if Some(i) == observer {
             let aim = if Some(i) == human && game.has_live_player() {
                 game.player.aim
             } else {
                 f.facing
-            }
-            .normalize_or_zero();
-            let fwd = if aim.length_squared() > 0.01 { aim } else { Vec2::X };
-            let perp = fwd.perp();
-            // Soft translucent field-of-view fan ahead of the player
-            let cone_len = if large { 15.0 } else { 11.0 };
-            let half_angle = 0.46f32; // ~26 deg each side
-            let dir_l = fwd * half_angle.cos() - perp * half_angle.sin();
-            let dir_r = fwd * half_angle.cos() + perp * half_angle.sin();
-            let cone_col = color_u8!(255, 248, 224, 54);
-            let cone_clear = color_u8!(255, 248, 224, 0);
-            draw_mesh(&Mesh {
-                vertices: vec![
-                    Vertex::new(pos.x, pos.y, 0.0, 0.0, 0.0, cone_col),
-                    Vertex::new(pos.x + dir_l.x * cone_len, pos.y + dir_l.y * cone_len, 0.0, 1.0, 0.0, cone_clear),
-                    Vertex::new(pos.x + fwd.x * cone_len * 1.06, pos.y + fwd.y * cone_len * 1.06, 0.0, 1.0, 0.5, cone_clear),
-                    Vertex::new(pos.x + dir_r.x * cone_len, pos.y + dir_r.y * cone_len, 0.0, 1.0, 1.0, cone_clear),
-                ],
-                indices: vec![0, 1, 2, 0, 2, 3],
-                texture: None,
-            });
-            // Sleek concave tactical chevron arrow pointing along aim direction
-            let s = if large { 1.15 } else { 0.92 };
-            let draw_chevron = |scale: f32, col: Color| {
-                let tip = pos + fwd * (5.2 * scale);
-                let wing_l = pos - fwd * (3.1 * scale) - perp * (3.3 * scale);
-                let wing_r = pos - fwd * (3.1 * scale) + perp * (3.3 * scale);
-                let notch = pos - fwd * (1.0 * scale);
-                draw_triangle(tip, wing_l, notch, col);
-                draw_triangle(tip, notch, wing_r, col);
             };
-            draw_chevron(s * 1.28, color_u8!(10, 14, 20, 245));
-            draw_chevron(s, color_u8!(255, 252, 242, 255));
-            draw_circle(pos.x + fwd.x * 0.6 * s, pos.y + fwd.y * 0.6 * s, 1.1 * s, ACCENT_GOLD);
+            draw_map_player_arrow(pos, aim, large_icons);
         } else {
-            let r = if large { 2.5 } else { 1.9 };
+            let r = if large_icons { 2.5 } else { 1.9 };
             draw_circle(pos.x, pos.y, r + 1.0, color_u8!(10, 14, 20, 235));
             draw_circle(pos.x, pos.y, r, color);
             draw_circle(pos.x - 0.3, pos.y - 0.3, r * 0.38, color_u8!(255, 255, 255, 190));
         }
     }
+}
+
+/// Shared unified centered full-screen map frame across Survival, Custom, and Training Base.
+pub(super) fn draw_unified_map_frame(title: &str, meta: &str) {
+    rect(0.0, 0.0, WIDTH, HEIGHT, BG_SCRIM);
+    let card = atlas::CARD;
+    draw_flat_panel(card, SURFACE_1, BORDER_SUBTLE);
+    label(title, atlas::FIELD.x, card.y + 4.5, 0.78, ACCENT_GOLD);
+    let mw = width(meta, 0.58);
+    label(
+        meta,
+        atlas::FIELD.right() - mw,
+        card.y + 6.0,
+        0.58,
+        TEXT_SECONDARY,
+    );
+    let r = atlas::FIELD;
+    let frame = Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0);
+    draw_flat_panel(frame, SURFACE_0, BORDER_SUBTLE);
 }
 
 fn deployment_map(
@@ -4528,89 +4569,38 @@ fn deployment_map(
     free_cam: bool,
     minimap_cache: &mut MinimapCache,
 ) {
-    rect(0.0, 0.0, WIDTH, HEIGHT, BG_SCRIM);
-
-    let left_panel = Rect::new(16.0, 18.0, 204.0, 240.0);
-    if b.survival.is_some() {
-        draw_flat_panel(left_panel, SURFACE_1, BORDER_SUBTLE);
-        let title_txt = lang.text("Mist Valley / Survival", "雾汀河谷 / 生存模式");
-        let tsc = ((left_panel.w - 72.0) / width(title_txt, 1.0).max(1.0)).min(0.84);
-        label(title_txt, 28., 32., tsc, TEXT_PRIMARY);
-        // Embed KILLS N neatly on the top row right side inside the left info panel.
-        let human_idx = match game.map {
-            Map::Skirmish(s) => s.human(),
-            _ => None,
+    let title = if b.survival.is_some() {
+        lang.text("Mist Valley", "雾汀河谷")
+    } else if b.facility.is_some() {
+        lang.text("Training Base", "综合训练基地")
+    } else if let Some(ruin) = crate::editor::ruins::Ruin::identify(&b.board) {
+        match (ruin, lang) {
+            (crate::editor::ruins::Ruin::Kiln, Language::English) => "Ash Kiln",
+            (crate::editor::ruins::Ruin::Court, Language::English) => "Lantern Court",
+            (crate::editor::ruins::Ruin::Bridge, Language::English) => "Broken Bridge",
+            (crate::editor::ruins::Ruin::Moon, Language::English) => "Moon Dock",
+            (crate::editor::ruins::Ruin::Delta, Language::English) => "Mist Valley",
+            (r, Language::SimplifiedChinese) => r.title(),
         }
-        .or_else(|| {
-            b.fighters.iter().position(|s| {
-                s.as_ref()
-                    .is_some_and(|f| f.slot.role == crate::editor::combat::Role::Human)
-            })
-        });
-        let kills = human_idx.map_or(0, |i| b.stats[i].eliminations);
-        let ktxt = format!("{} {}", lang.text("KILLS", "击杀"), kills);
-        let ksc = 0.62;
-        let kw = (width(&ktxt, ksc) + 8.0).ceil();
-        let kr = Rect::new(left_panel.right() - kw - 8.0, 27.0, kw, 13.0);
-        draw_flat_panel(kr, SURFACE_2, BORDER_SUBTLE);
-        let kth = crate::pixel_text::height(&ktxt, ksc);
-        label(
-            &ktxt,
-            (kr.x + 4.0).round(),
-            (kr.y + (kr.h - kth) * 0.5).round(),
-            ksc,
-            ACCENT_GOLD,
-        );
-        survival::debug_button(b, lang);
-        survival::hud(b, game.camera_subject(), vec2(28., 63.), lang);
-        label(lang.text("Cyan   Current safe zone", "青色   当前安全区"), 28., 130., 0.78, SEMANTIC_OXYGEN);
-        label(lang.text("Gold   Next safe zone", "金色   下一安全区"), 28., 148., 0.78, ACCENT_GOLD);
-        label(
-            lang.text("Check bridges & shoals early", "注意河道，提前寻找桥梁或浅滩"),
-            28.,
-            204.,
-            0.66,
-            TEXT_MUTED,
-        );
     } else {
-        draw_map_team_killboard(b, lang, left_panel);
-    }
-
-    let right_panel = Rect::new(228.0, 18.0, 236.0, 240.0);
-    draw_flat_panel(right_panel, SURFACE_1, BORDER_SUBTLE);
-
-    label(
-        lang.text("ARENA MAP", "全图战术地图"),
-        right_panel.x + 10.0,
-        right_panel.y + 6.5,
-        0.82,
-        ACCENT_GOLD,
-    );
-    let side = b.board.side();
-    let map_meta = if b.facility.is_some() {
-        crate::editor::board::tier_label(side).to_owned()
-    } else {
-        format!(
-            "{} · {} {}",
-            crate::editor::board::tier_label(side),
-            lang.text("ALIVE", "存活"),
-            b.survivors()
-        )
+        lang.text("Tactical Map", "全图战术地图")
     };
-    let mw = width(&map_meta, 0.62);
-    label(
-        &map_meta,
-        right_panel.right() - mw - 10.0,
-        right_panel.y + 8.0,
-        0.62,
-        TEXT_SECONDARY,
-    );
+    let meta = if let Some(surv) = &b.survival {
+        let z = surv.zone(b.time);
+        let secs = z.seconds.ceil().max(0.0) as u32;
+        match lang {
+            Language::English => format!("P{} · {:02}:{:02}", z.stage, secs / 60, secs % 60),
+            Language::SimplifiedChinese => format!("阶段{} · {:02}:{:02}", z.stage, secs / 60, secs % 60),
+        }
+    } else {
+        let side = b.board.side();
+        format!("{side}x{side}")
+    };
+    draw_unified_map_frame(title, &meta);
+    survival::debug_button(b, lang);
 
-    let extent = 200.0;
-    let origin = vec2(right_panel.x + (right_panel.w - extent) * 0.5, right_panel.y + 23.0);
-    let frame = Rect::new(origin.x - 1.0, origin.y - 1.0, extent + 2.0, extent + 2.0);
-    draw_flat_panel(frame, SURFACE_0, BORDER_SUBTLE);
-    let r = Rect::new(origin.x, origin.y, extent, extent);
+    let r = atlas::FIELD;
+    let frame = Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0);
     atlas::clip(Some(r));
     let a = atlas::bounds(r);
     let origin = a.point();
@@ -4625,11 +4615,33 @@ fn deployment_map(
         free_cam,
         minimap_cache,
         lang,
+        true,
+        true,
     );
     survival::routes(b, origin, extent, true);
     atlas::clip(None);
     draw_hairline_rect(frame, BORDER_SUBTLE);
-    atlas::legend(246., 246., lang);
+    atlas::legend(r.x, 246.5, lang);
+}
+
+pub(super) fn local_minimap_window(side: usize, focus_pos: Vec2, mini_rect: Rect) -> (Vec2, f32) {
+    let s = (side as f32).max(1.0);
+    let view_tiles = s.min(if s >= 200.0 {
+        96.0
+    } else if s >= 80.0 {
+        56.0
+    } else {
+        28.0
+    });
+    let zoom = (s / view_tiles).max(1.0);
+    let full_extent = mini_rect.w * zoom;
+    let world_size = s * crate::editor::board::TILE;
+    let frac = (focus_pos / world_size.max(1.0)).clamp(Vec2::ZERO, Vec2::ONE);
+    let ox = (mini_rect.x + mini_rect.w * 0.5 - frac.x * full_extent)
+        .clamp(mini_rect.right() - full_extent, mini_rect.x);
+    let oy = (mini_rect.y + mini_rect.h * 0.5 - frac.y * full_extent)
+        .clamp(mini_rect.bottom() - full_extent, mini_rect.y);
+    (vec2(ox, oy), full_extent)
 }
 
 fn draw_minimap(
@@ -4640,11 +4652,38 @@ fn draw_minimap(
     minimap_cache: &mut MinimapCache,
     lang: Language,
 ) {
-    let extent = 62.0;
-    let origin = vec2(2.0, 2.0);
-    let frame = Rect::new(origin.x - 1.0, origin.y - 1.0, extent + 2.0, extent + 2.0);
+    let mini_rect = Rect::new(2.0, 2.0, 62.0, 62.0);
+    let frame = Rect::new(mini_rect.x - 1.0, mini_rect.y - 1.0, mini_rect.w + 2.0, mini_rect.h + 2.0);
     draw_flat_panel(frame, SURFACE_1, BORDER_SUBTLE);
-    draw_tactical_map_layer(game, b, setup, origin, extent, true, ignore_fog, minimap_cache, lang);
+    let observer = if ignore_fog {
+        None
+    } else if game.has_live_player() {
+        setup.human()
+    } else {
+        b.observed().map(|(i, _)| i)
+    };
+    let focus_pos = observer
+        .and_then(|i| b.fighters.get(i).and_then(|s| s.as_ref()))
+        .filter(|f| f.hp > 0.)
+        .map(|f| f.pos)
+        .unwrap_or_else(|| game.camera_subject());
+    let (origin, full_extent) = local_minimap_window(b.board.side(), focus_pos, mini_rect);
+    atlas::clip(Some(mini_rect));
+    draw_tactical_map_layer(
+        game,
+        b,
+        setup,
+        origin,
+        full_extent,
+        true,
+        ignore_fog,
+        minimap_cache,
+        lang,
+        false,
+        false,
+    );
+    atlas::clip(None);
+    atlas::marks_in_clip(b, origin, full_extent, Some(mini_rect), None);
     draw_hairline_rect(frame, BORDER_SUBTLE);
 }
 
@@ -4877,15 +4916,16 @@ fn draw_compact_team_killboard(
     let box_w = 90.0;
     let box_h = (header_h + teams.len() as f32 * pitch + 2.0).min(max_bottom - top_y);
     let board_r = Rect::new(box_x, top_y, box_w, box_h);
-
-    draw_flat_panel(board_r, with_alpha(SURFACE_1, 0.86), BORDER_SUBTLE);
+    let ink = color_u8!(22, 28, 36, 245);
+    let amber = color_u8!(176, 114, 14, 250);
+    draw_flat_panel(board_r, color_u8!(238, 243, 248, 168), color_u8!(38, 48, 60, 140));
 
     label(
         lang.text("KILLS", "击杀榜"),
         box_x + 3.5,
         top_y + 1.8,
         0.48,
-        ACCENT_GOLD,
+        amber,
     );
     let cap_txt = if b.rules.play_mode == PlayMode::ControlPoint {
         format!("{}{}", lang.text("T:", "目标 "), combat_balance().cp_target_score)
@@ -4895,7 +4935,7 @@ fn draw_compact_team_killboard(
         format!("{} {}", lang.text("ALIVE", "存活"), b.survivors())
     };
     let cw = width(&cap_txt, 0.42);
-    label(&cap_txt, box_x + box_w - cw - 3.5, top_y + 2.2, 0.42, TEXT_SECONDARY);
+    label(&cap_txt, box_x + box_w - cw - 3.5, top_y + 2.2, 0.42, color_u8!(56, 68, 82, 230));
     rect(box_x + 3.0, top_y + 9.8, box_w - 6.0, 1.0, BORDER_SUBTLE);
 
     let denom = if b.is_deathmatch() {
@@ -4949,19 +4989,20 @@ fn draw_compact_team_killboard(
         }
         let nh = crate::pixel_text::height(&name_tag, ns);
         let text_y = ly + (row_r.h - nh) * 0.5;
-        label_shadow(&name_tag, name_x, text_y, ns, tc);
-        label_shadow(
+        label(&name_tag, name_x, text_y, ns, ink);
+        label(
             &kill_str,
             box_x + box_w - kw - 3.0,
             text_y,
             sc + 0.02,
-            if rank_idx == 0 { GOLD } else { IVORY },
+            if rank_idx == 0 { amber } else { ink },
         );
         ly += pitch;
     }
     board_r.bottom()
 }
 
+#[allow(dead_code)]
 fn draw_map_team_killboard(b: &Battle, lang: Language, panel: Rect) {
     let teams = ranked_teams(b);
     draw_flat_panel(panel, SURFACE_1, BORDER_SUBTLE);
@@ -6145,7 +6186,7 @@ fn draw_spectator_prep_overlay(
         SPAWN_MAP_EXTENT + 2.,
         EDGE,
     );
-    minimap_cache.draw_terrain(game, b, SPAWN_MAP_ORIGIN, SPAWN_MAP_EXTENT, true, lang);
+    minimap_cache.draw_terrain(game, b, SPAWN_MAP_ORIGIN, SPAWN_MAP_EXTENT, true, true, lang);
     let world_size = b.board.size();
     let to_map = |world: Vec2| SPAWN_MAP_ORIGIN + world * SPAWN_MAP_EXTENT / world_size;
     for (idx, &tile) in b.spawn_points.iter().enumerate() {
@@ -6462,7 +6503,7 @@ fn draw_respawn_overlay(
         SURFACE_0,
         BORDER_SUBTLE,
     );
-    minimap_cache.draw_terrain(game, b, SPAWN_MAP_ORIGIN, SPAWN_MAP_EXTENT, true, lang);
+    minimap_cache.draw_terrain(game, b, SPAWN_MAP_ORIGIN, SPAWN_MAP_EXTENT, true, true, lang);
 
     let world_size = b.board.size();
     let to_map = |world: Vec2| SPAWN_MAP_ORIGIN + world * SPAWN_MAP_EXTENT / world_size;
