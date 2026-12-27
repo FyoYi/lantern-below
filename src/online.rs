@@ -400,9 +400,9 @@ impl OnlineMatchState {
                 pose,
                 facing_left,
                 self.game.player.height + GRIP_HEIGHT,
-            );
-            let shot_origin =
-                shot_origin.with_flash(self.game.player.gun_for(w).map_or(1., |s| s[Field::Flash]));
+            )
+            .with_flash(self.game.player.gun_for(w).map_or(1., |s| s[Field::Flash]))
+            .with_attachments(w, self.game.player.loadout.active_attachments());
             if w == WeaponKind::Crossbow {
                 self.game.carbine_effects.flash_only(&shot_origin);
             } else {
@@ -1043,7 +1043,13 @@ impl OnlineMatchState {
                             self.predicted.observe_unpredicted(w, now_clock);
                             self.predicted.last_feedback = Some(now_clock);
                             self.shot_feedback(w);
-                            play_local_shot(audio, w, listener, now_clock);
+                            play_local_shot(
+                                audio,
+                                w,
+                                self.game.player.loadout.active_attachments().is_suppressed(),
+                                listener,
+                                now_clock,
+                            );
                         }
                     } else {
                         if snap.tick.saturating_sub(tick) > 6 { continue; }
@@ -1061,16 +1067,25 @@ impl OnlineMatchState {
                                     offset: vec2(rf.last.pose[0], rf.last.pose[1]),
                                     direction: vec2(rf.last.pose[2], rf.last.pose[3]),
                                 };
+                                let remote_kit = self
+                                    .game
+                                    .battle
+                                    .as_ref()
+                                    .and_then(|b| b.fighters.get(usize::from(slot)))
+                                    .and_then(|s| s.as_ref())
+                                    .map(|f| f.loadout.active_attachments())
+                                    .unwrap_or_default();
                                 let shot_origin = ShotOrigin::for_weapon(
                                     w,
                                     origin,
                                     pose,
                                     facing_left,
                                     rf.last.lift + GRIP_HEIGHT,
-                                );
-                                let shot_origin = shot_origin.with_flash(
+                                )
+                                .with_flash(
                                     self.game.player.gun_for(w).map_or(1., |s| s[Field::Flash]),
-                                );
+                                )
+                                .with_attachments(w, remote_kit);
                                 if w == WeaponKind::Crossbow {
                                     self.game.carbine_effects.flash_only(&shot_origin);
                                 } else {
@@ -1315,11 +1330,34 @@ impl FirePrediction {
     }
 }
 
-fn play_local_shot(audio: &mut GameAudio, w: WeaponKind, listener: Vec2, now: f32) {
+fn play_local_shot(
+    audio: &mut GameAudio,
+    w: WeaponKind,
+    suppressed: bool,
+    listener: Vec2,
+    now: f32,
+) {
     match w {
-        WeaponKind::Shotgun => audio.play_cue(SoundCue::ShotgunBlast, listener, now),
+        WeaponKind::Shotgun => audio.play_cue(
+            if suppressed {
+                SoundCue::SuppressedShotgunBlast
+            } else {
+                SoundCue::ShotgunBlast
+            },
+            listener,
+            now,
+        ),
         WeaponKind::Crossbow => audio.play_cue(SoundCue::CrossbowFire, listener, now),
-        _ => audio.play_carbine(CarbineSound::Shot, Some(w), listener, now),
+        _ => audio.play_carbine(
+            if suppressed {
+                CarbineSound::SuppressedShot
+            } else {
+                CarbineSound::Shot
+            },
+            Some(w),
+            listener,
+            now,
+        ),
     }
 }
 
@@ -3958,7 +3996,13 @@ impl OnlineController {
                 ) {
                     GunFeedback::Shot => {
                         ms.shot_feedback(w);
-                        play_local_shot(audio, w, ms.local_pred_pos, now);
+                        play_local_shot(
+                            audio,
+                            w,
+                            ms.game.player.loadout.active_attachments().is_suppressed(),
+                            ms.local_pred_pos,
+                            now,
+                        );
                     }
                     GunFeedback::Dry => {
                         audio.play_cue(SoundCue::CarbineDryFire, ms.game.player.pos, now)

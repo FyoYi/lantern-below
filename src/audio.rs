@@ -59,6 +59,8 @@ pub struct GameAudio {
     shotgun_blast: Sound,
     shotgun_pump: Sound,
     shotgun_shell: Sound,
+    suppressed_shots: SoundBank,
+    suppressed_shotgun: Sound,
     reload_start: Sound,
     magazine_release: Sound,
     magazine_insert: Sound,
@@ -143,6 +145,7 @@ impl GameAudio {
             .and_then(|v|v.trim().parse::<u8>().ok()).unwrap_or(100).min(100);
         let [pin_wav, throw_wav, bounce_wav, frag_wav, smoke_wav, fire_wav] = synth_grenade_wavs();
         let [cb_fire_wav, cb_draw_wav, cb_latch_wav] = synth_crossbow_wavs();
+        let [supp_1, supp_2, supp_3, supp_sg] = synth_suppressed_wavs();
         let [hit_confirm_wav, kill_confirm_wav] = synth_feedback_wavs();
         let (door, splash) = valley_foley();
         let glass = glass_wav();
@@ -208,6 +211,12 @@ impl GameAudio {
             carbine_aim: load(CARBINE_AIM).await,
             shotgun_blast: load(SHOTGUN_BLAST).await,
             shotgun_pump: load(SHOTGUN_PUMP).await,
+            suppressed_shots: SoundBank::new([
+                load(&supp_1).await,
+                load(&supp_2).await,
+                load(&supp_3).await,
+            ]),
+            suppressed_shotgun: load(&supp_sg).await,
             shotgun_shell: load(SHOTGUN_SHELL).await,
             reload_start: load(RELOAD_START).await,
             magazine_release: load(MAGAZINE_RELEASE).await,
@@ -336,8 +345,8 @@ impl GameAudio {
             return;
         }
         match cue {
-            WeaponCue::Gun(CarbineSound::Shot)
-            | WeaponCue::Action(SoundCue::ShotgunBlast)
+            WeaponCue::Gun(CarbineSound::Shot | CarbineSound::SuppressedShot)
+            | WeaponCue::Action(SoundCue::ShotgunBlast | SoundCue::SuppressedShotgunBlast)
                 if !ready(&mut self.last_rival_shot, now, 0.028) => {}
             WeaponCue::Gun(c) => self.carbine_at_gain(c, Some(kind), listener, now, gain),
             WeaponCue::Action(c) => self.cue_at_gain(c, listener, now, gain),
@@ -374,6 +383,7 @@ impl GameAudio {
                 self.catalog_shots[weapon.unwrap().asset_index().unwrap()].next(),
                 0.66,
             ),
+            CarbineSound::SuppressedShot => emit(self.suppressed_shots.next(), 0.36),
             CarbineSound::BoltOpen => emit(&self.sniper_open, 0.69),
             CarbineSound::BoltClose => emit(&self.sniper_close, 0.72),
             CarbineSound::Shot => emit(self.shots.next(), 0.66),
@@ -454,6 +464,7 @@ impl GameAudio {
             SoundCue::CarbineDryFire => emit(&self.carbine_dry_fire, 0.42),
             SoundCue::CarbineAim => emit(&self.carbine_aim, 0.18),
             SoundCue::ShotgunBlast => emit(&self.shotgun_blast, 0.64),
+            SoundCue::SuppressedShotgunBlast => emit(&self.suppressed_shotgun, 0.40),
             SoundCue::ShotgunPump => emit(&self.shotgun_pump, 0.42),
             SoundCue::SniperRoundLoad => {
                 if ready(&mut self.last_reload, now, 0.06) {
@@ -908,6 +919,63 @@ pub(crate) fn synth_feedback_wavs() -> [Vec<u8>; 2] {
     }
     let kill_confirm = encode_mono_wav(&buf);
     [hit_confirm, kill_confirm]
+}
+
+fn synth_suppressed_wavs() -> [Vec<u8>; 4] {
+    let sr = 22050.0f32;
+    let tau = std::f32::consts::TAU;
+    let make = |seed_init: u32, heavy: bool| -> Vec<u8> {
+        let dur = if heavy { 0.17 } else { 0.125 };
+        let len = (sr * dur) as usize;
+        let mut buf = vec![0.0f32; len];
+        let mut rng = seed_init;
+        let mut lp1 = 0.0f32;
+        let mut lp2 = 0.0f32;
+        let mut phase = 0.0f32;
+        let base_f = if heavy { 145.0 } else { 195.0 };
+        let end_f = if heavy { 48.0 } else { 72.0 };
+        for (i, out) in buf.iter_mut().enumerate() {
+            let t = i as f32 / sr;
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            let white = ((rng >> 9) as f32 / (1u32 << 23) as f32) * 2.0 - 1.0;
+            // Tightly muffled pneumatic air puff (double low-pass filtered noise)
+            let cutoff = if heavy { 0.16 } else { 0.22 };
+            lp1 += cutoff * (white - lp1);
+            lp2 += cutoff * (lp1 - lp2);
+            let puff_env = (t / 0.0025).min(1.0) * (-t * if heavy { 26.0 } else { 36.0 }).exp();
+            // Subtle damped subsonic chamber thump
+            let freq = end_f + (base_f - end_f) * (-t * 48.0).exp();
+            phase += tau * freq / sr;
+            let thump = phase.sin() * (-t * if heavy { 24.0 } else { 38.0 }).exp()
+                * if heavy { 0.62 } else { 0.45 };
+            // Crisp quiet mechanical bolt click at onset
+            let click = if t < 0.011 {
+                white * (-t * 280.0).exp() * 0.26
+            } else {
+                0.0
+            };
+            let fade = if i + 160 > len {
+                (len - i) as f32 / 160.0
+            } else {
+                1.0
+            };
+            *out = (lp2 * puff_env * 1.15 + thump + click) * fade;
+        }
+        let peak = buf.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        if peak > 1e-4 {
+            let norm = 0.78 / peak;
+            for s in &mut buf {
+                *s *= norm;
+            }
+        }
+        encode_mono_wav(&buf)
+    };
+    [
+        make(0x51a7_3101, false),
+        make(0x73b9_4202, false),
+        make(0x95cb_5303, false),
+        make(0xb7dd_6404, true),
+    ]
 }
 
 fn decode_wav_mono(bytes: &[u8]) -> Vec<f32> {

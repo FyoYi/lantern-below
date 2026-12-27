@@ -283,6 +283,14 @@ impl AttachmentKind {
         }
         e
     }
+    pub const fn muzzle_extension_px(self) -> f32 {
+        match self {
+            Self::MuzzleBrake => 8.0,
+            Self::Suppressor => 11.0,
+            _ => 0.0,
+        }
+    }
+
     pub const fn weight(self) -> u16 {
         if matches!(self, Self::VerticalGrip) {
             10
@@ -360,6 +368,20 @@ impl WeaponAttachments {
             return Err(item);
         }
         Ok(self.slots[idx].replace(item))
+    }
+
+    pub const fn muzzle_extension_px(self) -> f32 {
+        match self.slots[AttachmentSlot::Muzzle.index()] {
+            Some(a) => a.muzzle_extension_px(),
+            None => 0.0,
+        }
+    }
+
+    pub const fn is_suppressed(self) -> bool {
+        matches!(
+            self.slots[AttachmentSlot::Muzzle.index()],
+            Some(AttachmentKind::Suppressor)
+        )
     }
 
     pub fn remove(&mut self, slot: AttachmentSlot) -> Option<AttachmentKind> {

@@ -29,6 +29,7 @@ pub enum SoundCue {
     CarbineDryFire,
     CarbineAim,
     ShotgunBlast,
+    SuppressedShotgunBlast,
     ShotgunPump,
     ShotgunShellLoad,
     SniperRoundLoad,

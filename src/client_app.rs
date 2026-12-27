@@ -1884,9 +1884,12 @@ pub async fn run_client() {
                         let f = b.fighters[id].as_ref().unwrap();
                         if !matches!(
                             cue,
-                            crate::editor::combat::WeaponCue::Gun(carbine::CarbineSound::Shot)
+                            crate::editor::combat::WeaponCue::Gun(
+                                carbine::CarbineSound::Shot | carbine::CarbineSound::SuppressedShot
+                            )
                                 | crate::editor::combat::WeaponCue::Action(
                                     SoundCue::ShotgunBlast
+                                        | SoundCue::SuppressedShotgunBlast
                                         | SoundCue::Footstep { .. }
                                         | SoundCue::Jump
                                         | SoundCue::Land
@@ -1906,7 +1909,10 @@ pub async fn run_client() {
                     }
                 }
                 for &cue in &game.carbine_effects.sounds {
-                    if matches!(cue, carbine::CarbineSound::Shot) {
+                    if matches!(
+                        cue,
+                        carbine::CarbineSound::Shot | carbine::CarbineSound::SuppressedShot
+                    ) {
                         if let Some(w) = game.player.weapon {
                             shot_shake(&mut session.camera_shake, game, w);
                         }
@@ -1919,7 +1925,7 @@ pub async fn run_client() {
                         SoundCue::CrossbowFire => {
                             shot_shake(&mut session.camera_shake, game, WeaponKind::Crossbow)
                         }
-                        SoundCue::ShotgunBlast => {
+                        SoundCue::ShotgunBlast | SoundCue::SuppressedShotgunBlast => {
                             shot_shake(&mut session.camera_shake, game, WeaponKind::Shotgun);
                         }
                         SoundCue::FragExplode { pos } => {

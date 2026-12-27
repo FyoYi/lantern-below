@@ -731,7 +731,8 @@ pub fn draw_world(
     };
     let feet = player.pos.round();
     let in_water_grounded = game.battle.as_ref().is_some_and(|b| {
-        b.board.deep(player.pos) || (b.board.shallow(player.pos) && player.height < 4.25)
+        (b.board.deep(player.pos) && player.height <= 0.25)
+            || (b.board.shallow(player.pos) && player.height < 4.25)
     });
     if active && vision_mask.is_none() && !in_water_grounded {
         shadow(player.pos, 12.0 - player.height * 0.1);
@@ -1330,7 +1331,7 @@ fn draw_player(
     let in_deep = game
         .battle
         .as_ref()
-        .is_some_and(|b| b.board.deep(player.pos));
+        .is_some_and(|b| b.board.deep(player.pos) && player.height <= 0.25);
     let in_shallow = !in_deep
         && game
             .battle
@@ -1643,7 +1644,10 @@ fn draw_rival(
             1.,
         )
     };
-    let wet = game.battle.as_ref().is_some_and(|b| b.board.deep(f.pos));
+    let wet = game
+        .battle
+        .as_ref()
+        .is_some_and(|b| b.board.deep(f.pos) && lift <= 0.25);
     let shallow = !wet && game.battle.as_ref().is_some_and(|b| b.board.shallow(f.pos));
     let shallow_submerge = if shallow {
         (4.5 - lift).max(0.0)

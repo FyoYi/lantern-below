@@ -201,6 +201,7 @@ pub struct Player {
     pub(crate) vertical_speed: f32,
     pub(crate) air_velocity: Vec2,
     pub(crate) vault_glide: f32,
+    pub(crate) pre_water_slot: Option<usize>,
     pub animation: HeroAnimation,
     pub(crate) last_clear_pos: Vec2,
     last_hurt_time: f32,
@@ -235,7 +236,8 @@ impl Player {
         takeoff_vel: Vec2,
         dt: f32,
     ) -> (bool, bool) {
-        if matches!(&map, Map::Skirmish(s) if s.board.deep(self.pos)) {
+        let in_deep = matches!(&map, Map::Skirmish(s) if s.board.deep(self.pos));
+        if in_deep && self.height <= 0. && self.vault_glide <= 0. {
             self.height = 0.;
             self.vertical_speed = 0.;
             self.air_velocity = Vec2::ZERO;
@@ -320,10 +322,8 @@ impl Player {
         } else {
             velocity
         };
-        let velocity = if matches!(&map, Map::Skirmish(s) if s.board.deep(before)) {
+        let velocity = if !airborne && matches!(&map, Map::Skirmish(s) if s.board.deep(before)) {
             desired / 3.
-        } else if !airborne && matches!(&map, Map::Skirmish(s) if s.board.water(before)) {
-            desired * 0.8
         } else {
             desired
         };
@@ -389,6 +389,7 @@ impl Player {
             vertical_speed: 0.0,
             air_velocity: Vec2::ZERO,
             vault_glide: 0.0,
+            pre_water_slot: None,
             animation: HeroAnimation::default(),
             last_clear_pos: entry,
             last_hurt_time: -100.0,
@@ -628,7 +629,8 @@ impl Player {
         let pose = self.weapon_pose(WeaponKind::Shotgun);
         let shot =
             ShotOrigin::for_weapon(WeaponKind::Shotgun, grip, pose, self.facing_left, height)
-                .with_flash(self.shotgun.settings[Field::Flash]);
+                .with_flash(self.shotgun.settings[Field::Flash])
+                .with_attachments(WeaponKind::Shotgun, self.loadout.active_attachments());
         let muzzle_on_floor = shot.muzzle + Vec2::Y * height;
         let barrel = muzzle_on_floor - self.pos;
         let barrel_len = barrel.length();
@@ -739,7 +741,8 @@ impl Player {
             player.facing_left,
             height,
         )
-        .with_flash(player.carbine.settings[Field::Flash]);
+        .with_flash(player.carbine.settings[Field::Flash])
+        .with_attachments(kind, player.loadout.active_attachments());
         let muzzle_on_floor = shot.muzzle + Vec2::Y * height;
         let direction = player
             .carbine
@@ -1941,13 +1944,9 @@ impl Game {
             p.aim,
             p.facing_left,
         );
-        let (speed, running) = p.movement_speed(c.run, c.movement);
-        let water_scale = if matches!(&map, Map::Skirmish(s) if s.board.water(p.pos)) {
-            0.8
-        } else {
-            1.0
-        };
-        p.step_vertical(map, c.jump, c.movement * speed * water_scale, dt);
+        let in_shallow = matches!(&map, Map::Skirmish(s) if s.board.shallow(p.pos));
+        let (speed, running) = p.movement_speed(c.run && !in_shallow, c.movement);
+        p.step_vertical(map, c.jump, c.movement * speed, dt);
         p.move_intent(map, c.movement * speed, dt);
         let scale = if running && p.spear.is_braced() {
             p.profiles.spear.value(MeleeField::Turn) / 100.
@@ -2334,15 +2333,16 @@ impl Game {
                             .gun_for(f.slot.weapon)
                             .map_or(1., |s| s[Field::Flash]),
                     )
+                    .with_attachments(f.slot.weapon, f.loadout.active_attachments())
                 };
                 match cue {
-                    WeaponCue::Gun(CarbineSound::Shot) => {
+                    WeaponCue::Gun(CarbineSound::Shot | CarbineSound::SuppressedShot) => {
                         self.carbine_effects.spawn_shot_visuals(origin())
                     }
                     WeaponCue::Action(SoundCue::CrossbowFire) => {
                         self.carbine_effects.flash_only(&origin())
                     }
-                    WeaponCue::Action(SoundCue::ShotgunBlast) => {
+                    WeaponCue::Action(SoundCue::ShotgunBlast | SoundCue::SuppressedShotgunBlast) => {
                         self.carbine_effects.spawn_muzzle(&origin())
                     }
                     WeaponCue::Gun(CarbineSound::MagazineRelease) => {
@@ -2896,17 +2896,47 @@ impl Game {
         }
     }
 
+    fn sync_deep_water_weapon(&mut self) {
+        let in_deep = self
+            .battle
+            .as_ref()
+            .is_some_and(|b| b.board.deep(self.player.pos));
+        if in_deep && self.player.height <= 0. {
+            if self.player.loadout.active != SLOT_SIDEARM {
+                self.player.pre_water_slot = Some(self.player.loadout.active);
+                self.player.save_active_ammo();
+                self.player.loadout.active = SLOT_SIDEARM;
+                self.player.apply_active_slot(false);
+                self.player.grenade_hand.reset();
+                if let Some(b) = &mut self.battle {
+                    b.sync_human_loadout(self.player.loadout);
+                }
+            }
+        } else if !in_deep
+            && let Some(prev) = self.player.pre_water_slot.take()
+            && self.player.loadout.active == SLOT_SIDEARM
+            && prev != SLOT_SIDEARM
+            && self.player.loadout.slot(prev).is_some()
+        {
+            self.player.save_active_ammo();
+            self.player.loadout.active = prev;
+            self.player.apply_active_slot(false);
+            self.player.grenade_hand.reset();
+            self.player.start_switch();
+            if let Some(b) = &mut self.battle {
+                b.sync_human_loadout(self.player.loadout);
+            }
+            if let Some(w) = self.player.weapon {
+                self.sounds.push(SoundCue::Equip(w));
+            }
+        }
+    }
+
     fn update_player(&mut self, dt: f32, controls: Controls) -> Option<Attack> {
         let map = self.live_map();
         let _spread = self.spread_scope(false);
-        if self.battle.as_ref().is_some_and(|b| b.board.deep(self.player.pos))
-            && self.player.loadout.active != SLOT_SIDEARM {
-            self.player.save_active_ammo();
-            self.player.loadout.active = SLOT_SIDEARM;
-            self.player.apply_active_slot(false);
-            self.player.grenade_hand.reset();
-        }
-        Self::step_human(
+        self.sync_deep_water_weapon();
+        let attack = Self::step_human(
             self.drill().is_some_and(|d| d.ammo),
             map,
             &mut self.player,
@@ -2917,7 +2947,9 @@ impl Game {
             &mut self.sparks,
             dt,
             controls,
-        )
+        );
+        self.sync_deep_water_weapon();
+        attack
     }
 
     // The embedded game and each remote human run this once per simulation step.
@@ -2955,14 +2987,11 @@ impl Game {
         }
         player.invulnerable = (player.invulnerable - dt).max(0.0);
 
-        let (pre_speed, _) = player.movement_speed(controls.run, controls.movement);
-        let takeoff_water = if matches!(&map, Map::Skirmish(s) if s.board.water(player.pos)) {
-            0.8
-        } else {
-            1.0
-        };
+        let in_shallow = matches!(&map, Map::Skirmish(s) if s.board.shallow(player.pos));
+        let effective_run = controls.run && !in_shallow;
+        let (pre_speed, _) = player.movement_speed(effective_run, controls.movement);
         let (jumped, landed) =
-            player.step_vertical(map, controls.jump, controls.movement * pre_speed * takeoff_water, dt);
+            player.step_vertical(map, controls.jump, controls.movement * pre_speed, dt);
         if jumped {
             sounds.push(SoundCue::Jump);
         }
@@ -2993,19 +3022,22 @@ impl Game {
             .crossbow
             .aim
             .advance(dt, crossbow_request, airborne, crossbow_time);
-        let (speed, running) = player.movement_speed(controls.run, controls.movement);
+        let (speed, running) = player.movement_speed(effective_run, controls.movement);
         let step = player.move_intent(map, controls.movement * speed, dt);
         let mut controls = controls;
-        let deep = matches!(&map, Map::Skirmish(s) if s.board.deep(player.pos));
-        player.diving = deep && controls.dive;
+        let deep_grounded =
+            player.height <= 0. && matches!(&map, Map::Skirmish(s) if s.board.deep(player.pos));
+        player.diving = deep_grounded && controls.dive;
         player.oxygen = (player.oxygen + if player.diving { -dt / 12. } else { dt / 5. }).clamp(0., 1.);
-        if deep {
+        if deep_grounded {
             player.height = 0.;
             player.vertical_speed = 0.;
             player.air_velocity = Vec2::ZERO;
             player.vault_glide = 0.;
         }
-        if player.diving || (deep && !player.weapon.is_some_and(crate::grenade::is_sidearm_weapon)) {
+        if player.diving
+            || (deep_grounded && !player.weapon.is_some_and(crate::grenade::is_sidearm_weapon))
+        {
             controls.attack = false;
             controls.attack_pressed = false;
             controls.charge = false;
@@ -3431,11 +3463,20 @@ impl Game {
                     self.damage_skirmish_obstacle(tile, dmg);
                 }
             }
-            self.sounds.push(SoundCue::ShotgunBlast);
+            let blast_cue = if shot.suppressed {
+                SoundCue::SuppressedShotgunBlast
+            } else {
+                SoundCue::ShotgunBlast
+            };
+            self.sounds.push(blast_cue);
             self.sounds.push(SoundCue::BulletWallHit { pos: hit_pt });
         } else {
             self.start_flight();
-            self.sounds.push(SoundCue::ShotgunBlast);
+            self.sounds.push(if shot.suppressed {
+                SoundCue::SuppressedShotgunBlast
+            } else {
+                SoundCue::ShotgunBlast
+            });
         }
         self.carbine_effects.spawn_muzzle(&shot);
     }
@@ -4154,7 +4195,15 @@ impl Game {
     }
 
     pub fn select_combat_slot(&mut self, next_idx: usize) -> bool {
-        if next_idx!=SLOT_SIDEARM && self.battle.as_ref().is_some_and(|b|b.board.deep(self.player.pos)){return false;}
+        if next_idx != SLOT_SIDEARM
+            && self.player.height <= 0.
+            && self.battle.as_ref().is_some_and(|b| b.board.deep(self.player.pos))
+        {
+            return false;
+        }
+        if self.battle.as_ref().is_none_or(|b| !b.board.deep(self.player.pos)) {
+            self.player.pre_water_slot = None;
+        }
         let next_idx = next_idx.min(COMBAT_SLOTS - 1);
         if next_idx == self.player.loadout.active || self.player.loadout.slot(next_idx).is_none() {
             return false;
@@ -8095,4 +8144,180 @@ fn wood_fire_gradual_spread_fire_ads_interrupt_and_jump_inertia_vault() {
         g.player.pos.x
     );
     assert!(!g.live_map().blocked(g.player.pos, PLAYER_RADIUS, 0.0));
+}
+
+#[cfg(test)]
+#[test]
+fn water_shallow_no_run_jump_into_deep_restore_weapon_and_muzzle_attachments() {
+    use crate::attachments::AttachmentKind;
+    use crate::carbine::{CarbineEffects, CarbineSound};
+    use crate::editor::{
+        Level, MatchConfig, MatchRules, Role, Setup, Slot,
+        board::{MAX_SLOTS, TILE, center},
+        delta,
+    };
+    use crate::profile::Profile;
+
+    let valley = delta::map();
+    // Find a shallow tile directly west of a deep tile, plus a nearby open dry land tile.
+    let (shallow_tile, deep_tile) = (60..320)
+        .flat_map(|y| (60..320).map(move |x| ivec2(x, y)))
+        .find_map(|t| {
+            let d = t + IVec2::X;
+            let ok = delta::art(t.x, t.y) == b'~'
+                && delta::art(d.x, d.y) == b'W'
+                && !valley.board.wall(t)
+                && !valley.board.wall(d);
+            ok.then_some((t, d))
+        })
+        .expect("shallow -> deep horizontal pair");
+    let land_tile = (60..320)
+        .flat_map(|y| (60..320).map(move |x| ivec2(x, y)))
+        .find(|&l| {
+            !valley.board.water(center(l))
+                && !valley.board.wall(l)
+                && !valley.board.wall(l + IVec2::X)
+                && !valley.board.water(center(l + IVec2::X))
+        })
+        .expect("open dry land tile");
+
+    let mut slots = [Slot::empty(land_tile); MAX_SLOTS];
+    slots[0] = Slot {
+        role: Role::Human,
+        weapon: WeaponKind::Carbine,
+        tile: land_tile,
+        armor: crate::armor::ArmorLevel::None,
+    };
+    slots[1] = Slot {
+        role: Role::Bot(Level::Easy),
+        weapon: WeaponKind::Carbine,
+        tile: ivec2(10, 10),
+        armor: crate::armor::ArmorLevel::None,
+    };
+    let setup = Setup {
+        seed: 9,
+        board: valley.board,
+        slots,
+        fog_of_war: false,
+        config: MatchConfig::default(),
+        rules: MatchRules::legacy(&slots, MatchConfig::default()),
+    };
+    let p = Profile::factory();
+    let mut g = Game::with_tuning(Map::Skirmish(setup), p.tuning, p.targets, p.weapons);
+    let dt = 1.0 / 60.0;
+
+    // 1. Shallow water walk speed == land walk speed, and sprint (run=true) is disabled in shallow water.
+    let land_start = center(land_tile);
+    g.player.pos = land_start;
+    g.update(
+        dt,
+        Controls {
+            movement: Vec2::X,
+            run: false,
+            ..Controls::default()
+        },
+    );
+    let land_walk_dx = g.player.pos.x - land_start.x;
+
+    let shallow_start = center(shallow_tile);
+    g.player.pos = shallow_start;
+    g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().pos = shallow_start;
+    g.update(
+        dt,
+        Controls {
+            movement: Vec2::X,
+            run: true,
+            ..Controls::default()
+        },
+    );
+    let shallow_run_dx = g.player.pos.x - shallow_start.x;
+    assert!(
+        (shallow_run_dx - land_walk_dx).abs() < 0.02,
+        "shallow water must walk at exact land walk speed (no sprint): land={land_walk_dx}, shallow={shallow_run_dx}"
+    );
+
+    // 2. Jumping from shallow water into deep water stays airborne across the boundary!
+    let edge = vec2(deep_tile.x as f32 * TILE - 3.0, center(shallow_tile).y);
+    g.player.pos = edge;
+    g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().pos = edge;
+    g.player.height = 0.0;
+    g.player.vertical_speed = 0.0;
+    g.player.air_velocity = Vec2::ZERO;
+    g.update(
+        dt,
+        Controls {
+            movement: Vec2::X,
+            jump: true,
+            ..Controls::default()
+        },
+    );
+    let mut crossed_deep_airborne = false;
+    for _ in 0..20 {
+        g.update(dt, Controls::default());
+        if g.battle.as_ref().unwrap().board.deep(g.player.pos) && g.player.height > 1.0 {
+            crossed_deep_airborne = true;
+            break;
+        }
+    }
+    assert!(
+        crossed_deep_airborne,
+        "jumping from shallow into deep water must not snap height to 0 mid-air"
+    );
+
+    // Finish landing into deep water -> cannot jump again once grounded in deep water, and primary is stowed.
+    for _ in 0..60 {
+        g.update(dt, Controls::default());
+        if g.player.height == 0.0 {
+            break;
+        }
+    }
+    assert_eq!(g.player.height, 0.0);
+    assert!(g.battle.as_ref().unwrap().board.deep(g.player.pos));
+    assert_eq!(g.player.loadout.active, SLOT_SIDEARM, "primary weapon must stow in deep water");
+    g.update(
+        dt,
+        Controls {
+            jump: true,
+            ..Controls::default()
+        },
+    );
+    assert_eq!(g.player.height, 0.0, "must not be able to jump when grounded in deep water");
+
+    // 3. Leaving deep water automatically restores the exact primary weapon held before entering!
+    g.player.pos = center(shallow_tile);
+    g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().pos = g.player.pos;
+    g.update(dt, Controls::default());
+    assert_eq!(
+        g.player.loadout.active, SLOT_PRIMARY_1,
+        "leaving deep water must automatically restore previous primary weapon slot"
+    );
+    assert_eq!(g.player.weapon, Some(WeaponKind::Carbine));
+
+    // 4. Muzzle attachments: MuzzleBrake & Suppressor shift bullet muzzle tip forward;
+    //    Suppressor also eliminates muzzle flash and emits SuppressedShot audio.
+    g.player.aim = Vec2::X;
+    let (bare_shot, _, _, _) = g.player.launch_round(Vec2::X);
+    let mut brake_effects = CarbineEffects::default();
+    assert!(g.inv_install_attachment(SLOT_PRIMARY_1, AttachmentKind::MuzzleBrake).is_ok());
+    let (brake_shot, _, _, _) = g.player.launch_round(Vec2::X);
+    assert!(
+        (brake_shot.muzzle.x - bare_shot.muzzle.x - 8.0 * crate::weapon::WEAPON_SCALE).abs() < 0.05,
+        "compensator must shift muzzle forward by +8*WEAPON_SCALE"
+    );
+    assert!(!brake_shot.suppressed && brake_shot.intensity > 0.0);
+    brake_effects.spawn(brake_shot);
+    assert_eq!(brake_effects.shots.len(), 1);
+    assert!(matches!(brake_effects.sounds.as_slice(), [CarbineSound::Shot]));
+
+    let mut supp_effects = CarbineEffects::default();
+    assert!(g.inv_install_attachment(SLOT_PRIMARY_1, AttachmentKind::Suppressor).is_ok());
+    let (supp_shot, _, _, _) = g.player.launch_round(Vec2::X);
+    assert!(
+        (supp_shot.muzzle.x - bare_shot.muzzle.x - 11.0 * crate::weapon::WEAPON_SCALE).abs() < 0.05,
+        "suppressor must shift muzzle forward by +11*WEAPON_SCALE"
+    );
+    assert!(supp_shot.suppressed && supp_shot.intensity == 0.0);
+    supp_effects.spawn(supp_shot);
+    assert!(supp_effects.shots.is_empty(), "suppressor must eliminate muzzle flash");
+    assert!(matches!(supp_effects.sounds.as_slice(), [CarbineSound::SuppressedShot]));
 }

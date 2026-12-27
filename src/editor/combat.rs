@@ -691,6 +691,7 @@ pub struct Fighter {
     drop_cooldown: f32,
     pub inventory: crate::inventory::PlayerInventory,
     pub loadout: Loadout,
+    pub pre_water_slot: Option<usize>,
     pub armor: ArmorState,
     pub burn: BurnState,
     pub in_smoke: bool,
@@ -1515,6 +1516,7 @@ impl Battle {
                 remote_pose: None,
                 inventory: Default::default(),
                 loadout,
+                pre_water_slot: None,
                 armor: ArmorState::from_level(slot.armor),
                 burn: BurnState::default(),
                 in_smoke: false,
@@ -5959,14 +5961,37 @@ impl Battle {
             }
             if is_server_human {
 
-                let target = if self.board.deep(f.pos) {
-                    if f.loadout.slot(grenade::SLOT_SIDEARM).is_none() && f.loadout.active != grenade::SLOT_SIDEARM {
-                        if let Some(n)=f.arm.rounds(){f.loadout.set_active_ammo(n);}
-                        f.loadout.active=grenade::SLOT_SIDEARM;
+                let in_deep_grounded = f.lift <= 0. && self.board.deep(f.pos);
+                let target = if in_deep_grounded {
+                    if f.loadout.active != grenade::SLOT_SIDEARM {
+                        f.pre_water_slot = Some(f.loadout.active);
+                    }
+                    if f.loadout.slot(grenade::SLOT_SIDEARM).is_none()
+                        && f.loadout.active != grenade::SLOT_SIDEARM
+                    {
+                        if let Some(n) = f.arm.rounds() {
+                            f.loadout.set_active_ammo(n);
+                        }
+                        f.loadout.active = grenade::SLOT_SIDEARM;
                         f.reset_special();
                     }
                     Some(grenade::SLOT_SIDEARM)
-                } else {input.switch_slot};
+                } else if !self.board.deep(f.pos) {
+                    if input.switch_slot.is_some() {
+                        f.pre_water_slot = None;
+                        input.switch_slot
+                    } else if let Some(prev) = f.pre_water_slot.take()
+                        && f.loadout.active == grenade::SLOT_SIDEARM
+                        && prev != grenade::SLOT_SIDEARM
+                        && f.loadout.slot(prev).is_some()
+                    {
+                        Some(prev)
+                    } else {
+                        None
+                    }
+                } else {
+                    input.switch_slot
+                };
                 if let Some(target) = target.filter(|&s| s < grenade::COMBAT_SLOTS)
                     && target != f.loadout.active
                     && let Some(entry) = f.loadout.slot(target)
@@ -6338,19 +6363,29 @@ impl Battle {
                     };
                     f.next_trigger = recovery * (1. + cadence) + cadence;
                     f.gun_trigger.get_or_insert_default().start(f.next_trigger);
+                    let kit = f.loadout.active_attachments();
+                    let suppressed = kit.is_suppressed();
                     let cue = if f.slot.weapon == WeaponKind::Shotgun {
-                        WeaponCue::Action(SoundCue::ShotgunBlast)
+                        WeaponCue::Action(if suppressed {
+                            SoundCue::SuppressedShotgunBlast
+                        } else {
+                            SoundCue::ShotgunBlast
+                        })
                     } else if f.slot.weapon == WeaponKind::Crossbow {
                         WeaponCue::Action(SoundCue::CrossbowFire)
                     } else {
-                        WeaponCue::Gun(CarbineSound::Shot)
+                        WeaponCue::Gun(if suppressed {
+                            CarbineSound::SuppressedShot
+                        } else {
+                            CarbineSound::Shot
+                        })
                     };
                     self.cues.push((i, cue));
                     push_sound(
                         i,
                         f.pos,
                         SoundKind::from_weapon(f.slot.weapon),
-                        self.profiles.attack_sound(f.slot.weapon),
+                        self.profiles.attack_sound(f.slot.weapon) * kit.effects().sound_mult,
                     );
                     let s = f.arm.settings().unwrap();
                     // The bot convergence heuristic must never steer a human shot.
@@ -6400,7 +6435,8 @@ impl Battle {
                         f.pose(),
                         f.facing.x < 0.,
                         shot_height,
-                    );
+                    )
+                    .with_attachments(f.slot.weapon, f.loadout.active_attachments());
                     let muzzle_on_floor = shot.muzzle + Vec2::Y * shot_height;
                     let base_barrel = (muzzle_on_floor - f.pos).dot(base).max(0.0);
                     let nearest_enemy_dist = snaps

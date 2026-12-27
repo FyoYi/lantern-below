@@ -195,7 +195,8 @@ impl Prediction {
         }
         p.pos -= std::mem::take(&mut self.sample);
         self.last_movement = input.movement;
-        let (speed, running) = p.movement_speed(input.run, input.movement);
+        let in_shallow = matches!(&map, Map::Skirmish(s) if s.board.shallow(p.pos));
+        let (speed, running) = p.movement_speed(input.run && !in_shallow, input.movement);
         let mut intent = Step {
             seq,
             velocity: input.movement * speed,
@@ -243,9 +244,9 @@ impl Prediction {
         }
         p.pos = map.move_body(p.pos, -portion, PLAYER_RADIUS, p.height);
         self.correction -= portion;
-        let fraction = if matches!(&map,Map::Skirmish(s) if s.board.deep(p.pos)) {
+        let fraction = if p.height <= 0. && matches!(&map, Map::Skirmish(s) if s.board.deep(p.pos))
+        {
             1. / 3.
-        }else if matches!(&map,Map::Skirmish(s) if s.board.water(p.pos)){0.8
         } else {
             1.
         };

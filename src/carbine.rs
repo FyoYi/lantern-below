@@ -437,6 +437,7 @@ pub fn magazine_pose(
 
 pub struct ShotOrigin {
     pub intensity: f32,
+    pub suppressed: bool,
     pub muzzle: Vec2,
     pub aim: Vec2,
     pub(crate) ejection_port: Vec2,
@@ -446,9 +447,31 @@ pub struct ShotOrigin {
 
 impl ShotOrigin {
     pub fn with_flash(mut self, intensity: f32) -> Self {
-        self.intensity = intensity;
+        self.intensity = if self.suppressed { 0.0 } else { intensity };
         self
     }
+
+    pub fn with_attachments(
+        mut self,
+        kind: WeaponKind,
+        kit: crate::attachments::WeaponAttachments,
+    ) -> Self {
+        let ext = kit.muzzle_extension_px();
+        if ext > 0.0 {
+            let scale = if kind == WeaponKind::Shotgun {
+                crate::shotgun::SPRITE_SCALE
+            } else {
+                WEAPON_SCALE
+            };
+            self.muzzle += self.aim * (ext * scale);
+        }
+        if kit.is_suppressed() {
+            self.suppressed = true;
+            self.intensity = 0.0;
+        }
+        self
+    }
+
     pub fn new(origin: Vec2, pose: HeldPose, facing_left: bool, height: f32) -> Self {
         let pivot = (origin + pose.offset).round();
         let aim = pose.direction;
@@ -456,6 +479,7 @@ impl ShotOrigin {
         // Offsets are measured in the native sprite from the grip to the barrel and receiver.
         Self {
             intensity: 1.,
+            suppressed: false,
             muzzle: pivot + (aim * 17.5 - side * 2.5) * WEAPON_SCALE,
             ejection_port: pivot + (aim * 6.0 - side * 3.0) * WEAPON_SCALE,
             ejection_side: -side,
@@ -520,6 +544,7 @@ pub enum CarbineSound {
     BoltOpen,
     BoltClose,
     Shot,
+    SuppressedShot,
     ReloadStart,
     MagazineRelease,
     MagazineInsert,
@@ -539,7 +564,11 @@ pub struct CarbineEffects {
 
 impl CarbineEffects {
     pub fn spawn(&mut self, origin: ShotOrigin) {
-        self.sounds.push(CarbineSound::Shot);
+        self.sounds.push(if origin.suppressed {
+            CarbineSound::SuppressedShot
+        } else {
+            CarbineSound::Shot
+        });
         self.spawn_shot_visuals(origin);
     }
     pub fn spawn_shot_visuals(&mut self, origin: ShotOrigin) {
@@ -564,6 +593,9 @@ impl CarbineEffects {
         self.spawn_smoke(origin);
     }
     pub fn flash_only(&mut self, origin: &ShotOrigin) {
+        if origin.suppressed || origin.intensity <= 0.001 {
+            return;
+        }
         self.shots.push(ShotFlash {
             intensity: origin.intensity,
             muzzle: origin.muzzle,
