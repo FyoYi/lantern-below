@@ -1314,7 +1314,7 @@ mod attachment_mask {
         d: D,
     ) -> Result<WeaponAttachments, D::Error> {
         let mask = u16::deserialize(d)?;
-        if mask >> AttachmentKind::ALL.len() != 0 {
+        if u32::from(mask) >> AttachmentKind::ALL.len() != 0 {
             return Err(serde::de::Error::custom("unknown attachment"));
         }
         let mut kit = WeaponAttachments::new();
@@ -1348,7 +1348,9 @@ mod parity_tests {
     use super::*;
     #[test]
     fn server_authoritative_wire_preserves_every_attachment_combination() {
-        for mask in 0..(1 << AttachmentKind::ALL.len()) {
+        assert_eq!(AttachmentKind::ALL.len(), 16);
+        assert_eq!(AttachmentKind::LightStock.bit(), 0x8000);
+        for mask in 0..(1u32 << AttachmentKind::ALL.len()) {
             let mut kit = WeaponAttachments::new();
             for (i, a) in AttachmentKind::ALL.into_iter().enumerate() {
                 if mask & (1 << i) != 0 {

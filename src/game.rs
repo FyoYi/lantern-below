@@ -438,6 +438,23 @@ impl Player {
         }
     }
 
+    fn bare_gun(&self, w: WeaponKind) -> Option<GunSettings> {
+        let bare = match w {
+            WeaponKind::Shotgun => self.shotgun.bare,
+            WeaponKind::Crossbow => self.crossbow.bare,
+            w if w.magazine_fed() => {
+                let i = w.asset_index().unwrap_or(self.holstered.len() - 1);
+                if i == self.magazine_slot {
+                    self.carbine.bare
+                } else {
+                    self.holstered[i].bare
+                }
+            }
+            _ => None,
+        };
+        bare.or_else(|| self.gun_for(w))
+    }
+
     pub(crate) fn gun_for(&self, w: WeaponKind) -> Option<GunSettings> {
         match w {
             WeaponKind::Shotgun => Some(self.shotgun.settings),
@@ -471,7 +488,8 @@ impl Player {
             + self
                 .loadout
                 .active_weapon()
-                .and_then(|w| self.gun_for(w))
+                .and_then(|w| self.bare_gun(w))
+                .map(|s| s.fitted(self.loadout.active_attachments().effects()))
                 .map_or_else(
                     || Self::switch_duration_for(self.loadout.active_item()),
                     |s| s[Field::DrawTime],
@@ -510,6 +528,16 @@ impl Player {
         }
     }
 
+    pub(crate) fn refresh_kit(&mut self) {
+        let kit = self.loadout.active_attachments();
+        match self.weapon {
+            Some(WeaponKind::Shotgun) => self.shotgun.fit_kit(kit),
+            Some(WeaponKind::Crossbow) => self.crossbow.fit_kit(kit),
+            Some(w) if w.magazine_fed() => self.carbine.fit_kit(kit),
+            _ => {}
+        }
+    }
+
     pub fn apply_active_slot(&mut self, fresh_if_none: bool) {
         self.dagger = Dagger::default();
         self.dagger_throw = Spear::default();
@@ -527,17 +555,14 @@ impl Player {
                     self.equip_fresh(kind);
                 } else {
                     self.equip(kind);
+                    self.refresh_kit();
                     if let Some(r) = entry.ammo {
                         if kind.magazine_fed() {
                             self.carbine.set_rounds(r);
                         } else if kind == WeaponKind::Shotgun {
                             self.shotgun.rounds = r.min(self.shotgun.settings.capacity());
                         } else if kind == WeaponKind::Crossbow {
-                            self.crossbow = Crossbow::from_saved(
-                                self.crossbow.settings,
-                                Some(r),
-                                self.crossbow.reserve,
-                            );
+                            self.crossbow.rounds = r.min(self.crossbow.effective_capacity());
                         }
                     }
                 }
@@ -882,9 +907,11 @@ impl Player {
         if kind.magazine_fed() {
             let slot = kind.asset_index().unwrap_or(self.holstered.len() - 1);
             let settings = if slot == self.magazine_slot {
-                self.carbine.settings
+                self.carbine.bare.unwrap_or(self.carbine.settings)
             } else {
-                self.holstered[slot].settings
+                self.holstered[slot]
+                    .bare
+                    .unwrap_or(self.holstered[slot].settings)
             };
             let mode = if slot == self.magazine_slot {
                 self.carbine.fire_control.mode()
@@ -910,13 +937,19 @@ impl Player {
             }
         } else if kind == WeaponKind::Shotgun {
             let mode = self.shotgun.fire_control.mode().unwrap_or(FireMode::Single);
-            let mut fresh = Shotgun::new(self.shotgun.settings, None, None);
-            fresh.fire_control = FireControl::new(mode, self.shotgun.settings);
+            let mut fresh = Shotgun::new(
+                self.shotgun.bare.unwrap_or(self.shotgun.settings),
+                None,
+                None,
+            );
+            fresh.fire_control =
+                FireControl::new(mode, self.shotgun.bare.unwrap_or(self.shotgun.settings));
             self.shotgun = fresh;
         } else if kind == WeaponKind::Crossbow {
-            self.crossbow = Crossbow::fresh(self.crossbow.settings);
+            self.crossbow = Crossbow::fresh(self.crossbow.bare.unwrap_or(self.crossbow.settings));
         }
         self.equip(kind);
+        self.refresh_kit();
     }
 
     pub fn weapon_pose(&self, kind: WeaponKind) -> HeldPose {
@@ -2362,7 +2395,6 @@ impl Game {
                             .gun_for(f.slot.weapon)
                             .map_or(1., |s| s[Field::Flash]),
                     )
-                    .with_attachments(f.slot.weapon, f.loadout.active_attachments())
                 };
                 match cue {
                     WeaponCue::Gun(CarbineSound::Shot | CarbineSound::SuppressedShot) => {
@@ -2519,7 +2551,7 @@ impl Game {
                     ));
                 };
                 if let Some(kind) = attack_sound {
-                    let sound_mult = self.player.loadout.active_attachments().effects().sound_mult;
+                    let sound_mult = self.player.loadout.active_attachments().effects().attack_sound;
                     push_human(kind, self.player.profiles.attack_sound(active_weapon) * sound_mult);
                 }
                 if self
@@ -2538,7 +2570,13 @@ impl Game {
                 {
                     push_human(
                         SoundKind::Reload,
-                        self.player.profiles.reload_sound(active_weapon),
+                        self.player.profiles.reload_sound(active_weapon)
+                            * self
+                                .player
+                                .loadout
+                                .active_attachments()
+                                .effects()
+                                .reload_sound,
                     );
                 }
                 if self
@@ -2607,7 +2645,7 @@ impl Game {
                 );
             };
             if let Some(kind) = attack_sound {
-                let sound_mult = self.player.loadout.active_attachments().effects().sound_mult;
+                let sound_mult = self.player.loadout.active_attachments().effects().attack_sound;
                 spawn_player_wave(kind, self.player.profiles.attack_sound(active_weapon) * sound_mult);
             }
             if self
@@ -2626,7 +2664,13 @@ impl Game {
             {
                 spawn_player_wave(
                     SoundKind::Reload,
-                    self.player.profiles.reload_sound(active_weapon),
+                    self.player.profiles.reload_sound(active_weapon)
+                        * self
+                            .player
+                            .loadout
+                            .active_attachments()
+                            .effects()
+                            .reload_sound,
                 );
             }
             if self
@@ -3017,6 +3061,7 @@ impl Game {
 
         let in_shallow = matches!(&map, Map::Skirmish(s) if s.board.shallow(player.pos));
         let effective_run = controls.run && !in_shallow;
+        player.refresh_kit();
         let (pre_speed, _) = player.movement_speed(effective_run, controls.movement);
         let (jumped, landed) =
             player.step_vertical(map, controls.jump, controls.movement * pre_speed, dt);
@@ -3036,10 +3081,10 @@ impl Game {
             && controls.charge
             && !player.burn.is_burning()
             && player.crossbow.reload_progress().is_none();
-        let att_fx = player.loadout.active_attachments().effects();
-        let carbine_time = (player.carbine.settings[Field::AimTime] * att_fx.aim_time_mult).max(0.05);
-        let shotgun_time = (player.shotgun.settings[Field::AimTime] * att_fx.aim_time_mult).max(0.05);
-        let crossbow_time = (player.crossbow.settings[Field::AimTime] * att_fx.aim_time_mult).max(0.05);
+
+        let carbine_time = (player.carbine.settings[Field::AimTime]).max(0.05);
+        let shotgun_time = (player.shotgun.settings[Field::AimTime]).max(0.05);
+        let crossbow_time = (player.crossbow.settings[Field::AimTime]).max(0.05);
         let was_aiming = player.carbine.is_aiming();
         player
             .carbine
@@ -3077,21 +3122,6 @@ impl Game {
             player.crossbow.fire_control.cancel_burst();
         }
         let moving = step.length_squared() > 0.0001;
-
-        let recoil_mult = att_fx.recoil_mult;
-        let spread_mult = att_fx.spread_mult;
-        player.carbine.recoil_mult = recoil_mult;
-        player.carbine.spread_mult = spread_mult;
-        player.carbine.reload_mult = att_fx.reload_mult;
-        player.carbine.extra_rounds = att_fx.extra_rounds(player.carbine.settings.capacity());
-        player.shotgun.recoil_mult = recoil_mult;
-        player.shotgun.spread_mult = spread_mult;
-        player.shotgun.reload_mult = att_fx.reload_mult;
-        player.shotgun.extra_rounds = att_fx.extra_rounds(player.shotgun.settings.capacity());
-        player.crossbow.recoil_mult = recoil_mult;
-        player.crossbow.spread_mult = spread_mult;
-        player.crossbow.reload_mult = att_fx.reload_mult;
-        player.crossbow.extra_rounds = att_fx.extra_rounds(player.crossbow.settings.capacity());
 
         let inv_before = (map != Map::Combat)
             .then(|| player.sync_inventory_reserve())
@@ -4099,7 +4129,18 @@ impl Game {
         if let Some((_, kind)) = self
             .training
             .as_ref()
-            .and_then(|r| r.attachment_stand_near(self.player.pos, self.player.height))
+            .and_then(|r| {
+                let p = self.player.pos;
+                let h = self.player.height;
+                let stand = r.attachment_stand_near(p, h)?;
+                // An adjacent rack must not intercept pickup of a closer dropped gun.
+                if r.pickup_near(p, h, self.time)
+                    .is_some_and(|(at, _)| p.distance_squared(at) <= p.distance_squared(stand.0))
+                {
+                    return None;
+                }
+                Some(stand)
+            })
         {
             let _ = self.player.inventory.add_item(InvItemKind::Attachment(kind));
             self.sounds.push(SoundCue::SpearPickup);
@@ -4639,6 +4680,39 @@ impl Game {
         Some(old)
     }
 
+    fn reconcile_capacity(&mut self, slot: usize) {
+        let Some(entry) = self.player.loadout.slot(slot) else {
+            return;
+        };
+        let SlotItem::Weapon(w) = entry.item else {
+            return;
+        };
+        let Some(base) = self.player.bare_gun(w) else {
+            return;
+        };
+        let cap = entry.attachments.effects().capacity(base.capacity());
+        let rounds = if slot == self.player.loadout.active {
+            self.player.save_active_ammo();
+            self.player.refresh_kit();
+            self.player.loadout.slot(slot).and_then(|e| e.ammo)
+        } else {
+            entry.ammo
+        };
+        if let Some(r) = rounds
+            && r > cap
+        {
+            self.player.loadout.slots[slot].as_mut().unwrap().ammo = Some(cap);
+            if let Some(caliber) = AmmoCaliber::for_weapon(w) {
+                if let Some(rest) = self.player.inventory.add_item(InvItemKind::Ammo {
+                    caliber,
+                    count: (r - cap).into(),
+                }) {
+                    self.inv_drop_to_ground(rest);
+                }
+            }
+        }
+    }
+
     pub fn inv_install_attachment(
         &mut self,
         slot_idx: usize,
@@ -4659,6 +4733,7 @@ impl Game {
             return Err(att);
         };
         let prev = kit.install(att, enabled)?;
+        self.reconcile_capacity(slot_idx);
         if let Some(b) = &mut self.battle {
             b.sync_human_loadout(self.player.loadout);
         }
@@ -4673,6 +4748,7 @@ impl Game {
     ) -> Option<AttachmentKind> {
         let kit = self.player.loadout.slot_attachments_mut(slot_idx)?;
         let removed = kit.remove(slot)?;
+        self.reconcile_capacity(slot_idx);
         if let Some(b) = &mut self.battle {
             b.sync_human_loadout(self.player.loadout);
         }
@@ -5296,7 +5372,7 @@ fn charge_sounds(sounds: &mut Vec<SoundCue>, previous: Option<f32>, current: Opt
     }
 }
 
-fn turn_toward(current: Vec2, desired: Vec2, max_turn: f32) -> Vec2 {
+pub(crate) fn turn_toward(current: Vec2, desired: Vec2, max_turn: f32) -> Vec2 {
     let angle = current.perp_dot(desired).atan2(current.dot(desired));
     if angle.abs() <= max_turn {
         desired
@@ -6392,7 +6468,132 @@ mod tests {
     }
 
     #[test]
-    fn vertical_grip_and_muzzle_brake_leave_live_weapon_unchanged() {
+    fn attachment_training_launch_reload_sound_and_detach() {
+        let mut profile = crate::profile::Profile::factory();
+        let a = AttachmentKind::LightStock;
+        profile.attachments.0[a.index()].0 = [
+            -20., -25., -30., -10., 10., 12., 13., 14., -15., -16., 17., 18., -19., -20., -21.,
+            -22., -23., 24., 50., 25., 30., 65., -0.2, -100., -40., 25.,
+        ];
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(profile)));
+        let mut g = training_with_weapon(WeaponKind::Carbine);
+        let base = g.player.carbine.settings;
+        let speed = g.player.movement_speed(false, Vec2::X).0;
+        let slot = g.player.loadout.active;
+        g.inv_install_attachment(slot, a).unwrap();
+        let fit = g.player.carbine.settings;
+        use Field::*;
+        for (f, m) in [
+            (AimTime, 0.8),
+            (ReloadTime, 0.75),
+            (RoundLoadTime, 0.7),
+            (DrawTime, 0.9),
+            (StowTime, 0.9),
+            (MoveScale, 1.1),
+            (AdsMove, 1.12),
+            (ReloadMove, 1.13),
+            (AdsTurn, 1.14),
+            (Recoil, 0.85),
+            (CameraShake, 0.84),
+            (Recovery, 1.17),
+            (Stability, 1.18),
+            (MuzzleSpread, 0.81),
+            (HipSpread, 0.8),
+            (AdsSpread, 0.79),
+            (WalkMin, 0.78),
+            (WalkMax, 0.78),
+            (RunMin, 0.78),
+            (RunMax, 0.78),
+            (AimWalkMin, 0.78),
+            (AimWalkMax, 0.78),
+            (AirSpread, 0.78),
+            (Bloom, 0.77),
+            (Decay, 1.24),
+            (Range, 1.25),
+            (Speed, 1.3),
+            (Damage, 1.),
+            (Pellets, 1.),
+        ] {
+            assert!(
+                (fit[f] - base[f] * m).abs() < 0.0002,
+                "field {}",
+                f as usize
+            );
+        }
+        assert!((g.player.movement_speed(false, Vec2::X).0 - speed * 1.1).abs() < 0.001);
+        assert_eq!(fit[AimLook], base[AimLook] + 65.);
+        assert_eq!(fit[Zoom], (base[Zoom] - 0.2).clamp(0.65, 2.5));
+        assert_eq!(fit.capacity(), (base.capacity() as f32 * 1.5).round() as u8);
+        #[cfg(feature="client")]
+        {
+            let mut view=crate::arena::MapView::follow(g.map,g.player.pos);
+            g.player.carbine.aim.advance(fit[AimTime]+0.05,true,false,fit[AimTime]);
+            crate::client_app::follow_player(&mut view,&g,g.player.pos,true,vec2(380.,120.),0.1);
+            assert_eq!(view.zoom,fit[Zoom]);
+            g.player.carbine.aim=Default::default();
+        }
+        let mut emitted = 0;
+        g.player.launch_magazine(
+            1,
+            |p, shot| {
+                assert_eq!(p.settings[Range], fit[Range]);
+                assert_eq!(p.settings[Speed], fit[Speed]);
+                if let Some(o) = shot {
+                    assert_eq!(o.intensity, 0.);
+                }
+                emitted += 1;
+            },
+            Vec2::X,
+        );
+        assert_eq!(emitted, base[Pellets] as usize);
+        g.dev_overlay.show_sound_waves = true;
+        g.update(
+            1. / 60.,
+            Controls {
+                attack: true,
+                attack_pressed: true,
+                ..Default::default()
+            },
+        );
+        let attack = g.player.profiles.attack_sound(WeaponKind::Carbine) * 0.6;
+        assert!(
+            g.sound_waves
+                .iter()
+                .any(|w| (w.loudness - attack).abs() < 0.001)
+        );
+        g.player.inventory.add_item(InvItemKind::Ammo {
+            caliber: AmmoCaliber::for_weapon(WeaponKind::Carbine).unwrap(),
+            count: 50,
+        });
+        g.update(
+            1. / 60.,
+            Controls {
+                reload: true,
+                ..Default::default()
+            },
+        );
+        let reload = g.player.profiles.reload_sound(WeaponKind::Carbine) * 1.25;
+        assert!(
+            g.sound_waves
+                .iter()
+                .any(|w| (w.loudness - reload).abs() < 0.001)
+        );
+        g.player.carbine.advance(fit[ReloadTime] + 0.01);
+        assert_eq!(g.player.carbine.rounds(), fit.capacity());
+        g.inv_remove_attachment(slot, AttachmentSlot::Stock)
+            .unwrap();
+        assert_eq!(g.player.carbine.rounds(), base.capacity());
+        assert_eq!(
+            g.player.loadout.active_entry().unwrap().ammo,
+            Some(base.capacity())
+        );
+        for f in Field::ALL {
+            assert_eq!(g.player.carbine.settings[f], base[f]);
+        }
+    }
+
+    #[test]
+    fn vertical_grip_and_muzzle_brake_stack_without_changing_intrinsic_spread() {
         let mut game = training_with_weapon(WeaponKind::Carbine);
         let dt = 1.0 / 60.0;
         game.update(dt, Controls::default());
@@ -6404,8 +6605,17 @@ mod tests {
         assert_eq!(kit.install(AttachmentKind::VerticalGrip, open), Ok(None));
         assert_eq!(kit.install(AttachmentKind::MuzzleBrake, open), Ok(None));
         game.update(dt, Controls::default());
-        assert!(game.player.carbine.recoil_mult < 0.75);
-        assert!(game.player.carbine.spread_mult < 0.88);
+        let g = &game.player.carbine;
+        let base = g.bare.unwrap();
+        assert_eq!(
+            g.settings[Field::Recoil],
+            base[Field::Recoil] * (0.78 * 0.78)
+        );
+        assert_eq!(g.settings[Field::MuzzleSpread], base[Field::MuzzleSpread]);
+        assert_eq!(
+            g.settings[Field::Bloom],
+            base[Field::Bloom] * ((1. - 20. / 100.) * (1. - 16. / 100.))
+        );
     }
 
     #[test]

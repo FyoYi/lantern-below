@@ -87,7 +87,7 @@ struct HeldSprite {
 }
 
 pub struct WeaponSprites {
-    assembled: std::cell::RefCell<std::collections::HashMap<(usize, u16), Sprite>>,
+    assembled: std::cell::RefCell<std::collections::HashMap<(usize, u16, bool), Sprite>>,
     held: [HeldSprite; WeaponKind::ALL.len()],
 }
 
@@ -176,6 +176,14 @@ fn mounted_part(kind: WeaponKind, a: crate::attachments::AttachmentKind) -> Imag
         // Mounted optics are compact silhouettes, independent of the loot icons.
         (RedDot, Pistol | Catalog2 | Crossbow) => &["...b", "r..:", "####"],
         (RedDot, _) => &[".....b", "#r...:", "##::##"],
+        (Scope2, Crossbow) => &["####b", "#o:+b", "...##"],
+        (Scope2, _) => &["####b", "#o:+b", ".###."],
+        (LightStock, Pistol) => &["#t", "##"],
+        (LightStock, Catalog2) => &["##", "#+", "#t"],
+        (LightStock, Crossbow | Carbine) => &["#t#", "#+.", "#.."],
+        (LightStock, _) => &["#t##", "#.+.", "##.."],
+        (AngledGrip, _) => &["####", "#t#.", ".##."],
+        (LightGrip, _) => &["###", ".#t", ".##"],
         (Scope4, Pistol) => &["####+", ":+:#b", ".###."],
         (Scope4, Catalog2 | Carbine) => &["#####+", "#o::#b", "..###."],
         (Scope4, Shotgun) => &[".#####+", "#o:::#b", ".####.."],
@@ -270,7 +278,7 @@ impl WeaponSprites {
         }
         let mut cache = self.assembled.borrow_mut();
         cache
-            .entry((kind as usize, mask | ((detached as u16) << 15)))
+            .entry((kind as usize, mask, detached))
             .or_insert_with(|| {
                 let (img, grip) = compose(kind, kit, detached);
                 let texture = Texture2D::from_image(&img);
@@ -848,7 +856,16 @@ fn laser_clears_foregrip_and_magazine() {
                     if color.a == 0. {
                         continue;
                     }
-                    for part in [VerticalGrip, Suppressor, Extended] {
+                    for part in [
+                        VerticalGrip,
+                        AngledGrip,
+                        LightGrip,
+                        Suppressor,
+                        FlashHider,
+                        Choke,
+                        Extended,
+                        Quick,
+                    ] {
                         let (px, py) = mounts(kind)[part.slot().index()];
                         let other = mounted_part(kind, part);
                         let (u, v) = ((x + i - px) as u32, (y + j - py) as u32);
@@ -936,6 +953,14 @@ fn attachment_offscreen_layers() {
                 &[RedDot, MuzzleBrake, VerticalGrip, Quick, Stock, Laser],
             ),
             ("mid", &[Scope4]),
+            (
+                "light",
+                &[Scope2, FlashHider, LightGrip, Extended, LightStock, Laser],
+            ),
+            (
+                "angled",
+                &[Scope2, Choke, AngledGrip, Quick, LightStock, Laser],
+            ),
             ("grip-laser", &[VerticalGrip, Laser]),
             ("mid-laser", &[Scope4, VerticalGrip, Laser]),
         ] {
@@ -969,7 +994,7 @@ fn attachment_offscreen_layers() {
                     }
                 }
             }
-            if name == "full"
+            if matches!(name, "full" | "light" | "angled")
                 && let Some((region, _)) = kind.magazine_art()
             {
                 let mut reloading = kit;
@@ -1082,7 +1107,13 @@ fn parity_raster_vs_launch() {
     .into_iter()
     .chain(crate::weapon::FIREARMS.iter().map(|a| a.kind))
     {
-        for part in [None, Some(MuzzleBrake), Some(Suppressor)] {
+        for part in [
+            None,
+            Some(MuzzleBrake),
+            Some(Suppressor),
+            Some(FlashHider),
+            Some(Choke),
+        ] {
             p.loadout = Loadout::single_weapon(kind);
             p.apply_active_slot(true);
             let slot = p.loadout.active;
@@ -1112,7 +1143,7 @@ fn parity_raster_vs_launch() {
             p.crossbow.spread_mult = 0.;
             for &skin in crate::hero::HeroSkin::ALL {
                 p.skin=skin;
-                for deg in (0..=24).map(|i|15.*i as f32).chain([89.999,90.001,269.999,270.001]) {
+                for deg in (0..=360).map(|i|i as f32).chain([89.999,90.001,269.999,270.001]) {
                     let d=Vec2::from_angle(deg.to_radians());
                     p.aim=d;
                     let left=d.x<0.;p.facing_left=left;
@@ -1135,7 +1166,7 @@ fn parity_raster_vs_launch() {
                         WeaponKind::Crossbow=>p.launch_bolts(map,d,|bolt|{check(bolt.pos,bolt.vel);emitted+=1;}),
                         _=>p.launch_magazine(1,|pellet,flash|{
                             check(pellet.origin+pellet.visible_after*pellet.direction,pellet.direction);
-                            if let Some(s)=flash{assert!(s.muzzle.distance(painted)<0.001);assert_eq!(s.intensity==0.,part==Some(Suppressor));}
+                            if let Some(s)=flash{assert!(s.muzzle.distance(painted)<0.001);assert_eq!(s.intensity==0.,matches!(part,Some(Suppressor|FlashHider)));}
                             emitted+=1;
                         },d),
                     }
@@ -1146,5 +1177,5 @@ fn parity_raster_vs_launch() {
             }
         }
     }
-    assert_eq!(cases, 3045);
+    assert_eq!(cases, 7 * 5 * 5 * 365);
 }

@@ -45,6 +45,7 @@ pub struct Carbine {
     reload_remaining: f32,
     pub loading_singly: bool,
     pub settings: GunSettings,
+    pub(crate) bare: Option<GunSettings>,
     pub aim: Aim,
     pub fire_control: FireControl,
     reload_duration: f32,
@@ -123,6 +124,7 @@ impl Carbine {
             spread_mult: 1.0,
             reload_mult: 1.0,
             extra_rounds: 0,
+            bare: None,
             reload_remaining: 0.0,
             loading_singly: false,
             aim: Aim::default(),
@@ -130,6 +132,16 @@ impl Carbine {
             settings,
             reload_duration: settings[Field::ReloadTime],
         }
+    }
+
+    pub(crate) fn fit_kit(&mut self, kit: crate::attachments::WeaponAttachments) {
+        let base = self.bare.take().unwrap_or(self.settings);
+        self.settings = base;
+        if kit.slots.iter().any(Option::is_some) {
+            self.bare = Some(base);
+            self.settings = base.fitted(kit.effects());
+        }
+        self.rounds = self.rounds.min(self.effective_capacity());
     }
 
     pub fn effective_capacity(&self) -> u8 {
@@ -143,6 +155,7 @@ impl Carbine {
         if let Some(reserve) = &mut self.reserve {
             *reserve += u16::from(excess);
         }
+        self.bare = None;
         self.settings = settings;
         self.fire_control.reconcile(settings);
     }
@@ -466,6 +479,8 @@ pub fn bore(kind: WeaponKind, kit: crate::attachments::WeaponAttachments) -> Vec
         _ => return Vec2::ZERO,
     };
     let tip = match kit.get(AttachmentSlot::Muzzle) {
+        Some(FlashHider) => mount + vec2(5., 2.),
+        Some(Choke) => mount + vec2(4., 2.),
         Some(Suppressor) => mount + vec2(11., 2.),
         Some(MuzzleBrake) => mount + vec2(8., 2.),
         _ => tip,
@@ -504,7 +519,7 @@ pub struct ShotOrigin {
 
 impl ShotOrigin {
     pub fn with_flash(mut self, intensity: f32) -> Self {
-        self.intensity = if self.suppressed { 0.0 } else { self.intensity * intensity };
+        self.intensity = self.intensity * intensity;
         self
     }
 
@@ -522,10 +537,8 @@ impl ShotOrigin {
             };
             self.muzzle += self.aim * (ext * scale);
         }
-        if kit.is_suppressed() {
-            self.suppressed = true;
-            self.intensity = 0.0;
-        }
+        self.suppressed = kit.is_suppressed();
+        self.intensity = kit.effects().flash();
         self
     }
 
@@ -569,13 +582,8 @@ impl ShotOrigin {
         let mut shot = Self::new(origin, pose, facing_left, height);
         let tip = bore(kind, kit);
         shot.muzzle = origin + pose.offset + shot.aim * tip.x - shot.ejection_side * tip.y;
-        if kit
-            .slots
-            .contains(&Some(crate::attachments::AttachmentKind::Suppressor))
-        {
-            shot.suppressed = true;
-            shot.intensity = 0.;
-        }
+        shot.suppressed = kit.is_suppressed();
+        shot.intensity = kit.effects().flash();
         shot
     }
 }
@@ -658,7 +666,7 @@ impl CarbineEffects {
         self.spawn_smoke(origin);
     }
     pub fn flash_only(&mut self, origin: &ShotOrigin) {
-        if origin.suppressed || origin.intensity <= 0.001 {
+        if origin.intensity <= 0.001 {
             return;
         }
         self.shots.push(ShotFlash {

@@ -1599,7 +1599,7 @@ mod tests {
     fn map_logic_low_jump_25d_trees_grenades_fire_and_hit_counts() {
         use crate::editor::combat::{Battle, Role, Slot};
         use crate::editor::fog::has_line_of_sight;
-        use crate::grenade::{GrenadeKind, build_terrain_fire_patches};
+        use crate::grenade::{GrenadeKind, GrenadeWorld};
         use crate::gun_settings::Tuning;
         use crate::weapon::{SMGS, SNIPERS, WeaponKind};
         use crate::weapon_settings::WeaponProfiles;
@@ -1714,7 +1714,20 @@ mod tests {
             .expect("wood floor interior");
         let base_r = crate::balance::combat_balance().fire_spread_radius;
         let mut wood_battle = Battle::new(vb, slots, &Tuning::default(), &WeaponProfiles::default());
-        let wood_patches = build_terrain_fire_patches(center(wood_floor_tile), wood_battle.map_view());
+        // Ignition seeds one cell. Check spread after advancing the actual fire simulation.
+        let mut fire = GrenadeWorld::default();
+        let map = wood_battle.map_view();
+        fire.detonate_immediate(
+            GrenadeKind::Incendiary,
+            center(wood_floor_tile),
+            Some(0),
+            map,
+        );
+        assert_eq!(fire.fires[0].patches.len(), 1);
+        for _ in 0..90 {
+            fire.step(map, 1. / 30.);
+        }
+        let wood_patches = &fire.fires[0].patches;
         let wood_max_dist = wood_patches
             .iter()
             .map(|p| p.pos.distance(center(wood_floor_tile)))

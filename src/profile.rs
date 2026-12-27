@@ -41,6 +41,7 @@ pub struct Profile {
     pub combat: CombatBalance,
     pub tuning: Tuning,
     pub weapons: WeaponProfiles,
+    pub attachments: crate::attachments::AttachmentProfiles,
     pub targets: TargetSettings,
 }
 thread_local! {static ACTIVE:RefCell<Option<Arc<Profile>>>=const{RefCell::new(None)};}
@@ -143,7 +144,7 @@ fn decode(data: &[u8]) -> io::Result<(J, u16, bool)> {
     };
     if !patch
         && !fields.iter().any(|(k, _)| {
-            matches!(k.as_str(), "combat" | "melee" | "targets")
+            matches!(k.as_str(), "attachments" | "combat" | "melee" | "targets")
                 || guns().any(|g| gun_json_filename(g) == *k)
         })
     {
@@ -179,6 +180,7 @@ impl Profile {
             combat: CombatBalance::load(),
             tuning: Tuning::load(),
             weapons: WeaponProfiles::load(),
+            attachments: crate::attachments::AttachmentProfiles::load(),
             guards:vec![], targets: TargetSettings::load(),
         }
     }
@@ -191,6 +193,7 @@ impl Profile {
             combat: CombatBalance::factory(),
             tuning,
             weapons: WeaponProfiles::factory(),
+            attachments: Default::default(),
             guards:vec![], targets: TargetSettings::default(),
         }
     }
@@ -204,6 +207,7 @@ impl Profile {
             ("schema".into(), J::Number(1.)),
             ("combat".into(), self.combat.to_json()),
             ("melee".into(), self.weapons.to_json()),
+            ("attachments".into(), self.attachments.json()),
             (
                 "targets".into(),
                 J::Array(
@@ -368,6 +372,11 @@ impl Profile {
     }
     fn overlay(data: &[u8], mut p: Self) -> io::Result<(Self, u16, bool)> {
         let (root, schema, patch) = decode(data)?;
+        if let Some(v) = root.get("attachments") {
+            p.attachments
+                .overlay(v)
+                .ok_or_else(|| invalid("配件参数越界"))?;
+        }
         if let Some(J::Object(names)) = root.get("melee").and_then(|m| m.get("names")) {
             for (key, value) in names {
                 if crate::weapon_settings::weapon_from_storage_key(key).is_some()
@@ -782,4 +791,44 @@ fn compressed_frame_integrity() {
     assert!(Profile::unpack(&packet[..packet.len() - 1], crc).is_none());
     packet.push(0);
     assert!(Profile::unpack(&packet, crc).is_none());
+}
+
+#[test]
+fn attachment_migration_crc_and_room_scope() {
+    use crate::attachments::{AttachmentKind as A, AttachmentProfiles};
+    let mut p = Profile::factory();
+    let legacy = p.canonical(false);
+    assert_eq!(Profile::parse(&legacy).unwrap().attachments, p.attachments);
+    let mut disk = AttachmentProfiles::default();
+    for row in disk.0.iter_mut() {
+        row.0.fill(1.);
+    }
+    disk.overlay(&J::parse(include_str!("../config/attachments.json")).unwrap())
+        .unwrap();
+    assert_eq!(disk, p.attachments);
+    let partial = Profile::parse(
+        br#"{"attachments":{"Laser":{"zoom_delta":-0.35}},"carbine.json":{"damage":18}}"#,
+    )
+    .unwrap();
+    assert_eq!(partial.tuning.carbine[Field::Damage], 18.);
+    assert_eq!(partial.attachments.0[15], p.attachments.0[15]);
+    assert_eq!(partial.attachments.0[9].0[22], -0.35);
+    let before = A::Laser.tuning();
+    let crc = p.crc();
+    for a in A::ALL {
+        for i in 0..26 {
+            let v = p.attachments.0[a.index()].0[i];
+            p.attachments.0[a.index()].0[i] = if v == 0. { 0.125 } else { 0. };
+        }
+    }
+    assert_ne!(crc, p.crc());
+    for patch in [true, false] {
+        let bytes = p.package(patch);
+        let q = Profile::unpack(&Profile::compress_raw(&bytes), crc32fast::hash(&bytes)).unwrap();
+        assert_eq!(q.attachments, p.attachments);
+        assert_eq!(q.crc(), p.crc());
+        let _guard = enter(Some(Arc::new(q)));
+        assert_eq!(A::Laser.tuning(), p.attachments.0[9]);
+    }
+    assert_eq!(A::Laser.tuning(), before);
 }

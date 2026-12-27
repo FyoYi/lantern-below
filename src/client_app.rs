@@ -204,7 +204,9 @@ fn equip_codex_weapon_for_training(
     let mut clean_kit = crate::attachments::WeaponAttachments::new();
     for slot in crate::attachments::AttachmentSlot::ALL {
         if let Some(att) = kit.get(slot) {
-            let _ = clean_kit.install(att, profiles.attachment_slots(kind));
+            if profiles.allows(kind, att) {
+                let _ = clean_kit.install(att, profiles.attachment_slots(kind));
+            }
         }
     }
     game.player.loadout.slots[slot_idx] = Some(crate::grenade::SlotEntry::weapon_with(
@@ -216,21 +218,20 @@ fn equip_codex_weapon_for_training(
     game.player.loadout.thrown = false;
     game.player.equip_fresh(kind);
     if let Some(caliber) = crate::ammo::AmmoCaliber::for_weapon(kind) {
-        let fx = clean_kit.effects();
         match kind {
             WeaponKind::Shotgun => {
                 let cap = game.player.shotgun.settings.capacity();
-                game.player.shotgun.rounds = cap.saturating_add(fx.extra_rounds(cap));
+                game.player.shotgun.rounds = cap;
             }
             WeaponKind::Crossbow => {
                 let cap = game.player.crossbow.settings.capacity();
-                game.player.crossbow.rounds = cap.saturating_add(fx.extra_rounds(cap));
+                game.player.crossbow.rounds = cap;
             }
             _ => {
                 let cap = game.player.carbine.settings.capacity();
                 game.player
                     .carbine
-                    .set_rounds(cap.saturating_add(fx.extra_rounds(cap)));
+                    .set_rounds(cap);
             }
         }
         game.player.save_active_ammo();
@@ -347,6 +348,7 @@ pub async fn run_client() {
     crate::profile::set_local(startup.guards);
     let mut tuning = startup.tuning;
     let mut targets = startup.targets;
+    startup.attachments.activate();
     let mut profiles = startup.weapons;
     let mut discovery = None;
     let mut return_to_codex_from_training = false;
@@ -544,7 +546,9 @@ pub async fn run_client() {
                 && menu_sys.stack.top() == Some(MenuPage::MainMenu)
                 && !menu_sys.stack.has_confirm())
         {
-            let current = crate::profile::Profile { guards:crate::profile::local(),
+            let current = crate::profile::Profile {
+                attachments: crate::attachments::AttachmentProfiles::local(),
+                guards: crate::profile::local(),
                 combat: balance::combat_balance(),
                 tuning,
                 targets,
@@ -568,6 +572,7 @@ pub async fn run_client() {
                     session.game.exercise_settings(p.targets);
                     tuning = p.tuning;
                     crate::profile::set_local(p.guards); targets = p.targets;
+                    p.attachments.activate();
                     profiles = p.weapons;
                     menu_sys.codex.revalidate(&profiles);
                     balance::set_combat_balance(p.combat);
@@ -601,6 +606,32 @@ pub async fn run_client() {
         } else {
             gun_menu.update(pointer, tuning, targets, &profiles)
         };
+        if gun_menu.parts_dirty {
+            let disk = gun_menu.publish_parts();
+            session.game.player.refresh_kit();
+            session.game.player.save_active_ammo();
+            if !matches!(dev_event, Event::Apply(..)) {
+                let saved = hub.store.active().is_some_and(|n| {
+                    hub.store
+                        .save(
+                            &n,
+                            &crate::profile::Profile {
+                                attachments: crate::attachments::AttachmentProfiles::local(),
+                                guards: crate::profile::local(),
+                                combat: balance::combat_balance(),
+                                tuning,
+                                targets,
+                                weapons: profiles.clone(),
+                            },
+                            false,
+                        )
+                        .is_ok()
+                });
+                if !disk || !saved {
+                    gun_menu.report_saved(false);
+                }
+            }
+        }
         match dev_event {
             Event::Apply(values, weapon_profiles, balance, target_values) => {
                 let old = balance::combat_balance();
@@ -621,7 +652,9 @@ pub async fn run_client() {
                     hub.store
                         .save(
                             &n,
-                            &crate::profile::Profile { guards:crate::profile::local(),
+                            &crate::profile::Profile {
+                                attachments: crate::attachments::AttachmentProfiles::local(),
+                                guards: crate::profile::local(),
                                 combat: balance,
                                 tuning,
                                 targets,
@@ -636,7 +669,7 @@ pub async fn run_client() {
             }
             Event::CloseGuards=>gun_menu.guards=None,
             Event::Guards(guards)=>{
-                let p=crate::profile::Profile{guards,combat:balance::combat_balance(),tuning,targets,weapons:profiles.clone()};
+                let p=crate::profile::Profile { attachments:crate::attachments::AttachmentProfiles::local(),guards,combat:balance::combat_balance(),tuning,targets,weapons:profiles.clone()};
                 let ok=hub.store.active().is_some_and(|name|hub.store.save(&name,&p,false).is_ok());
                 if ok{if let Some(d)=&mut gun_menu.guards{d.crc=p.crc();}crate::profile::set_local(p.guards);}
                 if let Some(d)=&mut gun_menu.guards{d.notice=if ok{"已保存生效"}else{"保存失败，请检查当前方案"};}
@@ -648,7 +681,9 @@ pub async fn run_client() {
                     hub.store
                         .save(
                             &n,
-                            &crate::profile::Profile { guards:crate::profile::local(),
+                            &crate::profile::Profile {
+                                attachments: crate::attachments::AttachmentProfiles::local(),
+                                guards: crate::profile::local(),
                                 combat: balance::combat_balance(),
                                 tuning,
                                 targets,
@@ -784,7 +819,7 @@ pub async fn run_client() {
             canvas_camera.rotation = 0.;
             set_camera(&canvas_camera);
             if gun_menu.open() {
-                gun_menu.draw(pointer, &weapons, false, game_audio.volume);
+                gun_menu.draw(pointer, &gear, &weapons, false, game_audio.volume);
             }
             if online.paused() {
                 let just_opened_pause = !menu_sys.is_open();
@@ -916,7 +951,7 @@ pub async fn run_client() {
                     editor.draw(pointer, settings.language, &weapons, &tuning, &profiles);
                     pixel_text::label_shadow(settings.language.text("F2 Menu","F2 设置"), 430., 1., 0.5, menu::widgets::GOLD);
                     if gun_menu.open() {
-                        gun_menu.draw(pointer, &weapons, false, game_audio.volume);
+                        gun_menu.draw(pointer, &gear, &weapons, false, game_audio.volume);
                     }
                     present(&canvas_camera, origin, scale, &mut capture, settings.language);
                 }
@@ -977,7 +1012,16 @@ pub async fn run_client() {
                     }
                     MenuCommand::QuickHost(local, mode_idx) => {
                         discovery = None;
-                        let _scope=crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile{guards:crate::profile::local(),combat:balance::combat_balance(),tuning,targets,weapons:profiles.clone()})));
+                        let _scope = crate::profile::enter(Some(std::sync::Arc::new(
+                            crate::profile::Profile {
+                                attachments: crate::attachments::AttachmentProfiles::local(),
+                                guards: crate::profile::local(),
+                                combat: balance::combat_balance(),
+                                tuning,
+                                targets,
+                                weapons: profiles.clone(),
+                            },
+                        )));
                         let cfg = room_config_for_mode(mode_idx);
                         online.quick_with_config(local, selected_player_skin, cfg);
                         screen = AppScreen::Online;
@@ -1140,7 +1184,7 @@ pub async fn run_client() {
                 }
             } else {
                 draw_rectangle(0.0, 0.0, WIDTH, HEIGHT, menu::widgets::SURFACE_0);
-                gun_menu.draw(pointer, &weapons, false, game_audio.volume);
+                gun_menu.draw(pointer, &gear, &weapons, false, game_audio.volume);
             }
             present(&canvas_camera, origin, scale, &mut capture, settings.language);
             next_frame().await;
@@ -2127,6 +2171,7 @@ pub async fn run_client() {
         if gun_menu.open() {
             gun_menu.draw(
                 pointer,
+                &gear,
                 &weapons,
                 session.game.battle.is_some(),
                 game_audio.volume,
@@ -2189,8 +2234,7 @@ pub(crate) fn follow_player(
             _ => game.player.carbine.aim.pose_progress(),
         };
         camera.zoom = 1. + progress * (settings[Field::Zoom] - 1.);
-        let reach = settings[Field::AimLook]
-            + game.player.loadout.active_attachments().effects().aim_look_bonus;
+        let reach = settings[Field::AimLook];
         target.offset = focus - vec2(WIDTH, HEIGHT) * 0.5 + ads_lead(pointer, reach, progress);
     }
     if let Map::Skirmish(setup) = game.map {

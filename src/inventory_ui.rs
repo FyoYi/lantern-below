@@ -1269,7 +1269,7 @@ impl InventoryUi {
                 if let Some(att) = entry.attachments.get(mod_slot) {
                     (
                         att.name(language),
-                        format!("{} · {}", att.stat_hint(language), language.text("RMB REMOVE", "右键卸下")),
+                        language.text("RMB REMOVE", "右键卸下").to_owned(),
                         None,
                     )
                 } else {
@@ -1302,6 +1302,39 @@ impl InventoryUi {
             return;
         };
         let pad = 4.0;
+        if let Some(a) = AttachmentKind::ALL
+            .into_iter()
+            .find(|a| a.name(language) == title)
+        {
+            let t = a.tuning();
+            let mut rows = vec![(format!("{title}   {sub}"), ACCENT_GOLD)];
+            for good in [true, false] {
+                let summary = t.summary(language, good);
+                let mut line = String::new();
+                for word in summary.split_whitespace() {
+                    if width(&format!("{line} {word}"), 0.72) > 220. {
+                        rows.push((
+                            std::mem::take(&mut line),
+                            if good { SEMANTIC_OK } else { SEMANTIC_DANGER },
+                        ));
+                    }
+                    line.push_str(word);
+                    line.push(' ');
+                }
+                if !line.is_empty() {
+                    rows.push((line, if good { SEMANTIC_OK } else { SEMANTIC_DANGER }));
+                }
+            }
+            let w = rows.iter().map(|(s, _)| width(s, 0.72)).fold(0., f32::max) + 10.;
+            let h = rows.len() as f32 * 11. + 6.;
+            let x = (pointer.x + 8.).clamp(4., WIDTH - w - 4.);
+            let y = (pointer.y + 10.).clamp(4., HEIGHT - h - 4.);
+            draw_box(Rect::new(x, y, w, h), SURFACE_1, ACCENT_GOLD);
+            for (i, (line, c)) in rows.iter().enumerate() {
+                label(line, x + 4., y + 3. + i as f32 * 11., 0.72, *c);
+            }
+            return;
+        }
         let warn_w = warn.as_deref().map_or(0.0, |w| width(w, 0.66));
         let tw = width(title, 0.78)
             .max(width(&sub, 0.68))
@@ -2047,7 +2080,7 @@ fn describe_item(
         }
         InvItemKind::Attachment(att) => (
             att.name(language),
-            format!("{}  {wt_lbl} {wt}", att.stat_hint(language)),
+            format!("{wt_lbl} {wt}"),
             None,
         ),
     }

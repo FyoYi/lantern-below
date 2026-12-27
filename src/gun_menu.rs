@@ -5,7 +5,7 @@ use crate::gun_settings::{Field, FireMode, Gun, GunSettings, Tuning};
 use crate::localization::Language;
 use crate::menu::widgets::{
     ACCENT_GOLD, ACCENT_GOLD_HI, ACCENT_GOLD_PRESS, BG_SCRIM, BORDER_ACTIVE, BORDER_SUBTLE,
-    SEMANTIC_DANGER, SEMANTIC_DANGER_BG, SEMANTIC_DANGER_HOVER, SURFACE_0, SURFACE_1, SURFACE_2,
+    SEMANTIC_OK, SEMANTIC_DANGER, SEMANTIC_DANGER_BG, SEMANTIC_DANGER_HOVER, SURFACE_0, SURFACE_1, SURFACE_2,
     SURFACE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, draw_flat_panel, with_alpha,
 };
 use crate::pixel_text::{height, label, width};
@@ -272,7 +272,7 @@ impl SystemGroup {
             #[cfg(test)]
             Self::AmmoStart => language.text("RESERVE", "初始备弹"),
             Self::AmmoBox => language.text("AMMO BOX", "补给弹量"),
-            Self::Mods => language.text("PARTS", "配件属性"),
+            Self::Mods => language.text("ATTACHMENTS", "配件调参"),
             Self::Targets => language.text("TARGETS", "训练标靶"),
             Self::Movement => language.text("MOVEMENT", "移动跳跃"),
             Self::Combat => language.text("COMBAT", "战斗回复"),
@@ -417,6 +417,7 @@ pub enum Event {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Setting {
+    Part(usize),
     Gun(Field),
     Rate(FireMode),
     Melee(MeleeField),
@@ -437,6 +438,10 @@ impl Setting {
             },
             Self::Gun(field) => field.label(language),
             Self::Melee(field) => field.label(language),
+            Self::Part(i) => {
+                let (_, en, zh, ..) = crate::attachments::FIELDS[i];
+                language.text(en, zh)
+            }
             Self::AttackSound => language.text("ATK SOUND", "攻击声距px"),
             Self::ReloadSound => language.text("RLD SOUND", "换弹声距px"),
             Self::Name => language.text("NAME", "武器名称"),
@@ -450,6 +455,8 @@ impl Setting {
             Self::Rate(_) => 0.1,
             Self::Gun(field) => field.limits().2,
             Self::Melee(field) => field.limits().2,
+            Self::Part(22) => 0.01,
+            Self::Part(_) => 1.,
             Self::AttackSound => 25.0,
             Self::ReloadSound => 20.0,
             Self::Name => unreachable!("text field"),
@@ -481,6 +488,9 @@ pub struct Menu {
     profiles: WeaponProfiles,
     choosing: Option<(AttachmentSlot, u16)>,
     property: AttachmentKind,
+    parts: crate::attachments::AttachmentProfiles,
+    pub parts_dirty: bool,
+    part_drag: Option<(usize, f32, f32)>,
     draft: Tuning,
     balance_draft: CombatBalance,
     system_group: SystemGroup,
@@ -511,6 +521,9 @@ impl Menu {
             dragged: None,
             profiles: WeaponProfiles::default(),
             choosing: None,
+            parts: crate::attachments::AttachmentProfiles::local(),
+            parts_dirty: false,
+            part_drag: None,
             property: AttachmentKind::MuzzleBrake,
             draft: tuning,
             balance_draft: combat_balance(),
@@ -560,6 +573,7 @@ impl Menu {
         self.target_draft = targets;
         self.draft = tuning;
         self.profiles = profiles.clone();
+        self.parts = crate::attachments::AttachmentProfiles::local();
         self.balance_draft = combat_balance();
         self.from_console = false;
         self.edit = None;
@@ -672,7 +686,24 @@ impl Menu {
             _ => unreachable!(),
         }
     }
+    fn mods(&self) -> bool {
+        !self.from_console && self.system_tab().is_some() && self.system_group == SystemGroup::Mods
+    }
+
+    fn mod_cell(a: AttachmentKind) -> Rect {
+        let i = AttachmentKind::category(a.slot())
+            .position(|v| v == a)
+            .unwrap();
+        Rect::new(
+            171. + i as f32 * 30.,
+            87. + a.slot().display_index() as f32 * 19.,
+            29.,
+            18.,
+        )
+    }
+
     fn detail_fields(&self) -> Vec<Setting> {
+        if self.mods(){return (0..crate::attachments::FIELDS.len()).map(Setting::Part).collect()}
         if self.from_console || (self.system_tab().is_some() && self.system_group == SystemGroup::Targets) {
             return TargetField::ALL.into_iter().map(Setting::Target).collect();
         }
@@ -832,6 +863,15 @@ impl Menu {
                 vec2(x, y),
             );
         }
+        if let Setting::Part(_) = field {
+            let y = REGION4_VIEW.y + 4. + index as f32 * 20. - self.scroll_detail;
+            return (
+                Rect::new(375., y, 15., 16.),
+                Rect::new(391., y, 43., 16.),
+                Rect::new(435., y, 15., 16.),
+                vec2(294., y),
+            );
+        }
         if self.system_tab().is_some() && matches!(field, Setting::Balance(_) | Setting::Target(_))
         {
             let y = REGION4_VIEW.y + 4.0 + index as f32 * 20.0 - self.scroll_detail;
@@ -885,6 +925,7 @@ impl Menu {
                 Gun::Catalog(i) => self.draft.catalog[i][field],
             },
             Setting::Melee(field) => self.profiles.melee(self.weapon).value(field),
+            Setting::Part(i) => self.parts.0[self.property.index()].0[i],
             Setting::AttackSound => self.profiles.attack_sound(self.weapon),
             Setting::ReloadSound => self.profiles.reload_sound(self.weapon),
             Setting::Target(field) => self.target_draft.get(field),
@@ -901,12 +942,29 @@ impl Menu {
                 self.draft.gun_mut(gun).set(field, value);
             }
             Setting::Melee(field) => self.profiles.melee_mut(self.weapon).set(field, value),
+            Setting::Part(i) => {
+                let (_, _, _, lo, hi, _) = crate::attachments::FIELDS[i];
+                if value.is_finite() {
+                    self.parts.0[self.property.index()].0[i] = value.clamp(lo, hi);
+                    self.parts_dirty = true;
+                }
+            }
             Setting::AttackSound => self.profiles.set_attack_sound(self.weapon, value),
             Setting::ReloadSound => self.profiles.set_reload_sound(self.weapon, value),
             Setting::Target(field) => self.target_draft.set(field, value),
             Setting::Balance(field) => field.set(&mut self.balance_draft, value),
             Setting::Name => unreachable!("text field"),
         }
+    }
+
+    pub fn publish_parts(&mut self) -> bool {
+        self.parts_dirty = false;
+        self.parts.activate();
+        crate::profile::atomic(
+            &crate::balance::config_root().join("attachments.json"),
+            self.parts.json().to_pretty_string().as_bytes(),
+        )
+        .is_ok()
     }
 
     pub fn editing_name(&self) -> bool {
@@ -1044,6 +1102,7 @@ impl Menu {
             if DEVELOPER.contains(pointer) {
                 self.draft = tuning;
                 self.profiles = profiles.clone();
+                self.parts = crate::attachments::AttachmentProfiles::local();
                 self.balance_draft = combat_balance();
                 self.target_draft = target_settings;
                 self.notice = "";
@@ -1135,7 +1194,11 @@ impl Menu {
                     }
                 } else if !name
                     && edit.input.len() < 9
-                    && (character.is_ascii_digit() || character == '.')
+                    && (character.is_ascii_digit()
+                        || character == '.'
+                        || (matches!(edit.field, Setting::Part(_))
+                            && character == '-'
+                            && edit.input.is_empty()))
                 {
                     edit.input.push(character);
                 }
@@ -1196,6 +1259,33 @@ impl Menu {
             }
         }
 
+        if self.mods() {
+            if press {
+                for (i, field) in self.detail_fields().into_iter().enumerate() {
+                    let cell = self.detail_controls(i, field).1;
+                    if cell.y >= REGION4_VIEW.y
+                        && cell.bottom() <= REGION4_VIEW.bottom()
+                        && cell.contains(pointer)
+                    {
+                        self.part_drag = Some((i, pointer.x, self.value(field)));
+                    }
+                }
+            }
+            if let Some((i, x, v)) = self.part_drag {
+                if is_mouse_button_down(MouseButton::Left) {
+                    let steps = ((pointer.x - x) / 3.).trunc();
+                    if steps != 0. || (!press && self.drag_scroll.is_none()) {
+                        self.set_value(Setting::Part(i), v + steps * Setting::Part(i).step());
+                        self.drag_scroll = None;
+                        if steps != 0. {
+                            return Event::None;
+                        }
+                    }
+                } else {
+                    self.part_drag = None;
+                }
+            }
+        }
         // Left-button drag scrolling vs click detection across Regions 1..4
         if !self.from_console && press && self.drag_scroll.is_none() {
             if REGION1_RECT.contains(pointer) {
@@ -1332,7 +1422,7 @@ impl Menu {
             && self.system_group == SystemGroup::Mods
         {
             for a in AttachmentKind::ALL {
-                if Self::part_cell(a.index()).contains(pointer) {
+                if Self::mod_cell(a).contains(pointer) {
                     self.property = a;
                     return Event::None;
                 }
@@ -1352,6 +1442,7 @@ impl Menu {
                 self.target_draft = p.targets;
                 if !self.from_console {
                     self.draft = p.tuning;
+                    self.parts = p.attachments;
                     self.profiles = p.weapons;
                     self.balance_draft = p.combat;
                     self.clamp_scrolls();
@@ -1361,6 +1452,7 @@ impl Menu {
             self.target_draft = TargetSettings::load();
             if !self.from_console {
                 self.draft = Tuning::load();
+                self.parts = crate::attachments::AttachmentProfiles::load();
                 self.profiles = WeaponProfiles::load();
                 self.balance_draft = CombatBalance::load();
                 self.clamp_scrolls();
@@ -1515,6 +1607,14 @@ impl Menu {
             }
             if self.from_console {
                 self.target_draft = TargetSettings::default();
+            } else if self.mods() {
+                let defaults = crate::attachments::AttachmentProfiles::default();
+                if reset_all {
+                    self.parts = defaults;
+                } else {
+                    self.parts.0[self.property.index()] = defaults.0[self.property.index()];
+                }
+                self.parts_dirty = true;
             } else if is_system {
                 let defaults = CombatBalance::factory();
                 if reset_all {
@@ -1562,6 +1662,7 @@ impl Menu {
             return if self.from_console {
                 Event::ApplyTargets(self.target_draft)
             } else {
+                self.parts_dirty=true;
                 Event::Apply(self.draft, self.profiles.clone(), self.balance_draft, self.target_draft)
             };
         }
@@ -1653,7 +1754,14 @@ impl Menu {
         )
     }
 
-    pub fn draw(&self, pointer: Vec2, weapons: &WeaponSprites, in_match: bool, volume: u8) {
+    pub fn draw(
+        &self,
+        pointer: Vec2,
+        gear: &crate::gear_art::GearSprites,
+        weapons: &WeaponSprites,
+        in_match: bool,
+        volume: u8,
+    ) {
         if !self.open() {
             return;
         }
@@ -1949,28 +2057,66 @@ impl Menu {
             && self.system_tab().is_some()
             && self.system_group == SystemGroup::Mods
         {
-            for a in AttachmentKind::ALL {
-                button(
-                    Self::part_cell(a.index()),
-                    a.name(self.language),
-                    pointer,
-                    self.property == a,
-                );
-            }
-            let _properties = self.profiles.properties[self.property.index()];
-            label(
+            draw_rectangle(154., 67., 302., 16., SURFACE_0);
+            let t = self.parts.0[self.property.index()];
+            let tag = match self.property {
+                AttachmentKind::Suppressor => tr(" SUPP", " 消音"),
+                AttachmentKind::Laser => tr(" LASER 224px", " 可见红激光224px"),
+                _ => "",
+            };
+            let dark = if t.0[23] <= -99. {
+                tr(" NO FLASH", " 零火光")
+            } else {
+                ""
+            };
+            let title = format!(
+                "{} / {}{}{}",
+                self.property.slot().label(self.language),
                 self.property.name(self.language),
-                158.,
-                176.,
-                0.92,
+                tag,
+                dark
+            );
+            label(
+                &title,
+                155.,
+                70.,
+                (183. / width(&title, 1.)).min(0.86),
                 ACCENT_GOLD,
             );
-            let mod_desc = tr(
-                "6-slot mods tune recoil, spread, stealth, reload, mag & zoom",
-                "6 槽配件提供后坐/散布/消音/换弹/扩容/视野增益",
+            let score = t.handling();
+            label(
+                &format!("{} {score:+.1}%", tr("Handling", "操作性评分")),
+                341.,
+                70.,
+                0.8,
+                if score >= 0. {
+                    SEMANTIC_OK
+                } else {
+                    SEMANTIC_DANGER
+                },
             );
-            let desc_sc = (294.0 / width(mod_desc, 1.0).max(1.0)).min(0.84);
-            label(mod_desc, 158., 190., desc_sc, TEXT_SECONDARY);
+            for slot in AttachmentSlot::ALL {
+                label(
+                    slot.short_label(self.language),
+                    155.,
+                    92. + 19. * slot.display_index() as f32,
+                    0.7,
+                    ACCENT_GOLD,
+                );
+                for a in AttachmentKind::category(slot) {
+                    let b = Self::mod_cell(a);
+                    button(b, "", pointer, self.property == a);
+                    gear.draw_attachment(a, vec2(b.center().x, b.y + 5.), vec2(16., 9.), WHITE);
+                    let name = a.short_name(self.language);
+                    label(
+                        name,
+                        b.x + 2.,
+                        b.y + 9.,
+                        (25. / width(name, 1.)).min(0.66),
+                        TEXT_PRIMARY,
+                    );
+                }
+            }
         }
         // Shared field parameter rows (Target console OR Region 4 parameters/sound/modes/spread/melee/system)
         let mut range_hint = None;
@@ -1982,7 +2128,22 @@ impl Menu {
             {
                 continue;
             }
+            let part_title;
             let title = match (field, self.weapon) {
+                (Setting::Part(i), _) => {
+                    let group = match i {
+                        0..=7 => "A",
+                        8..=11 => "B",
+                        12..=17 => "C",
+                        _ => "D",
+                    };
+                    part_title = format!(
+                        "{group} {}{}",
+                        field.label(self.language),
+                        if matches!(i, 21 | 22) { "" } else { "%" }
+                    );
+                    &part_title
+                }
                 (Setting::Gun(Field::MuzzleSpread), WeaponKind::Crossbow) => {
                     self.language.text("EXTRA BOLTS °", "副箭散布度")
                 }
@@ -2013,7 +2174,9 @@ impl Menu {
                     range_hint = Some(format!("{title}  {lo} – {hi}    ±{step}"));
                 }
             }
-            let label_w = if self.from_console {
+            let label_w = if self.mods() {
+                79.
+            } else if self.from_console {
                 80.0
             } else if self.system_tab().is_some()
                 && matches!(field, Setting::Balance(_) | Setting::Target(_))
@@ -2061,7 +2224,12 @@ impl Menu {
         }
 
         // Region 4 Footer Status Notice
-        let notice_text = if !self.notice.is_empty() {
+        let notice_text = if self.mods() && self.notice.is_empty() {
+            tr(
+                "A Handling   B Recoil   C Spread   D Ballistics / Vision / Sound",
+                "A 操控机动   B 后坐稳定   C 精准扩散   D 弹道视野声光",
+            )
+        } else if !self.notice.is_empty() {
             self.notice
         } else if self.from_console {
             tr("CLICK A VALUE TO TYPE / ENTER", "点击数字后输入，按回车确认")
@@ -2152,10 +2320,14 @@ impl Menu {
         if !self.from_console && self.system_tab().is_some() {
             danger_button(
                 WEAPON_DEFAULTS,
-                tr("Reset all", "全部恢复默认"),
+                if self.mods() {
+                    tr("Reset all mods", "全部配件恢复默认")
+                } else {
+                    tr("Reset all", "全部恢复默认")
+                },
                 pointer,
             );
-            danger_button(DEFAULTS, tr("Reset tab", "本页恢复默认"), pointer);
+            danger_button(DEFAULTS, if self.mods(){tr("Reset mod","恢复该配件默认")}else{tr("Reset tab", "本页恢复默认")}, pointer);
         } else if !self.from_console && self.gun().is_some() {
             danger_button(
                 WEAPON_DEFAULTS,
@@ -2748,9 +2920,9 @@ mod tests {
                 assert!(menu.system_group_button(index).bottom() <= SYSTEM_GROUPS_RECT.bottom());
                 let fields = menu.detail_fields();
                 if group == SystemGroup::Mods {
-                    assert!(fields.is_empty());
+                    assert_eq!(fields.len(), 26);
                     for a in AttachmentKind::ALL {
-                        menu.handle_developer_click(Menu::part_cell(a.index()).center());
+                        menu.handle_developer_click(Menu::mod_cell(a).center());
                         assert_eq!(menu.property, a);
                     }
                     continue;

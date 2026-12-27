@@ -16,6 +16,7 @@ pub enum CrossbowSound {
 
 pub struct Crossbow {
     pub settings: GunSettings,
+    pub(crate) bare: Option<GunSettings>,
     pub aim: Aim,
     pub rounds: u8,
     pub fire_control: FireControl,
@@ -57,6 +58,7 @@ impl Crossbow {
             spread_mult: 1.0,
             reload_mult: 1.0,
             extra_rounds: 0,
+            bare: None,
         }
     }
 
@@ -66,6 +68,16 @@ impl Crossbow {
 
     pub fn from_saved(settings: GunSettings, ammo: Option<u8>, reserve: Option<u16>) -> Self {
         Self::new(settings, reserve, ammo)
+    }
+
+    pub(crate) fn fit_kit(&mut self, kit: crate::attachments::WeaponAttachments) {
+        let base = self.bare.take().unwrap_or(self.settings);
+        self.settings = base;
+        if kit.slots.iter().any(Option::is_some) {
+            self.bare = Some(base);
+            self.settings = base.fitted(kit.effects());
+        }
+        self.rounds = self.rounds.min(self.effective_capacity());
     }
 
     pub fn effective_capacity(&self) -> u8 {
@@ -79,6 +91,7 @@ impl Crossbow {
         if let Some(reserve) = &mut self.reserve {
             *reserve += u16::from(excess);
         }
+        self.bare = None;
         self.settings = settings;
         self.fire_control.reconcile(settings);
     }

@@ -1215,6 +1215,7 @@ mod tests {
         custom.guards=crate::editor::combat::guards::defaults(&crate::editor::delta::map().board,71);
         custom.combat.max_hp = 160.0;
         custom.combat.run_speed = 155.0;
+        custom.attachments.0[crate::attachments::AttachmentKind::Scope2.index()].0[20] = 23.5;
         let expected_crc = custom.crc();
 
         let dir = std::env::temp_dir().join(format!(
@@ -1298,6 +1299,7 @@ mod tests {
         assert!(apply);
         assert_eq!(downloaded, patch);
         assert_eq!(profile.crc(), expected_crc);
+        assert_eq!(profile.attachments.0[crate::attachments::AttachmentKind::Scope2.index()].0[20], 23.5);
         #[cfg(feature = "client")]
         crate::net::lan::tests::workshop_room(if patch { "patch" } else { "full" },profile);
 

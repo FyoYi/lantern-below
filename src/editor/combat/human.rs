@@ -68,6 +68,7 @@ impl HumanSeat {
                         Some(g.rounds()),
                         g.reserve,
                     );
+                    cb.bare = g.bare;
                     if let Some(mode) = g.fire_control.mode() {
                         cb.fire_control.set_mode(mode, g.settings);
                     }
@@ -163,6 +164,7 @@ impl HumanSeat {
         std::mem::swap(&mut p.inventory, &mut f.inventory);
         match &mut f.arm {
             Arm::Magazine(g) if weapon == Some(WeaponKind::Crossbow) => {
+                g.fit_kit(f.loadout.active_attachments());
                 g.set_rounds(p.crossbow.rounds);
                 g.reserve = p.crossbow.reserve;
                 g.recoil_mult = p.crossbow.recoil_mult;

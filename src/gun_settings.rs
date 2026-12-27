@@ -715,6 +715,41 @@ impl GunSettings {
             self.set(mode.interval_field(), rate.max(0.1).recip());
         }
     }
+    pub(crate) fn fitted(mut self, fx: crate::attachments::AttachmentEffects) -> Self {
+        use Field::*;
+        self.values[AimTime as usize] *= fx.aim_time;
+        self.values[ReloadTime as usize] *= fx.reload_time;
+        self.values[RoundLoadTime as usize] *= fx.round_load;
+        self.values[DrawTime as usize] *= fx.draw_stow;
+        self.values[StowTime as usize] *= fx.draw_stow;
+        self.values[MoveScale as usize] *= fx.move_scale;
+        self.values[AdsMove as usize] *= fx.ads_move;
+        self.values[ReloadMove as usize] *= fx.reload_move;
+        self.values[AdsTurn as usize] *= fx.ads_turn;
+        self.values[Recoil as usize] *= fx.recoil;
+        self.values[CameraShake as usize] *= fx.camera_shake;
+        self.values[Recovery as usize] *= fx.recovery;
+        self.values[Stability as usize] *= fx.stability;
+        self.values[MuzzleSpread as usize] *= fx.muzzle_spread;
+        self.values[HipSpread as usize] *= fx.hip_spread;
+        self.values[AdsSpread as usize] *= fx.ads_spread;
+        self.values[WalkMin as usize] *= fx.move_spread;
+        self.values[WalkMax as usize] *= fx.move_spread;
+        self.values[RunMin as usize] *= fx.move_spread;
+        self.values[RunMax as usize] *= fx.move_spread;
+        self.values[AimWalkMin as usize] *= fx.move_spread;
+        self.values[AimWalkMax as usize] *= fx.move_spread;
+        self.values[AirSpread as usize] *= fx.move_spread;
+        self.values[Bloom as usize] *= fx.bloom;
+        self.values[Decay as usize] *= fx.decay;
+        self.values[Range as usize] *= fx.range;
+        self.values[Speed as usize] *= fx.speed;
+        self.values[Capacity as usize] = fx.capacity(self.capacity()) as f32;
+        self.values[AimLook as usize] += fx.aim_look_px;
+        self.values[Zoom as usize] = (self[Zoom] + fx.zoom_delta).clamp(0.65, 2.5);
+        self
+    }
+
     pub fn capacity(self) -> u8 {
         self[Field::Capacity] as u8
     }

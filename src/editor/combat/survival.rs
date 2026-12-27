@@ -1073,7 +1073,8 @@ mod tests {
                 let b = g.battle.as_mut().unwrap();
                 let speed = if b.board.water(at) {
                     shallow += 1;
-                    bal.walk_speed * 0.8
+                    // Shallow water disables sprint and preserves dry-land walking speed.
+                    bal.walk_speed
                 } else {
                     bal.run_speed
                 };

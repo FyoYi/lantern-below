@@ -146,9 +146,12 @@ fn build_training_racks() -> Vec<(Vec2, crate::editor::combat::DropItem)> {
     for (i, &med) in Medicine::ALL.iter().enumerate() {
         racks.push((vec2(400.0 + i as f32 * 68.0, 296.0), DropItem::Med(med, 5)));
     }
-    // All 10 attachments (Room 0 Armory south wall)
+    // All attachments (Room 0 Armory south wall)
     for (i, &att) in AttachmentKind::ALL.iter().enumerate() {
-        racks.push((vec2(76.0 + i as f32 * 60.0, 368.0), DropItem::Attachment(att)));
+        racks.push((
+            vec2(76.0 + (i % 8) as f32 * 78.0, 352.0 + (i / 8) as f32 * 56.0),
+            DropItem::Attachment(att),
+        ));
     }
     racks
 }

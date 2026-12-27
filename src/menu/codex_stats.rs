@@ -112,7 +112,7 @@ pub(super) fn rows(
     let mut use_live = false;
     for a in kit.slots.into_iter().flatten().filter(|&a| p.allows(w, a)) {
         active_kit.slots[a.slot().index()] = Some(a);
-        let m = lookup(a, &p.properties[a.index()]);
+        let m = lookup(a, &a.tuning());
         if m.use_live_effects {
             use_live = true;
         } else {
@@ -128,11 +128,17 @@ pub(super) fn rows(
     }
     if use_live {
         let fx = active_kit.effects();
-        sum.rounds += i16::from(fx.extra_rounds(gun.capacity()));
-        sum.reload += gun[Field::ReloadTime] * (fx.reload_mult - 1.0);
-        sum.spread += gun[Field::MuzzleSpread] * (fx.spread_mult - 1.0);
-        sum.aim_time += gun[Field::AimTime] * (fx.aim_time_mult - 1.0);
-        sum.aim_look += fx.aim_look_bonus;
+        sum.rounds += i16::from(fx.capacity(gun.capacity())) - i16::from(gun.capacity());
+        sum.reload += gun[Field::ReloadTime]
+            * (if w == WeaponKind::Shotgun {
+                fx.round_load
+            } else {
+                fx.reload_time
+            } - 1.0);
+        sum.spread += gun[Field::MuzzleSpread] * (fx.muzzle_spread - 1.0);
+        sum.aim_time += gun[Field::AimTime] * (fx.aim_time - 1.0);
+        sum.aim_look += fx.aim_look_px;
+        sum.range += gun[Field::Range] * (fx.range - 1.);
     }
     let bow = w == WeaponKind::Crossbow;
     let shotgun = w == WeaponKind::Shotgun;
@@ -252,7 +258,10 @@ pub(super) fn rows(
     if sniper {
         out.push(Row::plain(
             text("TOP UP", "单发补弹"),
-            format!("{:.2} s", gun[Field::RoundLoadTime]),
+            format!(
+                "{:.2} s",
+                gun[Field::RoundLoadTime] * active_kit.effects().round_load
+            ),
         ));
     }
     out

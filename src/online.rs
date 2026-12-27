@@ -892,6 +892,7 @@ impl OnlineMatchState {
                     if !keep_phase {
                         self.predicted.local_reload = false;
                     }
+                    self.game.player.refresh_kit();
                     let ammo = self.predicted.display_ammo(&snap, wk);
                     if !keep_phase {
                         if wk.magazine_fed() {
@@ -933,14 +934,6 @@ impl OnlineMatchState {
                 } else {
                     self.game.player.weapon = None;
                 }
-                // Clear the previous weapon modifiers on empty and throwable slots too.
-
-                self.game.player.carbine.recoil_mult = 1.0;
-                self.game.player.carbine.spread_mult = 1.0;
-                self.game.player.shotgun.recoil_mult = 1.0;
-                self.game.player.shotgun.spread_mult = 1.0;
-                self.game.player.crossbow.recoil_mult = 1.0;
-                self.game.player.crossbow.spread_mult = 1.0;
             }
         }
 
@@ -1823,7 +1816,9 @@ impl OnlineController {
         self.hover.begin_frame();
         self.preview_anim.advance(dt, false, false, false);
 
-        let _local = crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile { guards:crate::profile::local(),
+        let _local = crate::profile::enter(Some(std::sync::Arc::new(crate::profile::Profile {
+            attachments: crate::attachments::AttachmentProfiles::local(),
+            guards: crate::profile::local(),
             tuning,
             weapons: profiles.clone(),
             targets,

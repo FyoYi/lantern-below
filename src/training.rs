@@ -376,10 +376,12 @@ impl TrainingRange {
             }),
             attachment_stands: std::array::from_fn(|index| AttachmentStand {
                 kind: AttachmentKind::ALL[index],
-                pos: vec2(
-                    325.0 + (index % 5) as f32 * 32.0,
-                    TRAINING_LINE_Y + 34.0 + (index / 5) as f32 * 23.0,
-                ),
+                // Keep the bench approach clear. The first row shares space with ammo.
+                pos: if index < 5 {
+                    vec2(325.0 + index as f32 * 32.0, TRAINING_LINE_Y + 34.0)
+                } else {
+                    vec2(40.0 + (index - 5) as f32 * 40.0, TRAINING_LINE_Y + 57.0)
+                },
             }),
             dropped: Vec::new(),
             dropped_armor: Vec::new(),

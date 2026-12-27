@@ -331,6 +331,12 @@ fn build_ammo_image(caliber: AmmoCaliber) -> Image {
 pub(crate) fn part_image(kind: AttachmentKind) -> Image {
     use AttachmentKind::*;
     let rows: &[&str] = match kind {
+        FlashHider => &["#####", "#o...", "#g...", "#####"],
+        Choke => &[".###", "#o+#", "#g:#", ".###"],
+        Scope2 => &["..##...", "######b", "#o:+:#b", "#######", "..##..."],
+        AngledGrip => &["#####", "#tt#.", ".#+#.", "..##."],
+        LightGrip => &["####", ".#+#", ".#t.", ".##."],
+        LightStock => &["######", "#o..+#", "#..##.", "#t#...", "##...."],
         MuzzleBrake => &[".#######", "#+o#o#o#", "#g+#g#+#", ".#######"],
         Suppressor => &[".##########", "#o++++++++#", "#g+::::::+#", ".##########"],
         VerticalGrip => &["#####", ".#t#.", ".#+#.", ".#:#.", ".#+#.", ".###."],

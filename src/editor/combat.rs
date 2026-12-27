@@ -748,7 +748,17 @@ impl Fighter {
     pub(crate) fn switch_left(&self) -> f32 {
         if self.hp > 0. { self.switch_cooldown } else { 0. }
     }
+    fn fit_active(&mut self) {
+        let kit = self.loadout.active_attachments();
+        match &mut self.arm {
+            Arm::Magazine(g) => g.fit_kit(kit),
+            Arm::Shells(g) => g.fit_kit(kit),
+            _ => {}
+        }
+    }
+
     fn begin_switch(&mut self, stow: f32) {
+        self.fit_active();
         self.stow_left = self.stow_left.min(self.switch_cooldown).max(stow);
         self.switch_cooldown = self.stow_left + self.draw_duration();
     }
@@ -762,6 +772,14 @@ impl Fighter {
             )
     }
     fn restore_mode(&mut self) {
+        self.fit_active();
+        if let Some(ammo) = self.loadout.active_entry().and_then(|e| e.ammo) {
+            match &mut self.arm {
+                Arm::Magazine(g) => g.set_rounds(ammo),
+                Arm::Shells(g) => g.rounds = ammo.min(g.effective_capacity()),
+                _ => {}
+            }
+        }
         use crate::gun_settings::FireMode;
         let w = self.slot.weapon;
         if let Arm::Magazine(g) = &mut self.arm {
@@ -3614,6 +3632,9 @@ impl Battle {
         {
             let previous = f.loadout.active_item();
             f.loadout = loadout;
+            if loadout.active_weapon() == Some(f.slot.weapon) {
+                f.fit_active();
+            }
             if !self.server_authoritative
                 && loadout.active_weapon() == Some(f.slot.weapon)
                 && let Some(rounds) = loadout.active_entry().and_then(|e| e.ammo)
@@ -6265,6 +6286,7 @@ impl Battle {
                 })
             } else {
                 let bal = crate::balance::combat_balance();
+                f.fit_active();
                 let was_airborne = f.lift > 0.;
                 f.jump_cooldown = (f.jump_cooldown - dt).max(0.);
                 if input.jump && !was_airborne && f.jump_cooldown <= 0. {
@@ -6294,7 +6316,15 @@ impl Battle {
                 }
 
                 let (walk_speed, run_speed) = ai::move_speeds(level);
-                let weight_scale = f.arm.settings().map_or(1., |s| s.move_scale());
+                let weight_scale = f.arm.settings().map_or(1., |s| {
+                    s.move_scale()
+                        * if f.arm.is_reloading() {
+                            s[Field::ReloadMove]
+                        } else {
+                            1.
+                        }
+                        * if input.ads { s[Field::AdsMove] } else { 1. }
+                });
                 let aiming = input.ads;
                 let running = input.run && !aiming && input.movement.length_squared() > 0.01;
                 let braced_now = matches!(&f.arm, Arm::Blade { braced: true, .. });
@@ -6336,7 +6366,21 @@ impl Battle {
                     None => {}
                 }
                 if input.aim.length_squared() > 0.1 {
-                    f.facing = input.aim.normalize();
+                    let dir = input.aim.normalize();
+                    // Preserve the AI's native instantaneous aim for unmodified weapons.
+                    f.facing = if input.ads && f.facing.length_squared() > 0.1
+                        && f.loadout.active_attachments().effects().ads_turn != 1.0
+                    {
+                        f.arm.settings().map_or(dir, |s| {
+                            crate::game::turn_toward(
+                                f.facing,
+                                dir,
+                                780f32.to_radians() * bal.ads_turn * s[Field::AdsTurn] * dt,
+                            )
+                        })
+                    } else {
+                        dir
+                    };
                 }
                 let saber = (f.slot.weapon == WeaponKind::Saber).then_some(&mut f.dagger);
                 // Ordinary bots retain virtual reserves. Scarce Magnum comes from actual loot.
@@ -6362,7 +6406,8 @@ impl Battle {
                     i,
                     f.pos,
                     SoundKind::Reload,
-                    self.profiles.reload_sound(f.slot.weapon),
+                    self.profiles.reload_sound(f.slot.weapon)
+                        * f.loadout.active_attachments().effects().reload_sound,
                 );
             }
             if triggered_brace {
@@ -6441,7 +6486,7 @@ impl Battle {
                         i,
                         f.pos,
                         SoundKind::from_weapon(f.slot.weapon),
-                        self.profiles.attack_sound(f.slot.weapon) * kit.effects().sound_mult,
+                        self.profiles.attack_sound(f.slot.weapon) * kit.effects().attack_sound,
                     );
                     let s = f.arm.settings().unwrap();
                     // The bot convergence heuristic must never steer a human shot.
@@ -9474,8 +9519,10 @@ mod tests {
         let f = battle.fighters[0].as_ref().unwrap();
         assert_eq!(f.arm.rounds(), Some(before - 1));
         let Arm::Magazine(g) = &f.arm else { panic!("expected magazine") };
-        assert!(g.recoil_mult < 1.0);
-        assert!(g.spread_mult < 1.0);
+        let base=g.bare.unwrap();
+        let fitted=base.fitted(kit.effects());
+        assert_eq!(g.settings[Field::Recoil],fitted[Field::Recoil]);
+        assert_eq!(g.settings[Field::MuzzleSpread],fitted[Field::MuzzleSpread]);
         assert_eq!(impacts.len(), 1);
         let (attacker, victim, damage) = impacts[0];
         assert_eq!((attacker, victim), (0, 1));

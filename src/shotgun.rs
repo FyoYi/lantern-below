@@ -31,6 +31,7 @@ pub struct Shotgun {
     cooldown: ShotClock,
     pub fire_control: FireControl,
     pub settings: GunSettings,
+    pub(crate) bare: Option<GunSettings>,
     pub aim: Aim,
 }
 
@@ -45,12 +46,29 @@ impl Shotgun {
             spread_mult: 1.0,
             reload_mult: 1.0,
             extra_rounds: 0,
+            bare: None,
             kick_age: f32::INFINITY,
             action: Action::Ready,
             cooldown: ShotClock::default(),
             fire_control: FireControl::new(FireMode::Single, settings),
             settings,
             aim: Aim::default(),
+        }
+    }
+
+    pub(crate) fn fit_kit(&mut self, kit: crate::attachments::WeaponAttachments) {
+        let base = self.bare.take().unwrap_or(self.settings);
+        self.settings = base;
+        if kit.slots.iter().any(Option::is_some) {
+            self.bare = Some(base);
+            let mut fx = kit.effects();
+            // Shotguns store the per-shell duration in ReloadTime.
+            fx.reload_time = fx.round_load;
+            self.settings = base.fitted(fx);
+        }
+        self.rounds = self.rounds.min(self.effective_capacity());
+        if self.loading() && self.rounds == self.effective_capacity() {
+            self.action = Action::Ready;
         }
     }
 
@@ -68,6 +86,7 @@ impl Shotgun {
         if self.loading() && self.rounds == cap {
             self.action = Action::Ready;
         }
+        self.bare = None;
         self.settings = settings;
         self.fire_control.reconcile(settings);
     }

@@ -1142,6 +1142,9 @@ mod browser {
             use crate::gun_settings::Field;
             custom.tuning.crossbow.set(Field::Zoom, 2.75);
             custom.tuning.carbine.set(Field::Push, 17.);
+            use crate::attachments::AttachmentKind;
+            let local_stock = AttachmentKind::LightStock.tuning();
+            custom.attachments.0[AttachmentKind::LightStock.index()].0[22] = -0.325;
             custom.combat.max_hp = 171.;
             custom.combat.frost_starting_ammo = 11.;
             let scope = crate::profile::enter(Some(std::sync::Arc::new(custom)));
@@ -1163,6 +1166,7 @@ mod browser {
                 let _scope = crate::profile::enter(g.as_ref().unwrap().download.profile.clone());
                 let remote = crate::profile::current(|p| p.tuning).unwrap();
                 assert_eq!(crate::editor::combat::max_hp(), 171.);
+                assert_eq!(AttachmentKind::LightStock.tuning().0[22], -0.325);
                 assert_eq!(remote.crossbow[Field::Zoom], 2.75);
                 assert_eq!(remote.carbine[Field::Push], 17.);
             }
@@ -1219,6 +1223,7 @@ mod browser {
             );
             browser.cancel(&mut g, "");
             assert_eq!(crate::editor::combat::max_hp(), local_hp);
+            assert_eq!(AttachmentKind::LightStock.tuning(), local_stock);
             assert!(crate::profile::current(|_| ()).is_none());
             println!("127.0.0.1 two clients: zoom=2.75 push=17 restored");
         }

@@ -414,9 +414,12 @@ impl Facility {
                 DropItem::Slot(SlotEntry::throwable(GrenadeKind::ALL[i], 1)),
             ))
         }
-        for (i, a) in [0, 2, 3, 4, 5, 1, 6, 7, 8, 9].into_iter().enumerate() {
+        for (i, a) in [0, 2, 10, 11, 3, 12, 4, 5, 1, 13, 14, 6, 7, 8, 15, 9]
+            .into_iter()
+            .enumerate()
+        {
             racks.push((
-                vec2(80. + i as f32 * 64., 364.),
+                vec2(80. + (i % 8) as f32 * 80., 324. + (i / 8) as f32 * 64.),
                 DropItem::Attachment(AttachmentKind::ALL[a]),
             ))
         }
@@ -818,7 +821,7 @@ mod training_facility {
                 .board
                 .connected_spawns(&[0, 1, 2, 3, 4].map(|i| cell(dock(i))))
         );
-        assert_eq!(g.drill().unwrap().racks.len(), 35);
+        assert_eq!(g.drill().unwrap().racks.len(), 41);
         for n in 0..=1050 {
             let p = datum() + Vec2::Y * n as f32;
             assert_eq!(zone(p), 1);
@@ -1538,7 +1541,7 @@ mod training_facility {
                 .collect::<Vec<_>>()
         };
         let first = ids(&g);
-        assert_eq!(first.len(), 35);
+        assert_eq!(first.len(), 41);
         for frame in 1..=1805 {
             if frame == 700 {
                 g.teleport(1);
@@ -1581,20 +1584,20 @@ mod training_facility {
             assert!(b.take_ground_drop(id) == Some(item));
             b.refund_pickup(pos, item);
             b.drill_tick(DT);
-            assert_eq!(b.drops.len(), 35);
+            assert_eq!(b.drops.len(), 41);
         }
         for _ in 0..80 {
             b.push_ground_drop(pos, item);
         }
-        assert_eq!(b.drops.len(), 99);
-        assert_eq!(b.drops.iter().filter(|d| d.rack()).count(), 35);
+        assert_eq!(b.drops.len(), 41 + 64);
+        assert_eq!(b.drops.iter().filter(|d| d.rack()).count(), 41);
         b.update_step(None, 11., false);
-        assert_eq!(b.drops.len(), 35);
+        assert_eq!(b.drops.len(), 41);
         pickup(&mut g, WeaponKind::Frost);
-        assert_eq!(ids(&g).len(), 35);
+        assert_eq!(ids(&g).len(), 41);
         g.teleport(2);
         g.teleport(0);
-        assert_eq!(ids(&g).len(), 35);
+        assert_eq!(ids(&g).len(), 41);
     }
     #[test]
     fn training_classic_bullseyes() {

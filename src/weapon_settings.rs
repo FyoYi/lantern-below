@@ -1,4 +1,4 @@
-use crate::attachments::{AttachmentProperties,AttachmentKind};
+use crate::attachments::AttachmentKind;
 use crate::attachments::{ATTACHMENT_SLOTS, AttachmentSlot};
 use crate::balance::config_weapons_dir;
 use crate::json_io::JsonValue;
@@ -242,7 +242,6 @@ pub struct WeaponProfiles {
     attack_sound: [f32; WeaponKind::ALL.len()],
     reload_sound: [f32; WeaponKind::ALL.len()],
     masks: [u16; WeaponKind::ALL.len()],
-    pub properties: [AttachmentProperties; AttachmentKind::ALL.len()],
     attachment_slots: [[bool; ATTACHMENT_SLOTS]; WeaponKind::ALL.len()],
 }
 
@@ -256,7 +255,6 @@ impl Default for WeaponProfiles {
             attack_sound: WeaponKind::ALL.map(default_attack_sound),
             reload_sound: WeaponKind::ALL.map(default_reload_sound),
             masks: [0; WeaponKind::ALL.len()],
-            properties: [AttachmentProperties {}; 10],
             attachment_slots: WeaponKind::ALL.map(default_attachment_slots),
         }
     }

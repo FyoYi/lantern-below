@@ -515,7 +515,20 @@ impl Picker {
                 lang.text("REMOVE EQUIPPED MOD", "卸下当前槽位配件"),
                 SEMANTIC_DANGER,
             ),
-            (_, Some(a)) => (a.stat_hint(lang), SEMANTIC_OK),
+            (_, Some(a)) => {
+                let t = a.tuning();
+                for (i, c) in [SEMANTIC_OK, SEMANTIC_DANGER].into_iter().enumerate() {
+                    fit(
+                        &t.summary(lang, i == 0),
+                        hint_bar.x + 4.,
+                        hint_bar.y + 4. + 7. * i as f32,
+                        hint_bar.w - 8.,
+                        0.62,
+                        c,
+                    );
+                }
+                return;
+            }
             _ => (
                 lang.text("HOVER TO PREVIEW", "悬停预览属性变化"),
                 TEXT_MUTED,
@@ -903,7 +916,7 @@ mod tests {
         let open = Some(cell(start.detail, Optic));
         let modal = input(&mut state, Carbine, &p, open);
         export(&modal, "picker");
-        assert_eq!(modal.popup.unwrap().options.len(), 4);
+        assert_eq!(modal.popup.unwrap().options.len(), 5);
         for esc in [false, true] {
             let ui = UiInput {
                 pointer: start.reset.unwrap().center(),
@@ -930,7 +943,7 @@ mod tests {
         let switched = input(&mut state, Rifle, &p, None);
         assert!(switched.popup.is_none());
         let other = input(&mut state, Rifle, &p, open);
-        assert_eq!(other.popup.unwrap().options.len(), 4);
+        assert_eq!(other.popup.unwrap().options.len(), 5);
     }
 
     #[test]
@@ -965,7 +978,7 @@ mod tests {
                 continue;
             }
             guns += 1;
-            assert_eq!(f.allowed.count_ones(), 10);
+            assert_eq!(f.allowed.count_ones(), 16);
             for a in AttachmentKind::ALL {
                 let slot = cell(f.detail, a.slot());
                 assert!(slot.x > f.art().right() && slot.right() < f.detail.right());

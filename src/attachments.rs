@@ -81,52 +81,339 @@ pub enum AttachmentKind {
     Quick,
     Stock,
     Laser,
+    FlashHider,
+    Choke,
+    Scope2,
+    AngledGrip,
+    LightGrip,
+    LightStock,
 }
-#[derive(Clone, Copy, Default)]
-pub struct AttachmentProperties {}
+pub type AttachmentProperties = AttachmentTuning;
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(transparent)]
+pub struct AttachmentTuning(pub [f32; 26]);
+pub const FIELDS: [(&str, &str, &str, f32, f32, bool); 26] = [
+    ("aim_time_pct", "AIM TIME", "举镜", -60.0, 120.0, false),
+    (
+        "reload_time_pct",
+        "RELOAD TIME",
+        "整匣换弹",
+        -60.0,
+        120.0,
+        false,
+    ),
+    (
+        "round_load_pct",
+        "ROUND LOAD",
+        "单颗装填",
+        -60.0,
+        120.0,
+        false,
+    ),
+    (
+        "draw_stow_pct",
+        "DRAW STOW",
+        "切枪收枪",
+        -60.0,
+        120.0,
+        false,
+    ),
+    (
+        "move_scale_pct",
+        "MOVE SCALE",
+        "持枪移速",
+        -40.0,
+        40.0,
+        true,
+    ),
+    ("ads_move_pct", "ADS MOVE", "开镜移速", -50.0, 50.0, true),
+    (
+        "reload_move_pct",
+        "RELOAD MOVE",
+        "换弹移速",
+        -50.0,
+        50.0,
+        true,
+    ),
+    ("ads_turn_pct", "ADS TURN", "开镜转速", -60.0, 60.0, true),
+    ("recoil_pct", "RECOIL", "后坐力", -70.0, 100.0, false),
+    (
+        "camera_shake_pct",
+        "CAMERA SHAKE",
+        "镜头抖动",
+        -70.0,
+        100.0,
+        false,
+    ),
+    ("recovery_pct", "RECOVERY", "后坐恢复", -50.0, 100.0, true),
+    ("stability_pct", "STABILITY", "受击稳定", -60.0, 100.0, true),
+    (
+        "muzzle_spread_pct",
+        "MUZZLE SPREAD",
+        "固有扩散",
+        -70.0,
+        100.0,
+        false,
+    ),
+    (
+        "hip_spread_pct",
+        "HIP SPREAD",
+        "腰射扩散",
+        -70.0,
+        100.0,
+        false,
+    ),
+    (
+        "ads_spread_pct",
+        "ADS SPREAD",
+        "开镜扩散",
+        -70.0,
+        100.0,
+        false,
+    ),
+    (
+        "move_spread_pct",
+        "MOVE SPREAD",
+        "移动扩散",
+        -70.0,
+        100.0,
+        false,
+    ),
+    ("bloom_pct", "BLOOM", "连射膨胀", -70.0, 100.0, false),
+    ("decay_pct", "DECAY", "散布恢复", -50.0, 100.0, true),
+    (
+        "mag_capacity_pct",
+        "MAG CAPACITY",
+        "弹匣容量",
+        -50.0,
+        150.0,
+        true,
+    ),
+    ("range_pct", "RANGE", "射程", -40.0, 80.0, true),
+    ("speed_pct", "SPEED", "弹速", -40.0, 80.0, true),
+    ("aim_look_px", "AIM LOOK PX", "前探px", 0.0, 240.0, true),
+    ("zoom_delta", "ZOOM DELTA", "倍率", -0.4, 1.0, true),
+    ("flash_pct", "FLASH", "火光", -100.0, 100.0, false),
+    (
+        "attack_sound_pct",
+        "ATTACK SOUND",
+        "枪声",
+        -100.0,
+        100.0,
+        false,
+    ),
+    (
+        "reload_sound_pct",
+        "RELOAD SOUND",
+        "换弹声",
+        -100.0,
+        100.0,
+        false,
+    ),
+];
+impl AttachmentTuning {
+    pub fn handling(&self) -> f32 {
+        (self.0[4..8].iter().sum::<f32>() - self.0[..4].iter().sum::<f32>()) / 8.
+    }
+    pub fn summary(&self, lang: Language, good: bool) -> String {
+        self.0
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| {
+                let (_, en, zh, _, _, up) = FIELDS[i];
+                (v != 0. && (v > 0.) == (up == good)).then(|| {
+                    format!(
+                        "{}{:+}{}",
+                        lang.text(en, zh),
+                        v,
+                        match i {
+                            21 | 22 => "",
+                            _ => "%",
+                        }
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttachmentProfiles(pub Box<[AttachmentTuning; 16]>);
+use crate::json_io::JsonValue as J;
+impl Default for AttachmentProfiles {
+    fn default() -> Self {
+        Self(Box::new([
+            AttachmentTuning([
+                6.0, 0.0, 0.0, 6.0, -2.0, 0.0, 0.0, 0.0, -22.0, -18.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                -10.0, -20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 35.0, 18.0, 0.0,
+            ]), // MuzzleBrake
+            AttachmentTuning([
+                10.0, 0.0, 0.0, 8.0, -3.0, 0.0, 0.0, 0.0, -22.0, -16.0, 10.0, 0.0, 0.0, 0.0, 0.0,
+                0.0, -16.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // VerticalGrip
+            AttachmentTuning([
+                14.0, 6.0, 0.0, 14.0, -4.0, 0.0, 0.0, 0.0, -8.0, 0.0, 0.0, 0.0, -5.0, 0.0, 0.0,
+                0.0, -6.0, 0.0, 0.0, 0.0, -10.0, 0.0, 0.0, -100.0, -60.0, 0.0,
+            ]), // Suppressor
+            AttachmentTuning([
+                -18.0, 0.0, 0.0, -4.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -8.0,
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 28.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // RedDot
+            AttachmentTuning([
+                16.0, 0.0, 0.0, 12.0, -4.0, -10.0, 0.0, -18.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -22.0,
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 105.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // Scope4
+            AttachmentTuning([
+                26.0, 0.0, 0.0, 18.0, -6.0, -22.0, 0.0, -30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -28.0,
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 170.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // Scope8
+            AttachmentTuning([
+                10.0, 16.0, 10.0, 10.0, -4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                0.0, 0.0, 0.0, 35.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // Extended
+            AttachmentTuning([
+                -6.0, -26.0, -22.0, -6.0, 0.0, 0.0, 15.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 15.0,
+            ]), // Quick
+            AttachmentTuning([
+                4.0, 0.0, 0.0, 4.0, -2.0, 0.0, 0.0, 0.0, -14.0, 0.0, 18.0, 18.0, 0.0, 0.0, 0.0,
+                0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // Stock
+            AttachmentTuning([
+                -12.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -5.0, -30.0, 0.0,
+                -20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // Laser
+            AttachmentTuning([
+                4.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, -10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                -8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -100.0, -15.0, 0.0,
+            ]), // FlashHider
+            AttachmentTuning([
+                10.0, 0.0, 0.0, 10.0, -3.0, 0.0, 0.0, 0.0, 16.0, 0.0, 0.0, 0.0, -35.0, 0.0, 0.0,
+                12.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0,
+            ]), // Choke
+            AttachmentTuning([
+                9.0, 0.0, 0.0, 6.0, -2.0, 0.0, 0.0, -8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -16.0, 0.0,
+                0.0, 0.0, 0.0, 0.0, 0.0, 60.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // Scope2
+            AttachmentTuning([
+                -22.0, 0.0, 0.0, -15.0, 0.0, 12.0, 0.0, 10.0, -6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                0.0, 6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // AngledGrip
+            AttachmentTuning([
+                -10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 20.0, 0.0, 0.0, -22.0,
+                0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // LightGrip
+            AttachmentTuning([
+                -16.0, 0.0, 0.0, -20.0, 8.0, 16.0, 0.0, 0.0, 10.0, 12.0, 0.0, -12.0, 0.0, 0.0, 0.0,
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            ]), // LightStock
+        ]))
+    }
+}
+thread_local! {static LOCAL:std::cell::RefCell<AttachmentProfiles>=Default::default();}
+impl AttachmentProfiles {
+    pub fn local() -> Self {
+        LOCAL.with_borrow(Clone::clone)
+    }
+    pub fn activate(&self) {
+        LOCAL.set(self.clone())
+    }
+    pub fn load() -> Self {
+        let mut p = Self::default();
+        if let Ok(s) =
+            std::fs::read_to_string(crate::balance::config_root().join("attachments.json"))
+        {
+            if let Some(v) = J::parse(&s) {
+                let _ = p.overlay(&v);
+            }
+        }
+        p
+    }
+    pub fn json(&self) -> J {
+        J::Object(
+            AttachmentKind::ALL
+                .map(|a| {
+                    (
+                        format!("{a:?}"),
+                        J::Object(
+                            FIELDS
+                                .iter()
+                                .zip(self.0[a.index()].0)
+                                .map(|(f, v)| (f.0.into(), J::Number(v as f64)))
+                                .collect(),
+                        ),
+                    )
+                })
+                .into(),
+        )
+    }
+    pub fn overlay(&mut self, v: &J) -> Option<()> {
+        let J::Object(_) = v else { return None };
+        for a in AttachmentKind::ALL {
+            if let Some(row) = v.get(&format!("{a:?}")) {
+                let J::Object(_) = row else { return None };
+                for (i, (key, _, _, lo, hi, _)) in FIELDS.into_iter().enumerate() {
+                    if let Some(x) = row.get(key) {
+                        let n = x.as_f32()?;
+                        if !(lo..=hi).contains(&n) {
+                            return None;
+                        }
+                        self.0[a.index()].0[i] = n;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub struct AttachmentEffects {
-    pub recoil_mult: f32,
-    pub spread_mult: f32,
-    pub sound_mult: f32,
-    pub reload_mult: f32,
-    pub aim_time_mult: f32,
-    pub aim_look_bonus: f32,
-    pub extended_mag: bool,
+    pub aim_time: f32,
+    pub reload_time: f32,
+    pub round_load: f32,
+    pub draw_stow: f32,
+    pub move_scale: f32,
+    pub ads_move: f32,
+    pub reload_move: f32,
+    pub ads_turn: f32,
+    pub recoil: f32,
+    pub camera_shake: f32,
+    pub recovery: f32,
+    pub stability: f32,
+    pub muzzle_spread: f32,
+    pub hip_spread: f32,
+    pub ads_spread: f32,
+    pub move_spread: f32,
+    pub bloom: f32,
+    pub decay: f32,
+    pub mag_capacity: f32,
+    pub range: f32,
+    pub speed: f32,
+    pub aim_look_px: f32,
+    pub zoom_delta: f32,
+    pub flash: f32,
+    pub attack_sound: f32,
+    pub reload_sound: f32,
 }
-
-impl Default for AttachmentEffects {
-    fn default() -> Self {
-        Self {
-            recoil_mult: 1.0,
-            spread_mult: 1.0,
-            sound_mult: 1.0,
-            reload_mult: 1.0,
-            aim_time_mult: 1.0,
-            aim_look_bonus: 0.0,
-            extended_mag: false,
-        }
-    }
-}
-
 impl AttachmentEffects {
-    pub fn extra_rounds(self, base_cap: u8) -> u8 {
-        if !self.extended_mag || base_cap == 0 {
+    pub fn capacity(self, base: u8) -> u8 {
+        if base == 0 {
             return 0;
         }
-        if base_cap <= 2 {
-            1
-        } else if base_cap <= 8 {
-            2
+        let cap = (base as f32 * self.mag_capacity).round() as u8;
+        if self.mag_capacity > 1. {
+            cap.max(base.saturating_add(if (3..=8).contains(&base) { 2 } else { 1 }))
         } else {
-            ((f32::from(base_cap) * 0.30).round() as u8).clamp(3, 10)
+            cap.max(1)
         }
     }
+    pub fn flash(self) -> f32 {
+        if self.flash <= 0.01 { 0. } else { self.flash }
+    }
 }
-
 impl AttachmentKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 16] = [
         Self::MuzzleBrake,
         Self::VerticalGrip,
         Self::Suppressor,
@@ -137,6 +424,12 @@ impl AttachmentKind {
         Self::Quick,
         Self::Stock,
         Self::Laser,
+        Self::FlashHider,
+        Self::Choke,
+        Self::Scope2,
+        Self::AngledGrip,
+        Self::LightGrip,
+        Self::LightStock,
     ];
     pub const fn index(self) -> usize {
         self as usize
@@ -155,6 +448,12 @@ impl AttachmentKind {
             Self::Extended => AttachmentSlot::Magazine,
             Self::Quick => AttachmentSlot::Magazine,
             Self::Stock => AttachmentSlot::Stock,
+            Self::FlashHider => AttachmentSlot::Muzzle,
+            Self::Choke => AttachmentSlot::Muzzle,
+            Self::Scope2 => AttachmentSlot::Optic,
+            Self::AngledGrip => AttachmentSlot::Foregrip,
+            Self::LightGrip => AttachmentSlot::Foregrip,
+            Self::LightStock => AttachmentSlot::Stock,
             Self::Laser => AttachmentSlot::Tactical,
         }
     }
@@ -163,6 +462,18 @@ impl AttachmentKind {
     }
     pub const fn name(self, lang: Language) -> &'static str {
         match (self, lang) {
+            (Self::LightStock, Language::English) => "FOLDER",
+            (Self::LightStock, _) => "轻型折叠托",
+            (Self::LightGrip, Language::English) => "LIGHT GRIP",
+            (Self::LightGrip, _) => "轻型握把",
+            (Self::AngledGrip, Language::English) => "ANGLED",
+            (Self::AngledGrip, _) => "直角握把",
+            (Self::Scope2, Language::English) => "2X",
+            (Self::Scope2, _) => "2倍镜",
+            (Self::Choke, Language::English) => "CHOKE",
+            (Self::Choke, _) => "收束器",
+            (Self::FlashHider, Language::English) => "HIDER",
+            (Self::FlashHider, _) => "消焰器",
             (Self::MuzzleBrake, Language::English) => "BRAKE",
             (Self::MuzzleBrake, Language::SimplifiedChinese) => "枪口制退器",
             (Self::VerticalGrip, Language::English) => "GRIP",
@@ -187,6 +498,18 @@ impl AttachmentKind {
     }
     pub const fn short_name(self, lang: Language) -> &'static str {
         match (self, lang) {
+            (Self::LightStock, Language::English) => "FOLDER",
+            (Self::LightStock, _) => "折叠",
+            (Self::LightGrip, Language::English) => "LIGHT GRIP",
+            (Self::LightGrip, _) => "轻握",
+            (Self::AngledGrip, Language::English) => "ANGLED",
+            (Self::AngledGrip, _) => "直角",
+            (Self::Scope2, Language::English) => "2X",
+            (Self::Scope2, _) => "2倍",
+            (Self::Choke, Language::English) => "CHOKE",
+            (Self::Choke, _) => "收束",
+            (Self::FlashHider, Language::English) => "HIDER",
+            (Self::FlashHider, _) => "消焰",
             (Self::MuzzleBrake, Language::English) => "BRAKE",
             (Self::MuzzleBrake, Language::SimplifiedChinese) => "制退",
             (Self::VerticalGrip, Language::English) => "GRIP",
@@ -209,82 +532,19 @@ impl AttachmentKind {
             (Self::Laser, Language::SimplifiedChinese) => "镭射",
         }
     }
-    pub const fn stat_hint(self, lang: Language) -> &'static str {
-        match (self, lang) {
-            (Self::MuzzleBrake, Language::English) => "-15% RECOIL · -8% SPREAD",
-            (Self::MuzzleBrake, Language::SimplifiedChinese) => "-15% 后坐 · -8% 散布",
-            (Self::VerticalGrip, Language::English) => "-18% RECOIL · -10% SPREAD",
-            (Self::VerticalGrip, Language::SimplifiedChinese) => "-18% 后坐 · -10% 散布",
-            (Self::Suppressor, Language::English) => "-55% SOUND · -6% SPREAD",
-            (Self::Suppressor, Language::SimplifiedChinese) => "-55% 枪声 · -6% 散布",
-            (Self::RedDot, Language::English) => "-15% ADS · +24PX LOOK",
-            (Self::RedDot, Language::SimplifiedChinese) => "-15% 举镜 · +24px 视野",
-            (Self::Scope4, Language::English) => "+72PX ADS LOOK",
-            (Self::Scope4, Language::SimplifiedChinese) => "+72px 开镜视野",
-            (Self::Scope8, Language::English) => "+135PX ADS LOOK",
-            (Self::Scope8, Language::SimplifiedChinese) => "+135px 开镜视野",
-            (Self::Extended, Language::English) => "+30% MAG · +12% RELOAD",
-            (Self::Extended, Language::SimplifiedChinese) => "+30% 弹容 · +12% 换弹",
-            (Self::Quick, Language::English) => "-22% RELOAD TIME",
-            (Self::Quick, Language::SimplifiedChinese) => "-22% 换弹时间",
-            (Self::Stock, Language::English) => "-12% RECOIL · -12% ADS",
-            (Self::Stock, Language::SimplifiedChinese) => "-12% 后坐 · -12% 举镜",
-            (Self::Laser, Language::English) => "-15% SPREAD",
-            (Self::Laser, Language::SimplifiedChinese) => "-15% 枪口散布",
-        }
+
+    pub fn tuning(self) -> AttachmentTuning {
+        crate::profile::current(|p| p.attachments.0[self.index()])
+            .unwrap_or_else(|| LOCAL.with_borrow(|p| p.0[self.index()]))
     }
-    pub const fn effects(self) -> AttachmentEffects {
-        let mut e = AttachmentEffects {
-            recoil_mult: 1.0,
-            spread_mult: 1.0,
-            sound_mult: 1.0,
-            reload_mult: 1.0,
-            aim_time_mult: 1.0,
-            aim_look_bonus: 0.0,
-            extended_mag: false,
-        };
-        match self {
-            Self::MuzzleBrake => {
-                e.recoil_mult = 0.85;
-                e.spread_mult = 0.92;
-            }
-            Self::VerticalGrip => {
-                e.recoil_mult = 0.82;
-                e.spread_mult = 0.90;
-            }
-            Self::Suppressor => {
-                e.sound_mult = 0.45;
-                e.spread_mult = 0.94;
-            }
-            Self::RedDot => {
-                e.aim_time_mult = 0.85;
-                e.aim_look_bonus = 24.0;
-            }
-            Self::Scope4 => {
-                e.aim_look_bonus = 72.0;
-            }
-            Self::Scope8 => {
-                e.aim_look_bonus = 135.0;
-            }
-            Self::Extended => {
-                e.extended_mag = true;
-                e.reload_mult = 1.12;
-            }
-            Self::Quick => {
-                e.reload_mult = 0.78;
-            }
-            Self::Stock => {
-                e.recoil_mult = 0.88;
-                e.aim_time_mult = 0.88;
-            }
-            Self::Laser => {
-                e.spread_mult = 0.85;
-            }
-        }
-        e
+    pub fn stat_hint(self, lang: Language) -> String {
+        let t = self.tuning();
+        format!("{} {}", t.summary(lang, true), t.summary(lang, false))
     }
     pub const fn muzzle_extension_px(self) -> f32 {
         match self {
+            Self::Choke => 4.,
+            Self::FlashHider => 5.,
             Self::MuzzleBrake => 8.0,
             Self::Suppressor => 11.0,
             _ => 0.0,
@@ -328,25 +588,52 @@ impl WeaponAttachments {
     }
 
     pub fn effects(&self) -> AttachmentEffects {
-        let mut out = AttachmentEffects::default();
+        let mut out = [1.; 26];
+        out[21] = 0.;
+        out[22] = 0.;
         for a in self.slots.into_iter().flatten() {
-            let e = a.effects();
-            out.recoil_mult *= e.recoil_mult;
-            out.spread_mult *= e.spread_mult;
-            out.sound_mult *= e.sound_mult;
-            out.reload_mult *= e.reload_mult;
-            out.aim_time_mult *= e.aim_time_mult;
-            out.aim_look_bonus += e.aim_look_bonus;
-            out.extended_mag |= e.extended_mag;
+            for (i, v) in a.tuning().0.into_iter().enumerate() {
+                if matches!(i, 21 | 22) {
+                    out[i] += v
+                } else {
+                    out[i] *= 1. + v / 100.;
+                }
+            }
         }
-        out.recoil_mult = out.recoil_mult.clamp(0.45, 1.5);
-        out.spread_mult = out.spread_mult.clamp(0.45, 1.5);
-        out.sound_mult = out.sound_mult.clamp(0.35, 1.0);
-        out.reload_mult = out.reload_mult.clamp(0.55, 1.5);
-        out.aim_time_mult = out.aim_time_mult.clamp(0.60, 1.5);
-        out
+        for (i, v) in out.iter_mut().enumerate() {
+            if !matches!(i, 21 | 22) {
+                *v = v.clamp(if i >= 23 { 0. } else { 0.05 }, 8.);
+            }
+        }
+        AttachmentEffects {
+            aim_time: out[0],
+            reload_time: out[1],
+            round_load: out[2],
+            draw_stow: out[3],
+            move_scale: out[4],
+            ads_move: out[5],
+            reload_move: out[6],
+            ads_turn: out[7],
+            recoil: out[8],
+            camera_shake: out[9],
+            recovery: out[10],
+            stability: out[11],
+            muzzle_spread: out[12],
+            hip_spread: out[13],
+            ads_spread: out[14],
+            move_spread: out[15],
+            bloom: out[16],
+            decay: out[17],
+            mag_capacity: out[18],
+            range: out[19],
+            speed: out[20],
+            aim_look_px: out[21],
+            zoom_delta: out[22],
+            flash: out[23],
+            attack_sound: out[24],
+            reload_sound: out[25],
+        }
     }
-
     pub(crate) fn detach_invalid(
         &mut self,
         w: crate::weapon::WeaponKind,
@@ -395,6 +682,36 @@ impl WeaponAttachments {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_stack_and_limits() {
+        use AttachmentKind::*;
+        let mut p = crate::profile::Profile::factory();
+        let mut kit = WeaponAttachments::new();
+        for a in [FlashHider, Scope2, LightGrip, Quick, LightStock, Laser] {
+            kit.install(a, [true; 6]).unwrap();
+            p.attachments.0[a.index()].0 = [0.; 26];
+            p.attachments.0[a.index()].0[18] = -50.;
+            p.attachments.0[a.index()].0[21] = 20.;
+            p.attachments.0[a.index()].0[22] = -0.4;
+        }
+        let mut p2 = p.clone();
+        p2.attachments.0[FlashHider.index()].0[23] = -99.;
+        let base = p.tuning.carbine;
+        use crate::gun_settings::Field::*;
+        let _scope = crate::profile::enter(Some(std::sync::Arc::new(p)));
+        let fit = base.fitted(kit.effects());
+        assert_eq!(fit[Zoom], 0.65);
+        assert_eq!(fit[AimLook], base[AimLook] + 120.);
+        assert_eq!(fit[Recoil], base[Recoil]);
+        assert!(fit.capacity() > 0 && fit.capacity() < base.capacity());
+        for a in kit.slots.iter().flatten() {
+            p2.attachments.0[a.index()].0[22] = 1.;
+        }
+        let _host = crate::profile::enter(Some(std::sync::Arc::new(p2)));
+        assert_eq!(base.fitted(kit.effects())[Zoom], 2.5);
+        assert_eq!(kit.effects().flash(), 0.);
+    }
 
     #[test]
     fn category_replacement_and_locks() {
