@@ -322,6 +322,10 @@ impl GameAudio {
             ((u16::from(self.master_volume) * u16::from(self.sfx_volume)) / 100) as u8
         };
     }
+    pub fn suppressed_shot(&self) {
+        emit(&self.spatial[3 * 9 + 4], self.effective_gain() * 0.16);
+    }
+
     pub fn play_carbine(
         &mut self,
         cue: CarbineSound,
@@ -1385,14 +1389,14 @@ impl GameAudio {
     ) {
         use crate::sound_print::SoundKind::*;
         let i = match e.kind {
-            WalkStep | RunStep if board.side()==384 => {
+            WalkStep | RunStep => {
                 let t=crate::editor::board::cell(e.pos);
-                let surface=if board.water(e.pos){2}else{match crate::editor::delta::material(384,t.x,t.y){
+                let surface=if board.water(e.pos){2}else if board.side()>=255 && board.in_bounds(t) {match crate::editor::delta::material(board.side(),t.x,t.y){
                     b'='|b'i'|b'A'|b'B'|b'b'|b'c'|b'd'|b'l'=>3,
                     // Keep stone/cobble on hard boots; route snow (S/P) & sand (s) to soft terrain steps.
                     b'r'|b'p'|b'o'|b'k'=>1,
                     _=>0,
-                }};
+                }} else {0};
                 let index=&mut self.step_index[e.source.unwrap_or(0).min(31)][surface];
                 // Audio variation must never consume the simulation RNG.
                 self.foley_seed=self.foley_seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -1400,12 +1404,10 @@ impl GameAudio {
                 *index=(*index+1+(self.foley_seed>>16) as usize%(n-1))%n;
                 9+surface*3+*index
             },
-            Crate if board.side()==384=>match e.door {1=>20,2=>21,3=>25,_=>23},
-            WalkStep | RunStep if board.water(e.pos) => 7,
+            Crate =>match e.door {1=>20,2=>21,3=>25,_=>23},
+
             Explosion => 5,
-            Crate => 6,
-            WalkStep => 0,
-            RunStep => 1,
+
             JumpLand => 2,
             Gunshot | HeavyShot => 3,
             Reload => 4,
@@ -1421,8 +1423,9 @@ impl GameAudio {
                 &self.spatial[i * 9 + channel],
                 self.effective_gain() * (1. - dist / e.loudness) * match (i,e.kind) {
                     (9..=19,kind)=> (if kind==WalkStep {0.43}else{0.65})*(0.94+(self.foley_seed&255) as f32*0.00047),
+                    (3,_) if e.door==4=>0.16,
                     (25,_)=>0.32,
-                    (2,_) if board.side()==384=>0.36,
+                    (2,_)=>0.36,
                     _=>0.65,
                 },
             );

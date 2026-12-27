@@ -321,7 +321,8 @@ pub struct PlayerInventory {
     #[serde(default)]
     pub treatment: Treatment,
     #[serde(default)]
-    pub survival: bool,
+    #[serde(rename = "survival")]
+    legacy_mode_bit: bool, // Reserved v24 bincode position. Never consulted.
     pub backpack: Option<BackpackKind>,
     pub items: Vec<BagEntry>,
     next_id: u32,
@@ -340,7 +341,7 @@ impl PlayerInventory {
             backpack: None,
             items: Vec::new(),
             treatment: Default::default(),
-            survival: false,
+            legacy_mode_bit: false,
             next_id: 1,
         }
     }
@@ -379,11 +380,7 @@ impl PlayerInventory {
     }
 
     pub fn max_capacity(&self) -> u16 {
-        (if self.survival && self.backpack.is_none() {
-            120
-        } else {
-            BASE_CAPACITY
-        }) + self.backpack.map_or(0, BackpackKind::capacity_bonus)
+        BASE_CAPACITY + self.backpack.map_or(0, BackpackKind::capacity_bonus)
     }
 
     pub fn used_capacity(&self) -> u16 {

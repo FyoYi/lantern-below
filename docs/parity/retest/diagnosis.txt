@@ -1,0 +1,35 @@
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\battle-parity-20261227)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.47s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/039381802c817db4\out\lantern_below-039381802c817db4
+.exe)
+
+running 5 tests
+test bots::harness::tests::json_balance_and_weapon_round_trip ... ok
+test bots::harness::tests::sound_propagation_wraps_around_wall_and_attenuates_by_detour ... ok
+test game::play_trace::server_authoritative_balance_continuous_duel ... DUEL server=false shots=[0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90, 96, 102, 108] hits=[2, 8, 14, 20, 26, 32, 38, 44, 50, 56, 62, 68, 74, 80, 86, 92, 98, 104, 110] damage=10000
+DUEL server=true shots=[0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90, 96, 102, 108] hits=[2, 8, 14, 20, 26, 32, 38, 44, 50, 56, 62, 68, 74, 80, 86, 92, 98, 104, 110] damage=10000
+DUEL server=false shots=[0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84] hits=[2, 9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86] damage=10000
+DUEL server=true shots=[0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84] hits=[2, 9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86] damage=10000
+ok
+test net::lan::browser::tests::grass_loopback ... [room 522R] created by Host (127.0.0.1:49955)
+[room 522R] Guest2 (127.0.0.1:49956) joined slot 1
+[room 522R] match started (2 humans + 0 bots, seed=13260600183309298017)
+dedicated=None seed=13260600183309298017 point=15 seat=0 cover=IVec2(164, 125)
+[room 522R] Watch (127.0.0.1:49957) joined slot 2
+before turn [(0, 5264.0, 4016.0, 128), (1, 5136.0, 4016.0, 0), (16, 1369.497, 400.0, 0), (17, 1302.3984, 400.0, 0)]
+v24 late spectator + follow, reveal tick 140, hidden again after 120 ticks
+water reached
+hidden
+deep water enemy omitted and restored, oxygen=0.94999933
+[room 522R] match finished, winner team=Some(1)
+v24 viewer=0 drowning: one environmental death, no killer, winner=Some(1)
+v24 viewer=1 drowning: one environmental death, no killer, winner=Some(1)
+[room 522R] returned to lobby
+[room 522R] match started (3 humans + 0 bots, seed=11129772688876646986)
+rematch cleared plan, inventory, effects and marks
+round two medicine Med(Kit, 1) pickup/full HP/drop with duplicate packets
+ok
+test sound_print::survival_materials_and_energy ... material loss [0.0, 20.0, 30.0, 50.0, 80.0, 95.0, 130.0, 220.0]
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 421 filtered out; finished in 30.62s

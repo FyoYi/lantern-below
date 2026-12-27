@@ -1,4 +1,7 @@
-use crate::{arena, audio, balance, bots, capture, carbine, editor, gear_art, grenade, hero, inventory_ui, menu, pixel_text, view, weapon_art};
+use crate::{
+    audio, balance, bots, capture, carbine, editor, gear_art, grenade, hero, inventory_ui, menu,
+    pixel_text, view, weapon_art,
+};
 use crate::arena::{CameraShake, HEIGHT, Map, MapView, WIDTH};
 use crate::audio::UiSfx;
 use crate::game::{AimTarget, Controls, Game, Phase, SoundCue};
@@ -1246,7 +1249,7 @@ pub async fn run_client() {
                 .game
                 .battle
                 .as_ref()
-                .is_some_and(|b| b.survival.is_some())
+                .is_some_and(|b| b.rules.battle().elimination)
             {
                 screen = AppScreen::MainMenu;
                 menu_sys.stack.replace(MenuPage::MainMenu);
@@ -1573,7 +1576,7 @@ pub async fn run_client() {
                     .game
                     .battle
                     .as_ref()
-                    .is_some_and(|b| b.survival.is_some())
+                    .is_some_and(|b| b.rules.battle().elimination)
                 {
                     if is_mouse_button_pressed(MouseButton::Left)
                         && let Some(b) = session.game.battle.as_mut()
@@ -1854,13 +1857,15 @@ pub async fn run_client() {
                                     crate::sound_print::SoundKind::Crate
                                         | crate::sound_print::SoundKind::Explosion
                                 )
-                                || (b.survival.is_some() || b.board.water(event.pos))
-                                    && matches!(
+                                || matches!(
                                         event.kind,
                                         crate::sound_print::SoundKind::WalkStep
                                             | crate::sound_print::SoundKind::RunStep
                                     )
                             {
+                                let mut event=event;
+                                if event.source.and_then(|i|b.fighters.get(i)?.as_ref()).is_some_and(|f|f.loadout.active_attachments().suppressed())
+                                    && matches!(event.kind,crate::sound_print::SoundKind::Gunshot|crate::sound_print::SoundKind::HeavyShot){event.door=4;}
                                 game_audio.exercise(&b.board, listener, event, world_view);
                             }
                         }
@@ -1872,7 +1877,7 @@ pub async fn run_client() {
                         game_audio.glass(&b.board, listener, pos, world_view);
                     }
                     panes = b.shattered.len();
-                    if b.survival.is_some() {
+                    {
                         for &tile in &b.destroyed_tiles {
                             let at=crate::editor::board::center(tile);
                             game_audio.exercise(&b.board,listener,crate::sound_print::SoundEvent::new(None,at,crate::sound_print::SoundKind::Crate),world_view);
@@ -1917,7 +1922,18 @@ pub async fn run_client() {
                             shot_shake(&mut session.camera_shake, game, w);
                         }
                     }
-                    game_audio.play_carbine(cue, game.player.weapon, game.player.pos, game.time);
+                    if matches!(cue, carbine::CarbineSound::Shot)
+                        && game.player.loadout.active_attachments().suppressed()
+                    {
+                        game_audio.suppressed_shot();
+                    } else {
+                        game_audio.play_carbine(
+                            cue,
+                            game.player.weapon,
+                            game.player.pos,
+                            game.time,
+                        );
+                    }
                 }
                 let listener = game.camera_subject();
                 for &cue in &game.sounds {
@@ -1936,18 +1952,29 @@ pub async fn run_client() {
                         }
                         _ => {}
                     }
-                    if matches!(cue,SoundCue::SpearPickup) && game.battle.as_ref().is_some_and(|b|b.survival.is_some()){
-                        if !game.battle.as_ref().unwrap().sound_events.iter().any(|s|s.door!=0 && s.source==Some(0)){game_audio.item();}
+                    if matches!(cue, SoundCue::SpearPickup) && game.battle.is_some() {
+                        if !game
+                            .battle
+                            .as_ref()
+                            .unwrap()
+                            .sound_events
+                            .iter()
+                            .any(|s| s.door != 0 && s.source == Some(0))
+                        {
+                            game_audio.item();
+                        }
                         continue;
                     }
                     if !(game.battle.is_some() && matches!(cue, SoundCue::FragExplode { .. })
-                        || matches!(cue, SoundCue::Footstep { .. })
-                            && game
-                                .battle
-                                .as_ref()
-                                .is_some_and(|b| b.survival.is_some() || b.board.water(listener)))
+                        || matches!(cue, SoundCue::Footstep { .. }) && game.battle.is_some())
                     {
-                        game_audio.play_cue(cue, listener, game.time);
+                        if matches!(cue, SoundCue::ShotgunBlast | SoundCue::CrossbowFire)
+                            && game.player.loadout.active_attachments().suppressed()
+                        {
+                            game_audio.suppressed_shot();
+                        } else {
+                            game_audio.play_cue(cue, listener, game.time);
+                        }
                     }
                 }
             });
@@ -1960,7 +1987,7 @@ pub async fn run_client() {
                     .game
                     .battle
                     .as_ref()
-                    .is_some_and(|b| b.survival.is_some())
+                    .is_some_and(|b| b.rules.battle().elimination)
             {
                 session.camera = MapView::follow(session.game.map, session.game.camera_subject());
                 world_view = session.camera;
@@ -2164,34 +2191,35 @@ pub(crate) fn follow_player(
         camera.zoom = 1. + progress * (settings[Field::Zoom] - 1.);
         let reach = settings[Field::AimLook]
             + game.player.loadout.active_attachments().effects().aim_look_bonus;
-        let lead = ((pointer - vec2(WIDTH, HEIGHT) * 0.5) * 0.8).clamp_length_max(reach)
-            * progress
-            * balance::combat_balance().ads_view;
-        if game.map != Map::Training {
-            target.offset += lead;
-        } else {
-            let floor = arena::TRAINING_FLOOR;
-            let padding = Vec2::splat(6.0);
-            target.offset = (target.offset + lead).clamp(
-                vec2(floor.x, floor.y) - padding,
-                vec2(floor.right() - WIDTH, floor.bottom() - HEIGHT) + padding,
-            );
-        }
+        target.offset = focus - vec2(WIDTH, HEIGHT) * 0.5 + ads_lead(pointer, reach, progress);
     }
     if let Map::Skirmish(setup) = game.map {
-        let world_size = setup.board.size();
-        target.offset = vec2(
-            arena::clamp_camera_axis(target.offset.x, world_size, WIDTH),
-            arena::clamp_camera_axis(target.offset.y, world_size, HEIGHT),
-        );
+        let half = vec2(WIDTH, HEIGHT) * 0.5;
+        let limit = half / camera.zoom;
+        let size = Vec2::splat(setup.board.size());
+        let lo = (limit - Vec2::splat(8.)).min(size * 0.5);
+        target.offset = (target.offset + half).clamp(lo, size - lo) - half;
     }
     camera.ease_toward(target, game.map, dt);
-    if camera.zoom > 1. {
-        // Keep the grip on screen even near a map boundary at maximum magnification.
-        let center = vec2(WIDTH, HEIGHT) * 0.5;
-        let limit = (center / camera.zoom - Vec2::splat(12.)).max(Vec2::ZERO);
-        let anchor = game.player.render_grip_origin() - center;
-        camera.offset = camera.offset.clamp(anchor - limit, anchor + limit);
+}
+
+fn ads_lead(pointer: Vec2, reach: f32, progress: f32) -> Vec2 {
+    let delta = pointer - vec2(WIDTH, HEIGHT) * 0.5;
+    (delta / (WIDTH.min(HEIGHT) * 0.5 - 1.)).clamp_length_max(1.)
+        * reach
+        * progress
+        * balance::combat_balance().ads_view
+}
+
+#[test]
+fn radial_ads_reaches_all_edges() {
+    let center = vec2(WIDTH, HEIGHT) * 0.5;
+    for i in 0..24 {
+        let d = Vec2::from_angle(i as f32 * std::f32::consts::PI / 12.);
+        let edge = (center / d.abs()).min_element();
+        let lead = ads_lead(center + d * edge, 320., 1.);
+        assert!((lead.length() - 320. * balance::combat_balance().ads_view).abs() < 0.001);
+        assert!(lead.length() > (center / 4.).length());
     }
 }
 
@@ -2376,4 +2404,35 @@ fn training_skin_and_career() {
     g.exercise_action(2);
     assert!(!record_peak(&g,&mut stats));
     assert_eq!(stats.best_training_dps,25.);
+}
+
+#[test]
+fn parity_scope_leaves_screen_and_recenters() {
+    let mut g = Game::with_tuning(
+        Map::Training,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
+    g.player.equip_fresh(WeaponKind::Carbine);
+    g.player.carbine.settings.set(Field::Zoom, 4.);
+    g.player.carbine.settings.set(Field::AimLook, 220.);
+    g.player.carbine.aim.advance(5., true, false, 0.1);
+    let focus = Vec2::splat(700.);
+    let center = vec2(WIDTH, HEIGHT) * 0.5;
+    for i in 0..24 {
+        let d = Vec2::from_angle(i as f32 * std::f32::consts::PI / 12.);
+        let mut camera = MapView::follow(g.map, focus);
+        let cursor = center + d * (center / d.abs()).min_element();
+        follow_player(&mut camera, &g, focus, true, cursor, 5.);
+        assert!(
+            (camera.world_at(center).distance(focus) - 220. * balance::combat_balance().ads_view)
+                .abs()
+                < 0.001
+        );
+        assert!(!Rect::new(0., 0., WIDTH, HEIGHT).contains(camera.screen_at(focus)));
+        assert!((camera.world_at(cursor) - focus).normalize().distance(d) < 0.0001);
+        follow_player(&mut camera, &g, focus, false, cursor, 5.);
+        assert!(camera.world_at(center).distance(focus) < 0.001);
+    }
 }

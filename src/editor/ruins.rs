@@ -418,6 +418,87 @@ mod tests {
     fn survival_udp() {
         exercise_rooms(true, false);
     }
+    // Stage six holds the previous circle until 552 s. A fixed offset from
+    // the eventual focus may stay safe beyond this test's 550 s deadline.
+    // Pick a reachable cell that exits in the last six seconds of stage five.
+    fn ring_route(b: &crate::editor::combat::Battle) -> ([usize; 3], [IVec2; 2]) {
+        use crate::editor::board::cell;
+        let r = b.survival.as_ref().unwrap();
+        let before = r.zone(531.);
+        let last = r.zone(537.);
+        assert_eq!((before.stage, last.stage), (5, 6));
+        let origin = cell(last.center);
+        let mut seats: Vec<_> = (0..20).collect();
+        seats.sort_by_key(|&i| (b.spawn_points[i] - origin).length_squared());
+        let far = seats.pop().unwrap();
+        // A house containing the focus can be isolated by closed doors.
+        // A route from the first spawn does not imply one from the second.
+        let mut pick = |winner: bool| {
+            for (n, &seat) in seats.iter().enumerate() {
+                let dist = b.board.distances(b.spawn_points[seat]);
+                let goal = (-6..=6)
+                    .flat_map(|x| (-6..=6).map(move |y| origin + ivec2(x, y)))
+                    .filter(|&p| b.board.in_bounds(p) && dist[index(p)] < u16::MAX
+                        && !b.board.deep(center(p)))
+                    .filter(|&p| {
+                        let d = center(p).distance(last.center);
+                        if winner {
+                            d < last.radius - 10.
+                        } else {
+                            center(p).distance(before.center) < before.radius - 10.
+                                && d > last.radius + 10.
+                        }
+                    })
+                    .min_by_key(|&p| (p - cell(r.focus)).length_squared());
+                if let Some(goal) = goal {
+                    seats.remove(n);
+                    return (seat, goal);
+                }
+            }
+            panic!("no reachable closing circle goal for winner={winner}");
+        };
+        let (a, safe) = pick(true);
+        let (b, exposed) = pick(false);
+        ([a, b, far], [safe, exposed])
+    }
+
+    #[test]
+    fn final_ring_goal_exits_before_the_hold() {
+        use crate::editor::{board::cell, combat::survival::solo};
+        let crate::arena::Map::Skirmish(mut setup) = solo() else { unreachable!() };
+        for seed in [17614594701752284917, 14675678231378856199, 14998048693581062209] {
+            setup.seed = seed;
+            let game = crate::game::Game::for_map(crate::arena::Map::Skirmish(setup.clone()));
+            let b = game.battle.as_ref().unwrap();
+            let r = b.survival.as_ref().unwrap();
+            let focus = cell(r.focus);
+            let old = focus + ivec2(3, 0);
+            let (picks, [safe, goal]) = ring_route(b);
+            for (i, target) in [safe, goal].into_iter().enumerate() {
+                assert_ne!(b.board.distances(target)[index(b.spawn_points[picks[i]])], u16::MAX);
+            }
+            let life = |tile| {
+                let mut hp = 100u32;
+                for t in 505..=550 {
+                    let z = r.zone(t as f32);
+                    if center(tile).distance(z.center) > z.radius {
+                        hp = hp.saturating_sub(z.damage);
+                        if hp == 0 { return Some(t); }
+                    }
+                }
+                None
+            };
+            println!("seed={} old={old:?} new={goal:?} death={:?}", r.seed, life(goal));
+            if seed == 14675678231378856199 {
+                assert_eq!(b.board.distances(focus)[index(ivec2(326, 217))], u16::MAX);
+            } else {
+                assert_eq!(life(old), None);
+            }
+            assert_eq!(life(safe), None);
+            assert!(matches!(life(goal), Some(537..=541)));
+        }
+    }
+
     #[test]
     fn valley_udp_full_clock() {
         exercise_rooms(true, true);
@@ -512,7 +593,7 @@ mod tests {
             // Real sockets and the normal server clock. Only movement and room packets;
             // no access to authority state, damage overrides or clock manipulation.
             fn full_round(cs: &mut [NetClient], mut cfg: RoomConfig) {
-                use crate::editor::{board::cell, combat::survival::solo};
+                use crate::editor::combat::survival::solo;
                 cfg.survival = true;
                 cs[0].host_set_config(cfg);
                 until(cs, |c| {
@@ -565,25 +646,16 @@ mod tests {
                     );
                     let b = mirror.battle.as_ref().unwrap();
                     let r = b.survival.as_ref().unwrap();
-                    let focus = cell(r.focus);
-                    let near = b.board.distances(focus);
-                    let mut picks: Vec<_> = (0..20).collect();
-                    picks.sort_by_key(|&i| near[index(b.spawn_points[i])]);
-                    let offset = (-3..=3)
-                        .flat_map(|x| (-3..=3).map(move |y| focus + ivec2(x, y)))
-                        .filter(|&p| near[index(p)] == 3)
-                        .max_by_key(|&p| (p - focus).length_squared())
-                        .unwrap();
-                    let goals = [focus, offset];
-                    let paths = [near, b.board.distances(offset)];
+                    let (picks, goals) = ring_route(b);
+                    let paths = goals.map(|p| b.board.distances(p));
                     println!(
                         "goals={goals:?}, spawns={:?}",
-                        [0, 1, 19].map(|i| b.spawn_points[picks[i]])
+                        picks.map(|i| b.spawn_points[i])
                     );
                     let mut retry = Instant::now();
                     until(cs, |c| {
                         if Instant::now() >= retry {
-                            for (i, k) in [(0, 0), (1, 1), (3, 19)] {
+                            for (i, k) in [(0, 0), (1, 1), (3, 2)] {
                                 c[i].send(&ClientPacket::Deploy {
                                     match_id,
                                     seq: 1,
@@ -1218,6 +1290,7 @@ mod tests {
                             .map(|(i,_)|ivec2((i%delta::N) as i32,(i/delta::N) as i32))
                             .collect::<Vec<_>>();
                         let mut tile = cell(ammo.pos);
+                        let mut ready = None;
                         for (wood,targets) in [(true,furnishings.as_slice()),(false,delta::panes())] {
                         let from = b.board.distances(tile);
                         let (pane, goal) = targets
@@ -1262,6 +1335,28 @@ mod tests {
                             });
                         }
                         let start_shots=cs[0].latest_snapshot.as_ref().unwrap().local_shots;
+                        let snap = cs[0].latest_snapshot.as_ref().unwrap();
+                        let DropItem::Slot(slot) = gun.item else { unreachable!() };
+                        let SlotItem::Weapon(kind) = slot.item else { unreachable!() };
+                        let settings = match kind {
+                            WeaponKind::Shotgun => profile.tuning.shotgun,
+                            _ => kind.asset_index().map_or(profile.tuning.carbine, |i| profile.tuning.catalog[i]),
+                        };
+                        let mode = fire_mode_from_u8(snap.local_fire_mode).unwrap();
+                        let interval = settings[mode.interval_field()];
+                        let gap = (interval * SIM_HZ).ceil() as u32;
+                        // Issue the second trigger only when the first shot's
+                        // cooldown permits it. Keep the response budget below
+                        // unchanged and verify release during the whole gap.
+                        if let Some((tick, rounds, shots)) = ready {
+                            until(cs, |c| {
+                                let state = c[0].latest_snapshot.as_ref().unwrap();
+                                assert_eq!((state.local_ammo, state.local_shots), (rounds, shots));
+                                state.tick >= tick
+                            });
+                        }
+                        let start = cs[0].latest_snapshot.as_ref().unwrap().tick;
+                        println!("lane wood={wood} weapon={kind:?} interval={interval} start={start}");
                         let aim = (pane - goal).as_vec2().normalize();
                         // Turn and settle before firing. A single close-range shot from one
                         // tile away can start beyond the sill with a long muzzle.
@@ -1293,6 +1388,8 @@ mod tests {
                         }
                         let snap = cs[0].latest_snapshot.as_ref().unwrap();
                         assert!(snap.local_shots > start_shots);
+                        ready = Some((snap.tick + gap, snap.local_ammo, snap.local_shots));
+                        println!("lane end={} ammo={} shots={}",snap.tick,snap.local_ammo,snap.local_shots);
                         println!(
                             "UDP walked to {tile:?}, took {} once, fired {} shots, ammo {}, payload {}",
                             gun.id,
@@ -1300,6 +1397,7 @@ mod tests {
                             snap.local_ammo,
                             encode_packet(snap).unwrap().len()
                         );
+                        cs[0].send_input(NetInput { aim_x: aim.x, aim_y: aim.y, switch_slot: 255, ..Default::default() });
                         if wood {
                             let synced=|p:&NetClient|p.latest_snapshot.as_ref().is_some_and(|s|
                                 s.damaged_tiles.iter().any(|d|d.x==pane.x as i16 && d.y==pane.y as i16 && d.hp==0));

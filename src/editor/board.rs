@@ -771,6 +771,23 @@ impl Board {
         (board, spawns)
     }
 
+    pub fn structure(&self, t: IVec2) -> bool {
+        b"HJdt".iter().any(|&m| self.material_is(t, m))
+    }
+
+    pub fn obstacle_max(&self, t: IVec2) -> u16 {
+        if self.structure(t) {
+            WOOD_HIGH_HP
+        } else {
+            self.cell_kind(t).max_hp()
+        }
+    }
+
+    pub fn damageable(&self, t: IVec2) -> bool {
+        self.cell_kind(t).destructible()
+            || (self.structure(t) && self.cell_kind(t) == CellKind::StoneHigh)
+    }
+
     pub fn material_is(&self, t: IVec2, m: u8) -> bool {
         (self.side() >= 255 || (self.side() == 193 && m == b'd'))
             && self.in_bounds(t)
@@ -1113,6 +1130,9 @@ impl Board {
                 let t = ivec2(x, y);
                 if !self.wall(t) {
                     continue;
+                }
+                if self.glass(t) {
+                    return true;
                 }
                 if height > 0. && self.is_low_jumpable(t) {
                     continue;

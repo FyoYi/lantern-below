@@ -342,7 +342,7 @@ fn fighter_display_name(
             _ => format!("{} {}", lang.text("Line", "阵列"), slot_idx - 7),
         };
     }
-    if b.survival.is_some() && slot_idx >= crate::editor::combat::guards::FIRST {
+    if b.rules.battle().guards && slot_idx >= crate::editor::combat::guards::FIRST {
         return format!(
             "{} {:02}",
             lang.text("Guard", "卫兵"),
@@ -545,7 +545,7 @@ pub fn draw_world(
 ) {
     let active_fog = if free_cam
         || game.drill().is_some_and(|d| !d.fog_on())
-        || (game.dev_overlay.disable_player_fog && game.drill().is_none())
+        || game.dev_overlay.disable_player_fog
         || matches!(game.phase, Phase::Won | Phase::Lost)
     {
         None
@@ -668,7 +668,29 @@ pub fn draw_world(
         chamber(game.time);
     }
     let active_grenades = game.active_grenades();
+    if let Some(b) = &game.battle {
+        for &t in &b.scorched {
+            let p = crate::editor::board::center(t);
+            if visible.contains(p) && vision_mask.is_none_or(|v| v.is_world_visible(p)) {
+                if crate::editor::delta::cover(b.board.side(), t) {
+                    draw_rectangle(p.x - 16., p.y - 16., 32., 32., color_u8!(59, 49, 35, 255));
+                }
+                draw_ellipse(p.x, p.y, 16., 14., 0., color_u8!(29, 20, 16, 174));
+            }
+        }
+    }
     draw_fire_zones(active_grenades, vision_mask, game.time);
+    if let Some(b)=&game.battle && let Map::Skirmish(setup)=game.map {
+        let render=|beam:crate::laser::Beam|beam.visible(|p|vision_mask.is_none_or(|v|v.is_world_visible(p)),crate::laser::draw);
+        for (i,slot) in b.fighters.iter().enumerate(){
+            if slot.is_none(){continue;}
+            let local=(Some(i)==setup.human()).then_some(&game.player);
+            if let Some(beam)=b.laser(i,local){render(beam);}
+        }
+        for &beam in &b.visible_lasers {
+            render(beam);
+        }
+    }
     for casing in &game.carbine_effects.casings {
         if vision_mask.is_some_and(|vision| !vision.is_world_visible(casing.ground)) {
             continue;
@@ -838,7 +860,7 @@ pub fn draw_world(
                     shadow(f.pos, (11. - f.lift() * 0.1).max(6.));
                     actors.push((
                         f.pos.y,
-                        Actor::Rival(i, f, b.survival.is_none() && f.is_regenerating(b.time)),
+                        Actor::Rival(i, f, b.rules.battle().regen && f.is_regenerating(b.time)),
                     ));
                 }
             }
@@ -1087,7 +1109,7 @@ pub fn draw_world(
                 if f.patrol.hp > 0 { b.slot_skins[i] } else { b.skin_of(i) },
                 &fighter_display_name(b, i, language),
                 true,
-                b.survival.is_none() && f.is_regenerating(b.time),
+                b.rules.battle().regen && f.is_regenerating(b.time),
                 false,
                 game.time,
             );
@@ -1393,7 +1415,14 @@ fn draw_player(
             weapons,
             kind,
             player.loadout.active_attachments(),
-            grip_origin + draw_drop,
+            crate::carbine::aligned_grip(
+                origin,
+                game.player_skin,
+                player.facing_left,
+                kind,
+                player.loadout.active_attachments(),
+                pose,
+            ) + draw_drop,
             pose,
             player.facing_left,
             tint,
@@ -1656,8 +1685,19 @@ fn draw_rival(
     };
     let tint=if !is_enemy && !f.diving && f.concealed() {
         ghost_tint()
-    } else if f.diving {color_u8!(104,204,222,105)}else{tint};
-    if is_enemy && !wet && shallow_submerge <= 0.25 && !game.battle.as_ref().is_some_and(|b|b.survival.is_some()) {
+    } else if f.diving {
+        color_u8!(104, 204, 222, 105)
+    } else {
+        tint
+    };
+    if is_enemy
+        && !wet
+        && shallow_submerge <= 0.25
+        && game
+            .battle
+            .as_ref()
+            .is_none_or(|b| b.rules.battle().enemy_outline)
+    {
         hero.draw_outline_skin(
             skin,
             &f.animation,
@@ -1715,7 +1755,14 @@ fn draw_rival(
             weapons,
             kind,
             f.loadout.active_attachments(),
-            grip_origin,
+            crate::carbine::aligned_grip(
+                origin,
+                skin,
+                left,
+                kind,
+                f.loadout.active_attachments(),
+                f.pose(),
+            ),
             f.pose(),
             left,
             tint,
@@ -1731,7 +1778,14 @@ fn draw_rival(
     if f.burn.is_burning() {
         draw_burning_fx(f.pos - Vec2::Y * lift, time);
     }
-    if is_enemy && game.battle.as_ref().is_some_and(|b|b.survival.is_some()) {return;}
+    if is_enemy
+        && game
+            .battle
+            .as_ref()
+            .is_some_and(|b| !b.rules.battle().enemy_status)
+    {
+        return;
+    }
     let y = f.pos.y - lift - 36.;
     rect(f.pos.x - 9., y, 18., 3., INK);
     rect(
@@ -2186,6 +2240,59 @@ pub fn draw_ui(
             draw_kill_banner(banner, game.battle.as_deref(), language);
         }
     }
+    // Draw before the sandbox HUD takes its own navigation path.
+    if !paused
+        && !show_map
+        && matches!(game.phase, Phase::Fighting)
+        && let Some(b) = &game.battle
+        && game.has_live_player()
+    {
+        let treatment = &game.player.inventory.treatment;
+        if treatment.using.is_none()
+            && b.human()
+                .is_some_and(|f| f.hp > 0. && f.hp < crate::editor::combat::max_hp() * 0.7)
+            && game
+                .player
+                .inventory
+                .items
+                .iter()
+                .any(|e| matches!(e.kind, crate::inventory::InvItemKind::Med(_, 1..)))
+        {
+            label_shadow("H  +", 230., 152., 0.8, GOLD);
+        }
+        if let Some((_, m, left, total)) = treatment.using {
+            let p = 1. - left as f32 / total.max(1) as f32;
+            let at = (cursor.unwrap_or(vec2(WIDTH, HEIGHT) * 0.5) + vec2(0., 18.))
+                .clamp(vec2(48., 8.), vec2(WIDTH - 48., HEIGHT - 16.));
+            crate::inventory_ui::medical_icon(at - Vec2::X * 42., m);
+            label_shadow(
+                &format!("{}  {:.1}s", m.localized(language), left as f32 / 60.),
+                at.x - 33.,
+                at.y - 2.,
+                0.8,
+                IVORY,
+            );
+            draw_rectangle(at.x - 40., at.y + 9., 80., 3., INK);
+            draw_rectangle(at.x - 40., at.y + 9., 80. * p, 3., AQUA);
+        }
+        if treatment.boost > 0 {
+            let energy = treatment.boost as f32
+                / (60. * crate::balance::combat_balance().drink_duration).max(1.);
+            draw_rectangle(200., 168., 80., 2., INK);
+            draw_rectangle(200., 168., 80. * energy.min(1.), 2., GOLD);
+            label_shadow(
+                &format!(
+                    "{} {}s",
+                    language.text("Healing", "恢复中"),
+                    treatment.boost.div_ceil(60)
+                ),
+                208.,
+                172.,
+                0.7,
+                AQUA,
+            );
+        }
+    }
     if let Some(d) = game.drill() {
         if !paused {
             facility::hud(game, d, pointer, show_map, world_view, language);
@@ -2278,7 +2385,7 @@ pub fn draw_ui(
                     }
                     kb_top = (score_top + box_h + 2.5).min(170.0);
                 }
-                if b.survival.is_none() && kb_top < 162.0 {
+                if !b.rules.battle().elimination && kb_top < 162.0 {
                     let _ = draw_compact_team_killboard(b, language, score_x, kb_top, 170.0);
                 }
             }
@@ -4032,7 +4139,6 @@ fn update_and_draw_contextual_tips(
                 crate::editor::board::cell(game.player.pos),
             );
             if seen & (1 << 0) == 0
-                && game.player.inventory.survival
                 && game.player_health_ratio() < crate::inventory::Treatment::HEAL_CAP_RATIO
                 && has_med
             {
@@ -4559,9 +4665,14 @@ fn draw_tactical_map_layer(
         let Some(f) = slot.as_ref().filter(|f| f.hp > 0.) else {
             continue;
         };
-        let is_ally = viewer_team.is_some_and(|vt| b.team_of(i) == vt && b.has_multi_member_teams());
-        if b.survival.is_some() && Some(i)!=observer && !is_ally {continue;}
-        if observer.is_some_and(|v| b.hidden_from(v, i)) { continue; }
+        let is_ally =
+            viewer_team.is_some_and(|vt| b.team_of(i) == vt && b.has_multi_member_teams());
+        if !b.rules.battle().enemy_radar && Some(i) != observer && !is_ally {
+            continue;
+        }
+        if observer.is_some_and(|v| b.hidden_from(v, i)) {
+            continue;
+        }
         let visible = Some(i) == observer
             || (reveal_teammates && is_ally)
             || if let Some(fog) = active_fog {
@@ -4617,7 +4728,7 @@ fn deployment_map(
     free_cam: bool,
     minimap_cache: &mut MinimapCache,
 ) {
-    let title = if b.survival.is_some() {
+    let title = if b.rules.battle().elimination {
         lang.text("Mist Valley", "雾汀河谷")
     } else if b.facility.is_some() {
         lang.text("Training Base", "综合训练基地")
@@ -5631,7 +5742,7 @@ const SPAWN_MAP_ORIGIN: Vec2 = Vec2::new(268.0, 42.0);
 const SPAWN_MAP_EXTENT: f32 = 192.0;
 
 pub fn respawn_confirm_hit(b: &Battle, pointer: Vec2) -> bool {
-    if b.survival.is_some() {
+    if b.rules.battle().elimination {
         return survival::confirm_double(b, pointer);
     }
     if b.rules.play_mode == PlayMode::ControlPoint {
@@ -5665,7 +5776,7 @@ fn respawn_throw_rect(index: usize) -> Rect {
 }
 
 pub fn respawn_spawn_hit(b: &Battle, pointer: Vec2) -> Option<SpawnChoice> {
-    if b.survival.is_some() {
+    if b.rules.battle().elimination {
         return survival::point(b, pointer);
     }
     let world_size = b.board.size();
@@ -6295,7 +6406,7 @@ fn draw_respawn_overlay(
     time: f32,
     minimap_cache: &mut MinimapCache,
 ) {
-    if b.survival.is_some() {
+    if b.rules.battle().elimination {
         return survival::deploy(game, b, pointer, minimap_cache,lang);
     }
     if b.rules.play_mode == PlayMode::ControlPoint {
@@ -7038,7 +7149,9 @@ fn ranked_teams(b: &crate::editor::combat::Battle) -> Vec<TeamSummary> {
         let Some(f) = slot.as_ref() else {
             continue;
         };
-        if b.survival.is_some() && i >= crate::editor::combat::guards::FIRST { continue; }
+        if b.rules.battle().guards && i >= crate::editor::combat::guards::FIRST {
+            continue;
+        }
         let t = b.team_of(i);
         let st = b.stats[i];
         let entry = if let Some(existing) = teams.iter_mut().find(|g| g.team == t) {
@@ -7181,16 +7294,16 @@ fn match_result(
 ) {
     let tr = |en, zh| lang.text(en, zh);
     let teams = ranked_teams(b);
-    let win_team = if b.survival.is_some() {
+    let win_team = if b.rules.battle().elimination {
         b.winning_team()
     } else {
         b.winning_team().or_else(|| teams.first().map(|t| t.team))
     };
     let dm = b.is_deathmatch();
     let is_cp = b.rules.play_mode == PlayMode::ControlPoint;
-    let solo_defeat = b.survival.is_some()
+    let solo_defeat = b.rules.battle().elimination
         && b.survivors() == 0
-        && b.survival.as_ref().unwrap().players == 1;
+        && b.survival.as_ref().is_some_and(|s| s.players == 1);
     let title = if solo_defeat {
         let reason = b
             .stats
@@ -7525,7 +7638,7 @@ fn match_result(
             if let Some((cause,_)) = b.stats[slot_idx].environment
                 && let Some(label) = environment_label(cause, lang) {
                 label_shadow(label, 333., ry + 2., 0.65, AQUA);
-            } else if b.survival.is_none() || f.loadout.active_weapon().is_some() {
+            } else if f.loadout.active_weapon().is_some() {
                 weapons.draw_silhouette(f.slot.weapon, vec2(349., ry + 4.5), IVORY);
             }
             let st = b.stats[slot_idx];
@@ -7569,7 +7682,7 @@ fn match_result(
     }
     crate::title::button(
         EDIT_DEPLOYMENT,
-        if b.survival.is_some() {
+        if b.rules.battle().elimination {
             tr("Main menu", "返回主菜单")
         } else {
             tr("Edit deployment", "返回布置")
@@ -8157,9 +8270,8 @@ fn draw_grenade_racks(range: &TrainingRange, language: Language) {
 
 fn draw_fire_zones(grenades: &GrenadeWorld, vision_mask: Option<WorldVision<'_>>, time: f32) {
     for fz in &grenades.fires {
-        let fade = (fz.remaining / 1.1).clamp(0.0, 1.0);
-        let alpha = if fz.remaining < 1.1 { fade } else { 1.0 };
         for patch in &fz.patches {
+            let alpha = (patch.remaining / 1.1).clamp(0., 1.);
             if !patch.active {
                 continue;
             }

@@ -1,5 +1,3 @@
-use std::collections::VecDeque;
-
 use crate::sim_math::*;
 
 use crate::arena::Map;
@@ -708,6 +706,7 @@ pub struct FirePatch {
     pub pos: Vec2,
     pub radius: f32,
     pub delay: f32,
+    pub remaining: f32,
     pub active: bool,
     pub seed: u8,
 }
@@ -719,15 +718,14 @@ pub struct FireZone {
     pub elapsed: f32,
     pub remaining: f32,
     pub patches: Vec<FirePatch>,
+    pub next_spread: f32,
 }
 
 impl FireZone {
     pub fn contains(&self, pos: Vec2, body_radius: f32) -> bool {
-        let hit_r = FIRE_CELL * 0.56 + body_radius;
-        let hit_r2 = hit_r * hit_r;
-        self.patches
-            .iter()
-            .any(|p| p.active && pos.distance_squared(p.pos) <= hit_r2)
+        self.patches.iter().any(|p| {
+            p.active && pos.distance_squared(p.pos) <= (p.radius + body_radius).powi(2)
+        })
     }
 
     pub fn active_patch_positions(&self) -> impl Iterator<Item = Vec2> + '_ {
@@ -869,13 +867,7 @@ impl GrenadeWorld {
         self.smokes.retain(|s| s.remaining > 0.0);
 
         for fire in &mut self.fires {
-            fire.elapsed += dt;
-            fire.remaining -= dt;
-            for patch in &mut fire.patches {
-                if !patch.active && fire.elapsed >= patch.delay {
-                    patch.active = true;
-                }
-            }
+            fire.advance(&map, dt);
         }
         self.fires.retain(|f| f.remaining > 0.0);
 
@@ -914,12 +906,12 @@ impl GrenadeWorld {
             }
             GrenadeKind::Incendiary => {
                 let patches = build_terrain_fire_patches(det.pos, map);
-                let has_wood_spread = patches.iter().any(|p| p.delay > 0.7);
                 self.fires.push(FireZone {
                     owner: det.owner,
                     origin: det.pos,
                     elapsed: 0.0,
-                    remaining: bal.fire_duration + if has_wood_spread { 1.6 } else { 0.0 },
+                    remaining: bal.fire_duration,
+                    next_spread: bal.fire_step_delay.max(0.01),
                     patches,
                 });
                 self.explosions.push(ExplosionBurst {
@@ -1132,141 +1124,104 @@ fn world_to_fire_cell(pos: Vec2) -> IVec2 {
     )
 }
 
-fn fire_cell_open(pos: Vec2, map: Map) -> bool {
-    !map.blocked(pos, 5.5, 2.0) && !map.is_deep_water(pos)
+fn fire_cell_open(pos: Vec2, map: &Map) -> bool {
+    if let Map::Skirmish(setup) = map {
+        let b = &setup.board;
+        return b.in_bounds(crate::editor::board::cell(pos)) && !b.deep(pos) && !b.blocked(pos, 1.);
+    }
+    !map.blocked(pos, 1., 2.)
+}
+
+fn wood(pos:Vec2,map:&Map)->bool {
+    let Map::Skirmish(setup)=map else{return false};
+    let t=crate::editor::board::cell(pos);
+    b"iABdbcl=".iter().any(|&m|setup.board.material_is(t,m))
+}
+
+fn ignite(cell: IVec2, delay: f32) -> FirePatch {
+    let hash = ((cell.x.wrapping_mul(73856093)) ^ (cell.y.wrapping_mul(19349663))) as u8;
+    FirePatch {
+        pos: cell_center(cell),
+        // Render and transmit the same footprint as the original damage test.
+        radius: FIRE_CELL * 0.56,
+        seed: hash,
+        delay,
+        active: true,
+        remaining: crate::balance::combat_balance().fire_duration,
+    }
 }
 
 pub fn build_terrain_fire_patches(origin: Vec2, map: Map) -> Vec<FirePatch> {
-    let mut seed_cell = world_to_fire_cell(origin);
-    if !fire_cell_open(cell_center(seed_cell), map) {
-        let offsets = [
-            ivec2(1, 0),
-            ivec2(-1, 0),
-            ivec2(0, 1),
-            ivec2(0, -1),
-            ivec2(1, 1),
-            ivec2(-1, 1),
-            ivec2(1, -1),
-            ivec2(-1, -1),
-        ];
-        if let Some(open) = offsets
-            .into_iter()
-            .map(|d| seed_cell + d)
-            .find(|&c| fire_cell_open(cell_center(c), map))
-        {
-            seed_cell = open;
-        }
+    let cell = world_to_fire_cell(origin);
+    if !fire_cell_open(cell_center(cell), &map) {
+        return Vec::new();
     }
+    vec![ignite(cell, 0.)]
+}
 
-    let seed_center = cell_center(seed_cell);
-    let bal = crate::balance::combat_balance();
-    let base_radius = bal.fire_spread_radius;
-    let base_max_patches = bal.fire_max_patches as usize;
-    let origin_on_wood = map.is_wood_floor(origin) || map.is_wood_floor(seed_center);
-    // Initial burst always covers normal radius at normal speed; then fire slowly creeps
-    // outward across wooden planks up to 2x radius.
-    let wood_max_patches = (base_max_patches * 4).clamp(base_max_patches, 180);
-    let base_edge_delay = (base_radius / FIRE_CELL).ceil() * bal.fire_step_delay;
-    let mut patches = Vec::with_capacity(if origin_on_wood {
-        wood_max_patches
-    } else {
-        base_max_patches * 2
-    });
-    let mut visited = Vec::with_capacity(wood_max_patches * 2);
-    let mut queue = VecDeque::new();
-    let mut base_count = 0usize;
-
-    visited.push(seed_cell);
-    // (cell, total_hops, wood_extension_hops)
-    queue.push_back((seed_cell, 0u16, 0u16));
-
-    while let Some((cell, hops, wood_hops)) = queue.pop_front() {
-        let pos = cell_center(cell);
-        let dist = pos.distance(seed_center);
-        let in_wood_extension = dist > base_radius;
-        if in_wood_extension {
-            if !map.is_wood_floor(pos) || dist > base_radius * 2.0 || patches.len() >= wood_max_patches
-            {
-                continue;
-            }
-        } else if base_count >= base_max_patches {
-            continue;
-        }
-
-        let hash = ((cell.x.wrapping_mul(73856093)) ^ (cell.y.wrapping_mul(19349663))) as u8;
-        let delay = if in_wood_extension {
-            let ext_step = wood_hops.max(1) as f32;
-            base_edge_delay + 0.45 + (ext_step - 1.0) * 0.36
-        } else {
-            hops as f32 * bal.fire_step_delay
-        };
-        if !in_wood_extension {
-            base_count += 1;
-        }
-        patches.push(FirePatch {
-            pos,
-            radius: FIRE_CELL * 0.62 + (hash % 3) as f32 * 0.7,
-            delay,
-            active: hops == 0,
-            seed: hash,
-        });
-
-        let dirs = [
-            (ivec2(1, 0), false),
-            (ivec2(-1, 0), false),
-            (ivec2(0, 1), false),
-            (ivec2(0, -1), false),
-            (ivec2(1, 1), true),
-            (ivec2(-1, 1), true),
-            (ivec2(1, -1), true),
-            (ivec2(-1, -1), true),
-        ];
-
-        for (dir, diagonal) in dirs {
-            let next = cell + dir;
-            if visited.contains(&next) {
-                continue;
-            }
-            let next_pos = cell_center(next);
-            let next_dist = next_pos.distance(seed_center);
-            let next_on_wood = map.is_wood_floor(next_pos);
-            let allowed = if next_dist <= base_radius {
-                true
-            } else {
-                next_on_wood && next_dist <= base_radius * 2.0
-            };
-            if !allowed || !fire_cell_open(next_pos, map) {
-                continue;
-            }
-            if diagonal {
-                let adj_x = cell + ivec2(dir.x, 0);
-                let adj_y = cell + ivec2(0, dir.y);
-                if !fire_cell_open(cell_center(adj_x), map) || !fire_cell_open(cell_center(adj_y), map)
-                {
+impl FireZone {
+    fn advance(&mut self, map: &Map, dt: f32) {
+        let bal = crate::balance::combat_balance();
+        self.elapsed += dt;
+        let step = bal.fire_step_delay.max(0.01);
+        while self.next_spread <= self.elapsed && !self.patches.is_empty() {
+            let t = self.next_spread;
+            self.next_spread += step;
+            let mut seen: std::collections::HashSet<_> = self
+                .patches
+                .iter()
+                .map(|p| world_to_fire_cell(p.pos))
+                .collect();
+            let count = self.patches.len();
+            for i in 0..count {
+                let p = self.patches[i];
+                if t - p.delay >= bal.fire_duration || !fire_cell_open(p.pos, map) {
                     continue;
                 }
+                let c = world_to_fire_cell(p.pos);
+                for (x, y) in [
+                    (1, 0),
+                    (-1, 0),
+                    (0, 1),
+                    (0, -1),
+                    (1, 1),
+                    (1, -1),
+                    (-1, 1),
+                    (-1, -1),
+                ] {
+                    let n = c + ivec2(x, y);
+                    if seen.contains(&n) {
+                        continue;
+                    }
+                    let q = cell_center(n);
+                    let d = q.distance(self.origin);
+                    if d > 2. * bal.fire_spread_radius || !fire_cell_open(q, map) {
+                        continue;
+                    }
+                    if d > bal.fire_spread_radius
+                        && (!wood(p.pos, map) || !wood(q, map) || t - p.delay < 2. * step)
+                    {
+                        continue;
+                    }
+                    if x != 0
+                        && y != 0
+                        && (!fire_cell_open(vec2(p.pos.x, q.y), map)
+                            || !fire_cell_open(vec2(q.x, p.pos.y), map))
+                    {
+                        continue;
+                    }
+                    seen.insert(n);
+                    self.patches.push(ignite(n, t));
+                }
             }
-            visited.push(next);
-            let next_wood_hops = if next_dist > base_radius {
-                wood_hops + 1
-            } else {
-                0
-            };
-            queue.push_back((next, hops + 1, next_wood_hops));
+        }
+        self.remaining = 0.;
+        for p in &mut self.patches {
+            p.remaining = (bal.fire_duration + p.delay - self.elapsed).max(0.);
+            p.active = p.remaining > 0.;
+            self.remaining = self.remaining.max(p.remaining);
         }
     }
-
-    if patches.is_empty() {
-        patches.push(FirePatch {
-            pos: origin,
-            radius: FIRE_CELL * 0.65,
-            delay: 0.0,
-            active: true,
-            seed: 0,
-        });
-    }
-
-    patches
 }
 
 #[cfg(test)]
@@ -1287,6 +1242,59 @@ mod tests {
             config,
             rules: crate::editor::combat::MatchRules::legacy(&slots, config),
         }
+    }
+
+    #[test]
+    fn parity_wood_grows_reopens_and_expires_in_waves() {
+        let mut board = Board::blank_with_side(384);
+        let origin = center(ivec2(275, 23)) - Vec2::splat(8.);
+        let mut world = GrenadeWorld::default();
+        let gate = ivec2(277, 23);
+        for y in 17..=29 {
+            board.set_cell(ivec2(277, y), CellKind::StoneHigh);
+        }
+        let map = Map::Skirmish(test_setup(board));
+        world.detonate_immediate(GrenadeKind::Incendiary, origin, None, map);
+        world.step(map, 1.);
+        assert!(world.fires[0].patches.iter().all(|p| p.pos.x < 277. * 32.));
+        board.set_cell(gate, CellKind::Floor);
+        let map = Map::Skirmish(test_setup(board));
+        world.step(map, 2.);
+        let fire = &world.fires[0];
+        let far = fire.patches.iter().max_by_key(|p| p.pos.x as i32).unwrap();
+        assert!(far.pos.x - origin.x >= 128.);
+        assert!(fire.patches.iter().all(|p| p.pos.distance(origin) <= 132.));
+        let life = crate::balance::combat_balance().fire_duration;
+        world.step(map, life - 3. + 0.01);
+        let fire = &world.fires[0];
+        assert!(!fire.patches[0].active);
+        assert!(
+            fire.patches
+                .iter()
+                .any(|p| p.active && p.pos.x - origin.x >= 128.)
+        );
+        world.step(map, life);
+        assert!(world.fires.is_empty());
+    }
+
+    #[test]
+    fn parity_fire_flat_deep_and_door() {
+        let mut board = Board::blank_with_side(384);
+        let door = ivec2(275, 22);
+        board.set_cell(door, CellKind::StoneHigh);
+        let map = Map::Skirmish(test_setup(board));
+        assert!(!fire_cell_open(center(door), &map));
+        assert!(!fire_cell_open(center(ivec2(206, 3)), &map));
+        assert!(build_terrain_fire_patches(center(ivec2(206, 3)), map).is_empty());
+        let map = Map::Skirmish(test_setup(Board::blank()));
+        let mut world = GrenadeWorld::default();
+        let origin = center(ivec2(8, 8)) - Vec2::splat(8.);
+        world.detonate_immediate(GrenadeKind::Incendiary, origin, None, map);
+        world.step(map, 1.);
+        let patches = &world.fires[0].patches;
+        assert!(patches.len() > 26);
+        assert!(patches.iter().all(|p| p.pos.distance(origin) <= 66.));
+        assert!(patches.iter().any(|p| p.pos.distance(origin) >= 64.));
     }
 
     #[test]

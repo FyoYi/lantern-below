@@ -1,0 +1,29 @@
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\battle-parity-20261227)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 25.71s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/039381802c817db4\out\lantern_below-039381802c817db4
+.exe)
+
+running 2 tests
+test net::lan::browser::tests::grass_loopback ... [room RDSA] created by Host (127.0.0.1:51013)
+[room RDSA] Guest2 (127.0.0.1:51014) joined slot 1
+[room RDSA] match started (2 humans + 0 bots, seed=10854191476138087399)
+dedicated=None seed=10854191476138087399 point=15 seat=0 cover=IVec2(165, 125)
+[room RDSA] Watch (127.0.0.1:53073) joined slot 2
+before turn [(0, 5296.0, 4016.0, 128), (1, 5168.0, 4016.0, 0), (16, 1369.497, 400.0, 0), (17, 1302.3984, 400.0, 0)]
+v24 late spectator + follow, reveal tick 142, hidden again after 120 ticks
+water reached via shallow bank in 240 ticks
+hidden
+deep water enemy omitted and restored, oxygen=0.94999933
+[room RDSA] match finished, winner team=Some(1)
+v24 viewer=0 drowning: one environmental death, no killer, winner=Some(1)
+v24 viewer=1 drowning: one environmental death, no killer, winner=Some(1)
+[room RDSA] returned to lobby
+[room RDSA] match started (3 humans + 0 bots, seed=16381511486704257451)
+rematch cleared plan, inventory, effects and marks
+round two medicine Med(Kit, 1) pickup/full HP/drop with duplicate packets
+ok
+test sound_print::openings_localize_both_ways_without_changing_attenuation ... opening sign=-1 direction=Vec2(0.9443685, -0.32888913) effective=257.52664 path=473.6
+opening sign=1 direction=Vec2(0.9329927, 0.35989532) effective=257.52664 path=473.6
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 427 filtered out; finished in 27.60s

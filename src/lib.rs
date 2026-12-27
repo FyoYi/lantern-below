@@ -37,6 +37,7 @@ pub mod capture;
 #[cfg(feature = "client")]
 mod client_app;
 pub mod game;
+pub mod laser;
 #[cfg(feature = "client")]
 pub mod gear_art;
 #[cfg(feature = "client")]

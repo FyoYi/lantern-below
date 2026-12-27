@@ -785,13 +785,11 @@ impl InventoryUi {
             }
         }
 
-        // Compact column header / med keycap strip.
-        let hint_l = if game.player.inventory.survival && self.actions.conflicting_keys {
+        // Compact column header / med keycap strip (unified across all modes).
+        let hint_l = if self.actions.conflicting_keys {
             language.text("KEY CONFLICT · RMB MED", "快捷键占用 · RMB 用药")
-        } else if game.player.inventory.survival {
-            language.text("5 BANDAGE · 6 KIT · 7 DRINK", "5 绷带 · 6 急救 · 7 饮料")
         } else {
-            language.text("ITEM", "物品")
+            language.text("5 BANDAGE · 6 KIT · 7 DRINK", "5 绷带 · 6 急救 · 7 饮料")
         };
         let hint_r = language.text("WT", "重");
         label(hint_l, BAG_RECT.x + 6.0, BAG_RECT.y + 26.0, 0.64, TEXT_MUTED);

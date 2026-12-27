@@ -98,7 +98,15 @@ impl Actions {
             input.switch_slot = Some(i);
         }
         let mut med = self.clicked.take().map(|(m, id)| Intent::Med(m, Some(id)));
-        if keys && game.player.inventory.survival {
+        if keys {
+            if free(KeyCode::H) && is_key_pressed(KeyCode::H){
+                let bag=&game.player.inventory;
+                med=bag.treatment.using.map(|(id,m,_,_)|Intent::Med(m,Some(id))).or_else(||
+                    [Medicine::Kit,Medicine::Bandage,Medicine::Drink].into_iter().find(|&m|
+                        m.blocked(hp,crate::editor::combat::max_hp(),bag.treatment.boost).is_none()
+                        && bag.items.iter().any(|e|matches!(e.kind,InvItemKind::Med(k,1..) if k==m))
+                    ).map(|m|Intent::Med(m,None)));
+            }
             for (m, key) in Medicine::ALL.into_iter().zip(MED_KEYS) {
                 if free(key) && is_key_pressed(key) {
                     med = Some(Intent::Med(m, None));

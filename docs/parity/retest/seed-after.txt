@@ -1,0 +1,97 @@
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\battle-parity-20261227)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.31s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/039381802c817db4\out\lantern_below-039381802c817db4
+.exe)
+
+running 1 test
+[room KQWT] created by A (127.0.0.1:53238)
+[room KQWT] B (127.0.0.1:53239) joined slot 1
+[room KQWT] watch (127.0.0.1:53240) joined slot 2
+[room KQWT] match started (3 humans + 0 bots, seed=11261397830226058343)
+timer before [19.900002, 19.900002, 19.900002] slot=0 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=1 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=2 after 19.900002
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=0 seed=11261397830226058343 viewer=0 bytes=1638 drops=6
+survival LAN=true round=0 seed=11261397830226058343 viewer=1 bytes=1638 drops=6
+LAN=true spectator sees 0 deployed guards after ready
+survival LAN=true round=0 seed=11261397830226058343 viewer=2 bytes=1471 drops=0
+watch viewer=2 target=0 at=Vec2(4528.0, 5200.0) legacy_center_distance=1871.5214 ids=[146, 147, 148, 149, 150, 314] gun=146 bytes=1634
+switch viewer=2 target=1 at=Vec2(10800.0, 1680.0) legacy_center_distance=6450.2427 ids=[81, 82, 83, 84, 85, 299] gun=146 bytes=1634
+return viewer=2 target=0 at=Vec2(4528.0, 5200.0) legacy_center_distance=1871.5214 ids=[146, 147, 148, 149, 150, 314] gun=146 bytes=1634
+pickup observer rejected, owner accepted, observer remaining ids=[147, 148, 149, 150, 314]
+lane wood=true weapon=Rifle interval=1.8 start=270
+lane end=298 ammo=4 shots=1
+UDP walked to IVec2(139, 164), took 146 once, fired 1 shots, ammo 4, payload 1699
+[room KQWT] late-wood (127.0.0.1:58891) joined slot 3
+LAN=true furniture IVec2(137, 164) destroyed, synced both players, observer and late spectator
+[room KQWT] late-wood (127.0.0.1:58891) left
+lane wood=false weapon=Rifle interval=1.8 start=406
+lane end=432 ammo=3 shots=2
+UDP walked to IVec2(138, 164), took 146 once, fired 2 shots, ammo 3, payload 1693
+[room KQWT] late (127.0.0.1:58892) joined slot 3
+LAN=true pane IVec2(138, 166) synced to both players, observer and late spectator
+[room KQWT] late (127.0.0.1:58892) left
+[room KQWT] returned to lobby
+[room KQWT] match started (3 humans + 0 bots, seed=7174805515661626084)
+timer before [19.900002, 19.900002, 19.900002] slot=0 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=1 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=2 after 19.900002
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=true round=1 seed=7174805515661626084 viewer=0 bytes=1638 drops=6
+survival LAN=true round=1 seed=7174805515661626084 viewer=1 bytes=1692 drops=8
+LAN=true spectator sees 0 deployed guards after ready
+survival LAN=true round=1 seed=7174805515661626084 viewer=2 bytes=1471 drops=0
+LAN=true door IVec2(171, 62) closed=false verified on all seats
+[room KQWT] late-door (127.0.0.1:51592) joined slot 3
+[room KQWT] late-door (127.0.0.1:51592) left
+LAN=true door IVec2(171, 62) closed=true verified on all seats
+[room KQWT] B (127.0.0.1:53239) left
+[room KQWT] match finished, winner team=Some(0)
+[room CTMY] created by A (127.0.0.1:51594)
+[room CTMY] B (127.0.0.1:51595) joined slot 1
+[room CTMY] watch (127.0.0.1:51596) joined slot 2
+[room CTMY] match started (3 humans + 0 bots, seed=11261397830226058343)
+timer before [19.900002, 19.900002, 19.900002] slot=0 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=1 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=2 after 19.900002
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=0 seed=11261397830226058343 viewer=0 bytes=1638 drops=6
+survival LAN=false round=0 seed=11261397830226058343 viewer=1 bytes=1638 drops=6
+LAN=false spectator sees 0 deployed guards after ready
+survival LAN=false round=0 seed=11261397830226058343 viewer=2 bytes=1471 drops=0
+watch viewer=2 target=0 at=Vec2(4528.0, 5200.0) legacy_center_distance=1871.5214 ids=[146, 147, 148, 149, 150, 314] gun=146 bytes=1634
+switch viewer=2 target=1 at=Vec2(10800.0, 1680.0) legacy_center_distance=6450.2427 ids=[81, 82, 83, 84, 85, 299] gun=146 bytes=1634
+return viewer=2 target=0 at=Vec2(4528.0, 5200.0) legacy_center_distance=1871.5214 ids=[146, 147, 148, 149, 150, 314] gun=146 bytes=1634
+pickup observer rejected, owner accepted, observer remaining ids=[147, 148, 149, 150, 314]
+lane wood=true weapon=Rifle interval=1.8 start=270
+lane end=298 ammo=4 shots=1
+UDP walked to IVec2(139, 164), took 146 once, fired 1 shots, ammo 4, payload 1699
+[room CTMY] late-wood (127.0.0.1:64077) joined slot 3
+LAN=false furniture IVec2(137, 164) destroyed, synced both players, observer and late spectator
+[room CTMY] late-wood (127.0.0.1:64077) left
+lane wood=false weapon=Rifle interval=1.8 start=406
+lane end=432 ammo=3 shots=2
+UDP walked to IVec2(138, 164), took 146 once, fired 2 shots, ammo 3, payload 1693
+[room CTMY] late (127.0.0.1:64078) joined slot 3
+LAN=false pane IVec2(138, 166) synced to both players, observer and late spectator
+[room CTMY] late (127.0.0.1:64078) left
+[room CTMY] returned to lobby
+[room CTMY] match started (3 humans + 0 bots, seed=4436572017642835871)
+timer before [19.900002, 19.900002, 19.900002] slot=0 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=1 after 19.900002
+timer before [19.900002, 19.900002, 19.900002] slot=2 after 19.900002
+lost first guest choice, acknowledged after 2 attempts
+survival LAN=false round=1 seed=4436572017642835871 viewer=0 bytes=1638 drops=6
+survival LAN=false round=1 seed=4436572017642835871 viewer=1 bytes=1638 drops=6
+LAN=false spectator sees 0 deployed guards after ready
+survival LAN=false round=1 seed=4436572017642835871 viewer=2 bytes=1471 drops=0
+LAN=false door IVec2(52, 176) closed=false verified on all seats
+[room CTMY] late-door (127.0.0.1:51453) joined slot 3
+[room CTMY] late-door (127.0.0.1:51453) left
+LAN=false door IVec2(52, 176) closed=true verified on all seats
+[room CTMY] B (127.0.0.1:51595) left
+[room CTMY] match finished, winner team=Some(0)
+test editor::ruins::tests::survival_udp ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 428 filtered out; finished in 21.60s

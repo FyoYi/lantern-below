@@ -90,6 +90,9 @@ impl Prediction {
         } else {
             pos
         };
+        if reset || gap || lift == 0. {
+            p.airborne_velocity = None;
+        }
         if reset {
             p.air_velocity = Vec2::ZERO;
             *self = Self { last_tick: Some(tick), ..Self::default() };
@@ -144,6 +147,11 @@ impl Prediction {
         let vertical = flight.map_or(movement, |i| {
             i + 1 + tick.saturating_sub(state.jump_tick) as usize
         });
+        if movement > vertical && flight.is_some() {
+            // Acknowledged translations were coalesced. Do not infer launch
+            // velocity from the stale client pose when replaying only lift.
+            p.airborne_velocity = Some(Vec2::ZERO);
+        }
         for (i, step) in self.steps.iter().enumerate().skip(movement.min(vertical)) {
             if i >= vertical {
                 p.step_vertical(map, step.jump && step.seq > ack, step.velocity, SIM_STEP);
@@ -195,8 +203,10 @@ impl Prediction {
         }
         p.pos -= std::mem::take(&mut self.sample);
         self.last_movement = input.movement;
-        let in_shallow = matches!(&map, Map::Skirmish(s) if s.board.shallow(p.pos));
-        let (speed, running) = p.movement_speed(input.run && !in_shallow, input.movement);
+        let (speed, running) = p.movement_speed(
+            input.run && !matches!(&map, Map::Skirmish(s) if s.board.water(p.pos)),
+            input.movement,
+        );
         let mut intent = Step {
             seq,
             velocity: input.movement * speed,

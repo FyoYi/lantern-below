@@ -435,6 +435,63 @@ pub fn magazine_pose(
     (center, rotation.y.atan2(rotation.x))
 }
 
+// Coordinates measured at the outermost opaque column of each native sprite.
+// The fitted four-pixel muzzle parts start at the mount and end at their right edge.
+pub fn bore(kind: WeaponKind, kit: crate::attachments::WeaponAttachments) -> Vec2 {
+    use WeaponKind::*;
+    use crate::attachments::{AttachmentSlot, AttachmentKind::*};
+    let (grip, tip, mount, scale) = match kind {
+        Carbine => (GRIP, vec2(26., 4.), vec2(25., 2.), WEAPON_SCALE),
+        Rifle => (vec2(12., 5.5), vec2(37., 3.5), vec2(36., 1.), WEAPON_SCALE),
+        Shotgun => (
+            crate::shotgun::GRIP,
+            vec2(39., 2.5),
+            vec2(38., 0.),
+            crate::shotgun::SPRITE_SCALE,
+        ),
+        Crossbow => (vec2(6.5, 5.5), vec2(19., 6.), vec2(18., 4.), WEAPON_SCALE),
+        Pistol | Catalog2 | Frost => {
+            let (tip, mount) = match kind {
+                Pistol => (vec2(16., 2.5), vec2(15., 1.)),
+                Catalog2 => (vec2(20., 4.), vec2(19., 2.)),
+                _ => (vec2(44., 4.), vec2(43., 2.)),
+            };
+            (
+                crate::weapon::FIREARMS[kind.asset_index().unwrap()].grip(),
+                tip,
+                mount,
+                WEAPON_SCALE,
+            )
+        }
+        _ => return Vec2::ZERO,
+    };
+    let tip = match kit.get(AttachmentSlot::Muzzle) {
+        Some(Suppressor) => mount + vec2(11., 2.),
+        Some(MuzzleBrake) => mount + vec2(8., 2.),
+        _ => tip,
+    };
+    (tip - grip) * scale
+}
+
+// Project the grip along the barrel. Cancel only the transverse offset, so
+// rotating through vertical mirrors the hands without moving the sight line.
+pub fn aligned_grip(
+    anchor: Vec2,
+    skin: crate::hero::HeroSkin,
+    left: bool,
+    kind: WeaponKind,
+    kit: crate::attachments::WeaponAttachments,
+    pose: HeldPose,
+) -> Vec2 {
+    let hand = skin.grip_offset(left);
+    let tip = bore(kind, kit);
+    if tip == Vec2::ZERO {
+        return anchor + hand;
+    }
+    let side = pose.direction.perp() * if left { -1. } else { 1. };
+    anchor + hand - side * ((hand + pose.offset).dot(side) + tip.y)
+}
+
 pub struct ShotOrigin {
     pub intensity: f32,
     pub suppressed: bool,
@@ -447,7 +504,7 @@ pub struct ShotOrigin {
 
 impl ShotOrigin {
     pub fn with_flash(mut self, intensity: f32) -> Self {
-        self.intensity = if self.suppressed { 0.0 } else { intensity };
+        self.intensity = if self.suppressed { 0.0 } else { self.intensity * intensity };
         self
     }
 
@@ -473,14 +530,17 @@ impl ShotOrigin {
     }
 
     pub fn new(origin: Vec2, pose: HeldPose, facing_left: bool, height: f32) -> Self {
-        let pivot = (origin + pose.offset).round();
+        let pivot = origin + pose.offset;
         let aim = pose.direction;
         let side = vec2(-aim.y, aim.x) * if facing_left { -1.0 } else { 1.0 };
         // Offsets are measured in the native sprite from the grip to the barrel and receiver.
         Self {
             intensity: 1.,
             suppressed: false,
-            muzzle: pivot + (aim * 17.5 - side * 2.5) * WEAPON_SCALE,
+            muzzle: {
+                let tip = bore(WeaponKind::Carbine, Default::default());
+                pivot + aim * tip.x + side * tip.y
+            },
             ejection_port: pivot + (aim * 6.0 - side * 3.0) * WEAPON_SCALE,
             ejection_side: -side,
             ground_y: origin.y + height,
@@ -495,21 +555,26 @@ impl ShotOrigin {
         facing_left: bool,
         height: f32,
     ) -> Self {
+        Self::fitted(kind, origin, pose, facing_left, height, Default::default())
+    }
+
+    pub fn fitted(
+        kind: WeaponKind,
+        origin: Vec2,
+        pose: HeldPose,
+        facing_left: bool,
+        height: f32,
+        kit: crate::attachments::WeaponAttachments,
+    ) -> Self {
         let mut shot = Self::new(origin, pose, facing_left, height);
-        let side = -shot.ejection_side;
-        let pivot = (origin + pose.offset).round();
-        if kind == WeaponKind::Shotgun {
-            let muzzle =
-                (crate::shotgun::MUZZLE - crate::shotgun::GRIP) * crate::shotgun::SPRITE_SCALE;
-            shot.muzzle = pivot + shot.aim * muzzle.x + side * muzzle.y;
-            shot.ejection_port = pivot + shot.aim * 3.0;
-        } else if let Some(i) = kind.asset_index() {
-            let asset = &crate::weapon::FIREARMS[i];
-            let size = asset.size();
-            let grip = asset.grip();
-            shot.muzzle = pivot
-                + (shot.aim * (size.x - grip.x) + side * (size.y * 0.36 - grip.y)) * WEAPON_SCALE;
-            shot.ejection_port = pivot + shot.aim * 3.0;
+        let tip = bore(kind, kit);
+        shot.muzzle = origin + pose.offset + shot.aim * tip.x - shot.ejection_side * tip.y;
+        if kit
+            .slots
+            .contains(&Some(crate::attachments::AttachmentKind::Suppressor))
+        {
+            shot.suppressed = true;
+            shot.intensity = 0.;
         }
         shot
     }

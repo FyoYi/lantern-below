@@ -1,0 +1,15 @@
+Blocking waiting for file lock on build directory
+   Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\battle-parity-20261227)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.51s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/8dc3562d5e248412\out\lantern_below-8dc3562d5e248412
+.exe)
+
+running 3 tests
+opening sign=-1 direction=Vec2(0.9443685, -0.32888913) effective=257.52664 path=473.6
+test bots::harness::tests::sound_propagation_wraps_around_wall_and_attenuates_by_detour ... ok
+opening sign=1 direction=Vec2(0.9329927, 0.35989532) effective=257.52664 path=473.6
+test sound_print::openings_localize_both_ways_without_changing_attenuation ... ok
+material loss [0.0, 20.0, 30.0, 50.0, 80.0, 95.0, 130.0, 220.0]
+test sound_print::survival_materials_and_energy ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 312 filtered out; finished in 0.04s

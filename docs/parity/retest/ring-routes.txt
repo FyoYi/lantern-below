@@ -1,0 +1,12 @@
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\battle-parity-20261227)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.36s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/039381802c817db4\out\lantern_below-039381802c817db4
+.exe)
+
+running 1 test
+seed=17614594701752284917 old=IVec2(94, 180) new=IVec2(88, 180) death=Some(540)
+seed=14675678231378856199 old=IVec2(70, 82) new=IVec2(66, 87) death=Some(540)
+seed=14998048693581062209 old=IVec2(173, 183) new=IVec2(166, 183) death=Some(540)
+test editor::ruins::tests::final_ring_goal_exits_before_the_hold ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 429 filtered out; finished in 0.37s

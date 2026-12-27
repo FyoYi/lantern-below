@@ -208,7 +208,7 @@ impl Room {
         if let Some(rm) = self
             .running
             .as_ref()
-            .filter(|m| m.battle.survival.is_some())
+            .filter(|m| m.battle.rules.battle().elimination)
         {
             for (slot, fighter) in used.iter_mut().zip(&rm.battle.fighters) {
                 *slot |= fighter.is_some();
@@ -855,7 +855,11 @@ pub(crate) fn snapshot_fighter(i: usize, f: &crate::editor::combat::Fighter) -> 
         bow_anim: f.bow().map_or(0., |cb| cb.fire_anim),
         held: f.active_item(),
         held_attachments: if matches!(f.active_item(), Some(SlotItem::Weapon(_))) {
-            f.loadout.active_attachments()
+            let mut held = f.loadout.active_attachments();
+            if f.switch_left() > 0. {
+                held.remove(crate::attachments::AttachmentSlot::Tactical);
+            }
+            held
         } else {
             Default::default()
         },
@@ -893,7 +897,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
     let ls = human.slot;
     let fog_of_war = fog_of_war
         && !human.spectator
-        && !(b.survival.is_some()
+        && !(b.rules.battle().elimination
             && b.fighters[ls].as_ref().is_some_and(|f| f.hp <= 0.)
             && b.prep_timer <= 0.);
 
@@ -925,7 +929,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
     let mut local_pending_weapon = weapon_to_u8(WeaponKind::Carbine);
     let mut local_respawn_timer = 0.0f32;
     if let Some(lf) = b.fighters[ls].as_ref() {
-        let (ammo, cap) = if b.survival.is_some() && lf.loadout.active_weapon().is_none() {
+        let (ammo, cap) = if lf.loadout.active_weapon().is_none() {
             (0, 0)
         } else {
             lf.ammo_and_cap()
@@ -956,25 +960,36 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         }
     }
 
+    let mut exposed = Vec::new();
     let mut fighters = Vec::new();
     for (i, opt) in b.fighters.iter().enumerate() {
         let Some(f) = opt.as_ref() else {
             continue;
         };
-        if i>=crate::editor::combat::guards::FIRST && b.survival.is_some() && !f.alive(){continue;}
+        if i >= crate::editor::combat::guards::FIRST && b.rules.battle().guards && !f.alive() {
+            continue;
+        }
         let is_self = i == ls;
         let is_ally = b.same_team(ls, i);
         let visible = human.spectator
-            || (b.survival.is_some() && b.fighters[ls].as_ref().is_some_and(|v| !v.alive()))
+            || (b.rules.battle().elimination
+                && b.fighters[ls].as_ref().is_some_and(|v| !v.alive()))
             || is_self
             || is_ally
             || rm.ended
             || fighter_visible_to_team(b, ls, i, fog_of_war);
         if !visible {
+            if let Some(beam)=b.laser(i,None) {
+                beam.visible(|p|visible_point(b,ls,p),|s|exposed.push(NetTrail {
+                    tick:rm.tick,weapon:WeaponKind::Carbine,owner:u8::MAX,shot:0,lane:u16::MAX,
+                    terminal:s.hit,special:None,x0:s.start.x,y0:s.start.y,x1:s.end.x,y1:s.end.y,
+                    height:0.,is_human:false,
+                }));
+            }
             continue;
         }
         let mut state = snapshot_fighter(i, f);state.guard_skin=crate::net::protocol::skin_to_u8(b.slot_skins[i]);
-        if b.survival.is_some() && f.loadout.active_weapon().is_none() {
+        if f.loadout.active_weapon().is_none() {
             state.rounds = 0;
         }
         fighters.push(state);
@@ -988,6 +1003,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         .filter(|(_, mask)| mask & (1 << ls) != 0)
         .take(256).map(|(path, _)| *path).collect();
     trails.reverse();
+    trails.extend(exposed);
     trails.extend(b
         .trails
         .iter()
@@ -1041,7 +1057,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
                     x: p.pos.x,
                     y: p.pos.y,
                     radius: p.radius,
-                    remaining: fz.remaining,
+                    remaining: p.remaining,
                 });
             }
         }
@@ -1060,7 +1076,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
 
     // The client can select only a living seat, never a world coordinate.
     // Resolve deaths with the same circular order as Battle::observed.
-    let watching = b.survival.is_some()
+    let watching = b.rules.battle().elimination
         && (human.spectator || b.fighters[ls].as_ref().is_some_and(|f| !f.alive()));
     let followed = human.observe.1.filter(|_| watching && b.prep_timer <= 0.)
         .and_then(|slot| b.observed_from(usize::from(slot)));
@@ -1071,7 +1087,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         .iter()
         .filter(|d| d.landing.is_none())
         .filter(|d| {
-            (!fog_of_war && b.survival.is_none())
+            (!fog_of_war && !b.rules.battle().elimination)
                 || origin.is_some_and(|p| d.pos.distance_squared(p) <= 420.0 * 420.0)
         })
         .filter_map(|d| {
@@ -1098,18 +1114,25 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         .filter(|&&t| b.board.cell_kind(t) == crate::editor::board::CellKind::StoneHigh)
         .map(|t| [t.x as u16, t.y as u16]).collect();
     let damaged = |tile: IVec2| {
-        let max_hp = b.board.obstacle_max_hp(tile);
         let hp = b.obstacle_hp(tile);
-        ((b.survival.is_some() && hp == 0) || (max_hp > 0 && hp > 0 && hp < max_hp)).then_some(NetDamagedTile {
-            x: tile.x as i16, y: tile.y as i16, hp,
+        (hp < b.board.obstacle_max_hp(tile) || hp == 0).then_some(NetDamagedTile {
+            x: tile.x as i16,
+            y: tile.y as i16,
+            hp,
         })
     };
-    let mut damaged_tiles: Vec<NetDamagedTile> = if b.survival.is_some() {
-        b.wounded_obstacles.iter().copied().filter_map(damaged).collect()
-    } else {
-        (0..side as i32).flat_map(|y| (0..side as i32).map(move |x| ivec2(x, y)))
-            .filter_map(damaged).collect()
-    };
+    let mut damaged_tiles: Vec<_> = b
+        .wounded_obstacles
+        .iter()
+        .copied()
+        .filter_map(damaged)
+        .collect();
+    // The reserved maximum HP value marks a scorch, never a collision update.
+    damaged_tiles.extend(b.scorched.iter().map(|t| NetDamagedTile {
+        x: t.x as i16,
+        y: t.y as i16,
+        hp: u16::MAX,
+    }));
     if rm.training_restore_flash > 0.0 {
         for &(tile, kind) in &rm.training_wood_cells {
             if b.board.cell_kind(tile) == kind {
@@ -1146,8 +1169,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
                     s.kind,
                     crate::sound_print::SoundKind::Crate | crate::sound_print::SoundKind::Explosion
                 )
-                && !((b.survival.is_some() || b.board.water(s.pos))
-                    && matches!(
+                && !(matches!(
                         s.kind,
                         crate::sound_print::SoundKind::WalkStep
                             | crate::sound_print::SoundKind::RunStep
@@ -1164,8 +1186,22 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
                 (s.pos / 32.).floor() * 32. + Vec2::splat(16.)
             } else { s.pos };
             NetSoundEvent {
-                door:s.door,
-                source: s.source.filter(|&id| fighter_visible_to_team(b, ls, id, fog_of_war))
+                door: if matches!(
+                    s.kind,
+                    crate::sound_print::SoundKind::Gunshot
+                        | crate::sound_print::SoundKind::HeavyShot
+                ) && s
+                    .source
+                    .and_then(|i| b.fighters.get(i)?.as_ref())
+                    .is_some_and(|f| f.loadout.active_attachments().suppressed())
+                {
+                    4
+                } else {
+                    s.door
+                },
+                source: s
+                    .source
+                    .filter(|&id| fighter_visible_to_team(b, ls, id, fog_of_war))
                     .map_or(255, |id| id as u8),
                 kind: sound_kind_to_u8(s.kind),
                 x: heard.x,
@@ -1252,9 +1288,21 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         },
         observing: followed.map(|(i, _)| i as u8),
         observe_ack: human.observe.0,
-        warnings: if b.survival.is_some() && !human.spectator {b.guard_warnings(ls)} else {vec![]},
-        guard_positions: if host && b.survival.is_some() && b.prep_timer<=0. {b.patrol_positions()}else{vec![]},
-        guard_plan:b.survival.as_ref().filter(|_|host && b.prep_timer>0.).map(|r|(r.revision,r.posts.clone())),
+        warnings: if b.rules.battle().guards && !human.spectator {
+            b.guard_warnings(ls)
+        } else {
+            vec![]
+        },
+        guard_positions: if host && b.rules.battle().guards && b.prep_timer <= 0. {
+            b.patrol_positions()
+        } else {
+            vec![]
+        },
+        guard_plan: b
+            .survival
+            .as_ref()
+            .filter(|_| host && b.prep_timer > 0.)
+            .map(|r| (r.revision, r.posts.clone())),
         deploy_ack: rm.deploy_seq[ls],
         alive_count: b.survivors() as u8,
         inventory_ack: human.inventory_seq,
@@ -1293,7 +1341,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
             .iter()
             .enumerate()
             .filter(|(i, _)| {
-                !human.spectator && *i != ls && b.survival.is_none() && b.same_team(*i, ls)
+                !human.spectator && *i != ls && !b.rules.battle().elimination && b.same_team(*i, ls)
             })
             .filter_map(|(i, m)| m.map(|p| (i as u8, p.to_array())))
             .collect(),
@@ -2028,7 +2076,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 && let Some(h) = room.humans.iter_mut().find(|h| h.addr == src)
                                 && let Some(rm) = room.running.as_ref()
                                 && !rm.ended && rm.match_id == match_id && seq > h.observe.0
-                                && rm.battle.survival.is_some() && rm.battle.prep_timer <= 0.
+                                && rm.battle.rules.battle().elimination && rm.battle.prep_timer <= 0.
                                 && (h.spectator || rm.battle.fighters[h.slot].as_ref().is_some_and(|f| !f.alive()))
                                 && target.is_none_or(|slot| rm.battle.fighters.get(usize::from(slot))
                                     .and_then(Option::as_ref).is_some_and(|f| f.alive()))
@@ -2048,7 +2096,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     room.humans.iter().find(|h| h.addr == src && !h.spectator)
                                 && let Some(rm) = room.running.as_mut()
                                 && rm.match_id == match_id
-                                && rm.battle.survival.is_some()
+                                && rm.battle.rules.battle().elimination
                                 && rm.battle.prep_timer > 0.
                                 && seq > rm.deploy_seq[h.slot]
                             {
@@ -2073,7 +2121,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     .map(|h| h.slot);
                                 if let (Some(slot), Some(rm)) = (slot, room.running.as_mut()) {
                                     if rm.ended
-                                        || rm.battle.survival.is_some()
+                                        || rm.battle.rules.battle().elimination
                                         || rm.battle.fighters[slot].is_none()
                                     {
                                         continue;
@@ -2179,15 +2227,15 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                             samples.clear();
                         }
                     }
-                    // Retain three snapshots, including flights that ended between broadcasts.
-                    rm.paths.retain(|(p, _)| rm.tick.saturating_sub(p.tick) < 6);
+                    // Preserve the original visibility mask, even for late endpoints.
+                    rm.paths.retain(|(p, _)| p.in_history(rm.tick));
                     for mut path in rm.battle.paths.iter().copied() {
                         path.tick = rm.tick;
                         let mut mask = 0u32;
                         for viewer in &room.humans {
                             if !room.config.fog_of_war
                                 || viewer.spectator
-                                || (rm.battle.survival.is_some()
+                                || (rm.battle.rules.battle().elimination
                                     && rm.battle.fighters[viewer.slot]
                                         .as_ref()
                                         .is_some_and(|f| f.hp <= 0.))
@@ -2322,7 +2370,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         .stats
                         .iter()
                         .map(|s| {
-                            usize::from(if rm.battle.survival.is_some() {
+                            usize::from(if rm.battle.rules.battle().elimination {
                                 s.deaths
                             } else {
                                 s.eliminations
@@ -2502,12 +2550,12 @@ fn remove_human_from_room(
             if let Some(rm) = &mut room.running {
                 rm.starts.retain(|(a, _)| *a != addr);
                 rm.battle.human_inputs[removed.slot] = None;
-                if rm.battle.survival.is_some() && !rm.ended && !removed.spectator {
+                if rm.battle.rules.battle().elimination && !rm.ended && !removed.spectator {
                     rm.battle.forfeit(removed.slot);
                     if rm.battle.prep_timer > 0. {
                         rm.battle.fighters[removed.slot] = None;
                     }
-                } else if rm.battle.survival.is_none() {
+                } else if !rm.battle.rules.battle().elimination {
                     rm.battle.fighters[removed.slot] = None;
                 }
             }
@@ -2660,4 +2708,128 @@ fn multiplayer_training_camp_and_survival_squad_start() {
     assert!(sinits[0].1.config.is_survival());
     assert_eq!(sinits[0].1.config.team_preset, 1);
     assert!(sroom.running.as_ref().unwrap().battle.survival.is_some());
+}
+
+#[test]
+fn parity_wire_fire_and_anonymous_laser() {
+    use crate::editor::{
+        board::center,
+        combat::{guards::FIRST, survival},
+    };
+    let mut world = Box::new(crate::game::Game::for_map(survival::solo()));
+    let b = world.battle.as_mut().unwrap();
+    b.survival.as_mut().unwrap().posts = crate::editor::combat::guards::defaults(&b.board, 42);
+    b.set_human_spawn_choice(crate::editor::combat::SpawnChoice::Point(0));
+    b.request_human_respawn();
+    world.update(1. / 60., Default::default());
+    let mut rm = RunningMatch {
+        deploy_seq: [0; MAX_SLOTS],
+        match_id: 1,
+        starts: vec![],
+        paths: VecDeque::new(),
+        shot_count: [0; MAX_SLOTS],
+        battle: MatchWorld(world),
+        tick: 1,
+        next_event_id: 0,
+        event_ring: VecDeque::new(),
+        recent_sounds: vec![],
+        prev_kill_count: 0,
+        ended: false,
+        training_racks: vec![],
+        training_wood_cells: vec![],
+        training_replenish_timer: 0.0,
+        training_restore_timer: 0.0,
+        training_restore_flash: 0.0,
+        training_next_drop_id: 0,
+        training_dummy_slots: vec![],
+        training_sparring_slots: vec![],
+        training_respawn_timers: [0.0; MAX_SLOTS],
+    };
+    let h = HumanMember {
+        valley_v2: true,
+        spectator: false,
+        addr: "127.0.0.1:1".parse().unwrap(),
+        slot: 0,
+        name: String::new(),
+        skin: 0,
+        team: 0,
+        ready: true,
+        last_seen: Instant::now(),
+        ping_ms: 0,
+        observe: (0, None),
+        inventory_seq: 0,
+        last_input_seq: 0,
+        motion: Default::default(),
+        pending_jump: 0,
+        input_time: Instant::now(),
+        last_ack_event_id: 0,
+    };
+    use crate::{
+        attachments::AttachmentKind::Laser,
+        grenade::{GrenadeKind, Loadout},
+    };
+    let b = &mut rm.battle;
+    b.board = crate::editor::board::Board::blank();
+    let eye = center(ivec2(4, 4));
+    b.fighters[0].as_mut().unwrap().pos = eye;
+    let guard = b.fighters[FIRST].as_mut().unwrap();
+    guard.pos = eye + Vec2::X * 410.;
+    guard.facing = -Vec2::X;
+    guard.loadout = Loadout::single_weapon(WeaponKind::Carbine);
+    guard
+        .loadout
+        .slot_attachments_mut(guard.loadout.active)
+        .unwrap()
+        .slots[Laser.slot().index()] = Some(Laser);
+    let map = b.map_view();
+    b.grenades
+        .detonate_immediate(GrenadeKind::Incendiary, eye + Vec2::Y * 96., None, map);
+    for _ in 0..60 {
+        b.grenades.step(map, 1. / 60.);
+    }
+    let check = |spectator| {
+        let viewer = HumanMember {
+            spectator,
+            ..h.clone()
+        };
+        let packet = ServerPacket::Snapshot(build_snapshot_for_human(false, true, &rm, &viewer));
+        let bytes = encode_packet(&packet).unwrap();
+        let Some(ServerPacket::Snapshot(s)) = decode_packet(&bytes) else {
+            panic!()
+        };
+        let active: Vec<_> = rm
+            .battle
+            .grenades
+            .fires
+            .iter()
+            .flat_map(|z| &z.patches)
+            .filter(|p| p.active)
+            .collect();
+        assert!(active.len() > 1);
+        assert_eq!(active.len(), s.fire_zones.len());
+        for (p, w) in active.iter().zip(&s.fire_zones) {
+            assert_eq!(
+                (p.pos, p.remaining, p.radius),
+                (vec2(w.x, w.y), w.remaining, w.radius)
+            );
+        }
+        let seen = s.fighters.iter().find(|f| usize::from(f.slot) == FIRST);
+        if spectator {
+            assert!(seen.unwrap().held_attachments.slots.contains(&Some(Laser)));
+        } else {
+            assert!(seen.is_none());
+            let line = s.trails.iter().find(|t| t.lane == u16::MAX).unwrap();
+            assert_eq!(line.owner, u8::MAX);
+            assert!(line.x0 <= eye.x + 360. && line.x1 < line.x0);
+        }
+        println!(
+            "spectator={spectator} bytes={} patches={} guard_visible={} segments={}",
+            bytes.len(),
+            active.len(),
+            seen.is_some(),
+            s.trails.len()
+        );
+    };
+    check(false);
+    check(true);
 }

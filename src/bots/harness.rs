@@ -1442,9 +1442,27 @@ mod tests {
         let gparsed = crate::json_io::JsonValue::parse(&graw).expect("parse gun json");
         let mut ground = GunSettings::defaults(crate::gun_settings::Gun::Shotgun);
         ground.apply_json(&gparsed);
+        // The modern compatibility rate is the active interval's reciprocal.
+        // The legacy payload preserves the historical field verbatim.
+        let legacy = gs.legacy_json();
+        assert_eq!(legacy.f32_field("rate"), Some(gs[Field::Rate]));
+        let mut restored = GunSettings::defaults(crate::gun_settings::Gun::Shotgun);
+        restored.apply_json(&legacy);
         for f in Field::ALL {
-            assert!((gs[f] - ground[f]).abs() < 1e-4, "mismatch on {}", f.json_key());
+            let expected = if f == Field::Rate {
+                assert_eq!(gs[Field::AutoEnabled], 1.);
+                assert_eq!(restored[f], gs[f]);
+                1. / gs[Field::AutoInterval]
+            } else {
+                gs[f]
+            };
+            assert!(
+                (expected - ground[f]).abs() < 1e-4,
+                "mismatch on {}",
+                f.json_key()
+            );
         }
+        assert_eq!(ground.to_json().to_pretty_string(), graw);
     }
 
     #[test]
