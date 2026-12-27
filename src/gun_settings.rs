@@ -1193,6 +1193,24 @@ pub fn random_direction(center: Vec2, half_angle: f32) -> Vec2 {
 }
 
 #[test]
+fn shot_spread_is_independent_of_other_draws() {
+    let shot = |interleave| {
+        let _spread = spread_scope(0, 0, 1, false);
+        let first = random_direction(Vec2::X, 0.1);
+        if interleave {
+            let _other = spread_scope(5, 1, 7, true);
+            for _ in 0..8 {
+                random_direction(Vec2::Y, 0.2);
+            }
+        }
+        (first, random_direction(Vec2::X, 0.1))
+    };
+    let expected = shot(false);
+    assert_ne!(expected.0, expected.1);
+    assert_eq!(shot(true), expected);
+}
+
+#[test]
 fn gun_lab_pressure() {
     use Field::*;
     let mut s = GunSettings::factory(Gun::Carbine);

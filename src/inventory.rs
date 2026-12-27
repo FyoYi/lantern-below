@@ -854,6 +854,24 @@ impl PlayerInventory {
 }
 
 #[test]
+fn full_health_medicine_use_and_cancel_preserves_inventory() {
+    use Medicine::*;
+    for med in [Bandage, Kit, Drink] {
+        let mut inv = PlayerInventory::new();
+        assert_eq!(inv.add_item(InvItemKind::Med(med, 1)), None);
+        let picked = inv.clone();
+        let id = inv.items[0].id;
+        assert_eq!(inv.start_med_for(id, med, 100., 100.), med == Drink);
+        if med == Drink {
+            assert!(matches!(inv.treatment.using, Some((item, Drink, left, total))
+                if item == id && left == total && total > 0));
+            assert!(!inv.start_med_for(id, med, 100., 100.));
+        }
+        assert_eq!(inv, picked);
+    }
+}
+
+#[test]
 fn valley_medical_limits() {
     use Medicine::*;
     let mut inv = PlayerInventory::new();

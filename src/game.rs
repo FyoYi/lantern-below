@@ -6285,6 +6285,8 @@ mod tests {
             enemy_at(vec2(302.0, 139.0), 4),
         ];
 
+        // This checks hit/recoil ordering. Keep the same shot when other tests draw RNG.
+        let _spread = crate::gun_settings::spread_scope(0, 0, 1, false);
         game.update(
             1.0 / 60.0,
             Controls {

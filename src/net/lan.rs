@@ -1064,8 +1064,23 @@ mod browser {
             let item=picked.inventory.items[0];
             assert_eq!(item.kind.to_drop_item(),med.to_item());
             let full=command(2,Action::Quick(Origin::BagItem(item.id)));
+            // A drink starts boosting even at full HP. A second distinct command
+            // cancels it, while duplicate packets must never toggle it twice.
+            use crate::inventory::Medicine::Drink;
+            let (full, drop_seq) = if matches!(med.to_item(), crate::editor::combat::DropItem::Med(Drink, _)) {
+                let mut expected = picked.inventory.clone();
+                assert!(expected.start_med_for(item.id, Drink, 100., 100.));
+                let (id, kind, left, total) = full.inventory.treatment.using.unwrap();
+                assert!(left > 0 && left <= total);
+                assert_eq!(Some((id, kind, total, total)), expected.treatment.using);
+                expected.treatment.using = Some((id, kind, left, total));
+                assert_eq!(full.inventory, expected);
+                (command(3, Action::Quick(Origin::BagItem(item.id))), 4)
+            } else {
+                (full, 3)
+            };
             assert_eq!(full.inventory,picked.inventory);
-            let dropped=command(3,Action::Drag(Origin::BagItem(item.id),[40.,40.]));
+            let dropped=command(drop_seq,Action::Drag(Origin::BagItem(item.id),[40.,40.]));
             assert!(dropped.inventory.items.is_empty());
             assert!(dropped.drops.iter().any(|d|d.to_item()==med.to_item()));
             println!("round two medicine {:?} pickup/full HP/drop with duplicate packets",med.to_item());
