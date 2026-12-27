@@ -423,7 +423,7 @@ impl InventoryUi {
             0.9,
             GOLD,
         );
-        if game.player.inventory.survival {
+        {
             let hint = if self.actions.enabled {
                 language.text("RMB USE / QUEUE   BACKSPACE CLEAR", "右键用药或排队 · 退格清空队列")
             } else {
@@ -604,11 +604,11 @@ impl InventoryUi {
         }
 
         // Brief weight column header line.
-        let hint_l = if game.player.inventory.survival && self.actions.conflicting_keys {
+        let hint_l = if self.actions.conflicting_keys {
             language.text("KEY IN USE · RMB FOR MEDS", "快捷键已占用，可右键用药")
-        } else if game.player.inventory.survival {
+        } else {
             language.text("5 BANDAGE  6 KIT  7 DRINK", "5 绷带  6 急救包  7 饮料")
-        } else { language.text("ITEM", "物品名称") };
+        };
         let hint_r = language.text("WT", "重量");
         label(hint_l, BAG_RECT.x + 6.0, BAG_RECT.y + 26.0, 0.64, MUTED);
         label(

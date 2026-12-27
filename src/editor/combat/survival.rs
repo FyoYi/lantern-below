@@ -183,7 +183,7 @@ impl Battle {
             let Some(f)=seat.as_mut() else {continue};
             if i>=guards::FIRST && f.slot.role.is_bot(){
                 f.hp=0.;
-                f.inventory.survival=true;
+
                 let caliber=AmmoCaliber::for_weapon(f.slot.weapon).unwrap();
                 f.inventory.add_item(crate::inventory::InvItemKind::Ammo{caliber,count:60});
                 continue;
@@ -191,7 +191,6 @@ impl Battle {
             f.loadout = Loadout::empty();
             f.armor = ArmorState::NONE;
             f.inventory.clear();
-            f.inventory.survival = true;
         }
         let mut focus = center(ivec2(192, 192));
         for _ in 0..256 {
@@ -309,7 +308,7 @@ impl Battle {
                     f.patrol.hp=m.hp; f.patrol.damage=m.damage;
                     self.slot_skins[i]=HeroSkin::ALL[m.skin as usize];
                     f.armor=ArmorState::from_level([ArmorLevel::None,ArmorLevel::Lv1,ArmorLevel::Lv2,ArmorLevel::Lv3][m.armor as usize]);
-                    f.inventory.clear();f.inventory.survival=true;
+                    f.inventory.clear();
                     f.inventory.backpack=BackpackKind::ALL.get((m.pack as usize).wrapping_sub(1)).copied();
                     f.loadout=Loadout::empty();
                     let mut give=|kind|{let id=1+f.inventory.items.len() as u32;f.inventory.items.push(BagEntry{id,kind});};

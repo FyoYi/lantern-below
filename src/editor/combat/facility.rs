@@ -537,6 +537,8 @@ impl Battle {
             }
             self.board.set_cell(p, k);
             self.obstacle_hp[index(p)] = k.max_hp();
+            self.wounded_obstacles.retain(|&t| t != p);
+            self.scorched.remove(&p);
         }
         self.board_version = self.board_version.wrapping_add(1);
     }

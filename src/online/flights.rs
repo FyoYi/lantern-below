@@ -121,6 +121,9 @@ impl Flights {
             self.latest + 1
         };
         for &s in &snap.trails {
+            if s.lane == u16::MAX {
+                continue;
+            }
             if s.tick < first || s.tick > snap.tick {
                 continue;
             }

@@ -551,20 +551,32 @@ impl WeaponSprites {
     }
 }
 
+fn placement(
+    origin: Vec2,
+    pose: HeldPose,
+    flip: bool,
+    scale: Vec2,
+    width: f32,
+    grip: Vec2,
+) -> (Vec2, Vec2, f32) {
+    let pivot = origin + pose.offset;
+    let direction = if flip {
+        -pose.direction
+    } else {
+        pose.direction
+    };
+    let grip = if flip {
+        vec2(width - grip.x, grip.y)
+    } else {
+        grip
+    };
+    (pivot, pivot - grip * scale, direction.y.atan2(direction.x))
+}
+
 impl Sprite {
     fn draw(&self, origin: Vec2, pose: HeldPose, flip: bool, tint: Color, scale: Vec2) {
-        let pivot = (origin + pose.offset).round();
-        let direction = if flip {
-            -pose.direction
-        } else {
-            pose.direction
-        };
-        let grip = (if flip {
-            vec2(self.texture.width() - self.grip.x, self.grip.y)
-        } else {
-            self.grip
-        }) * scale;
-        let corner = pivot - grip;
+        let (pivot, corner, rotation) =
+            placement(origin, pose, flip, scale, self.texture.width(), self.grip);
         draw_texture_ex(
             &self.texture,
             corner.x,
@@ -574,7 +586,7 @@ impl Sprite {
                 dest_size: Some(self.texture.size() * scale),
                 pivot: Some(pivot),
                 flip_x: flip,
-                rotation: direction.y.atan2(direction.x),
+                rotation,
                 ..Default::default()
             },
         );
@@ -1044,4 +1056,95 @@ fn selector_icons_native_pixels() {
             }
         }
     }
+}
+
+#[test]
+fn parity_raster_vs_launch() {
+    use crate::{
+        game::Game, arena::Map, weapon::GRIP_HEIGHT, attachments::AttachmentKind::*,
+        grenade::Loadout,
+    };
+    let mut game = Game::with_tuning(
+        Map::Training,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
+    let map = game.live_map();
+    let b = game.battle.as_ref().unwrap();
+    let p = &mut game.player;
+    let mut cases = 0;
+    for kind in [
+        WeaponKind::Carbine,
+        WeaponKind::Shotgun,
+        WeaponKind::Crossbow,
+    ]
+    .into_iter()
+    .chain(crate::weapon::FIREARMS.iter().map(|a| a.kind))
+    {
+        for part in [None, Some(MuzzleBrake), Some(Suppressor)] {
+            p.loadout = Loadout::single_weapon(kind);
+            p.apply_active_slot(true);
+            let slot = p.loadout.active;
+            let kit = p.loadout.slot_attachments_mut(slot).unwrap();
+            kit.slots[AttachmentSlot::Muzzle.index()] = part;
+            kit.slots[AttachmentSlot::Tactical.index()] = Some(Laser);
+            let kit = *kit;
+            let (img, grip) = compose(kind, kit, false);
+            let col = (0..img.width as u32)
+                .rev()
+                .find(|&x| (0..img.height as u32).any(|y| img.get_pixel(x, y).a > 0.))
+                .unwrap();
+            let rows: Vec<_> = (0..img.height as u32)
+                .filter(|&y| img.get_pixel(col, y).a > 0.)
+                .collect();
+            let edge = vec2(
+                col as f32 + 1.,
+                (rows[0] + rows.last().unwrap() + 1) as f32 / 2.,
+            );
+            let scale = Vec2::splat(if kind == WeaponKind::Shotgun {
+                shotgun::SPRITE_SCALE
+            } else {
+                WEAPON_SCALE
+            });
+            p.shotgun.spread_mult = 0.;
+            p.carbine.spread_mult = 0.;
+            p.crossbow.spread_mult = 0.;
+            for &skin in crate::hero::HeroSkin::ALL {
+                p.skin=skin;
+                for deg in (0..=24).map(|i|15.*i as f32).chain([89.999,90.001,269.999,270.001]) {
+                    let d=Vec2::from_angle(deg.to_radians());
+                    p.aim=d;
+                    let left=d.x<0.;p.facing_left=left;
+                    let pose=p.weapon_pose(kind);
+                    let origin=crate::carbine::aligned_grip(p.render_grip_origin(),skin,left,kind,kit,pose);
+                    let (pivot,corner,angle)=placement(origin,pose,left,scale,img.width as f32,grip);
+                    let texel=if left{vec2(img.width as f32-edge.x,edge.y)}else{edge};
+                    let painted=pivot+(corner+texel*scale-pivot).rotate(Vec2::from_angle(angle));
+                    let check=|pos:Vec2,dir:Vec2|{
+                        let err=painted.distance(pos-Vec2::Y*GRIP_HEIGHT);
+                        assert!(err<0.001,"{kind:?} {part:?} {deg} {err} {edge:?}");
+                        assert!(dir.normalize().distance(d)<0.00001);
+                    };
+                    let beam=b.laser(0,Some(p)).unwrap();
+                    assert!(beam.start.distance(painted)<0.001);
+                    let pos=p.pos;
+                    let mut emitted=0;
+                    match kind{
+                        WeaponKind::Shotgun=>{p.launch_shell(map,1,d,None,|pellet|{check(pellet.origin,pellet.direction);emitted+=1;});}
+                        WeaponKind::Crossbow=>p.launch_bolts(map,d,|bolt|{check(bolt.pos,bolt.vel);emitted+=1;}),
+                        _=>p.launch_magazine(1,|pellet,flash|{
+                            check(pellet.origin+pellet.visible_after*pellet.direction,pellet.direction);
+                            if let Some(s)=flash{assert!(s.muzzle.distance(painted)<0.001);assert_eq!(s.intensity==0.,part==Some(Suppressor));}
+                            emitted+=1;
+                        },d),
+                    }
+                    p.pos = pos;
+                    assert!(emitted > 0);
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 3045);
 }

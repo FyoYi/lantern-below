@@ -1,0 +1,37 @@
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\battle-parity-20261227)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 30.89s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/039381802c817db4\out\lantern_below-039381802c817db4
+.exe)
+
+running 29 tests
+test game::parity_burning_interrupts_ads ... ok
+test audio::survival_water_mix ... ok
+test grenade::tests::parity_fire_flat_deep_and_door ... ok
+test game::parity_tests::laser_range_walls_allies_and_stow ... ok
+test client_app::parity_scope_leaves_screen_and_recenters ... ok
+test net::protocol::parity_tests::server_authoritative_map_requires_consistent_runs_and_spawns ... ok
+test editor::combat::parity_burn_opens_wood_and_leaves_scorch ... ok
+test net::protocol::parity_tests::unified_play_v6_pointer_and_throw_flags_are_independent ... ok
+test net::protocol::parity_tests::server_authoritative_wire_preserves_every_attachment_combination ... ok
+test online::parity_tests::server_authoritative_balance_burst_spacing ... ok
+test grenade::tests::parity_wood_grows_reopens_and_expires_in_waves ... ok
+test online::motion::tests::unified_play_coalesced_movement_does_not_replay_acked_translation ... ok
+test online::parity_tests::server_authoritative_balance_prediction_boundaries ... ok
+test online::parity_tests::server_authoritative_fire_prediction_100ms_loss_and_reordering ... ok
+test online::parity_tests::server_authoritative_prediction_bounds_stalls_and_retires_only_rejected_prefix ... ok
+test online::parity_tests::unified_play_lethal_feedback_only_replaces_the_final_hit ... ok
+test online::parity_tests::unified_play_prediction_tracks_server_time_across_render_stalls ... ok
+test online::parity_tests::server_authoritative_offline_cadence_and_empty_magazine ... ok
+test online::parity_tests::server_authoritative_prediction_tracks_real_fixed_step_under_stalls ... ok
+test online::parity_tests::server_authoritative_balance_room_prediction ... ok
+test editor::combat::survival::tests::survival_water ... ok
+test online::parity_tests::unified_play_reconciled_pointer_survives_lift_zoom_and_letterboxing ... ok
+test game::parity_tests::inventory_audio_and_damage ... ok
+test editor::combat::tests::server_authoritative_frost_crate_lifecycle ... ok
+test editor::combat::tests::loot_deathmatch_full_lifecycle ... ok
+test weapon_art::parity_raster_vs_launch ... ok
+test game::play_trace::unified_play_original_solo_trace ... ok
+test editor::combat::survival::tests::survival_sills ... ok
+test editor::combat::tests::ruins_human_rounds ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 396 filtered out; finished in 8.19s

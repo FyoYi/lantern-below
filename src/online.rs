@@ -212,8 +212,10 @@ fn build_fire_zones_from_patches(zones: &[crate::net::protocol::NetZone]) -> Vec
             pos: vec2(z.x, z.y),
             radius: z.radius.max(7.0),
             delay: 0.0,
+            remaining: z.remaining,
             active: true,
-            seed: ((z.x as u32).wrapping_mul(31) ^ (z.y as u32).wrapping_mul(17)) as u8,
+            seed: ((z.x as u32 / 16).wrapping_mul(73856093)
+                ^ (z.y as u32 / 16).wrapping_mul(19349663)) as u8,
         });
     }
     vec![FireZone {
@@ -221,6 +223,7 @@ fn build_fire_zones_from_patches(zones: &[crate::net::protocol::NetZone]) -> Vec
         origin: vec2(zones[0].x, zones[0].y),
         elapsed: 1.0,
         remaining: max_rem,
+        next_spread: f32::INFINITY,
         patches,
     }]
 }
@@ -302,6 +305,7 @@ impl OnlineMatchState {
         let map = Map::Skirmish(setup);
         let mut game = Box::new(Game::with_tuning(map, tuning, targets, profiles.clone()));
         game.player_skin = local_skin;
+        game.player.skin = local_skin;
         game.phase = Phase::Fighting;
         if let Some(b) = game.battle.as_mut() {
             b.enable_server_authoritative();
@@ -384,27 +388,6 @@ impl OnlineMatchState {
     }
 
     fn shot_feedback(&mut self, w: WeaponKind) {
-        let aim = self.aim_dir;
-        let facing_left = aim.x < 0.0;
-        let origin =
-            self.game.player.render_grip_origin() + self.game.player_skin.grip_offset(facing_left);
-        let pose = self.game.player.weapon_pose(w);
-        if w.magazine_fed() || matches!(w, WeaponKind::Shotgun | WeaponKind::Crossbow) {
-            let shot_origin = ShotOrigin::for_weapon(
-                w,
-                origin,
-                pose,
-                facing_left,
-                self.game.player.height + GRIP_HEIGHT,
-            );
-            let shot_origin =
-                shot_origin.with_flash(self.game.player.gun_for(w).map_or(1., |s| s[Field::Flash]));
-            if w == WeaponKind::Crossbow {
-                self.game.carbine_effects.flash_only(&shot_origin);
-            } else {
-                self.game.carbine_effects.spawn_shot_visuals(shot_origin);
-            }
-        }
         if w == WeaponKind::Shotgun {
             self.game.player.shotgun.trigger_shot_visual();
             crate::client_app::shot_shake(&mut self.camera_shake, &self.game, w);
@@ -412,10 +395,22 @@ impl OnlineMatchState {
             self.game.player.crossbow.trigger_shot_visual();
             crate::client_app::shot_shake(&mut self.camera_shake, &self.game, w);
         } else if w.magazine_fed() {
-            self.game.player.carbine.trigger_shot_visual(aim);
+            self.game.player.carbine.trigger_shot_visual(self.aim_dir);
             crate::client_app::shot_shake(&mut self.camera_shake, &self.game, w);
         } else if matches!(w, WeaponKind::Dagger | WeaponKind::Saber) {
             self.game.player.dagger.advance(0.0, true);
+        }
+        if w.magazine_fed() || matches!(w, WeaponKind::Shotgun | WeaponKind::Crossbow) {
+            let shot_origin = self
+                .game
+                .player
+                .muzzle(w)
+                .with_flash(self.game.player.gun_for(w).map_or(1., |s| s[Field::Flash]));
+            if w == WeaponKind::Crossbow {
+                self.game.carbine_effects.flash_only(&shot_origin);
+            } else {
+                self.game.carbine_effects.spawn_shot_visuals(shot_origin);
+            }
         }
     }
 
@@ -671,12 +666,13 @@ impl OnlineMatchState {
                 let ty = i32::from(dtile.y);
                 if tx >= 0 && ty >= 0 && (tx as usize) < SIDE && (ty as usize) < SIDE {
                     let tile=ivec2(tx,ty);
+                    if dtile.hp==u16::MAX {b.scorched.insert(tile);continue;}
                     let pos=crate::editor::board::center(tile);
-                    if b.survival.is_some() && b.obstacle_hp(tile)>dtile.hp && self.local_pred_pos.distance(pos)<320. {
+                    if b.obstacle_hp(tile)>dtile.hp && self.local_pred_pos.distance(pos)<320. {
                         crate::game::burst(&mut self.game.sparks,pos,crate::game::SparkKind::Dust,if dtile.hp==0 {14}else{5});
                         audio.play_cue(SoundCue::BulletWallHit{pos},self.local_pred_pos,now_clock);
                     }
-                    if dtile.hp==0 && b.board.cell_kind(tile).destructible(){
+                    if dtile.hp==0 && b.board.damageable(tile){
                         b.board.set_cell(tile,CellKind::Floor);
                         b.board_version=b.board_version.wrapping_add(1);
                     }
@@ -723,6 +719,16 @@ impl OnlineMatchState {
                     radius: z.radius,
                     remaining: z.remaining,
                     max_duration: 14.0,
+                })
+                .collect();
+            b.visible_lasers = snap
+                .trails
+                .iter()
+                .filter(|t| t.lane == u16::MAX)
+                .map(|t| crate::laser::Beam {
+                    start: vec2(t.x0, t.y0),
+                    end: vec2(t.x1, t.y1),
+                    hit: t.terminal,
                 })
                 .collect();
             b.grenades.fires = build_fire_zones_from_patches(&snap.fire_zones);
@@ -825,9 +831,14 @@ impl OnlineMatchState {
             // Keep the selected replica until the server has processed that input.
             // Only the returned slot and phase decide acceptance.
             let selecting = self.predicted.selection > snap.ack_input_seq;
-            let prev=&self.game.player.inventory;
-            if prev.survival && lf.hp>0. && (prev.used_capacity()<snap.inventory.used_capacity() ||
-                prev.treatment.using.is_some() && snap.inventory.treatment.using.is_none() && prev.used_capacity()>snap.inventory.used_capacity()) {audio.item();}
+            let prev = &self.game.player.inventory;
+            if lf.hp > 0.
+                && prev.treatment.using.is_some()
+                && snap.inventory.treatment.using.is_none()
+                && prev.used_capacity() > snap.inventory.used_capacity()
+            {
+                audio.item();
+            }
             self.game.player.inventory = snap.inventory.clone();
             if !selecting {
                 let mut loadout = Loadout::empty();
@@ -932,7 +943,7 @@ impl OnlineMatchState {
                 NetEventKind::TileDestroyed { x, y } => {
                     if let Some(b) = self.game.battle.as_mut() {
                         let tile = ivec2(i32::from(x), i32::from(y));
-                        if b.survival.is_some() {
+                        {
                             audio.exercise(&b.board,listener,SoundEvent::new(None,crate::editor::board::center(tile),SoundKind::Crate),self.camera);
                         }
                         b.board.set_cell(tile, CellKind::Floor);
@@ -1021,7 +1032,11 @@ impl OnlineMatchState {
                             self.predicted.observe_unpredicted(w, now_clock);
                             self.predicted.last_feedback = Some(now_clock);
                             self.shot_feedback(w);
-                            play_local_shot(audio, w, listener, now_clock);
+                            if self.game.player.loadout.active_attachments().suppressed() {
+                                audio.suppressed_shot();
+                            } else {
+                                play_local_shot(audio, w, listener, now_clock);
+                            }
                         }
                     } else {
                         if snap.tick.saturating_sub(tick) > 6 { continue; }
@@ -1029,9 +1044,13 @@ impl OnlineMatchState {
                         if let Some(rf) = self.fighters.get(usize::from(slot)).and_then(|s| s.as_ref()) {
                             let aim = rf.aim;
                             let facing_left = aim.x < 0.0;
-                            let skin = self.game.battle.as_ref().map_or(HeroSkin::Default, |b| b.skin_of(usize::from(slot)));
-                            let origin = (rf.render_pos - Vec2::Y * (GRIP_HEIGHT + rf.last.lift)).round()
-                                + skin.grip_offset(facing_left);
+                            let skin = self
+                                .game
+                                .battle
+                                .as_ref()
+                                .map_or(HeroSkin::Default, |b| b.skin_of(usize::from(slot)));
+                            let anchor =
+                                (rf.render_pos - Vec2::Y * (GRIP_HEIGHT + rf.last.lift)).round();
                             if w.magazine_fed()
                                 || matches!(w, WeaponKind::Shotgun | WeaponKind::Crossbow)
                             {
@@ -1039,12 +1058,22 @@ impl OnlineMatchState {
                                     offset: vec2(rf.last.pose[0], rf.last.pose[1]),
                                     direction: vec2(rf.last.pose[2], rf.last.pose[3]),
                                 };
-                                let shot_origin = ShotOrigin::for_weapon(
+                                let kit = rf.last.held_attachments;
+                                let origin = crate::carbine::aligned_grip(
+                                    anchor,
+                                    skin,
+                                    facing_left,
+                                    w,
+                                    kit,
+                                    pose,
+                                );
+                                let shot_origin = ShotOrigin::fitted(
                                     w,
                                     origin,
                                     pose,
                                     facing_left,
                                     rf.last.lift + GRIP_HEIGHT,
+                                    kit,
                                 );
                                 let shot_origin = shot_origin.with_flash(
                                     self.game.player.gun_for(w).map_or(1., |s| s[Field::Flash]),
@@ -1073,7 +1102,10 @@ impl OnlineMatchState {
                         continue;
                     }
                     let event = cue.decode(weapon);
-                    if slot==ls && self.init.config.survival && matches!(event,WeaponCue::Action(SoundCue::SpearPickup)){continue;}
+                    if slot == ls && matches!(event, WeaponCue::Action(SoundCue::SpearPickup)) {
+                        audio.item();
+                        continue;
+                    }
                     if matches!(event, WeaponCue::Gun(CarbineSound::MagazineRelease))
                         && let Some(f) = self.fighters[slot as usize].as_ref()
                     {
@@ -3142,7 +3174,11 @@ impl OnlineController {
                 ) {
                     GunFeedback::Shot => {
                         ms.shot_feedback(w);
-                        play_local_shot(audio, w, ms.local_pred_pos, now);
+                        if ms.game.player.loadout.active_attachments().suppressed() {
+                            audio.suppressed_shot();
+                        } else {
+                            play_local_shot(audio, w, ms.local_pred_pos, now);
+                        }
                     }
                     GunFeedback::Dry => {
                         audio.play_cue(SoundCue::CarbineDryFire, ms.game.player.pos, now)
@@ -3196,7 +3232,16 @@ impl OnlineController {
                         &ms.tuning,
                         &ms.profiles,
                     );
-                    if i>=16 && b.survival.is_some(){b.slot_skins[i]=skin_from_u8(nf.guard_skin);bf.patrol.radio=nf.radio;bf.patrol.treating=nf.treating;bf.patrol.hp=nf.guard_hp;}bf.patrol.percent=nf.alert_percent; bf.patrol.alert=nf.alert; bf.diving=nf.diving; bf.oxygen=nf.oxygen;
+                    if i >= 16 && b.rules.battle().guards {
+                        b.slot_skins[i] = skin_from_u8(nf.guard_skin);
+                        bf.patrol.radio = nf.radio;
+                        bf.patrol.treating = nf.treating;
+                        bf.patrol.hp = nf.guard_hp;
+                    }
+                    bf.patrol.percent = nf.alert_percent;
+                    bf.patrol.alert = nf.alert;
+                    bf.diving = nf.diving;
+                    bf.oxygen = nf.oxygen;
                     bf.sync_remote_arm(&nf);
                     bf.remote_pose = Some(crate::weapon::HeldPose {
                         offset: vec2(nf.pose[0], nf.pose[1]),
@@ -3255,7 +3300,10 @@ impl OnlineController {
                 let aim_time = p.carbine.settings[Field::AimTime];
                 p.carbine.aim.advance(
                     dt,
-                    ads_down && !p.is_switching() && lf.flags & F_RELOADING == 0,
+                    ads_down
+                        && !p.burn.is_burning()
+                        && !p.is_switching()
+                        && lf.flags & F_RELOADING == 0,
                     airborne,
                     aim_time,
                 );
@@ -3264,7 +3312,10 @@ impl OnlineController {
                 p.crossbow.aim.set_movement(moving, run_down && !ads_down);
                 p.crossbow.aim.advance(
                     dt,
-                    ads_down && !p.is_switching() && lf.flags & F_RELOADING == 0,
+                    ads_down
+                        && !p.burn.is_burning()
+                        && !p.is_switching()
+                        && lf.flags & F_RELOADING == 0,
                     airborne,
                     p.crossbow.settings[Field::AimTime],
                 );
@@ -3274,7 +3325,10 @@ impl OnlineController {
                 let aim_time = p.shotgun.settings[Field::AimTime];
                 p.shotgun.aim.advance(
                     dt,
-                    ads_down && !p.is_switching() && lf.flags & F_RELOADING == 0,
+                    ads_down
+                        && !p.burn.is_burning()
+                        && !p.is_switching()
+                        && lf.flags & F_RELOADING == 0,
                     airborne,
                     aim_time,
                 );

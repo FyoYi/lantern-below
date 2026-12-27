@@ -54,6 +54,10 @@ name="review23"
 required-features=["review"]
 
 [[example]]
+name="parity"
+required-features=["review"]
+
+[[example]]
 name="review24"
 required-features=["review"]
 

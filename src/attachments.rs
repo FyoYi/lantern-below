@@ -181,6 +181,10 @@ impl WeaponAttachments {
         }
     }
 
+    pub fn suppressed(&self) -> bool {
+        self.get(AttachmentSlot::Muzzle) == Some(AttachmentKind::Suppressor)
+    }
+
     pub const fn get(&self, slot: AttachmentSlot) -> Option<AttachmentKind> {
         self.slots[slot.index()]
     }

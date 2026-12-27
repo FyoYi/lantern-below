@@ -127,6 +127,9 @@ fn chip(r: Rect, s: &str, c: Color, p: Vec2) {
     );
 }
 pub(super) fn seen(game: &Game, pos: Vec2) -> bool {
+    if game.dev_overlay.disable_player_fog {
+        return true;
+    }
     let b = game.battle.as_ref().unwrap();
     game.fog.as_ref().is_some_and(|fog| {
         if fog.fog_enabled() {

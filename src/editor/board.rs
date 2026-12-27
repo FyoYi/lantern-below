@@ -747,6 +747,23 @@ impl Board {
         (board, spawns)
     }
 
+    pub fn structure(&self, t: IVec2) -> bool {
+        b"HJdt".iter().any(|&m| self.material_is(t, m))
+    }
+
+    pub fn obstacle_max(&self, t: IVec2) -> u16 {
+        if self.structure(t) {
+            WOOD_HIGH_HP
+        } else {
+            self.cell_kind(t).max_hp()
+        }
+    }
+
+    pub fn damageable(&self, t: IVec2) -> bool {
+        self.cell_kind(t).destructible()
+            || (self.structure(t) && self.cell_kind(t) == CellKind::StoneHigh)
+    }
+
     pub fn material_is(&self, t: IVec2, m: u8) -> bool {
         (self.side() >= 255 || (self.side() == 193 && m == b'd'))
             && self.in_bounds(t)
@@ -844,10 +861,16 @@ impl Board {
         for y in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let t = ivec2(x, y);
-                if !self.broken_pane(t) && !self.vaultable_furniture(t) {
+                if self.glass(t) {
                     continue;
                 }
-                let axis = if self.vaultable_furniture(t) {
+                if !self.broken_pane(t)
+                    && !self.vaultable_furniture(t)
+                    && !matches!(self.cell_kind(t), CellKind::StoneLow | CellKind::WoodLow)
+                {
+                    continue;
+                }
+                let axis = if !self.broken_pane(t) {
                     let d=(pos-start).abs();
                     if d.x>d.y {Vec2::X}else{Vec2::Y}
                 } else if self.wall(t + IVec2::X) {
@@ -870,7 +893,17 @@ impl Board {
     pub fn body_blocked(&self, p: Vec2, radius: f32, height: f32) -> bool {
         let a = cell(p - radius);
         let b = cell(p + radius);
-        (a.y..=b.y).any(|y| (a.x..=b.x).any(|x| self.wall(ivec2(x, y)) && !(height > 0. && (self.broken_pane(ivec2(x, y)) || self.vaultable_furniture(ivec2(x,y))))))
+        (a.y..=b.y).any(|y| (a.x..=b.x).any(|x| {
+            let t=ivec2(x,y);
+            if !self.wall(t){return false;}
+            if self.glass(t) {return true;}
+            if self.material_is(t,b't'){
+                // Ground footprint of the native trunk, excluding the canopy.
+                let root=t.as_vec2()*TILE+vec2(16.,25.);
+                return (p-root).abs().cmple(vec2(8.,6.)+radius).all();
+            }
+            !(height>0. && (self.broken_pane(t)||self.vaultable_furniture(t)||matches!(self.cell_kind(t),CellKind::WoodLow|CellKind::StoneLow)))
+        }))
     }
 
     fn flight_cell(&self, p: IVec2) -> CellKind {
@@ -981,9 +1014,7 @@ impl Board {
         let mut pos = from;
         for d in [vec2(delta.x, 0.), vec2(0., delta.y)] {
             let p = pos + d;
-            let a = cell(p - RADIUS);
-            let b = cell(p + RADIUS);
-            if !(a.y..=b.y).any(|y| (a.x..=b.x).any(|x| self.wall(ivec2(x, y)))) {
+            if !self.blocked(p, RADIUS) {
                 pos = p;
             }
         }

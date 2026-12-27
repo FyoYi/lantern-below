@@ -1,0 +1,46 @@
+Compiling lantern-below v0.2.0 (C:\Users\Fyoyi\orca\workspaces\lantern-below\battle-parity-20261227)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 25.86s
+     Running unittests src\lib.rs (target\debug\build\lantern-below/039381802c817db4\out\lantern_below-039381802c817db4
+.exe)
+
+running 1 test
+[room XBYX] created by Host (127.0.0.1:61673)
+[room XBYX] Guest2 (127.0.0.1:61674) joined slot 1
+[room XBYX] match started (2 humans + 0 bots, seed=1756017721013141110)
+dedicated=None seed=1756017721013141110 point=6 seat=0 cover=IVec2(164, 125)
+[room XBYX] Watch (127.0.0.1:58779) joined slot 2
+before turn [(0, 5264.0, 4016.0, 128), (1, 5136.0, 4016.0, 0), (16, 1369.497, 400.0, 0), (17, 1302.3984, 400.0, 0)]
+v24 late spectator + follow, reveal tick 142, hidden again after 120 ticks
+shore tick=262 xy=(5266.2, 4016) shallow=false deep=false
+shore tick=278 xy=(5301.4033, 4016) shallow=false deep=false
+shore tick=294 xy=(5336.6064, 4016) shallow=false deep=false
+shore tick=310 xy=(5371.8096, 4016) shallow=false deep=false
+shore tick=326 xy=(5407.0127, 4016) shallow=false deep=false
+shore tick=342 xy=(5442.216, 4016) shallow=false deep=false
+shore tick=358 xy=(5477.419, 4016) shallow=false deep=false
+shore tick=374 xy=(5508.661, 4016) shallow=true deep=false
+shore tick=390 xy=(5522.7393, 4016) shallow=true deep=false
+shore tick=406 xy=(5536.8174, 4016) shallow=true deep=false
+shore tick=422 xy=(5550.8955, 4016) shallow=true deep=false
+shore tick=438 xy=(5564.9736, 4016) shallow=true deep=false
+shore tick=454 xy=(5579.052, 4016) shallow=true deep=false
+shore tick=470 xy=(5593.13, 4016) shallow=true deep=false
+shore tick=486 xy=(5607.208, 4016) shallow=true deep=false
+shore tick=502 xy=(5621.286, 4016) shallow=true deep=false
+shore tick=518 xy=(5635.3643, 4016) shallow=true deep=false
+shore tick=534 xy=(5649.4424, 4016) shallow=true deep=false
+shore tick=550 xy=(5663.5205, 4016) shallow=true deep=false
+
+thread 'net::lan::browser::tests::grass_loopback' (19152) panicked at src\net\lan.rs:429:17:
+LAN timeout
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test net::lan::browser::tests::grass_loopback ... FAILED
+
+failures:
+
+failures:
+    net::lan::browser::tests::grass_loopback
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 425 filtered out; finished in 9.50s
+
+error: test failed, to rerun pass `--lib`

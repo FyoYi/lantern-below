@@ -5,7 +5,7 @@ use crate::weapon::Attack;
 /// Persistent per-seat state. The fighter owns equipment, ammo and inventory between
 /// ticks so that pickups, death and inventory commands always see the latest values.
 pub(super) struct HumanSeat {
-    player: Player,
+    pub(super) player: Player,
     pointer: Option<Vec2>,
     pub(super) rounds: Vec<crate::game::Pellet>,
     pub(super) blocked: Option<IVec2>,
@@ -41,6 +41,7 @@ impl HumanSeat {
                 *p.profiles.melee_mut(kind) = *profile;
             }
         }
+        p.burn = f.burn;
         p.weapon = weapon;
         p.pos = f.pos;
         // Never replace the landing fallback with the top of low cover.
@@ -315,7 +316,7 @@ impl Battle {
                 self.shatter(t, self.time);
             }
             for (tile, units) in volley.wood_hits {
-                self.damage_obstacle(tile, units);
+                self.projectile_damage(tile, units);
             }
             if let Some(pos) = volley.wall_hit {
                 self.world_cues.push(SoundCue::BulletWallHit { pos });
@@ -333,7 +334,7 @@ impl Battle {
                 self.world_cues.push(SoundCue::BoltImpact { pos });
             }
             for (tile, units) in volley.wood_hits {
-                self.damage_obstacle(tile, units);
+                self.projectile_damage(tile, units);
             }
             for pos in volley.wall_hits {
                 self.world_cues.push(SoundCue::BoltImpact { pos });
