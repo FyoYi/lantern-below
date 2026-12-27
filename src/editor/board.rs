@@ -1003,6 +1003,77 @@ impl Board {
             _ => false,
         }
     }
+    /// True when the circle at `pos` is currently overlapping at least one low jumpable obstacle
+    /// and is NOT blocked by any high obstacle or solid tree root.
+    pub fn on_low_jumpable(&self, pos: Vec2, radius: f32) -> bool {
+        let a = cell(pos - radius);
+        let b = cell(pos + radius);
+        let mut hit_low = false;
+        for y in a.y..=b.y {
+            for x in a.x..=b.x {
+                let t = ivec2(x, y);
+                if !self.wall(t) {
+                    continue;
+                }
+                if self.is_low_jumpable(t) {
+                    hit_low = true;
+                } else if self.is_tree(t) {
+                    if Self::circle_hits_rect(pos, radius, Self::tree_root_rect(t)) {
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
+            }
+        }
+        hit_low
+    }
+
+    /// Computes a smooth continuous direction to step/glide off a low obstacle instead of
+    /// teleporting or bouncing the player backward. Prefers continuing along `air_vel` if the
+    /// far side is clear; otherwise picks the shortest open edge exit.
+    pub fn low_obstacle_glide_dir(&self, pos: Vec2, air_vel: Vec2, radius: f32) -> Option<Vec2> {
+        if air_vel.length_squared() > 4.0 {
+            let dir = air_vel.normalize();
+            for step in 1..=14 {
+                let probe = pos + dir * (step as f32 * 4.0);
+                if self.body_blocked(probe, radius, 1.0) {
+                    break;
+                }
+                if !self.blocked(probe, radius) {
+                    return Some(dir);
+                }
+            }
+        }
+        // Fallback: shortest open edge exit across 8 directions (no sudden teleport bounce).
+        let mut best: Option<(f32, Vec2)> = None;
+        for dir in [
+            Vec2::X,
+            Vec2::NEG_X,
+            Vec2::Y,
+            Vec2::NEG_Y,
+            vec2(1., 1.).normalize(),
+            vec2(-1., 1.).normalize(),
+            vec2(1., -1.).normalize(),
+            vec2(-1., -1.).normalize(),
+        ] {
+            for step in 1..=12 {
+                let d = step as f32 * 4.0;
+                let probe = pos + dir * d;
+                if self.body_blocked(probe, radius, 1.0) {
+                    break;
+                }
+                if !self.blocked(probe, radius) {
+                    if best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, dir));
+                    }
+                    break;
+                }
+            }
+        }
+        best.map(|(_, dir)| dir)
+    }
+
     pub fn sill_landing(&self, pos: Vec2, start: Vec2, radius: f32) -> Option<Vec2> {
         let lo = cell(pos - radius);
         let hi = cell(pos + radius);

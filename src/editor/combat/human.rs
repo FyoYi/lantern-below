@@ -12,6 +12,10 @@ pub(super) struct HumanSeat {
 }
 
 impl HumanSeat {
+    pub(super) fn interrupt_ads(&mut self) {
+        self.player.interrupt_ads();
+    }
+
     pub(super) fn new(tuning: Tuning, profiles: WeaponProfiles) -> Self {
         Self {
             player: Player::new(Map::Combat, tuning, profiles),

@@ -832,6 +832,17 @@ impl Fighter {
             || self.arm.is_reloading()
     }
 
+    pub fn interrupt_ads(&mut self) {
+        if let Some(cb) = &mut self.crossbow {
+            cb.aim.interrupt();
+        }
+        match &mut self.arm {
+            Arm::Magazine(g) => g.aim.interrupt(),
+            Arm::Shells(g) => g.aim.interrupt(),
+            Arm::Blade { .. } => {}
+        }
+    }
+
     pub fn aim_pose_val(&self) -> f32 {
         if let Some(cb) = &self.crossbow {
             return cb.aim.pose_progress();
@@ -1212,6 +1223,7 @@ pub struct Battle {
     pub world_cues: Vec<SoundCue>,
     pub sound_events: Vec<SoundEvent>,
     pub impacts: Vec<(usize, usize, u32)>,
+    pub fire_hurt_slots: [bool; MAX_SLOTS],
     pub human_respawned: Option<(Vec2, Vec2, WeaponKind)>,
     pub time: f32,
     observed_slot: usize,
@@ -1573,6 +1585,7 @@ impl Battle {
             world_cues: Vec::new(),
             sound_events: Vec::new(),
             impacts: Vec::new(),
+            fire_hurt_slots: [false; MAX_SLOTS],
             human_respawned: None,
             time: 0.,
             observed_slot: 0,
@@ -4879,6 +4892,7 @@ impl Battle {
             f.camera_offset = initial_camera_offset(f.pos, world_size);
         }
         self.cues.clear();
+        self.fire_hurt_slots = [false; MAX_SLOTS];
         if dt <= 0. || self.is_finished() {
             return;
         }
@@ -6998,6 +7012,13 @@ impl Battle {
                 );
                 if dealt > 0 {
                     self.impacts.push((credited, target, dealt));
+                    self.fire_hurt_slots[target] = true;
+                    if let Some(f) = self.fighters[target].as_mut() {
+                        f.interrupt_ads();
+                    }
+                    if let Some(seat) = self.seats[target].as_mut() {
+                        seat.interrupt_ads();
+                    }
                     self.last_damage = self.time;
                 }
             }

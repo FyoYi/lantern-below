@@ -1050,18 +1050,34 @@ pub struct Aim {
     pressure: f32,
     hold: f32,
     decay: f32,
+    flinch: f32,
 }
 
 impl Aim {
+    /// Immediately snaps ADS/scoping shut (e.g. on taking fire/burn damage)
+    /// and briefly suppresses re-raising for 0.22s so the interruption is unmistakable.
+    pub fn interrupt(&mut self) {
+        self.shoulder = 0.0;
+        self.requested = false;
+        self.flinch = 0.22;
+    }
+
     pub fn advance(&mut self, dt: f32, request: bool, airborne: bool, aim_time: f32) {
         let decay = (dt - self.hold).max(0.0);
         self.hold = (self.hold - dt).max(0.0);
         self.pressure = (self.pressure - decay * self.decay).max(0.0);
+        self.flinch = (self.flinch - dt).max(0.0);
         self.airborne = airborne;
-        self.requested = request;
-        if !airborne || !request {
+        let effective_request = request && self.flinch <= 0.0;
+        self.requested = effective_request;
+        if self.flinch > 0.0 {
+            self.shoulder = 0.0;
+            return;
+        }
+        if !airborne || !effective_request {
             let step = dt / aim_time;
-            self.shoulder = (self.shoulder + if request { step } else { -step }).clamp(0.0, 1.0);
+            self.shoulder =
+                (self.shoulder + if effective_request { step } else { -step }).clamp(0.0, 1.0);
         }
     }
 

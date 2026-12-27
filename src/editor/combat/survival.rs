@@ -946,7 +946,7 @@ mod tests {
                 p.pos = at - dir * TILE;
                 p.remember_floor(map);
                 for tick in 0..44 {
-                    p.step_vertical(map, tick == 0, SIM_STEP);
+                    p.step_vertical(map, tick == 0, dir * 66., SIM_STEP);
                     p.move_intent(map, dir * 66., SIM_STEP);
                     p.remember_floor(map);
                 }

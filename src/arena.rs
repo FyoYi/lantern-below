@@ -208,6 +208,40 @@ impl Map {
         matches!(self, Self::Skirmish(s) if s.board.deep(pos))
     }
 
+    pub fn on_low_jumpable(self, pos: Vec2, radius: f32) -> bool {
+        if let Self::Skirmish(s) = self {
+            return s.board.on_low_jumpable(pos, radius);
+        }
+        self.blocked(pos, radius, 0.0) && !self.blocked(pos, radius, 10.0)
+    }
+
+    pub fn low_obstacle_glide_dir(self, pos: Vec2, air_vel: Vec2, radius: f32) -> Option<Vec2> {
+        if let Self::Skirmish(s) = self {
+            return s.board.low_obstacle_glide_dir(pos, air_vel, radius);
+        }
+        if air_vel.length_squared() > 4.0 {
+            let dir = air_vel.normalize();
+            for step in 1..=10 {
+                let probe = pos + dir * (step as f32 * 4.0);
+                if self.blocked(probe, radius, 10.0) {
+                    break;
+                }
+                if !self.blocked(probe, radius, 0.0) {
+                    return Some(dir);
+                }
+            }
+        }
+        for dir in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+            for step in 1..=10 {
+                let probe = pos + dir * (step as f32 * 4.0);
+                if !self.blocked(probe, radius, 0.0) {
+                    return Some(dir);
+                }
+            }
+        }
+        None
+    }
+
     pub fn blocked(self, pos: Vec2, radius: f32, height: f32) -> bool {
         if let Self::Skirmish(s) = self {
             return s.board.body_blocked(pos, radius, height);

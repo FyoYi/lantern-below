@@ -199,6 +199,8 @@ pub struct Player {
     pub shotgun: Shotgun,
     pub crossbow: Crossbow,
     pub(crate) vertical_speed: f32,
+    pub(crate) air_velocity: Vec2,
+    pub(crate) vault_glide: f32,
     pub animation: HeroAnimation,
     pub(crate) last_clear_pos: Vec2,
     last_hurt_time: f32,
@@ -218,53 +220,112 @@ pub struct Player {
 }
 
 impl Player {
+    pub fn interrupt_ads(&mut self) {
+        self.carbine.aim.interrupt();
+        self.shotgun.aim.interrupt();
+        self.crossbow.aim.interrupt();
+    }
+
     /// Pure locomotion shared by the authority and local input replay. Only the
     /// authoritative caller consumes the returned edges as gameplay events.
-    pub(crate) fn step_vertical(&mut self, map: Map, jump: bool, dt: f32) -> (bool, bool) {
-        if matches!(&map,Map::Skirmish(s) if s.board.deep(self.pos)) {
-            self.height=0.;
-            self.vertical_speed=0.;
-            return (false,false);
+    pub(crate) fn step_vertical(
+        &mut self,
+        map: Map,
+        jump: bool,
+        takeoff_vel: Vec2,
+        dt: f32,
+    ) -> (bool, bool) {
+        if matches!(&map, Map::Skirmish(s) if s.board.deep(self.pos)) {
+            self.height = 0.;
+            self.vertical_speed = 0.;
+            self.air_velocity = Vec2::ZERO;
+            self.vault_glide = 0.;
+            return (false, false);
         }
-        let was_airborne = self.height > 0.;
+        let was_airborne = self.height > 0. || self.vault_glide > 0.;
         let jumped = jump && !was_airborne;
         let bal = crate::balance::combat_balance();
         if jumped {
             self.vertical_speed = bal.jump_speed;
+            self.air_velocity = takeoff_vel;
+            self.vault_glide = 0.;
+        }
+        let vault_h = if matches!(map, Map::Skirmish(_)) { 1.5 } else { 7.5 };
+        if self.vault_glide > 0. {
+            self.vault_glide = (self.vault_glide - dt).max(0.);
+            if !map.blocked(self.pos, PLAYER_RADIUS, 0.) {
+                self.height = 0.;
+                self.vertical_speed = 0.;
+                self.vault_glide = 0.;
+                self.air_velocity = Vec2::ZERO;
+                return (false, true);
+            }
+            if self.vault_glide <= 0. {
+                self.height = 0.;
+                self.vertical_speed = 0.;
+                self.air_velocity = Vec2::ZERO;
+                self.pos = if let Map::Skirmish(s) = &map {
+                    s.board
+                        .sill_landing(self.pos, self.last_clear_pos, PLAYER_RADIUS)
+                        .unwrap_or(self.last_clear_pos)
+                } else {
+                    self.last_clear_pos
+                };
+                return (false, true);
+            }
+            // If a high wall blocks our current glide direction, smoothly redirect to nearest open edge.
+            let ahead = self.pos + self.air_velocity.normalize_or_zero() * 3.0;
+            if map.blocked(ahead, PLAYER_RADIUS, vault_h)
+                && let Some(alt) = map.low_obstacle_glide_dir(self.pos, Vec2::ZERO, PLAYER_RADIUS)
+            {
+                self.air_velocity = alt * self.air_velocity.length().max(92.0);
+            }
+            self.height = vault_h;
+            self.vertical_speed = 0.;
+            return (false, false);
         }
         if was_airborne || self.vertical_speed > 0. {
             self.height = (self.height + self.vertical_speed * dt).max(0.);
             self.vertical_speed -= bal.gravity * dt;
         }
         if map.blocked(self.pos, PLAYER_RADIUS, self.height) {
-            // Finish a short walking jump only if the centre crossed the sill.
-            // Keep the tangential coordinate and require a clear landing on the far side.
-            self.pos = if let Map::Skirmish(s) = &map
-                && was_airborne
-                && self.height == 0.
+            if was_airborne
+                && self.air_velocity.length_squared() > 4.0
+                && map.on_low_jumpable(self.pos, PLAYER_RADIUS)
+                && let Some(dir) =
+                    map.low_obstacle_glide_dir(self.pos, self.air_velocity, PLAYER_RADIUS)
             {
-                s.board
-                    .sill_landing(self.pos, self.last_clear_pos, PLAYER_RADIUS)
-                    .unwrap_or(self.last_clear_pos)
-            } else {
-                self.last_clear_pos
-            };
+                let glide_speed = self.air_velocity.length().max(92.0);
+                self.air_velocity = dir * glide_speed;
+                self.height = vault_h;
+                self.vertical_speed = 0.;
+                self.vault_glide = 0.45;
+                return (false, false);
+            }
+            self.pos = self.last_clear_pos;
         }
-        let landed = was_airborne && self.height == 0.;
-        if landed {
+        let landed = was_airborne && self.height == 0. && self.vault_glide <= 0.;
+        if landed || (!was_airborne && !jumped) {
             self.vertical_speed = 0.;
+            self.air_velocity = Vec2::ZERO;
         }
         (jumped, landed)
     }
 
     pub(crate) fn move_intent(&mut self, map: Map, velocity: Vec2, dt: f32) -> Vec2 {
         let before = self.pos;
-        let velocity = if matches!(&map,Map::Skirmish(s) if s.board.deep(before)) {
-            velocity / 3.
-        } else if matches!(&map,Map::Skirmish(s) if s.board.water(before)) {
-            velocity * 0.8
+        let airborne = self.height > 0. || self.vault_glide > 0.;
+        let desired = if airborne {
+            self.air_velocity
         } else {
             velocity
+        };
+        let velocity = if matches!(&map, Map::Skirmish(s) if s.board.deep(before)) {
+            desired / 3.
+        } else if !airborne && matches!(&map, Map::Skirmish(s) if s.board.water(before)) {
+            desired * 0.8
+        } else {
+            desired
         };
         self.pos = map.move_body(before, velocity * dt, PLAYER_RADIUS, self.height);
         self.pos - before
@@ -326,6 +387,8 @@ impl Player {
             shotgun: Shotgun::new(tuning.shotgun, (map == Map::Combat).then_some(24), None),
             crossbow: Crossbow::new(tuning.crossbow, (map == Map::Combat).then_some(20), None),
             vertical_speed: 0.0,
+            air_velocity: Vec2::ZERO,
+            vault_glide: 0.0,
             animation: HeroAnimation::default(),
             last_clear_pos: entry,
             last_hurt_time: -100.0,
@@ -1869,9 +1932,22 @@ impl Game {
         let map = self.live_map();
         let c = self.clock.input;
         let p = &mut self.player;
-        let old = (p.pos, p.height, p.vertical_speed, p.aim, p.facing_left);
-        p.step_vertical(map, c.jump, dt);
+        let old = (
+            p.pos,
+            p.height,
+            p.vertical_speed,
+            p.air_velocity,
+            p.vault_glide,
+            p.aim,
+            p.facing_left,
+        );
         let (speed, running) = p.movement_speed(c.run, c.movement);
+        let water_scale = if matches!(&map, Map::Skirmish(s) if s.board.water(p.pos)) {
+            0.8
+        } else {
+            1.0
+        };
+        p.step_vertical(map, c.jump, c.movement * speed * water_scale, dt);
         p.move_intent(map, c.movement * speed, dt);
         let scale = if running && p.spear.is_braced() {
             p.profiles.spear.value(MeleeField::Turn) / 100.
@@ -1881,7 +1957,15 @@ impl Game {
         p.aim_input(c, dt, scale);
         let result = draw(self);
         let p = &mut self.player;
-        (p.pos, p.height, p.vertical_speed, p.aim, p.facing_left) = old;
+        (
+            p.pos,
+            p.height,
+            p.vertical_speed,
+            p.air_velocity,
+            p.vault_glide,
+            p.aim,
+            p.facing_left,
+        ) = old;
         result
     }
 
@@ -2334,6 +2418,9 @@ impl Game {
                 self.dagger_location = ThrowLocation::Carried;
                 self.player.grenade_hand.reset();
             }
+            if human_slot.is_some_and(|i| b.fire_hurt_slots[i]) {
+                self.player.interrupt_ads();
+            }
             if hurt_player {
                 if let Some(pos) = hit_from {
                     self.last_hit_from = Some((pos, self.time));
@@ -2689,16 +2776,17 @@ impl Game {
                 let in_fire = self.player.height <= 8.0
                     && self.grenades.point_in_fire(self.player.pos, PLAYER_RADIUS).is_some();
                 let (punits, _) = self.player.burn.step_fire_damage(dt, in_fire, None);
-                if punits > 0
-                    && damage_points(
+                if punits > 0 {
+                    self.player.interrupt_ads();
+                    if damage_points(
                         &mut self.player,
                         &mut self.sparks,
                         self.time,
                         punits as f32 / f32::from(crate::weapon::HEALTH_UNITS_PER_POINT),
                         false,
-                    )
-                {
-                    self.sounds.push(SoundCue::PlayerHurt);
+                    ) {
+                        self.sounds.push(SoundCue::PlayerHurt);
+                    }
                 }
             }
 
@@ -2867,7 +2955,14 @@ impl Game {
         }
         player.invulnerable = (player.invulnerable - dt).max(0.0);
 
-        let (jumped, landed) = player.step_vertical(map, controls.jump, dt);
+        let (pre_speed, _) = player.movement_speed(controls.run, controls.movement);
+        let takeoff_water = if matches!(&map, Map::Skirmish(s) if s.board.water(player.pos)) {
+            0.8
+        } else {
+            1.0
+        };
+        let (jumped, landed) =
+            player.step_vertical(map, controls.jump, controls.movement * pre_speed * takeoff_water, dt);
         if jumped {
             sounds.push(SoundCue::Jump);
         }
@@ -2901,12 +2996,14 @@ impl Game {
         let (speed, running) = player.movement_speed(controls.run, controls.movement);
         let step = player.move_intent(map, controls.movement * speed, dt);
         let mut controls = controls;
-        let deep = matches!(&map,Map::Skirmish(s) if s.board.deep(player.pos));
+        let deep = matches!(&map, Map::Skirmish(s) if s.board.deep(player.pos));
         player.diving = deep && controls.dive;
-        player.oxygen = (player.oxygen + if player.diving { -dt / 12. } else { dt / 5. }).clamp(0.,1.);
+        player.oxygen = (player.oxygen + if player.diving { -dt / 12. } else { dt / 5. }).clamp(0., 1.);
         if deep {
-            player.height=0.;
-            player.vertical_speed=0.;
+            player.height = 0.;
+            player.vertical_speed = 0.;
+            player.air_velocity = Vec2::ZERO;
+            player.vault_glide = 0.;
         }
         if player.diving || (deep && !player.weapon.is_some_and(crate::grenade::is_sidearm_weapon)) {
             controls.attack = false;
@@ -7804,4 +7901,198 @@ fn sight_projection_matrix() {
     }
     println!("{count} rays, worst={worst}");
     assert!(worst<0.003);
+}
+
+#[cfg(test)]
+#[test]
+fn wood_fire_gradual_spread_fire_ads_interrupt_and_jump_inertia_vault() {
+    use crate::editor::{
+        Level, MatchConfig, MatchRules, Role, Setup, Slot,
+        board::{Board, CellKind, MAX_SLOTS, TILE, center},
+        delta,
+    };
+    use crate::grenade::{GrenadeKind, GrenadeWorld};
+    use crate::profile::Profile;
+
+    // 1. Wood-floor fire: initial burst stays at normal radius, then slowly spreads up to 2x across wood planks.
+    let valley = delta::map();
+    let wood_tile = valley
+        .homes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % 5 != 3)
+        .find_map(|(_, &(x, y, w, h))| {
+            let c = ivec2(x + w / 2, y + h / 2);
+            (valley.board.cell_kind(c) == CellKind::Floor
+                && valley.board.is_wood_floor(center(c)))
+            .then_some(c)
+        })
+        .expect("wood floor room");
+    let origin = center(wood_tile);
+    let mut slots = [Slot::empty(ivec2(10, 10)); MAX_SLOTS];
+    slots[0].role = Role::Human;
+    slots[1] = Slot::empty(ivec2(20, 20));
+    slots[1].role = Role::Bot(Level::Easy);
+    let setup = Setup {
+        seed: 1,
+        board: valley.board,
+        slots,
+        fog_of_war: false,
+        config: MatchConfig::default(),
+        rules: MatchRules::legacy(&slots, MatchConfig::default()),
+    };
+    let map = Map::Skirmish(setup);
+    let base_r = crate::balance::combat_balance().fire_spread_radius;
+    let mut gw = GrenadeWorld::default();
+    gw.detonate_immediate(GrenadeKind::Incendiary, origin, Some(0), map);
+    // Right after initial burst (0.45s), only normal-radius patches are active.
+    for _ in 0..9 {
+        gw.step(map, 0.05);
+    }
+    let early_max = gw.fires[0]
+        .active_patch_positions()
+        .map(|p| p.distance(origin))
+        .fold(0.0f32, f32::max);
+    assert!(
+        early_max <= base_r + 12.0,
+        "initial burst should match normal radius {base_r}, got {early_max}"
+    );
+    // After creeping across wood planks (2.6s more), fire expands noticeably past base_r.
+    for _ in 0..52 {
+        gw.step(map, 0.05);
+    }
+    let late_max = gw.fires[0]
+        .active_patch_positions()
+        .map(|p| p.distance(origin))
+        .fold(0.0f32, f32::max);
+    assert!(
+        late_max > early_max + 12.0 && late_max > base_r * 1.15,
+        "wood floor fire should slowly creep wider: early={early_max}, late={late_max}"
+    );
+
+    // 2. Taking fire damage interrupts ADS even while still holding right-click.
+    let mut board = Board::blank();
+    let mut s2 = [Slot::empty(ivec2(3, 5)); MAX_SLOTS];
+    s2[0] = Slot {
+        role: Role::Human,
+        weapon: WeaponKind::Carbine,
+        tile: ivec2(5, 5),
+        armor: crate::armor::ArmorLevel::None,
+    };
+    s2[1] = Slot {
+        role: Role::Bot(Level::Easy),
+        weapon: WeaponKind::Carbine,
+        tile: ivec2(16, 16),
+        armor: crate::armor::ArmorLevel::None,
+    };
+    board.set_cell(ivec2(8, 5), CellKind::StoneLow);
+    let setup2 = Setup {
+        seed: 7,
+        board,
+        slots: s2,
+        fog_of_war: false,
+        config: MatchConfig::default(),
+        rules: MatchRules::legacy(&s2, MatchConfig::default()),
+    };
+    let p = Profile::factory();
+    let mut g = Game::with_tuning(Map::Skirmish(setup2), p.tuning, p.targets, p.weapons);
+    g.player.equip(WeaponKind::Carbine);
+    let dt = 1.0 / 60.0;
+    let ads_ctrl = Controls {
+        charge: true,
+        ..Controls::default()
+    };
+    // Scope fully in.
+    for _ in 0..40 {
+        g.update(dt, ads_ctrl);
+    }
+    assert!(g.player.carbine.aim.ready(), "player should be fully scoped before fire");
+    // Detonate incendiary right under the player and advance until a fire damage tick hits.
+    let me = g.player.pos;
+    let mv = g.battle.as_ref().unwrap().map_view();
+    g.battle
+        .as_mut()
+        .unwrap()
+        .grenades
+        .detonate_immediate(GrenadeKind::Incendiary, me, Some(1), mv);
+    let mut interrupted = false;
+    for _ in 0..35 {
+        g.update(dt, ads_ctrl);
+        if !g.player.carbine.aim.ready() && g.player.carbine.aim.pose_progress() == 0.0 {
+            interrupted = true;
+            break;
+        }
+    }
+    assert!(interrupted, "fire damage tick must interrupt ADS even while holding RMB");
+
+    // 3a. Jump inertia: takeoff moving +X, then holding -X + +Y mid-air cannot change direction.
+    g.battle.as_mut().unwrap().grenades.fires.clear();
+    g.player.pos = center(ivec2(4, 10));
+    g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().pos = g.player.pos;
+    g.player.remember_floor(g.live_map());
+    let start_y = g.player.pos.y;
+    g.update(
+        dt,
+        Controls {
+            movement: Vec2::X,
+            jump: true,
+            ..Controls::default()
+        },
+    );
+    assert!(g.player.height > 0.0);
+    let mut prev_x = g.player.pos.x;
+    for _ in 0..35 {
+        if g.player.height <= 0.0 {
+            break;
+        }
+        g.update(
+            dt,
+            Controls {
+                movement: vec2(-1.0, 1.0).normalize(),
+                ..Controls::default()
+            },
+        );
+        assert!(g.player.pos.x >= prev_x - 0.001, "must keep +X inertia mid-air");
+        assert!((g.player.pos.y - start_y).abs() < 0.01, "must not steer Y mid-air");
+        prev_x = g.player.pos.x;
+    }
+
+    // 3b. Smooth low-obstacle vault: jumping slightly short onto StoneLow glides smoothly over with ZERO backward bounce.
+    let crate_tile = ivec2(8, 5);
+    let crate_left = crate_tile.x as f32 * TILE;
+    let crate_right = crate_left + TILE;
+    g.player.pos = vec2(crate_left - 18.0, center(crate_tile).y);
+    g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().pos = g.player.pos;
+    g.player.height = 0.0;
+    g.player.vertical_speed = 0.0;
+    g.player.vault_glide = 0.0;
+    g.player.air_velocity = Vec2::ZERO;
+    g.player.remember_floor(g.live_map());
+    g.update(
+        dt,
+        Controls {
+            movement: Vec2::X,
+            jump: true,
+            ..Controls::default()
+        },
+    );
+    let mut max_x = g.player.pos.x;
+    for _ in 0..80 {
+        g.update(dt, Controls::default());
+        assert!(
+            g.player.pos.x >= max_x - 0.01,
+            "vaulting over low obstacle must never bounce backward (pos={}, max={max_x})",
+            g.player.pos.x
+        );
+        max_x = max_x.max(g.player.pos.x);
+        if g.player.height == 0.0 && g.player.vault_glide == 0.0 {
+            break;
+        }
+    }
+    assert!(
+        g.player.pos.x > crate_right,
+        "player should smoothly finish vault on far side of StoneLow (pos={}, right={crate_right})",
+        g.player.pos.x
+    );
+    assert!(!g.live_map().blocked(g.player.pos, PLAYER_RADIUS, 0.0));
 }

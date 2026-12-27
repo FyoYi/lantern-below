@@ -826,6 +826,9 @@ impl OnlineMatchState {
         if let Some(lf) = self.fighters[ls_idx].as_ref().map(|f| f.last) {
             if lf.hp < self.local_prev_hp - 0.05 && lf.hp > 0.0 {
                 self.local_hurt_flash = 0.16;
+                if lf.flags & F_BURNING != 0 {
+                    self.game.player.interrupt_ads();
+                }
                 if self.game.player.active_stat(Field::Stability, 100.) < 100. {
                     self.aim_dir = self.fighters[ls_idx].as_ref().unwrap().aim;
                 }

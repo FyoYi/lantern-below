@@ -18,7 +18,7 @@ struct Step {
 
 impl Step {
     fn apply(self, p: &mut Player, map: Map) -> Vec2 {
-        p.step_vertical(map, self.jump, SIM_STEP);
+        p.step_vertical(map, self.jump, self.velocity, SIM_STEP);
         self.translate(p, map)
     }
 
@@ -81,16 +81,22 @@ impl Prediction {
         p.pos = pos;
         p.height = lift;
         p.vertical_speed = state.vertical_speed;
+        p.vault_glide = 0.0;
+        if lift <= 0. {
+            p.air_velocity = Vec2::ZERO;
+        }
         p.last_clear_pos = if lift > 0. {
             Vec2::from_array(state.last_clear)
         } else {
             pos
         };
         if reset {
+            p.air_velocity = Vec2::ZERO;
             *self = Self { last_tick: Some(tick), ..Self::default() };
             return;
         }
         if gap {
+            p.air_velocity = Vec2::ZERO;
             // The server has outrun the whole replay window. In particular an
             // old unacknowledged jump must not become a new rising edge.
             *self = Self {
@@ -112,6 +118,11 @@ impl Prediction {
                     .position(|s| s.jump && s.seq == state.jump_seq)
             })
             .flatten();
+        if let Some(i) = flight
+            && let Some(takeoff) = self.steps.get(i)
+        {
+            p.air_velocity = takeoff.velocity;
+        }
         let consumed = self.steps.partition_point(|s| s.seq <= ack);
         let repeated = if consumed == 0 {
             0
@@ -135,7 +146,7 @@ impl Prediction {
         });
         for (i, step) in self.steps.iter().enumerate().skip(movement.min(vertical)) {
             if i >= vertical {
-                p.step_vertical(map, step.jump && step.seq > ack, SIM_STEP);
+                p.step_vertical(map, step.jump && step.seq > ack, step.velocity, SIM_STEP);
             }
             if i >= movement {
                 step.translate(p, map);
@@ -365,7 +376,7 @@ mod tests {
         let shown = p.pos;
         let height = p.height;
         let mut first = Game::for_map(map);
-        first.player.step_vertical(map, true, SIM_STEP);
+        first.player.step_vertical(map, true, Vec2::ZERO, SIM_STEP);
         let r = first.player;
         let state = LocalMotion {
             last_clear: r.pos.to_array(),
@@ -382,7 +393,9 @@ mod tests {
         for seq in 19..=60 {
             pred.advance(p, map, Controls::default(), seq, SIM_STEP);
         }
-        assert!(p.pos.distance(r.pos) < 0.001);
+        // Jump inertia carries forward along takeoff Vec2::X until touchdown, and correction decays to zero.
+        assert!(pred.correction.length() < 0.001);
+        assert!(p.pos.x > r.pos.x);
         assert_eq!(p.height, 0.);
     }
 
