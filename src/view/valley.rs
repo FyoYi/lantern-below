@@ -31,8 +31,17 @@ pub fn swatch(side: usize, x: i32, y: i32) -> Color {
         _ => 0x45654b,
     })
 }
-pub fn ground(side: usize, p: IVec2) {ground_at(side,p,p.as_vec2()*32.);}
-pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
+pub fn ground(side: usize, p: IVec2) {
+    ground_at_scorched(side, p, p.as_vec2() * 32., false);
+}
+pub fn ground_scorched(side: usize, p: IVec2, scorched: bool) {
+    ground_at_scorched(side, p, p.as_vec2() * 32., scorched);
+}
+#[allow(dead_code)]
+pub(crate) fn ground_at(side: usize, p: IVec2, at: Vec2) {
+    ground_at_scorched(side, p, at, false);
+}
+pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool) {
     let a = match material(side,p.x,p.y) {
         b'V'|b'C'|b'F'|b'L'|b'E'|b'Q' if side==384 => b'p',
         key=>key,
@@ -379,7 +388,7 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                     );
                 }
             }
-            if crate::editor::delta::cover(side, p) {
+            if !scorched && crate::editor::delta::cover(side, p) {
                 let straw = a == b'f';
                 let (shade, stalk, tip) = if straw {
                     (0x67431f, 0xc18a32, 0xffdb73)
@@ -430,7 +439,7 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                     }
                 }
             }
-            if side >= 255 && matches!(a, b'g' | b'.' | b'u') && rand(5) == 0. {
+            if !scorched && side >= 255 && matches!(a, b'g' | b'.' | b'u') && rand(5) == 0. {
                 let u = rand(17) + 2.;
                 let v = rand(17) + 8.;
                 for dx in [0., 5., 9.] {
@@ -445,12 +454,27 @@ pub(crate) fn ground_at(side:usize,p:IVec2,at:Vec2){
                     );
                 }
             }
-            if matches!(a, b's' | b'm') && !(side == 384 && p.y > 345 && a == b's') {
+            if !scorched && matches!(a, b's' | b'm') && !(side == 384 && p.y > 345 && a == b's') {
                 for _ in 0..5 {
                     let u = rand(26);
                     let v = rand(22);
                     r(u, v, 2., 10., 0x546638);
                     r(u, v - 4., 3., 6., 0xf6d88c);
+                }
+            }
+            if scorched {
+                draw_rectangle(x, y, 32., 32., Color::new(0.08, 0.06, 0.06, 0.44));
+                for _ in 0..7 {
+                    let u = rand(24);
+                    let v = rand(24);
+                    let w = 4. + rand(6);
+                    let h = 2. + rand(4);
+                    draw_rectangle(x + u, y + v, w, h, Color::new(0.11, 0.09, 0.08, 0.62));
+                }
+                for _ in 0..4 {
+                    let u = rand(26);
+                    let v = rand(26);
+                    r(u, v, 2., 1., 0x5c4f49);
                 }
             }
         }
@@ -463,23 +487,21 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
     let r = |u: f32, v: f32, w: f32, h: f32, c| draw_rectangle(x + u, y + v, w, h, rgb(c));
     match material(side, p.x, p.y) {
         b't' if side >= 255 && size(p) > 0 => {
+            // 2.5D tree root base only (opaque); upper trunk + foliage render in canopy() with smooth player fade.
             draw_ellipse(
-                x + 14.,
-                y + 23.,
-                24.,
-                10.,
+                x + 15.,
+                y + 25.,
+                22.,
+                9.,
                 0.,
                 Color::new(0.03, 0.12, 0.09, 0.42),
             );
             for (u, v, w, h, c) in [
-                (5., 25., 23., 6., 0x30252a),
-                (10., -15., 13., 45., 0x402825),
-                (12., -13., 8., 41., 0x815237),
-                (13., 3., 2., 20., 0xbc8051),
-                (17., 14., 2., 14., 0x53352a),
-                (7., 9., 4., 9., 0x5e392e),
-                (5., 6., 4., 6., 0x997352),
-                (21., 0., 5., 10., 0x694438),
+                (6., 25., 20., 6., 0x30252a),
+                (10., 21., 12., 9., 0x402825),
+                (12., 21., 8., 8., 0x815237),
+                (13., 21., 2., 7., 0xbc8051),
+                (17., 22., 2., 6., 0x53352a),
             ] {
                 r(u, v, w, h, c);
             }
@@ -557,30 +579,18 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
             }
         }
         b't' => {
-            r(1., 8., 31., 24., 0x1c342e);
-            r(11., 9., 10., 21., 0x543937);
-            r(13., 18., 4., 11., 0xab7445);
-            for (u, v, w) in [
-                (0., 8., 32.),
-                (3., -2., 26.),
-                (7., -12., 18.),
-                (11., -18., 10.),
-            ] {
-                r(u, v, w, 12., 0x132f2b);
-                r(u + 2., v, w - 4., 9., 0x215443);
-                r(
-                    u + 3.,
-                    v,
-                    w - 7.,
-                    4.,
-                    if (p.x + p.y) % 4 == 0 {
-                        0x849744
-                    } else {
-                        0x43845a
-                    },
-                );
-                r(u + 5., v, 4., 2., 0x9ec46b);
-            }
+            // 2.5D sapling root/stump base only; upper trunk + pine layers render in canopy() with smooth fade.
+            draw_ellipse(
+                x + 16.,
+                y + 26.,
+                14.,
+                6.,
+                0.,
+                Color::new(0.03, 0.12, 0.09, 0.36),
+            );
+            r(10., 22., 12., 8., 0x30252a);
+            r(11., 21., 10., 8., 0x543937);
+            r(13., 21., 4., 7., 0xab7445);
         }
         b'H' | b'J' => {
             let at = |dx, dy| material(side, p.x + dx, p.y + dy);
@@ -698,7 +708,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
         }
         _ => return false,
     }
-    super::draw_wood_damage(x,y,32.,b.obstacle_hp(p),b.board.cell_kind(p).max_hp());
+    super::draw_wood_damage(x, y, 32., b.obstacle_hp(p), b.board.obstacle_max_hp(p));
     true
 }
 
@@ -730,20 +740,70 @@ fn size(t: IVec2) -> i32 {
 }
 pub fn canopy(t: IVec2, people: &[Vec2]) {
     let k = size(t);
-    if k == 0 {
-        return;
-    }
+    let tx = t.x as f32 * 32.;
+    let ty = t.y as f32 * 32.;
     let base = crate::editor::board::center(t);
-    let crown = base - Vec2::Y * if k == 1 { 32. } else { 53. };
+    let trunk_center = vec2(tx + 16., ty + 4.);
+    let crown = base - Vec2::Y * if k == 0 { 8. } else if k == 1 { 32. } else { 53. };
     let d = people
         .iter()
         .map(|p| {
-            ((*p - Vec2::Y * 15. - crown) / vec2(39., if k == 1 { 45. } else { 63. })).length()
+            let body = *p - Vec2::Y * 14.;
+            let d_trunk = ((body - trunk_center) / vec2(22., 28.)).length();
+            let d_crown = ((body - crown) / vec2(
+                if k == 0 { 24. } else { 39. },
+                if k == 0 { 28. } else if k == 1 { 45. } else { 63. },
+            ))
+            .length();
+            d_trunk.min(d_crown)
         })
         .fold(2., f32::min);
     let alpha = crown_alpha(d);
     let snow = t.y < 74;
     let faded = alpha < 0.96;
+    let rgba = |c: u32, a: f32| {
+        let mut col = rgb(c);
+        col.a = a;
+        col
+    };
+    if k == 0 {
+        // Upper sapling trunk + layered foliage with smooth 2.5D transparency when behind tree.
+        draw_rectangle(tx + 11., ty + 9., 10., 13., rgba(0x543937, alpha));
+        draw_rectangle(tx + 13., ty + 14., 4., 8., rgba(0xab7445, alpha));
+        for (u, v, w) in [
+            (0., 8., 32.),
+            (3., -2., 26.),
+            (7., -12., 18.),
+            (11., -18., 10.),
+        ] {
+            let (outer, mid, hi) = if snow {
+                (0x557682, 0x99bdc6, 0xedf2e8)
+            } else {
+                (
+                    0x132f2b,
+                    0x215443,
+                    if (t.x + t.y) % 4 == 0 { 0x849744 } else { 0x43845a },
+                )
+            };
+            draw_rectangle(tx + u, ty + v, w, 12., rgba(outer, alpha));
+            draw_rectangle(tx + u + 2., ty + v, w - 4., 9., rgba(mid, alpha));
+            draw_rectangle(tx + u + 3., ty + v, w - 7., 4., rgba(hi, alpha));
+            draw_rectangle(tx + u + 5., ty + v, 4., 2., rgba(if snow { 0xf4f4e4 } else { 0x9ec46b }, alpha));
+        }
+        return;
+    }
+    // 2.5D upper trunk rendered in the same alpha pass as foliage so walking behind trunk fades seamlessly.
+    for (u, v, w, h, c) in [
+        (10., -15., 13., 37., 0x402825),
+        (12., -13., 8., 35., 0x815237),
+        (13., 3., 2., 19., 0xbc8051),
+        (17., 12., 2., 10., 0x53352a),
+        (7., 9., 4., 9., 0x5e392e),
+        (5., 6., 4., 6., 0x997352),
+        (21., 0., 5., 10., 0x694438),
+    ] {
+        draw_rectangle(tx + u, ty + v, w, h, rgba(c, alpha));
+    }
     for layer in 0..(k + 2) {
         let y = crown.y + 18. - layer as f32 * 17.;
         let w = if layer == 0 {
@@ -791,6 +851,30 @@ pub fn canopy(t: IVec2, people: &[Vec2]) {
                 draw_rectangle(x, v + 17., step_w + 1., 5., shade);
             }
         }
+    }
+}
+pub fn shallow_wake(pos: Vec2, time: f32) {
+    let phase = (time * 1.5).fract();
+    for f in [phase, (phase + 0.5).fract()] {
+        draw_ellipse_lines(
+            pos.x,
+            pos.y - 4.0,
+            7.0 + f * 6.5,
+            2.0 + f * 2.0,
+            0.,
+            1.1,
+            Color::new(0.74, 0.96, 0.95, 0.65 * (1. - f)),
+        );
+    }
+    for i in 0..4 {
+        let t = (phase + i as f32 / 4.).fract();
+        draw_rectangle(
+            pos.x + if i % 2 == 0 { 7. + t * 3.5 } else { -8. - t * 3.5 },
+            pos.y - 4.5 - (t * 3.14).sin() * 3.0,
+            1.5,
+            1.5,
+            Color::new(0.84, 1.0, 0.98, 0.65 * (1. - t)),
+        );
     }
 }
 pub fn wake(pos: Vec2, time: f32) {

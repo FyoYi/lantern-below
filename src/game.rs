@@ -1174,13 +1174,13 @@ impl RoundVolley {
         } else if open < travel {
             if let Some(tile) = hit_tile
                 && let Map::Skirmish(setup) = live_map
-                && setup.board.cell_kind(tile).destructible()
+                && setup
+                    .board
+                    .obstacle_accepts_damage(tile, crate::editor::board::ObstacleDamageKind::Gun)
             {
-                let factor = pellet.settings.curve.sample(pellet.distance / range);
-                let damage = (pellet.settings[Field::Damage]
-                    * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT)
-                    * factor)
-                    .round() as u32;
+                let max_hp = setup.board.obstacle_max_hp(tile);
+                let weapon = WeaponKind::from_gun(pellet.gun);
+                let damage = weapon.obstacle_hit_units(max_hp, pellet.settings[Field::Pellets]);
                 if damage > 0 {
                     if let Some(entry) = self.wood_hits.iter_mut().find(|(t, _)| *t == tile) {
                         entry.1 += damage;
@@ -1298,10 +1298,15 @@ impl BoltVolley {
         if let Some(tile_opt) = blocked_tile {
             if let Some(tile) = tile_opt
                 && let Map::Skirmish(setup) = live_map
-                && setup.board.cell_kind(tile).destructible()
-                && hit_dmg > 0
+                && setup
+                    .board
+                    .obstacle_accepts_damage(tile, crate::editor::board::ObstacleDamageKind::Gun)
             {
-                self.wood_hits.push((tile, hit_dmg));
+                let max_hp = setup.board.obstacle_max_hp(tile);
+                let bolt_dmg = WeaponKind::Crossbow.obstacle_hit_units(max_hp, 1.0);
+                if bolt_dmg > 0 {
+                    self.wood_hits.push((tile, bolt_dmg));
+                }
             }
             bolt.pos = to;
             self.wall_hits.push(to);
@@ -3305,7 +3310,7 @@ impl Game {
         self.launch_id += 1;
         let live_map = self.live_map();
         let height = GRIP_HEIGHT + self.player.height;
-        let settings = self.player.shotgun.settings;
+        let _settings = self.player.shotgun.settings;
         let (_, muzzle, len, _, _) = self.player.shell_origin(live_map);
         let contact = if len > 0.01 {
             self.targets_filtered(true).filter_map(|t| round_contact(self.player.pos, muzzle,
@@ -3319,12 +3324,12 @@ impl Game {
             }
             if let Some(tile) = blocked_tile
                 && let Map::Skirmish(setup) = live_map
-                && setup.board.cell_kind(tile).destructible()
+                && setup
+                    .board
+                    .obstacle_accepts_damage(tile, crate::editor::board::ObstacleDamageKind::Gun)
             {
-                let dmg = (settings[Field::Pellets]
-                    * settings[Field::Damage]
-                    * f32::from(crate::weapon::HEALTH_UNITS_PER_POINT))
-                .round() as u32;
+                let max_hp = setup.board.obstacle_max_hp(tile);
+                let dmg = WeaponKind::Shotgun.obstacle_hit_units(max_hp, 1.0);
                 if dmg > 0 {
                     self.damage_skirmish_obstacle(tile, dmg);
                 }
@@ -3469,7 +3474,15 @@ impl Game {
                 }
             }
             for tile in tiles {
-                self.damage_skirmish_obstacle(tile, u32::from(health_units(hit.damage)));
+                if let Map::Skirmish(setup) = live_map
+                    && setup
+                        .board
+                        .obstacle_accepts_damage(tile, crate::editor::board::ObstacleDamageKind::Melee)
+                {
+                    let max_hp = setup.board.obstacle_max_hp(tile);
+                    let dmg = WeaponKind::Saber.obstacle_hit_units(max_hp, 1.0);
+                    self.damage_skirmish_obstacle(tile, dmg);
+                }
             }
             return;
         }
@@ -3503,9 +3516,17 @@ impl Game {
             let point = origin + aim * (hit.reach * step as f32 / steps as f32);
             if let Some(tile) = live_map.blocked_projectile(point, hit.width, height) {
                 if let Map::Skirmish(setup) = live_map
-                    && setup.board.cell_kind(tile).destructible()
+                    && setup
+                        .board
+                        .obstacle_accepts_damage(tile, crate::editor::board::ObstacleDamageKind::Melee)
                 {
-                    self.damage_skirmish_obstacle(tile, u32::from(health_units(hit.damage)));
+                    let max_hp = setup.board.obstacle_max_hp(tile);
+                    let dmg = self
+                        .player
+                        .weapon
+                        .unwrap_or(WeaponKind::Dagger)
+                        .obstacle_hit_units(max_hp, 1.0);
+                    self.damage_skirmish_obstacle(tile, dmg);
                     self.sounds.push(SoundCue::BulletWallHit {
                         pos: crate::editor::board::center(tile),
                     });
@@ -4893,9 +4914,13 @@ impl Game {
                 let from = spear.tip;
                 if let Some(tile) = hit_tile
                     && let Map::Skirmish(setup) = live_map
-                    && setup.board.cell_kind(tile).destructible()
+                    && setup
+                        .board
+                        .obstacle_accepts_damage(tile, crate::editor::board::ObstacleDamageKind::Melee)
                 {
-                    self.damage_skirmish_obstacle(tile, u32::from(health_units(spear.damage)));
+                    let max_hp = setup.board.obstacle_max_hp(tile);
+                    let dmg = spear.kind.obstacle_hit_units(max_hp, 1.0);
+                    self.damage_skirmish_obstacle(tile, dmg);
                 }
                 burst(
                     &mut self.sparks,

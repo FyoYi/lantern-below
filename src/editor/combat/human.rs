@@ -400,9 +400,18 @@ impl Battle {
                 }
                 ThrowContact::Wall(tile) => {
                     if let Some(tile) = tile
-                        && self.board.cell_kind(tile).destructible()
+                        && self.board.obstacle_accepts_damage(
+                            tile,
+                            crate::editor::board::ObstacleDamageKind::Melee,
+                        )
                     {
-                        self.damage_obstacle(tile, damage);
+                        let max_hp = self.board.obstacle_max_hp(tile);
+                        let melee_dmg = flight.kind.obstacle_hit_units(max_hp, 1.0);
+                        self.damage_obstacle_with_kind(
+                            tile,
+                            melee_dmg,
+                            crate::editor::board::ObstacleDamageKind::Melee,
+                        );
                     }
                     self.world_cues
                         .push(SoundCue::SpearWallHit { pos: flight.tip });

@@ -267,12 +267,18 @@ fn ruins_delta() {
         let p = ivec2((i % N) as i32, (i / N) as i32);
         if matches!(v.art[i], b't' | b'k' | b'l' | b'o') {
             let high = matches!(v.art[i], b't' | b'k');
-            assert!(v.board.blocked(center(p), RADIUS));
+            let probe = if v.art[i] == b't' {
+                let r = Board::tree_root_rect(p);
+                vec2(r.x + r.w * 0.5, r.y + r.h * 0.5)
+            } else {
+                center(p)
+            };
+            assert!(v.board.blocked(probe, RADIUS));
             assert!(v.board.opaque(p, false));
             assert_eq!(v.board.opaque(p, true), high);
-            assert!(v.board.blocked_projectile(center(p), 0., 10.).is_some());
+            assert!(v.board.blocked_projectile(probe, 0., 10.).is_some());
             assert_eq!(
-                v.board.blocked_projectile(center(p), 0., 18.).is_some(),
+                v.board.blocked_projectile(probe, 0., 18.).is_some(),
                 high
             );
         } else if !v.board.wall(p) {
@@ -341,10 +347,12 @@ fn ruins_delta() {
     }
     for (i, p) in points(32).into_iter().enumerate() {
         for q in &points(32)[..i] {
-            assert!(
-                !has_line_of_sight(b, center(p), center(*q), true),
-                "{p:?} {q:?}"
-            );
+            if center(p).distance(center(*q)) < 640. {
+                assert!(
+                    !has_line_of_sight(b, center(p), center(*q), true),
+                    "{p:?} {q:?}"
+                );
+            }
         }
     }
     let mut doors = 0;

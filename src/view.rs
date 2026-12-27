@@ -730,13 +730,10 @@ pub fn draw_world(
         with_alpha(TEXT_PRIMARY, 0.88)
     };
     let feet = player.pos.round();
-    if active
-        && vision_mask.is_none()
-        && !game
-            .battle
-            .as_ref()
-            .is_some_and(|b| b.board.deep(player.pos))
-    {
+    let in_water_grounded = game.battle.as_ref().is_some_and(|b| {
+        b.board.deep(player.pos) || (b.board.shallow(player.pos) && player.height < 4.25)
+    });
+    if active && vision_mask.is_none() && !in_water_grounded {
         shadow(player.pos, 12.0 - player.height * 0.1);
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 3.0, INK);
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 1.0, ring_color);
@@ -784,9 +781,14 @@ pub fn draw_world(
                     let hp = game
                         .battle
                         .as_ref()
-                        .map_or_else(|| kind.max_hp(), |b| b.obstacle_hp(tile));
+                        .map_or_else(|| board.obstacle_max_hp(tile), |b| b.obstacle_hp(tile));
+                    let sort_y = if board.is_tree(tile) {
+                        y as f32 * TILE + 29.0
+                    } else {
+                        (y + 1) as f32 * TILE
+                    };
                     actors.push((
-                        (y + 1) as f32 * TILE,
+                        sort_y,
                         Actor::Barricade(tile, kind, hp, setup.seed),
                     ));
                 }
@@ -1105,13 +1107,17 @@ pub fn draw_world(
             for ty in min_ty..=max_ty {
                 for tx in min_tx..=max_tx {
                     let tile = ivec2(tx, ty);
-                    let bottom = (ty + 1) as f32 * TILE;
+                    let bottom = if board.is_tree(tile) {
+                        ty as f32 * TILE + 29.0
+                    } else {
+                        (ty + 1) as f32 * TILE
+                    };
                     let kind = board.cell_kind(tile);
                     if bottom > obs_pos.y && kind.is_obstacle() && fog.is_tile_visible(tile) {
                         let hp = game
                             .battle
                             .as_ref()
-                            .map_or_else(|| kind.max_hp(), |b| b.obstacle_hp(tile));
+                            .map_or_else(|| board.obstacle_max_hp(tile), |b| b.obstacle_hp(tile));
                         if let Some(d) = game.drill() {
                             facility::wall(game, d, tile, kind, hp)
                         } else {
@@ -1321,11 +1327,21 @@ fn draw_player(
     } else {
         WHITE
     };
-    if game
+    let in_deep = game
         .battle
         .as_ref()
-        .is_some_and(|b| b.board.deep(player.pos))
-    {
+        .is_some_and(|b| b.board.deep(player.pos));
+    let in_shallow = !in_deep
+        && game
+            .battle
+            .as_ref()
+            .is_some_and(|b| b.board.shallow(player.pos));
+    let shallow_submerge = if in_shallow {
+        (4.5 - player.height).max(0.0)
+    } else {
+        0.0
+    };
+    if in_deep {
         hero.wade(
             game.player_skin,
             &player.animation,
@@ -1334,6 +1350,16 @@ fn draw_player(
             tint,
         );
         valley::wake(feet, game.time);
+    } else if shallow_submerge > 0.25 {
+        hero.wade_depth(
+            game.player_skin,
+            &player.animation,
+            origin + Vec2::Y * GRIP_HEIGHT,
+            player.facing_left,
+            tint,
+            shallow_submerge,
+        );
+        valley::shallow_wake(feet, game.time);
     } else {
         hero.draw_skin(
             game.player_skin,
@@ -1618,10 +1644,16 @@ fn draw_rival(
         )
     };
     let wet = game.battle.as_ref().is_some_and(|b| b.board.deep(f.pos));
+    let shallow = !wet && game.battle.as_ref().is_some_and(|b| b.board.shallow(f.pos));
+    let shallow_submerge = if shallow {
+        (4.5 - lift).max(0.0)
+    } else {
+        0.0
+    };
     let tint=if !is_enemy && !f.diving && f.concealed() {
         ghost_tint()
     } else if f.diving {color_u8!(104,204,222,105)}else{tint};
-    if is_enemy && !wet && !game.battle.as_ref().is_some_and(|b|b.survival.is_some()) {
+    if is_enemy && !wet && shallow_submerge <= 0.25 && !game.battle.as_ref().is_some_and(|b|b.survival.is_some()) {
         hero.draw_outline_skin(
             skin,
             &f.animation,
@@ -1634,7 +1666,12 @@ fn draw_rival(
         hero.wade(skin, &f.animation, feet, left, tint);
         valley::wake(feet, time);
     } else {
-        hero.draw_skin(skin, &f.animation, body_feet, left, tint);
+        if shallow_submerge > 0.25 {
+            hero.wade_depth(skin, &f.animation, body_feet, left, tint, shallow_submerge);
+            valley::shallow_wake(feet, time);
+        } else {
+            hero.draw_skin(skin, &f.animation, body_feet, left, tint);
+        }
         // Separate radio ring (feet.y - 44) and overhead heal bar (feet.y - 36) so they never overlap.
         if f.patrol.radio > 0. {
             let t = f.patrol.radio;
@@ -2650,7 +2687,14 @@ fn match_floor(
             let tile = ivec2(x, y);
             let kind = board.cell_kind(tile);
             let base = tile.as_vec2() * TILE;
-            if matches!(board_side,193|255|384) {valley::ground(board_side as usize,tile);continue;}
+            let scorched = battle.is_some_and(|b| b.is_scorched(tile));
+            if matches!(board_side, 193 | 255 | 384) {
+                valley::ground_scorched(board_side as usize, tile, scorched);
+                continue;
+            }
+            if kind == CellKind::Floor && scorched {
+                draw_rectangle(base.x, base.y, TILE, TILE, Color::new(0.08, 0.06, 0.06, 0.42));
+            }
             if kind == CellKind::Void {
                 rect(base.x, base.y, TILE, TILE, FOG_UNEXPLORED);
                 if board.cell_kind(tile - IVec2::Y) == CellKind::Floor {

@@ -56,6 +56,41 @@ impl WeaponKind {
             .then(|| (Rect::new(10., 7., 4., 4.), asset.grip()))
     }
 
+    pub fn from_gun(gun: crate::gun_settings::Gun) -> Self {
+        match gun {
+            crate::gun_settings::Gun::Carbine => Self::Carbine,
+            crate::gun_settings::Gun::Shotgun => Self::Shotgun,
+            crate::gun_settings::Gun::Crossbow => Self::Crossbow,
+            crate::gun_settings::Gun::Catalog(i) => FIREARMS
+                .get(i)
+                .map_or(Self::Carbine, |a| a.kind),
+        }
+    }
+
+    /// Fixed-hit-count damage against gun-destructible obstacles:
+    /// - Rifles, SMGs, Pistols: 10 shots to destroy
+    /// - Crossbow & Snipers (Rifle / Frost): 2 shots to destroy
+    /// - Shotgun: 3 full blasts (distributed across pellets)
+    /// - Melee: 4 strikes
+    pub fn obstacle_hit_units(self, max_hp: u16, pellets: f32) -> u32 {
+        let max_hp = u32::from(max_hp);
+        if max_hp == 0 {
+            return 0;
+        }
+        if self == Self::Crossbow || SNIPERS.contains(&self) {
+            return max_hp.div_ceil(2);
+        }
+        if self == Self::Shotgun {
+            let total_blast = max_hp.div_ceil(3);
+            let n = (pellets.round() as u32).max(1);
+            return total_blast.div_ceil(n);
+        }
+        if matches!(self, Self::Dagger | Self::Saber | Self::Spear) {
+            return max_hp.div_ceil(4);
+        }
+        max_hp.div_ceil(10)
+    }
+
     pub fn magazine_fed(self) -> bool {
         self == Self::Carbine || self.asset_index().is_some()
     }

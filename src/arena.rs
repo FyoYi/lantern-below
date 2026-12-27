@@ -200,6 +200,14 @@ impl Map {
         }
     }
 
+    pub fn is_wood_floor(self, pos: Vec2) -> bool {
+        matches!(self, Self::Skirmish(s) if s.board.is_wood_floor(pos))
+    }
+
+    pub fn is_deep_water(self, pos: Vec2) -> bool {
+        matches!(self, Self::Skirmish(s) if s.board.deep(pos))
+    }
+
     pub fn blocked(self, pos: Vec2, radius: f32, height: f32) -> bool {
         if let Self::Skirmish(s) = self {
             return s.board.body_blocked(pos, radius, height);

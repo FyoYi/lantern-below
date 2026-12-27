@@ -54,6 +54,7 @@ impl Battle {
             let t = crate::editor::board::cell(f.pos);
             if !f.alive()
                 || !crate::editor::delta::cover(self.board.side(), t)
+                || self.scorched.contains(&t)
                 || self.board.cell_kind(t) != CellKind::Floor
             {
                 f.cover = Cover::default();

@@ -628,10 +628,21 @@ impl HeroArt {
         feet: Vec2,
         facing_left: bool,
         tint: Color,
-        wet: bool,
+        submerge: f32,
     ) {
         let frame = animation.frame();
         let top_left = frame_top_left(skin, frame, facing_left, feet);
+        let full_h = FRAME_SIZE - frame.squash;
+        let clip_h = if submerge > 0.0 {
+            (feet.y - submerge - top_left.y).clamp(1.0, full_h)
+        } else {
+            full_h
+        };
+        let src_h = if submerge > 0.0 {
+            (clip_h * FRAME_SIZE / full_h).clamp(1.0, FRAME_SIZE)
+        } else {
+            FRAME_SIZE
+        };
         draw_texture_ex(
             tex,
             top_left.x,
@@ -642,20 +653,9 @@ impl HeroArt {
                     f32::from(frame.column) * FRAME_SIZE,
                     f32::from(frame.row as u8) * FRAME_SIZE,
                     FRAME_SIZE,
-                    if wet {
-                        (feet.y - 10. - top_left.y) * FRAME_SIZE / (FRAME_SIZE - frame.squash)
-                    } else {
-                        FRAME_SIZE
-                    },
+                    src_h,
                 )),
-                dest_size: Some(vec2(
-                    FRAME_SIZE,
-                    if wet {
-                        feet.y - 10. - top_left.y
-                    } else {
-                        FRAME_SIZE - frame.squash
-                    },
-                )),
+                dest_size: Some(vec2(FRAME_SIZE, clip_h)),
                 flip_x: facing_left,
                 ..Default::default()
             },
@@ -682,12 +682,32 @@ impl HeroArt {
             feet,
             facing_left,
             tint,
-            false,
+            0.0,
         );
     }
 
     pub fn wade(&self, skin: HeroSkin, anim: &HeroAnimation, pos: Vec2, left: bool, tint: Color) {
-        self.draw_layer(skin, &self.set_for(skin).sheet, anim, pos, left, tint, true);
+        self.wade_depth(skin, anim, pos, left, tint, 10.0);
+    }
+
+    pub fn wade_depth(
+        &self,
+        skin: HeroSkin,
+        anim: &HeroAnimation,
+        pos: Vec2,
+        left: bool,
+        tint: Color,
+        depth: f32,
+    ) {
+        self.draw_layer(
+            skin,
+            &self.set_for(skin).sheet,
+            anim,
+            pos,
+            left,
+            tint,
+            depth.max(0.0),
+        );
     }
     pub fn draw_frame_skin(
         &self,
@@ -757,7 +777,7 @@ impl HeroArt {
             feet,
             facing_left,
             color,
-            false,
+            0.0,
         );
     }
 }

@@ -1132,7 +1132,7 @@ fn world_to_fire_cell(pos: Vec2) -> IVec2 {
 }
 
 fn fire_cell_open(pos: Vec2, map: Map) -> bool {
-    !map.blocked(pos, 5.5, 2.0)
+    !map.blocked(pos, 5.5, 2.0) && !map.is_deep_water(pos)
 }
 
 pub fn build_terrain_fire_patches(origin: Vec2, map: Map) -> Vec<FirePatch> {
@@ -1158,27 +1158,42 @@ pub fn build_terrain_fire_patches(origin: Vec2, map: Map) -> Vec<FirePatch> {
     }
 
     let seed_center = cell_center(seed_cell);
-    let mut patches =
-        Vec::with_capacity(crate::balance::combat_balance().fire_max_patches as usize);
-    let mut visited =
-        Vec::with_capacity(crate::balance::combat_balance().fire_max_patches as usize * 2);
+    let bal = crate::balance::combat_balance();
+    let base_radius = bal.fire_spread_radius;
+    let base_max_patches = bal.fire_max_patches as usize;
+    let origin_on_wood = map.is_wood_floor(origin) || map.is_wood_floor(seed_center);
+    // On wooden floors (house planks / bridges), fire spreads to 2x radius (~4x area).
+    let max_patches = if origin_on_wood {
+        (base_max_patches * 4).clamp(base_max_patches, 180)
+    } else {
+        (base_max_patches * 2).clamp(base_max_patches, 96)
+    };
+    let mut patches = Vec::with_capacity(max_patches);
+    let mut visited = Vec::with_capacity(max_patches * 2);
     let mut queue = VecDeque::new();
 
     visited.push(seed_cell);
     queue.push_back((seed_cell, 0u16));
 
-    let spread_radius = crate::balance::combat_balance().fire_spread_radius;
     while let Some((cell, hops)) = queue.pop_front() {
         let pos = cell_center(cell);
         let dist = pos.distance(seed_center);
-        if dist > spread_radius
-            || patches.len() >= crate::balance::combat_balance().fire_max_patches as usize
-        {
+        let cell_radius = if origin_on_wood || map.is_wood_floor(pos) {
+            base_radius * 2.0
+        } else {
+            base_radius
+        };
+        let cap = if origin_on_wood || map.is_wood_floor(pos) {
+            max_patches
+        } else {
+            base_max_patches
+        };
+        if dist > cell_radius || patches.len() >= cap {
             continue;
         }
 
         let hash = ((cell.x.wrapping_mul(73856093)) ^ (cell.y.wrapping_mul(19349663))) as u8;
-        let delay = hops as f32 * crate::balance::combat_balance().fire_step_delay;
+        let delay = hops as f32 * bal.fire_step_delay;
         patches.push(FirePatch {
             pos,
             radius: FIRE_CELL * 0.62 + (hash % 3) as f32 * 0.7,
@@ -1204,7 +1219,12 @@ pub fn build_terrain_fire_patches(origin: Vec2, map: Map) -> Vec<FirePatch> {
                 continue;
             }
             let next_pos = cell_center(next);
-            if next_pos.distance(seed_center) > crate::balance::combat_balance().fire_spread_radius
+            let next_radius = if origin_on_wood || map.is_wood_floor(next_pos) {
+                base_radius * 2.0
+            } else {
+                base_radius
+            };
+            if next_pos.distance(seed_center) > next_radius
                 || !fire_cell_open(next_pos, map)
             {
                 continue;

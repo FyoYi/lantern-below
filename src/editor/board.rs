@@ -10,6 +10,30 @@ pub const LOW_OBSTACLE_HEIGHT: f32 = crate::weapon::GRIP_HEIGHT + 0.5;
 pub const HIGH_WALL_THROW_CLEAR: f32 = 16.0;
 pub const WOOD_LOW_HP: u16 = 500;
 pub const WOOD_HIGH_HP: u16 = 800;
+pub const HOUSE_WALL_HP: u16 = 550;
+pub const DOOR_HP: u16 = 300;
+pub const WINDOW_SILL_HP: u16 = 350;
+pub const TREE_HP: u16 = 450;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ObstacleDurability {
+    /// Stone walls, rocks, boundary, or floor/void: cannot be destroyed.
+    Indestructible,
+    /// Wooden barricades, crates, logs, and wooden furniture: broken by fixed gun hit counts,
+    /// melee, frag grenades, and fire.
+    GunDestructible,
+    /// House walls, doors, windows, and trees: immune to guns/melee; broken by frag grenades
+    /// (and fire for burnable wood/doors/trees).
+    GrenadeOnly,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ObstacleDamageKind {
+    Gun,
+    Melee,
+    Frag,
+    Fire,
+}
 
 pub const CELLS: usize = SIDE * SIDE;
 const LEGACY_SIDE: usize = 20;
@@ -753,10 +777,146 @@ impl Board {
             && super::delta::material(self.side(), t.x, t.y) == m
     }
     pub fn water(&self, pos: Vec2) -> bool {
-        self.deep(pos) || self.material_is(cell(pos), b'~')
+        self.deep(pos) || self.shallow(pos)
     }
     pub fn deep(&self, pos: Vec2) -> bool {
         self.material_is(cell(pos), b'W')
+    }
+    pub fn shallow(&self, pos: Vec2) -> bool {
+        self.material_is(cell(pos), b'~')
+    }
+    pub fn is_tree(&self, t: IVec2) -> bool {
+        self.cell_kind(t).is_obstacle() && self.material_is(t, b't')
+    }
+    /// 2.5D tree root footprint at the bottom-center of the tile (trunk & crown above are passable).
+    pub fn tree_root_rect(t: IVec2) -> Rect {
+        Rect::new(t.x as f32 * TILE + 10.0, t.y as f32 * TILE + 21.0, 12.0, 9.0)
+    }
+    pub fn circle_hits_rect(p: Vec2, radius: f32, r: Rect) -> bool {
+        let nearest = p.clamp(vec2(r.x, r.y), vec2(r.right(), r.bottom()));
+        if radius <= 0.0 {
+            p.distance_squared(nearest) <= 1e-6
+        } else {
+            p.distance_squared(nearest) < radius * radius
+        }
+    }
+    /// Ray-vs-AABB slab intersection returning the earliest non-negative hit distance along `dir`.
+    pub fn ray_rect_hit(origin: Vec2, dir: Vec2, r: Rect) -> Option<f32> {
+        let (tx_min, tx_max) = if dir.x.abs() <= 1e-7 {
+            if origin.x < r.x || origin.x > r.right() {
+                return None;
+            }
+            (f32::NEG_INFINITY, f32::INFINITY)
+        } else {
+            let t1 = (r.x - origin.x) / dir.x;
+            let t2 = (r.right() - origin.x) / dir.x;
+            (t1.min(t2), t1.max(t2))
+        };
+        let (ty_min, ty_max) = if dir.y.abs() <= 1e-7 {
+            if origin.y < r.y || origin.y > r.bottom() {
+                return None;
+            }
+            (f32::NEG_INFINITY, f32::INFINITY)
+        } else {
+            let t1 = (r.y - origin.y) / dir.y;
+            let t2 = (r.bottom() - origin.y) / dir.y;
+            (t1.min(t2), t1.max(t2))
+        };
+        let t_enter = tx_min.max(ty_min);
+        let t_exit = tx_max.min(ty_max);
+        if t_exit < 0.0 || t_enter > t_exit {
+            return None;
+        }
+        Some(t_enter.max(0.0))
+    }
+    pub fn is_wood_floor(&self, pos: Vec2) -> bool {
+        let side = self.side();
+        if side < 193 {
+            return false;
+        }
+        let t = cell(pos);
+        if !self.in_bounds(t) {
+            return false;
+        }
+        let m = super::delta::material(side, t.x, t.y);
+        if m == b'=' {
+            return true;
+        }
+        if !matches!(m, b'i' | b'd' | b'A' | b'B' | b'c' | b'b' | b'V' | b'C' | b'F' | b'E' | b'L') {
+            return false;
+        }
+        if side == super::delta::N {
+            // Theme 3 houses have checkered stone tile floors; themes 0, 1, 2, 4 have wooden plank floors.
+            if let Some((index, _)) = super::delta::map()
+                .homes
+                .iter()
+                .enumerate()
+                .find(|(_, (x, y, w, h))| t.x >= *x && t.x < x + w && t.y >= *y && t.y < y + h)
+            {
+                return index % 5 != 3;
+            }
+        }
+        true
+    }
+    pub fn obstacle_durability(&self, tile: IVec2) -> ObstacleDurability {
+        if !self.in_bounds(tile) {
+            return ObstacleDurability::Indestructible;
+        }
+        let kind = self.cell_kind(tile);
+        if !kind.is_obstacle() || kind == CellKind::Boundary {
+            return ObstacleDurability::Indestructible;
+        }
+        if matches!(kind, CellKind::WoodLow | CellKind::WoodHigh) {
+            return ObstacleDurability::GunDestructible;
+        }
+        if self.side() >= 193 {
+            let m = super::delta::material(self.side(), tile.x, tile.y);
+            if matches!(m, b'H' | b'J' | b'd' | b'G' | b't') {
+                return ObstacleDurability::GrenadeOnly;
+            }
+        }
+        ObstacleDurability::Indestructible
+    }
+    pub fn obstacle_max_hp(&self, tile: IVec2) -> u16 {
+        match self.obstacle_durability(tile) {
+            ObstacleDurability::Indestructible => 0,
+            ObstacleDurability::GunDestructible => self.cell_kind(tile).max_hp(),
+            ObstacleDurability::GrenadeOnly => {
+                match super::delta::material(self.side(), tile.x, tile.y) {
+                    b'H' | b'J' => HOUSE_WALL_HP,
+                    b'd' => DOOR_HP,
+                    b'G' => WINDOW_SILL_HP,
+                    b't' => TREE_HP,
+                    _ => 0,
+                }
+            }
+        }
+    }
+    pub fn is_burnable_obstacle(&self, tile: IVec2) -> bool {
+        match self.obstacle_durability(tile) {
+            ObstacleDurability::GunDestructible => true,
+            ObstacleDurability::GrenadeOnly => {
+                self.side() >= 193
+                    && matches!(
+                        super::delta::material(self.side(), tile.x, tile.y),
+                        b't' | b'd'
+                    )
+            }
+            ObstacleDurability::Indestructible => false,
+        }
+    }
+    pub fn obstacle_accepts_damage(&self, tile: IVec2, damage_kind: ObstacleDamageKind) -> bool {
+        match (self.obstacle_durability(tile), damage_kind) {
+            (ObstacleDurability::Indestructible, _) => false,
+            (ObstacleDurability::GunDestructible, _) => true,
+            (ObstacleDurability::GrenadeOnly, ObstacleDamageKind::Frag) => true,
+            (ObstacleDurability::GrenadeOnly, ObstacleDamageKind::Fire) => {
+                self.is_burnable_obstacle(tile)
+            }
+            (ObstacleDurability::GrenadeOnly, ObstacleDamageKind::Gun | ObstacleDamageKind::Melee) => {
+                false
+            }
+        }
     }
     pub fn door_near(&self, pos: Vec2) -> Option<IVec2> {
         let t = cell(pos);
@@ -834,9 +994,14 @@ impl Board {
     pub fn blocked(&self, p: Vec2, radius: f32) -> bool {
         self.body_blocked(p, radius, 0.)
     }
-    fn vaultable_furniture(&self,t:IVec2)->bool {
-        self.side()==super::delta::N && self.in_bounds(t) && self.cell_kind(t)==CellKind::WoodLow
-            && b"bcVCFEL".contains(&super::delta::art(t.x,t.y))
+    /// Any low cover (wood or stone, including broken windows and low furniture) can be jumped over.
+    /// Intact glass windows still block until shattered.
+    pub fn is_low_jumpable(&self, t: IVec2) -> bool {
+        match self.cell_kind(t) {
+            CellKind::WoodLow => true,
+            CellKind::StoneLow => !self.glass(t),
+            _ => false,
+        }
     }
     pub fn sill_landing(&self, pos: Vec2, start: Vec2, radius: f32) -> Option<Vec2> {
         let lo = cell(pos - radius);
@@ -844,16 +1009,18 @@ impl Board {
         for y in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let t = ivec2(x, y);
-                if !self.broken_pane(t) && !self.vaultable_furniture(t) {
+                if !self.is_low_jumpable(t) {
                     continue;
                 }
-                let axis = if self.vaultable_furniture(t) {
-                    let d=(pos-start).abs();
-                    if d.x>d.y {Vec2::X}else{Vec2::Y}
-                } else if self.wall(t + IVec2::X) {
-                    Vec2::Y
+                let axis = if self.broken_pane(t) {
+                    if self.wall(t + IVec2::X) {
+                        Vec2::Y
+                    } else {
+                        Vec2::X
+                    }
                 } else {
-                    Vec2::X
+                    let d = (pos - start).abs();
+                    if d.x > d.y { Vec2::X } else { Vec2::Y }
                 };
                 let offset = (pos - center(t)).dot(axis);
                 if offset * (start - center(t)).dot(axis) >= 0. {
@@ -870,7 +1037,25 @@ impl Board {
     pub fn body_blocked(&self, p: Vec2, radius: f32, height: f32) -> bool {
         let a = cell(p - radius);
         let b = cell(p + radius);
-        (a.y..=b.y).any(|y| (a.x..=b.x).any(|x| self.wall(ivec2(x, y)) && !(height > 0. && (self.broken_pane(ivec2(x, y)) || self.vaultable_furniture(ivec2(x,y))))))
+        for y in a.y..=b.y {
+            for x in a.x..=b.x {
+                let t = ivec2(x, y);
+                if !self.wall(t) {
+                    continue;
+                }
+                if height > 0. && self.is_low_jumpable(t) {
+                    continue;
+                }
+                if self.is_tree(t) {
+                    if Self::circle_hits_rect(p, radius, Self::tree_root_rect(t)) {
+                        return true;
+                    }
+                    continue;
+                }
+                return true;
+            }
+        }
+        false
     }
 
     fn flight_cell(&self, p: IVec2) -> CellKind {
@@ -886,6 +1071,11 @@ impl Board {
             for x in a.x..=b.x {
                 let tile = ivec2(x, y);
                 if self.flight_cell(tile).blocks_projectile(height) {
+                    if self.is_tree(tile)
+                        && !Self::circle_hits_rect(p, radius, Self::tree_root_rect(tile))
+                    {
+                        continue;
+                    }
                     return Some(tile);
                 }
             }
@@ -900,6 +1090,11 @@ impl Board {
             for x in a.x..=b.x {
                 let tile = ivec2(x, y);
                 if self.flight_cell(tile).blocks_throwable(height) {
+                    if self.is_tree(tile)
+                        && !Self::circle_hits_rect(p, radius, Self::tree_root_rect(tile))
+                    {
+                        continue;
+                    }
                     return Some(tile);
                 }
             }
@@ -981,9 +1176,7 @@ impl Board {
         let mut pos = from;
         for d in [vec2(delta.x, 0.), vec2(0., delta.y)] {
             let p = pos + d;
-            let a = cell(p - RADIUS);
-            let b = cell(p + RADIUS);
-            if !(a.y..=b.y).any(|y| (a.x..=b.x).any(|x| self.wall(ivec2(x, y)))) {
+            if !self.body_blocked(p, RADIUS, 0.) {
                 pos = p;
             }
         }
@@ -1002,7 +1195,15 @@ impl Board {
         }
         let mut p = cell(from);
         if self.flight_cell(p).blocks_projectile(height) {
-            return (0.0, Some(p));
+            if self.is_tree(p) {
+                if let Some(hit_t) = Self::ray_rect_hit(from, dir, Self::tree_root_rect(p))
+                    && hit_t < limit
+                {
+                    return (hit_t.max(0.0), Some(p));
+                }
+            } else {
+                return (0.0, Some(p));
+            }
         }
         let step = ivec2(
             if dir.x >= 0. { 1 } else { -1 },
@@ -1027,10 +1228,10 @@ impl Board {
             if (tx - ty).abs() <= 1e-6 {
                 let ax = p + ivec2(step.x, 0);
                 let ay = p + ivec2(0, step.y);
-                if self.flight_cell(ax).blocks_projectile(height) {
+                if self.flight_cell(ax).blocks_projectile(height) && !self.is_tree(ax) {
                     return (t.max(0.), Some(ax));
                 }
-                if self.flight_cell(ay).blocks_projectile(height) {
+                if self.flight_cell(ay).blocks_projectile(height) && !self.is_tree(ay) {
                     return (t.max(0.), Some(ay));
                 }
             }
@@ -1043,6 +1244,14 @@ impl Board {
                 ty += stride.y;
             }
             if self.flight_cell(p).blocks_projectile(height) {
+                if self.is_tree(p) {
+                    if let Some(hit_t) = Self::ray_rect_hit(from, dir, Self::tree_root_rect(p))
+                        && hit_t < limit
+                    {
+                        return (hit_t.max(0.0), Some(p));
+                    }
+                    continue;
+                }
                 return (t.max(0.), Some(p));
             }
         }
@@ -1293,5 +1502,149 @@ mod tests {
             }
         }
         println!("edited_boards={count} changes={changed}");
+    }
+
+    #[test]
+    fn map_logic_low_jump_25d_trees_grenades_fire_and_hit_counts() {
+        use crate::editor::combat::{Battle, Role, Slot};
+        use crate::editor::fog::has_line_of_sight;
+        use crate::grenade::{GrenadeKind, build_terrain_fire_patches};
+        use crate::gun_settings::Tuning;
+        use crate::weapon::{SMGS, SNIPERS, WeaponKind};
+        use crate::weapon_settings::WeaponProfiles;
+
+        // 1. Low obstacles (WoodLow & StoneLow) are jumpable; high walls & intact glass still block.
+        let mut board = Board::blank();
+        board.set_cell(ivec2(5, 5), CellKind::WoodLow);
+        board.set_cell(ivec2(7, 5), CellKind::StoneLow);
+        board.set_cell(ivec2(9, 5), CellKind::StoneHigh);
+        assert!(board.body_blocked(center(ivec2(5, 5)), RADIUS, 0.0));
+        assert!(!board.body_blocked(center(ivec2(5, 5)), RADIUS, 5.0));
+        assert!(board.body_blocked(center(ivec2(7, 5)), RADIUS, 0.0));
+        assert!(!board.body_blocked(center(ivec2(7, 5)), RADIUS, 5.0));
+        assert!(board.body_blocked(center(ivec2(9, 5)), RADIUS, 5.0));
+        // Landing after crossing centerline of StoneLow smoothly vaults to far side.
+        let start = center(ivec2(6, 5));
+        let past_center = center(ivec2(7, 5)) + vec2(4.0, 0.0);
+        let landed = board.sill_landing(past_center, start, RADIUS);
+        assert!(landed.is_some_and(|p| p.x > center(ivec2(7, 5)).x + TILE * 0.5));
+
+        // 2. 2.5D tree root collision, vision, and projectile clearance on Mist Valley.
+        let valley = super::super::delta::map();
+        let vb = valley.board;
+        let tree_tile = (20..360)
+            .flat_map(|y| (20..360).map(move |x| ivec2(x, y)))
+            .find(|&t| {
+                vb.is_tree(t)
+                    && !vb.wall(t - IVec2::X)
+                    && !vb.wall(t + IVec2::X)
+                    && !vb.wall(t - IVec2::Y)
+                    && (t.x * 13 + t.y * 17 + t.x * t.y).rem_euclid(3) <= 1
+                    && t.y >= 100
+            })
+            .expect("valley dry tree with open sides");
+        let trunk_behind = vec2(tree_tile.x as f32 * TILE + 16.0, tree_tile.y as f32 * TILE + 8.0);
+        let root_pos = vec2(tree_tile.x as f32 * TILE + 16.0, tree_tile.y as f32 * TILE + 25.0);
+        assert!(!vb.body_blocked(trunk_behind, RADIUS, 0.0), "upper trunk must be walkable");
+        assert!(vb.body_blocked(root_pos, RADIUS, 0.0), "tree roots must block movement");
+        // Vision & bullet past upper trunk succeed; through roots are blocked.
+        let left_upper = trunk_behind - vec2(26.0, 0.0);
+        let right_upper = trunk_behind + vec2(26.0, 0.0);
+        assert!(has_line_of_sight(&vb, left_upper, right_upper, false));
+        assert!(vb.clearance_with_hit(left_upper, Vec2::X, 52.0, 10.0).1.is_none());
+        let left_root = root_pos - vec2(26.0, 0.0);
+        let right_root = root_pos + vec2(26.0, 0.0);
+        assert!(!has_line_of_sight(&vb, left_root, right_root, false));
+        assert_eq!(vb.clearance_with_hit(left_root, Vec2::X, 52.0, 10.0).1, Some(tree_tile));
+
+        // 3. Fixed gun hit counts on WoodLow and WoodHigh: 10 rifle/SMG, 2 sniper/crossbow.
+        let smg = SMGS[0];
+        let sniper = SNIPERS[0];
+        for kind in [CellKind::WoodLow, CellKind::WoodHigh] {
+            let mut b2 = Board::blank();
+            let t = ivec2(6, 6);
+            b2.set_cell(t, kind);
+            let mut slots = [Slot::empty(ivec2(2, 2)); MAX_SLOTS];
+            slots[0].role = Role::Human;
+            for (weapon, expected_shots) in [
+                (WeaponKind::Carbine, 10),
+                (smg, 10),
+                (WeaponKind::Crossbow, 2),
+                (sniper, 2),
+                (WeaponKind::Frost, 2),
+            ] {
+                let mut battle = Battle::new(b2, slots, &Tuning::default(), &WeaponProfiles::default());
+                let max_hp = battle.board.obstacle_max_hp(t);
+                let per_shot = weapon.obstacle_hit_units(max_hp, 1.0);
+                for _ in 0..(expected_shots - 1) {
+                    let (hit, destroyed) = battle.damage_obstacle_with_kind(t, per_shot, ObstacleDamageKind::Gun);
+                    assert!(hit && !destroyed, "{weapon:?} broke {kind:?} too early");
+                }
+                let (hit, destroyed) = battle.damage_obstacle_with_kind(t, per_shot, ObstacleDamageKind::Gun);
+                assert!(hit && destroyed, "{weapon:?} did not break {kind:?} on shot {expected_shots}");
+            }
+        }
+
+        // 4. House walls & trees are grenade-only; stones are indestructible.
+        let wall_tile = (20..360)
+            .flat_map(|y| (20..360).map(move |x| ivec2(x, y)))
+            .find(|&t| matches!(super::super::delta::material(super::super::delta::N, t.x, t.y), b'H' | b'J'))
+            .expect("house wall");
+        let stone_tile = (20..360)
+            .flat_map(|y| (20..360).map(move |x| ivec2(x, y)))
+            .find(|&t| super::super::delta::material(super::super::delta::N, t.x, t.y) == b'k')
+            .expect("stone boulder");
+        let mut slots = [Slot::empty(ivec2(10, 10)); MAX_SLOTS];
+        slots[0].role = Role::Human;
+        slots[1] = Slot::empty(ivec2(20, 20));
+        slots[1].role = Role::Bot(crate::editor::Level::Easy);
+        let mut battle = Battle::new(vb, slots, &Tuning::default(), &WeaponProfiles::default());
+        assert_eq!(battle.damage_obstacle_with_kind(wall_tile, 9999, ObstacleDamageKind::Gun), (false, false));
+        assert_eq!(battle.damage_obstacle_with_kind(tree_tile, 9999, ObstacleDamageKind::Gun), (false, false));
+        assert_eq!(battle.damage_obstacle_with_kind(stone_tile, 9999, ObstacleDamageKind::Frag), (false, false));
+        let map_view = battle.map_view();
+        battle.grenades.detonate_immediate(GrenadeKind::Frag, center(wall_tile), Some(0), map_view);
+        // Simulate resolution by stepping with frag detonation via battle update
+        let (wh, wd) = battle.damage_obstacle_with_kind(wall_tile, 550, ObstacleDamageKind::Frag);
+        assert!(wh && wd && battle.board.cell_kind(wall_tile) == CellKind::Floor);
+        let (th, td) = battle.damage_obstacle_with_kind(tree_tile, 550, ObstacleDamageKind::Frag);
+        assert!(th && td && battle.board.cell_kind(tree_tile) == CellKind::Floor);
+
+        // 5. Incendiary fire spreads 2x wider on wood floors and burns grass, wood cover & dry trees.
+        let wood_floor_tile = valley
+            .homes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| i % 5 != 3)
+            .find_map(|(_, &(x, y, w, h))| {
+                let c = ivec2(x + w / 2, y + h / 2);
+                (vb.cell_kind(c) == CellKind::Floor && vb.is_wood_floor(center(c))).then_some(c)
+            })
+            .expect("wood floor interior");
+        let base_r = crate::balance::combat_balance().fire_spread_radius;
+        let mut wood_battle = Battle::new(vb, slots, &Tuning::default(), &WeaponProfiles::default());
+        let wood_patches = build_terrain_fire_patches(center(wood_floor_tile), wood_battle.map_view());
+        let wood_max_dist = wood_patches
+            .iter()
+            .map(|p| p.pos.distance(center(wood_floor_tile)))
+            .fold(0.0f32, f32::max);
+        assert!(
+            wood_max_dist > base_r * 1.15,
+            "wood floor fire should spread past base radius {base_r}, got {wood_max_dist}"
+        );
+        // Outdoor burning: wood obstacle + grass + dry tree
+        let burn_tree = tree_tile;
+        let grass_tile = (20..360)
+            .flat_map(|y| (20..360).map(move |x| ivec2(x, y)))
+            .find(|&t| super::super::delta::cover(super::super::delta::N, t) && vb.cell_kind(t) == CellKind::Floor)
+            .expect("tall grass tile");
+        let mv = wood_battle.map_view();
+        wood_battle.grenades.detonate_immediate(GrenadeKind::Incendiary, center(grass_tile), Some(0), mv);
+        wood_battle.grenades.detonate_immediate(GrenadeKind::Incendiary, trunk_behind, Some(0), mv);
+        for _ in 0..160 {
+            wood_battle.update_step(None, 1. / 30., false);
+        }
+        assert!(wood_battle.is_scorched(grass_tile), "tall grass under fire must be scorched");
+        assert_eq!(wood_battle.board.cell_kind(burn_tree), CellKind::Floor, "dry tree under fire must burn down");
     }
 }

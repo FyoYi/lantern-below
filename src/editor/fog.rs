@@ -111,6 +111,12 @@ pub(crate) fn ray_distance_with_smoke(
     let mut cell = board::cell(eye);
     if board.in_bounds(cell) {
         on_tile(cell);
+        if board.is_tree(cell)
+            && board.opaque(cell, jumping)
+            && let Some(hit_t) = Board::ray_rect_hit(eye, dir, Board::tree_root_rect(cell))
+        {
+            return hit_t.min(limit);
+        }
     }
     let step_x = if dir.x >= 0.0 { 1 } else { -1 };
     let step_y = if dir.y >= 0.0 { 1 } else { -1 };
@@ -149,8 +155,10 @@ pub(crate) fn ray_distance_with_smoke(
         if (tx - ty).abs() <= 1e-5 {
             let adj_x = cell + ivec2(step_x, 0);
             let adj_y = cell + ivec2(0, step_y);
-            let bx = !board.in_bounds(adj_x) || board.opaque(adj_x, jumping);
-            let by = !board.in_bounds(adj_y) || board.opaque(adj_y, jumping);
+            let bx = !board.in_bounds(adj_x)
+                || (board.opaque(adj_x, jumping) && !board.is_tree(adj_x));
+            let by = !board.in_bounds(adj_y)
+                || (board.opaque(adj_y, jumping) && !board.is_tree(adj_y));
             if bx && by {
                 if board.in_bounds(adj_x) {
                     on_tile(adj_x);
@@ -177,6 +185,12 @@ pub(crate) fn ray_distance_with_smoke(
         }
         on_tile(cell);
         if board.opaque(cell, jumping) {
+            if board.is_tree(cell) {
+                if let Some(hit_t) = Board::ray_rect_hit(eye, dir, Board::tree_root_rect(cell)) {
+                    return hit_t.min(limit);
+                }
+                continue;
+            }
             return t;
         }
     }

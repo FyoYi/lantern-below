@@ -10,7 +10,10 @@ use super::{
         TEAM_MSG_HUD_TTL, TEAM_MSG_MAX_INBOX, TEAM_PACKET_BYTES, TeamMessage, TeamPacket,
         TeamState, VisibleEnemy, VisibleTeammate, WeaponClass,
     },
-    board::{Board, CellKind, LOW_OBSTACLE_HEIGHT, MAX_SLOTS, RADIUS, SIDE, center},
+    board::{
+        Board, CellKind, LOW_OBSTACLE_HEIGHT, MAX_SLOTS, ObstacleDamageKind, RADIUS, SIDE, TILE,
+        center,
+    },
     fog,
 };
 use crate::{
@@ -1168,6 +1171,8 @@ pub struct Battle {
     pub obstacle_hp: Vec<u16>,
     pub wounded_obstacles: Vec<IVec2>,
     pub destroyed_tiles: Vec<IVec2>,
+    pub scorched: std::collections::HashSet<IVec2>,
+    fire_env_accum: f32,
     pub stats: [MatchStats; MAX_SLOTS],
     streak: [u16; MAX_SLOTS],
     pub kill_feed: Vec<KillEvent>,
@@ -1300,7 +1305,7 @@ impl Battle {
         for y in 0..side {
             for x in 0..side {
                 let tile = ivec2(x, y);
-                obstacle_hp[y as usize * SIDE + x as usize] = board.cell_kind(tile).max_hp();
+                obstacle_hp[y as usize * SIDE + x as usize] = board.obstacle_max_hp(tile);
             }
         }
         let world_size = board.size();
@@ -1525,6 +1530,8 @@ impl Battle {
             obstacle_hp,
             wounded_obstacles: Vec::new(),
             destroyed_tiles: Vec::new(),
+            scorched: std::collections::HashSet::new(),
+            fire_env_accum: 0.0,
             fighters,
             stats: [MatchStats::default(); MAX_SLOTS],
             streak: [0; MAX_SLOTS],
@@ -2006,7 +2013,26 @@ impl Battle {
         }
     }
 
+    pub fn is_scorched(&self, tile: IVec2) -> bool {
+        self.scorched.contains(&tile)
+    }
+
+    pub fn scorch_tile(&mut self, tile: IVec2) {
+        if self.board.in_bounds(tile) && !self.board.deep(center(tile)) {
+            self.scorched.insert(tile);
+        }
+    }
+
     pub fn damage_obstacle(&mut self, tile: IVec2, units: u32) -> (bool, bool) {
+        self.damage_obstacle_with_kind(tile, units, ObstacleDamageKind::Gun)
+    }
+
+    pub fn damage_obstacle_with_kind(
+        &mut self,
+        tile: IVec2,
+        units: u32,
+        kind: ObstacleDamageKind,
+    ) -> (bool, bool) {
         if self
             .facility
             .as_ref()
@@ -2014,7 +2040,10 @@ impl Battle {
         {
             return (false, false);
         }
-        if !self.board.in_bounds(tile) || !self.board.cell_kind(tile).destructible() || units == 0 {
+        if !self.board.in_bounds(tile)
+            || !self.board.obstacle_accepts_damage(tile, kind)
+            || units == 0
+        {
             return (false, false);
         }
         let idx = tile.y as usize * SIDE + tile.x as usize;
@@ -2022,8 +2051,9 @@ impl Battle {
         if hp == 0 {
             return (false, false);
         }
+        let max_hp = self.board.obstacle_max_hp(tile);
         let next = u32::from(hp).saturating_sub(units) as u16;
-        if self.survival.is_some() && hp == self.board.cell_kind(tile).max_hp() {
+        if self.survival.is_some() && hp == max_hp {
             self.wounded_obstacles.push(tile);
         }
         self.obstacle_hp[idx] = next;
@@ -2031,6 +2061,9 @@ impl Battle {
             self.board.set_cell(tile, CellKind::Floor);
             self.board_version = self.board_version.wrapping_add(1);
             self.destroyed_tiles.push(tile);
+            if kind == ObstacleDamageKind::Fire {
+                self.scorch_tile(tile);
+            }
             return (true, true);
         }
         (true, false)
@@ -4361,7 +4394,11 @@ impl Battle {
             }
         }
         for t in tiles {
-            self.damage_obstacle(t, damage);
+            if self.board.obstacle_accepts_damage(t, ObstacleDamageKind::Melee) {
+                let max_hp = self.board.obstacle_max_hp(t);
+                let melee_dmg = WeaponKind::Saber.obstacle_hit_units(max_hp, 1.0);
+                self.damage_obstacle_with_kind(t, melee_dmg, ObstacleDamageKind::Melee);
+            }
         }
     }
     pub fn player_hit(&mut self, target: usize, damage: u32, source: DamageSource) -> u32 {
@@ -6305,14 +6342,12 @@ impl Battle {
                     // The bot convergence heuristic must never steer a human shot.
                     if let Some(seat) = &mut self.seats[i] {
                         if let Some(tile) = seat.blocked.take()
-                            && (self.board.cell_kind(tile).destructible()
+                            && (self.board.obstacle_accepts_damage(tile, ObstacleDamageKind::Gun)
                                 || self.board.material_is(tile, b'G'))
                             && barrel_wood_count < barrel_wood_hits.len()
                         {
-                            let units = (s[Field::Pellets]
-                                * s[Field::Damage]
-                                * f32::from(HEALTH_UNITS_PER_POINT))
-                            .round() as u32;
+                            let max_hp = self.board.obstacle_max_hp(tile);
+                            let units = f.slot.weapon.obstacle_hit_units(max_hp, 1.0);
                             barrel_wood_hits[barrel_wood_count] = (tile, units);
                             barrel_wood_count += 1;
                         }
@@ -6389,15 +6424,12 @@ impl Battle {
                             if open < barrel_len {
                                 barrel_blocked = true;
                                 if let Some(tile) = wall_tile
-                                    && (self.board.cell_kind(tile).destructible()
+                                    && (self.board.obstacle_accepts_damage(tile, ObstacleDamageKind::Gun)
                                         || self.board.material_is(tile, b'G'))
                                     && barrel_wood_count < barrel_wood_hits.len()
                                 {
-                                    let units = (s[Field::Pellets]
-                                        * s[Field::Damage]
-                                        * f32::from(HEALTH_UNITS_PER_POINT))
-                                    .round()
-                                        as u32;
+                                    let max_hp = self.board.obstacle_max_hp(tile);
+                                    let units = f.slot.weapon.obstacle_hit_units(max_hp, 1.0);
                                     barrel_wood_hits[barrel_wood_count] = (tile, units);
                                     barrel_wood_count += 1;
                                 }
@@ -6872,12 +6904,23 @@ impl Battle {
                 }
             } else if open < step
                 && let Some(tile) = wall_tile
-                && self.board.cell_kind(tile).destructible()
+                && self.board.obstacle_accepts_damage(tile, ObstacleDamageKind::Gun)
             {
-                let amount = b.damage
-                    * b.settings
-                        .map_or(1., |s| s.curve.sample(b.traveled / b.range));
-                let units = (amount * f32::from(HEALTH_UNITS_PER_POINT)).round() as u32;
+                let units = if let Some(s) = b.settings {
+                    let max_hp = self.board.obstacle_max_hp(tile);
+                    let w = b
+                        .special
+                        .or_else(|| {
+                            self.fighters
+                                .get(b.owner)
+                                .and_then(|slot| slot.as_ref())
+                                .map(|f| f.slot.weapon)
+                        })
+                        .unwrap_or(WeaponKind::Carbine);
+                    w.obstacle_hit_units(max_hp, s[Field::Pellets])
+                } else {
+                    (b.damage * f32::from(HEALTH_UNITS_PER_POINT)).round() as u32
+                };
                 wood_hits.push((tile, units));
             }
             hit.is_none() && open >= step && b.traveled + 0.001 < b.range
@@ -6959,9 +7002,70 @@ impl Battle {
                 }
             }
         }
+        self.step_fire_environment(dt);
         if self.server_authoritative {
             self.advance_human_rounds(dt);
             self.advance_human_throws(dt);
+        }
+    }
+
+    fn step_fire_environment(&mut self, dt: f32) {
+        if self.grenades.fires.is_empty() {
+            self.fire_env_accum = 0.0;
+            return;
+        }
+        const FIRE_ENV_TICK: f32 = 0.25;
+        self.fire_env_accum += dt;
+        if self.fire_env_accum < FIRE_ENV_TICK {
+            return;
+        }
+        let ticks = (self.fire_env_accum / FIRE_ENV_TICK).floor() as u32;
+        self.fire_env_accum -= ticks as f32 * FIRE_ENV_TICK;
+
+        let active_positions: Vec<Vec2> = self
+            .grenades
+            .fires
+            .iter()
+            .flat_map(|f| f.active_patch_positions())
+            .collect();
+        if active_positions.is_empty() {
+            return;
+        }
+        let mut burned_obstacles = std::collections::HashSet::new();
+        for p in active_positions {
+            let ct = crate::editor::board::cell(p);
+            self.scorch_tile(ct);
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let tile = ct + ivec2(dx, dy);
+                    if !self.board.in_bounds(tile)
+                        || !self.board.is_burnable_obstacle(tile)
+                        || burned_obstacles.contains(&tile)
+                    {
+                        continue;
+                    }
+                    let near = if self.board.is_tree(tile) {
+                        Board::circle_hits_rect(p, TILE * 0.78, Board::tree_root_rect(tile))
+                    } else {
+                        center(tile).distance(p) <= TILE * 0.92
+                    };
+                    if near {
+                        burned_obstacles.insert(tile);
+                    }
+                }
+            }
+        }
+        for tile in burned_obstacles {
+            let per_tick = if self.board.is_tree(tile) {
+                let tree_size = (tile.x * 13 + tile.y * 17 + tile.x * tile.y).rem_euclid(3);
+                let in_snow = self.board.side() == super::delta::N && tile.y < 74;
+                // Saplings and medium dry trees burn down in ~2s; massive/snow-covered trees resist fire.
+                if tree_size <= 1 && !in_snow { 60 } else { 14 }
+            } else {
+                // Wooden obstacles (crates, logs, furniture, doors) burn down quickly in fire.
+                110
+            };
+            self.damage_obstacle_with_kind(tile, per_tick * ticks, ObstacleDamageKind::Fire);
         }
     }
 
@@ -6972,25 +7076,31 @@ impl Battle {
             GrenadeKind::Frag => {
                 self.world_cues.push(SoundCue::FragExplode { pos });
                 self.notify_sound_event(SoundEvent::new(owner, pos, SoundKind::Explosion));
-                let min_t = crate::editor::board::cell(
-                    pos - Vec2::splat(crate::balance::combat_balance().frag_wood_radius),
-                )
-                .max(IVec2::ZERO);
-                let max_t = crate::editor::board::cell(
-                    pos + Vec2::splat(crate::balance::combat_balance().frag_wood_radius),
-                )
-                .min(IVec2::splat(self.board.side() as i32 - 1));
+                let radius = crate::balance::combat_balance().frag_wood_radius;
+                let base_dmg = crate::balance::combat_balance().frag_wood_damage as u32;
+                let min_t = crate::editor::board::cell(pos - Vec2::splat(radius)).max(IVec2::ZERO);
+                let max_t = crate::editor::board::cell(pos + Vec2::splat(radius))
+                    .min(IVec2::splat(self.board.side() as i32 - 1));
                 for ty in min_t.y..=max_t.y {
                     for tx in min_t.x..=max_t.x {
                         let tile = ivec2(tx, ty);
-                        if self.board.cell_kind(tile).destructible()
-                            && center(tile).distance(pos)
-                                <= crate::balance::combat_balance().frag_wood_radius
-                        {
-                            self.damage_obstacle(
-                                tile,
-                                crate::balance::combat_balance().frag_wood_damage as u32,
-                            );
+                        let dist = if self.board.is_tree(tile) {
+                            let r = Board::tree_root_rect(tile);
+                            pos.distance(vec2(r.x + r.w * 0.5, r.y + r.h * 0.5))
+                        } else {
+                            center(tile).distance(pos)
+                        };
+                        if dist <= radius {
+                            if self.board.material_is(tile, b'G') {
+                                self.shatter(tile, self.time);
+                            }
+                            if self.board.obstacle_accepts_damage(tile, ObstacleDamageKind::Frag) {
+                                self.damage_obstacle_with_kind(
+                                    tile,
+                                    base_dmg,
+                                    ObstacleDamageKind::Frag,
+                                );
+                            }
                         }
                     }
                 }

@@ -1098,9 +1098,9 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         .filter(|&&t| b.board.cell_kind(t) == crate::editor::board::CellKind::StoneHigh)
         .map(|t| [t.x as u16, t.y as u16]).collect();
     let damaged = |tile: IVec2| {
-        let kind = b.board.cell_kind(tile);
+        let max_hp = b.board.obstacle_max_hp(tile);
         let hp = b.obstacle_hp(tile);
-        ((b.survival.is_some() && hp == 0) || (kind.destructible() && hp > 0 && hp < kind.max_hp())).then_some(NetDamagedTile {
+        ((b.survival.is_some() && hp == 0) || (max_hp > 0 && hp > 0 && hp < max_hp)).then_some(NetDamagedTile {
             x: tile.x as i16, y: tile.y as i16, hp,
         })
     };
