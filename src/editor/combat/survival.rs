@@ -1357,6 +1357,7 @@ mod tests {
                 let mut paired = false;
                 for (i, d) in group.iter().enumerate() {
                     let p = cell(d.pos);
+                    assert!(!b.spawn_points.contains(&p));
                     assert!(
                         dist[index(p)] < u16::MAX && !board.blocked(d.pos, RADIUS) && cells.insert(p)
                     );

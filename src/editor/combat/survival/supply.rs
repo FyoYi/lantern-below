@@ -85,6 +85,9 @@ impl Battle {
                 floor.len(),
                 rich.contains(&center(ivec2(x + w / 2, y + h / 2))),
             );
+            // Keep insertion squares free so a newly dropped item at a player's
+            // feet cannot tie a pre-existing weapon during quick pickup.
+            floor.retain(|p| !self.spawn_points.contains(p));
             let n = t + usize::from(r.next() % 3 != 0);
             for _ in 0..n {
                 let start = r.next() % floor.len();
