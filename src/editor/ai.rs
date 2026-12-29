@@ -54,6 +54,7 @@ impl WeaponClass {
             WeaponKind::Carbine => Self::Rifle,
             _ => match kind.asset_index().map(|i| crate::weapon::FIREARMS[i].group) {
                 Some("snipers") => Self::Sniper,
+                Some("shotguns") => Self::Shotgun,
                 Some("smgs") => Self::Smg,
                 Some("pistols") => Self::Pistol,
                 _ => Self::Rifle,
@@ -91,8 +92,17 @@ pub(crate) fn weapon_base_rating(kind: WeaponKind, wall_density: usize) -> f32 {
         WeaponKind::Spear => 4.2,
         WeaponKind::Crossbow => 7.4,
         WeaponKind::Dagger | WeaponKind::Saber => 1.0,
+        WeaponKind::Groza | WeaponKind::Mk14 => 9.6,
+        WeaponKind::Frost => 9.5,
         WeaponKind::Pistol => 5.6,
         _ => match WeaponClass::from_weapon(kind) {
+            WeaponClass::Shotgun => {
+                if wall_density >= 24 {
+                    8.8
+                } else {
+                    7.5
+                }
+            }
             WeaponClass::Sniper => {
                 if wall_density <= 18 {
                     8.9

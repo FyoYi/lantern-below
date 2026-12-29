@@ -97,7 +97,7 @@ impl SoundKind {
             WeaponKind::Crossbow => Self::Bolt,
             _ if kind
                 .asset_index()
-                .is_some_and(|i| FIREARMS[i].group == "snipers") =>
+                .is_some_and(|i| matches!(FIREARMS[i].group, "snipers" | "shotguns" | "dmrs")) =>
             {
                 Self::HeavyShot
             }

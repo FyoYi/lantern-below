@@ -38,6 +38,12 @@ impl AmmoCaliber {
             WeaponKind::Rifle => b.rifle_caliber,
             WeaponKind::Catalog2 => b.catalog2_caliber,
             WeaponKind::Frost => b.frost_caliber,
+            WeaponKind::S686 | WeaponKind::S12K => return Some(Self::Gauge12),
+            WeaponKind::Akm | WeaponKind::Groza | WeaponKind::Slr | WeaponKind::Mk14 => {
+                return Some(Self::Mm762);
+            }
+            WeaponKind::M16A4 | WeaponKind::Mini14 => return Some(Self::Mm556),
+            WeaponKind::Pp19Bizon | WeaponKind::Mp5 => return Some(Self::Mm9),
             _ => return None,
         };
         Self::ALL.get(index.round() as usize).copied()
@@ -52,6 +58,13 @@ impl AmmoCaliber {
             WeaponKind::Rifle => b.rifle_starting_ammo,
             WeaponKind::Catalog2 => b.catalog2_starting_ammo,
             WeaponKind::Frost => b.frost_starting_ammo,
+            WeaponKind::S686 | WeaponKind::S12K => 16.,
+            WeaponKind::Akm
+            | WeaponKind::M16A4
+            | WeaponKind::Groza
+            | WeaponKind::Pp19Bizon
+            | WeaponKind::Mp5 => 90.,
+            WeaponKind::Mini14 | WeaponKind::Slr | WeaponKind::Mk14 => 40.,
             _ => 0.,
         })
         .round() as u16

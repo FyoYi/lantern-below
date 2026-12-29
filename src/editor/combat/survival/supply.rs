@@ -9,6 +9,9 @@ pub(super) fn paired(w: WeaponKind, air: bool) -> u16 {
     if w == WeaponKind::Crossbow {
         return 10;
     }
+    if crate::weapon::DMRS.contains(&w) {
+        return if air { 40 } else { 30 };
+    }
     match WeaponClass::from_weapon(w) {
         WeaponClass::Shotgun => 16,
         WeaponClass::Sniper if air => 20,
@@ -69,13 +72,16 @@ pub(super) fn tier(area: usize, rich: bool) -> usize {
 impl Battle {
     pub(super) fn stock_homes(&mut self, r: &mut Roll, rich: [Vec2; 2]) {
         use WeaponKind::*;
-        let guns: Vec<_> = [Carbine, Pistol, Shotgun, Rifle, Crossbow, Catalog2]
-            .into_iter()
-            .filter(|w| {
-                !AIRDROP_WEAPONS.contains(w)
-                    && AmmoCaliber::for_weapon(*w).is_some_and(|a| a != AmmoCaliber::Magnum)
-            })
-            .collect();
+        let guns: Vec<_> = [
+            Carbine, Pistol, Shotgun, Rifle, Crossbow, Catalog2, S686, S12K, Akm, M16A4,
+            Pp19Bizon, Mp5, Mini14, Slr,
+        ]
+        .into_iter()
+        .filter(|w| {
+            !AIRDROP_WEAPONS.contains(w)
+                && AmmoCaliber::for_weapon(*w).is_some_and(|a| a != AmmoCaliber::Magnum)
+        })
+        .collect();
         for &(x, y, w, h) in &delta::map().homes {
             let mut floor: Vec<_> = (x + 1..x + w - 1)
                 .flat_map(|u| (y + 1..y + h - 1).map(move |v| ivec2(u, v)))

@@ -313,7 +313,33 @@ impl Profile {
         }
         if legacy {
             // Project only the exact v9 shape. Partial new records remain invalid.
-            fields.retain(|(key, _)| key != "snipers-frost.json");
+            let extra_jsons = [
+                "snipers-frost.json",
+                "shotguns-s686.json",
+                "shotguns-s12k.json",
+                "rifles-akm.json",
+                "rifles-m16a4.json",
+                "rifles-groza.json",
+                "smgs-pp19_bizon.json",
+                "smgs-mp5.json",
+                "dmrs-mini_14.json",
+                "dmrs-slr.json",
+                "dmrs-mk14.json",
+            ];
+            let extra_keys = [
+                "snipers/frost",
+                "shotguns/s686",
+                "shotguns/s12k",
+                "rifles/akm",
+                "rifles/m16a4",
+                "rifles/groza",
+                "smgs/pp19_bizon",
+                "smgs/mp5",
+                "dmrs/mini_14",
+                "dmrs/slr",
+                "dmrs/mk14",
+            ];
+            fields.retain(|(key, _)| !extra_jsons.contains(&key.as_str()));
             for (key, value) in &mut fields {
                 if let J::Object(entries) = value {
                     if key == "combat" {
@@ -323,7 +349,7 @@ impl Profile {
                     } else if key == "melee" {
                         for (_, section) in entries {
                             if let J::Object(map) = section {
-                                map.retain(|(k, _)| k != "snipers/frost");
+                                map.retain(|(k, _)| !extra_keys.contains(&k.as_str()));
                             }
                         }
                     }

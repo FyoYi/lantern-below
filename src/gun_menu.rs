@@ -656,8 +656,8 @@ impl Menu {
         }
     }
 
-    fn ammo_fields(&self) -> [BalanceField; 2] {
-        match self.weapon {
+    fn ammo_fields(&self) -> Option<[BalanceField; 2]> {
+        Some(match self.weapon {
             WeaponKind::Carbine => [
                 BalanceField::CarbineStartingAmmo,
                 BalanceField::CarbineCaliber,
@@ -683,8 +683,8 @@ impl Menu {
                 BalanceField::FrostStartingAmmo,
                 BalanceField::FrostCaliber,
             ],
-            _ => unreachable!(),
-        }
+            _ => return None,
+        })
     }
     fn mods(&self) -> bool {
         !self.from_console && self.system_tab().is_some() && self.system_group == SystemGroup::Mods
@@ -726,6 +726,7 @@ impl Menu {
                 };
                 let pair = self.ammo_fields();
                 pair.into_iter()
+                    .flatten()
                     .map(Setting::Balance)
                     .chain(handling_fields(gun).iter().copied().map(Setting::Gun))
                     .collect()
@@ -1630,7 +1631,7 @@ impl Menu {
             } else if let Some(gun) = self.gun() {
                 if reset_all || self.section == Section::Handling {
                     let defaults = CombatBalance::factory();
-                    for field in self.ammo_fields() {
+                    for field in self.ammo_fields().into_iter().flatten() {
                         field.set(&mut self.balance_draft, field.get(&defaults));
                     }
                 }
@@ -3096,7 +3097,12 @@ mod tests {
                 }
                 assert_ne!(old, menu.value(setting), "{kind:?}");
             }
-            assert_eq!(fields, 2);
+            let expected = if menu.ammo_fields().is_some() || kind == WeaponKind::Saber {
+                2
+            } else {
+                0
+            };
+            assert_eq!(fields, expected);
         }
     }
 

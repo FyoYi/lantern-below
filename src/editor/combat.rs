@@ -230,7 +230,11 @@ impl MatchRules {
     }
 }
 
-pub const AIRDROP_WEAPONS: &[WeaponKind] = &[WeaponKind::Frost];
+pub const AIRDROP_WEAPONS: &[WeaponKind] = &[
+    WeaponKind::Frost,
+    WeaponKind::Groza,
+    WeaponKind::Mk14,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ShopItem {

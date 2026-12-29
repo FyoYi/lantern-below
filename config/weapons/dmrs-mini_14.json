@@ -1,0 +1,61 @@
+{
+  "damage": 34,
+  "capacity": 20,
+  "offset": 2.6,
+  "weight": 1.35,
+  "aim_time": 0.48,
+  "range": 760,
+  "pellets": 1,
+  "muzzle_spread": 0.22,
+  "speed": 2800,
+  "rate": 5.56,
+  "reload_time": 1.45,
+  "recoil": 4.2,
+  "camera_shake": 0.48,
+  "auto_enabled": false,
+  "burst_enabled": false,
+  "single_enabled": true,
+  "auto_interval": 0.22,
+  "burst_interval": 0.45,
+  "single_interval": 0.18,
+  "burst_spacing": 0.08,
+  "aim_look": 110,
+  "idle_min": 6.0,
+  "idle_max": 8.2,
+  "walk_min": 8.0,
+  "walk_max": 11.0,
+  "run_min": 10.5,
+  "run_max": 14.5,
+  "aim_idle_min": 0.15,
+  "aim_idle_max": 0.35,
+  "aim_walk_min": 0.55,
+  "aim_walk_max": 0.95,
+  "air_spread": 14.0,
+  "round_load_time": 0.55,
+  "damage_curve": [
+    [
+      0,
+      1
+    ],
+    [
+      0.15,
+      1
+    ],
+    [
+      0.38,
+      0.96
+    ],
+    [
+      0.64,
+      0.88
+    ],
+    [
+      0.85,
+      0.78
+    ],
+    [
+      1,
+      0.7
+    ]
+  ]
+}

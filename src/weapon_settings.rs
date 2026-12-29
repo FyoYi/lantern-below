@@ -11,7 +11,8 @@ pub const MAX_RELOAD_SOUND: f32 = 1200.0;
 
 pub const CATEGORIES: &[(&str, &str, &[WeaponKind])] = &[
     ("RIFLES", "突击步枪", crate::weapon::RIFLES),
-    ("SHOTGUNS", "霰弹枪", &[WeaponKind::Shotgun]),
+    ("DMRS", "射手步枪", crate::weapon::DMRS),
+    ("SHOTGUNS", "霰弹枪", crate::weapon::SHOTGUNS),
     ("SMGS", "冲锋枪", crate::weapon::SMGS),
     ("PISTOLS", "手枪", crate::weapon::PISTOLS),
     ("SNIPERS", "狙击枪", crate::weapon::SNIPERS),
@@ -254,8 +255,8 @@ impl Default for WeaponProfiles {
             names: std::array::from_fn(|_| String::new()),
             attack_sound: WeaponKind::ALL.map(default_attack_sound),
             reload_sound: WeaponKind::ALL.map(default_reload_sound),
-            masks: [0; WeaponKind::ALL.len()],
-            attachment_slots: WeaponKind::ALL.map(default_attachment_slots),
+            masks: WeaponKind::ALL.map(initial_attachment_mask),
+            attachment_slots: WeaponKind::ALL.map(initial_attachment_slots),
         }
     }
 }
@@ -271,8 +272,10 @@ fn default_attack_sound(kind: WeaponKind) -> f32 {
         other => match other.asset_index().map(|i| FIREARMS[i].group) {
             Some("pistols") => 300.0,
             Some("smgs") => 310.0,
+            Some("shotguns") => 430.0,
+            Some("dmrs") => 420.0,
             Some("snipers") => 460.0,
-            _ => 350.0,
+            _ => 360.0,
         },
     }
 }
@@ -286,6 +289,8 @@ fn default_reload_sound(kind: WeaponKind) -> f32 {
         WeaponKind::Shotgun => 155.0,
         other => match other.asset_index().map(|i| FIREARMS[i].group) {
             Some("pistols") => 125.0,
+            Some("shotguns") => 155.0,
+            Some("dmrs") => 155.0,
             Some("snipers") => 165.0,
             _ => 145.0,
         },
@@ -296,6 +301,36 @@ pub(crate) fn default_attachment_slots(kind: WeaponKind) -> [bool; ATTACHMENT_SL
     match kind {
         WeaponKind::Dagger | WeaponKind::Saber | WeaponKind::Spear => [false; ATTACHMENT_SLOTS],
         _ => [true; ATTACHMENT_SLOTS],
+    }
+}
+
+fn initial_attachment_slots(kind: WeaponKind) -> [bool; ATTACHMENT_SLOTS] {
+    use WeaponKind::*;
+    // [Muzzle, Foregrip, Optic, Magazine, Stock, Tactical]
+    match kind {
+        Dagger | Saber | Spear => [false; ATTACHMENT_SLOTS],
+        S686 => [true, false, true, false, true, false],
+        S12K | Akm | Slr | Mk14 => [true, false, true, true, true, true],
+        Groza => [true, false, true, true, false, true],
+        Pp19Bizon => [true, false, true, false, false, true],
+        Mini14 => [true, false, true, true, false, true],
+        M16A4 | Mp5 => [true; ATTACHMENT_SLOTS],
+        _ => [true; ATTACHMENT_SLOTS],
+    }
+}
+
+fn initial_attachment_mask(kind: WeaponKind) -> u16 {
+    use AttachmentKind::*;
+    use WeaponKind::*;
+    let forbid = |list: &[AttachmentKind]| list.iter().fold(0u16, |m, a| m | a.bit());
+    match kind {
+        S686 => forbid(&[MuzzleBrake, Suppressor, FlashHider, Scope4, Scope8]),
+        S12K => forbid(&[Scope8]),
+        Akm | M16A4 | Mp5 => forbid(&[Choke, Scope8]),
+        Groza => forbid(&[MuzzleBrake, FlashHider, Choke, Scope8]),
+        Pp19Bizon => forbid(&[Choke, Scope4, Scope8]),
+        Mini14 | Slr | Mk14 => forbid(&[Choke]),
+        _ => 0,
     }
 }
 
@@ -427,6 +462,16 @@ impl WeaponProfiles {
             WeaponKind::Saber => language.text(weapon.label(), "军刀"),
             WeaponKind::Crossbow => language.text("CROSSBOW", "十字弩"),
             WeaponKind::Pistol => language.text("PISTOL", "手枪"),
+            WeaponKind::S686 => "S686",
+            WeaponKind::S12K => "S12K",
+            WeaponKind::Akm => "AKM",
+            WeaponKind::M16A4 => "M16A4",
+            WeaponKind::Groza => "Groza",
+            WeaponKind::Pp19Bizon => "PP-19 Bizon",
+            WeaponKind::Mp5 => "MP5",
+            WeaponKind::Mini14 => "Mini 14",
+            WeaponKind::Slr => "SLR",
+            WeaponKind::Mk14 => "Mk14",
             _ if weapon.label() == "v9" => language.text("V-9 SMG", "V-9 冲锋枪"),
             _ => weapon.label(),
         }

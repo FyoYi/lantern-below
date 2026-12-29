@@ -142,11 +142,36 @@ fn fold_iron_sights(kind: WeaponKind, body: &mut Image) {
         Carbine => &[(7, 9, 0), (14, 15, 0)],
         Rifle => &[(13, 15, 0), (33, 34, 1)],
         Shotgun => &[(15, 16, 0), (34, 34, 0)],
+        S686 => &[(15, 16, 1), (31, 32, 1)],
+        S12K => &[(30, 31, 0)],
+        Akm => &[(26, 27, 0)],
+        M16A4 => &[
+            (7, 17, 0),
+            (7, 17, 1),
+            (7, 17, 2),
+            (24, 26, 0),
+            (24, 26, 1),
+        ],
+        Pp19Bizon => &[(24, 25, 0)],
+        Mp5 => &[(10, 11, 0), (20, 21, 0)],
+        Mini14 => &[(12, 16, 1), (30, 31, 1)],
+        Slr => &[(17, 19, 0), (31, 32, 0)],
+        Mk14 => &[(34, 35, 0)],
         _ => &[],
     };
     for &(left, right, y) in spans {
         for x in left..=right {
             body.set_pixel(x, y, BLANK);
+        }
+    }
+}
+
+fn fold_factory_foregrip(kind: WeaponKind, body: &mut Image) {
+    if kind == WeaponKind::Groza {
+        for y in 7..=11 {
+            for x in 25..=29 {
+                body.set_pixel(x, y, BLANK);
+            }
         }
     }
 }
@@ -163,6 +188,16 @@ fn mounts(kind: WeaponKind) -> [(i32, i32); 6] {
         Catalog2 => [(19, 2), (14, 6), (12, 0), (10, 10), (0, 3), (16, 4)],
         Pistol => [(15, 1), (8, 5), (8, 1), (0, 9), (1, 4), (11, 4)],
         Crossbow => [(18, 4), (14, 8), (6, 3), (6, 8), (0, 4), (15, 6)],
+        S686 => [(33, 2), (20, 7), (18, 3), (13, 4), (0, 4), (27, 5)],
+        S12K => [(32, 1), (21, 5), (17, 2), (18, 9), (0, 2), (26, 3)],
+        Akm => [(31, 2), (21, 5), (15, 2), (19, 9), (0, 3), (25, 3)],
+        M16A4 => [(31, 3), (21, 6), (13, 4), (16, 9), (0, 3), (25, 4)],
+        Groza => [(30, 4), (25, 6), (18, 1), (8, 11), (0, 4), (25, 3)],
+        Pp19Bizon => [(26, 2), (21, 9), (15, 2), (15, 7), (0, 2), (23, 3)],
+        Mp5 => [(25, 2), (21, 5), (15, 2), (19, 9), (0, 2), (22, 3)],
+        Mini14 => [(33, 2), (22, 6), (17, 3), (16, 8), (0, 3), (27, 4)],
+        Slr => [(36, 2), (23, 5), (17, 2), (16, 8), (0, 2), (28, 3)],
+        Mk14 => [(37, 1), (22, 4), (18, 1), (18, 8), (0, 2), (30, 2)],
         _ => [(0, 0); 6],
     }
 }
@@ -174,43 +209,44 @@ fn mounted_part(kind: WeaponKind, a: crate::attachments::AttachmentKind) -> Imag
     use WeaponKind::*;
     let rows: &[&str] = match (a, kind) {
         // Mounted optics are compact silhouettes, independent of the loot icons.
-        (RedDot, Pistol | Catalog2 | Crossbow) => &["...b", "r..:", "####"],
+        (RedDot, Pistol | Catalog2 | Crossbow | Mp5 | Pp19Bizon) => &["...b", "r..:", "####"],
         (RedDot, _) => &[".....b", "#r...:", "##::##"],
         (Scope2, Crossbow) => &["####b", "#o:+b", "...##"],
         (Scope2, _) => &["####b", "#o:+b", ".###."],
         (LightStock, Pistol) => &["#t", "##"],
-        (LightStock, Catalog2) => &["##", "#+", "#t"],
-        (LightStock, Crossbow | Carbine) => &["#t#", "#+.", "#.."],
+        (LightStock, Catalog2 | Mp5) => &["##", "#+", "#t"],
+        (LightStock, Crossbow | Carbine | S12K | Pp19Bizon) => &["#t#", "#+.", "#.."],
         (LightStock, _) => &["#t##", "#.+.", "##.."],
         (AngledGrip, _) => &["####", "#t#.", ".##."],
         (LightGrip, _) => &["###", ".#t", ".##"],
         (Scope4, Pistol) => &["####+", ":+:#b", ".###."],
-        (Scope4, Catalog2 | Carbine) => &["#####+", "#o::#b", "..###."],
-        (Scope4, Shotgun) => &[".#####+", "#o:::#b", ".####.."],
+        (Scope4, Catalog2 | Carbine | Groza | Pp19Bizon | Mp5) => &["#####+", "#o::#b", "..###."],
+        (Scope4, Shotgun | S686 | S12K) => &[".#####+", "#o:::#b", ".####.."],
         (Scope4, Crossbow) => &["#####+", "#o::#b", "....##"],
         (Scope4, _) => &["######b", "#:+:::#", "..###.."],
         (Scope8, Pistol) => &[".....##", "#####+b", "#+::###", "..###.."],
         (Scope8, Catalog2) => &["......##", "######+b", "#:+::###", "...###.."],
         (Scope8, Crossbow) => &["......##", "######+b", "#:+::###", "......##"],
-        (Scope8, Carbine) => &[".......##", "#######+b", "#:+:::###", "..##.##.."],
-        (Scope8, Shotgun) => &[".......###", "#######:+b", "#:+:::####", "..##..##.."],
+        (Scope8, Carbine | Groza | Pp19Bizon | Mp5) => {
+            &[".......##", "#######+b", "#:+:::###", "..##.##.."]
+        }
+        (Scope8, Shotgun | S686 | S12K) => &[".......###", "#######:+b", "#:+:::####", "..##..##.."],
         (Scope8, _) => &["........##", "########:b", "#:+::::###", "..##..##.."],
         // Shallow housings leave the foregrip's mounting plate clear.
         (Laser, Pistol) => &["#++#", "..#r"],
-        (Laser, Carbine) => &["#o:r", "...#"],
-        (Laser, Catalog2) => &["###", "#+r"],
-        (Laser, Crossbow) => &["###", "#+r"],
-        (Laser, Rifle) => &["#####", ".#+:r", ".###."],
+        (Laser, Carbine | S12K | Akm | M16A4 | Mini14 | Mk14) => &["#o:r", "...#"],
+        (Laser, Catalog2 | Crossbow | S686 | Groza | Pp19Bizon | Mp5) => &["###", "#+r"],
+        (Laser, Rifle | Slr) => &["#####", ".#+:r", ".###."],
         (Laser, _) => &["######", "..#+:r", "..###."],
-        (Extended, Shotgun) => &["#+g#", "####"],
-        (Quick, Shotgun) => &["t#", "t#"],
+        (Extended, Shotgun | S686 | Pp19Bizon) => &["#+g#", "####"],
+        (Quick, Shotgun | S686 | Pp19Bizon) => &["t#", "t#"],
         (Extended, Frost) => &[".#+:#", "#+g#.", "###.."],
-        (Extended, Catalog2 | Pistol) => &["#g:#", "####"],
+        (Extended, Catalog2 | Pistol | Mp5) => &["#g:#", "####"],
         (Extended, _) => &["#+:#", "#g:#", "####"],
         (Quick, _) => &["#tt#"],
         (Stock, Pistol) => &["#g", "#+"],
-        (Stock, Crossbow | Carbine) => &["#o+", "#g.", "##."],
-        (Stock, Catalog2) => &["#o", "#+", "#g", "##"],
+        (Stock, Crossbow | Carbine | S12K | Pp19Bizon) => &["#o+", "#g.", "##."],
+        (Stock, Catalog2 | Mp5) => &["#o", "#+", "#g", "##"],
         (Stock, _) => &["#o++", "#+..", "#g..", "##.."],
         (VerticalGrip, Catalog2) => &["####", "#t#.", "#:#.", "#+#.", "###."],
         _ => return crate::gear_art::part_image(a),
@@ -228,6 +264,9 @@ fn compose(kind: WeaponKind, kit: WeaponAttachments, detached: bool) -> (Image, 
     for a in kit.slots.into_iter().flatten() {
         let part = mounted_part(kind, a);
         let (mut x, mut y) = mounts(kind)[a.slot().index()];
+        if a.slot() == AttachmentSlot::Foregrip {
+            fold_factory_foregrip(kind, &mut body);
+        }
         if a.slot() == AttachmentSlot::Optic {
             use crate::attachments::AttachmentKind::{RedDot, Scope8};
             use WeaponKind::{Catalog2, Pistol, Shotgun};
@@ -707,6 +746,56 @@ mod tests {
                 kind.label()
             );
         }
+        // Verify all 10 new v26 weapons have crisp binary alpha, opaque grips, and clean 6-slot composition.
+        use crate::attachments::AttachmentKind::*;
+        let new_guns = [
+            (WeaponKind::S686, (34, 9)),
+            (WeaponKind::S12K, (33, 11)),
+            (WeaponKind::Akm, (32, 11)),
+            (WeaponKind::M16A4, (32, 11)),
+            (WeaponKind::Groza, (31, 13)),
+            (WeaponKind::Pp19Bizon, (28, 10)),
+            (WeaponKind::Mp5, (26, 11)),
+            (WeaponKind::Mini14, (34, 10)),
+            (WeaponKind::Slr, (37, 10)),
+            (WeaponKind::Mk14, (38, 10)),
+        ];
+        for (kind, size) in new_guns {
+            let spec = art(kind);
+            let image = load_weapon_image(kind);
+            assert_eq!((image.width, image.height), size, "{}", kind.label());
+            assert!(
+                image
+                    .get_image_data()
+                    .iter()
+                    .all(|px| matches!(px[3], 0 | 255)),
+                "{}",
+                kind.label()
+            );
+            assert_eq!(
+                image.get_pixel(spec.grip.x as u32, spec.grip.y as u32).a,
+                1.0,
+                "grip transparent for {}",
+                kind.label()
+            );
+            let mut full = WeaponAttachments::new();
+            for a in [Suppressor, VerticalGrip, Scope4, Extended, Stock, Laser] {
+                full.install(a, [true; 6]).unwrap();
+            }
+            let (out, grip) = compose(kind, full, false);
+            assert!(out.width >= size.0 && out.height >= size.1);
+            assert!(grip.x >= 0. && grip.y >= 0.);
+        }
+        // M16A4 folds carry handle when mounting an optic.
+        let mut m16_optic = WeaponAttachments::new();
+        m16_optic.install(RedDot, [true; 6]).unwrap();
+        let (m16_img, _) = compose(WeaponKind::M16A4, m16_optic, false);
+        assert_eq!(m16_img.get_pixel(8, 0).a, 0.0);
+        // Groza folds factory front grip when mounting a custom foregrip.
+        let mut groza_grip = WeaponAttachments::new();
+        groza_grip.install(LightGrip, [true; 6]).unwrap();
+        let (groza_img, _) = compose(WeaponKind::Groza, groza_grip, false);
+        assert_eq!(groza_img.get_pixel(27, 10).a, 0.0);
     }
 }
 
@@ -1089,11 +1178,15 @@ fn parity_raster_vs_launch() {
         game::Game, arena::Map, weapon::GRIP_HEIGHT, attachments::AttachmentKind::*,
         grenade::Loadout,
     };
+    let mut profiles = crate::weapon_settings::WeaponProfiles::default();
+    for kind in WeaponKind::ALL {
+        profiles.select_parts(kind, AttachmentSlot::Tactical, Laser.bit());
+    }
     let mut game = Game::with_tuning(
         Map::Training,
         Default::default(),
         Default::default(),
-        Default::default(),
+        profiles,
     );
     let map = game.live_map();
     let b = game.battle.as_ref().unwrap();
@@ -1177,5 +1270,5 @@ fn parity_raster_vs_launch() {
             }
         }
     }
-    assert_eq!(cases, 7 * 5 * 5 * 365);
+    assert_eq!(cases, (3 + crate::weapon::FIREARMS.len()) * 5 * 5 * 365);
 }

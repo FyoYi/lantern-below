@@ -1373,12 +1373,7 @@ mod tests {
                             assert_eq!(e.ammo, Some(0));
                             let next = group[i + 1];
                             assert_eq!(d.pos.distance(next.pos), TILE);
-                            let expected = match w {
-                                WeaponKind::Carbine | WeaponKind::Catalog2 => 60,
-                                WeaponKind::Shotgun => 16,
-                                WeaponKind::Crossbow => 10,
-                                _ => 30,
-                            };
+                            let expected = supply::paired(w, false);
                             assert!(
                                 matches!(next.item,DropItem::Ammo{caliber,count} if caliber==cal&&count==expected)
                             );
@@ -1749,5 +1744,154 @@ mod tests {
             panic!()
         };
         assert_ne!(s.seed, 555);
+    }
+
+    #[test]
+    fn new_weapons_10_catalog_whitelists_airdrop_and_racks() {
+        use crate::attachments::{AttachmentKind::*, AttachmentSlot};
+        use crate::gun_settings::{Field, FireMode, Gun, Tuning};
+        use crate::weapon::{DMRS, RIFLES, SHOTGUNS, SMGS};
+        use crate::weapon_settings::WeaponProfiles;
+        use WeaponKind::*;
+
+        // 1. Legacy 0..=9 enum stability and appended 10..=19 ordering.
+        assert_eq!(WeaponKind::ALL.len(), 20);
+        let expected = [
+            Dagger, Saber, Spear, Crossbow, Pistol, Carbine, Rifle, Shotgun, Catalog2, Frost,
+            S686, S12K, Akm, M16A4, Groza, Pp19Bizon, Mp5, Mini14, Slr, Mk14,
+        ];
+        assert_eq!(WeaponKind::ALL, expected);
+        for (i, w) in expected.iter().enumerate() {
+            assert_eq!(*w as usize, i);
+        }
+        assert_eq!(SHOTGUNS, &[Shotgun, S686, S12K]);
+        assert_eq!(DMRS, &[Mini14, Slr, Mk14]);
+        assert!(RIFLES.contains(&Akm) && RIFLES.contains(&M16A4) && RIFLES.contains(&Groza));
+        assert!(SMGS.contains(&Pp19Bizon) && SMGS.contains(&Mp5));
+        assert_eq!(AIRDROP_WEAPONS, &[Frost, Groza, Mk14]);
+
+        // 2. Tuning JSON load & distinct weapon identity checks.
+        let tuning = Tuning::default();
+        let cfg = |w: WeaponKind| tuning.catalog[w.asset_index().unwrap()];
+        assert_eq!(cfg(S686)[Field::Capacity], 2.0);
+        assert_eq!(cfg(S686)[Field::Pellets], 8.0);
+        assert_eq!(cfg(S12K)[Field::Capacity], 5.0);
+        assert_eq!(cfg(S12K)[Field::Pellets], 8.0);
+        assert!(!cfg(M16A4).mode_enabled(FireMode::Auto));
+        assert!(cfg(M16A4).mode_enabled(FireMode::Burst));
+        assert!(cfg(M16A4).mode_enabled(FireMode::Single));
+        assert_eq!(cfg(Pp19Bizon)[Field::Capacity], 53.0);
+        assert!(cfg(Mk14).mode_enabled(FireMode::Auto));
+        assert!(cfg(Mk14).mode_enabled(FireMode::Single));
+        assert_eq!(cfg(Groza)[Field::Damage], 20.0);
+
+        // 3. Calibers & paired ammo checks.
+        assert_eq!(AmmoCaliber::for_weapon(S686), Some(AmmoCaliber::Gauge12));
+        assert_eq!(AmmoCaliber::for_weapon(S12K), Some(AmmoCaliber::Gauge12));
+        assert_eq!(AmmoCaliber::for_weapon(Akm), Some(AmmoCaliber::Mm762));
+        assert_eq!(AmmoCaliber::for_weapon(M16A4), Some(AmmoCaliber::Mm556));
+        assert_eq!(AmmoCaliber::for_weapon(Groza), Some(AmmoCaliber::Mm762));
+        assert_eq!(AmmoCaliber::for_weapon(Pp19Bizon), Some(AmmoCaliber::Mm9));
+        assert_eq!(AmmoCaliber::for_weapon(Mp5), Some(AmmoCaliber::Mm9));
+        assert_eq!(AmmoCaliber::for_weapon(Mini14), Some(AmmoCaliber::Mm556));
+        assert_eq!(AmmoCaliber::for_weapon(Slr), Some(AmmoCaliber::Mm762));
+        assert_eq!(AmmoCaliber::for_weapon(Mk14), Some(AmmoCaliber::Mm762));
+        assert_eq!(paired(Frost, true), 20);
+        assert_eq!(paired(Groza, true), 60);
+        assert_eq!(paired(Mk14, true), 40);
+        assert_eq!(paired(Mini14, false), 30);
+        assert_eq!(paired(S686, false), 16);
+
+        // 4. Differentiated default attachment whitelists + dev-panel override + reset.
+        let mut profiles = WeaponProfiles::factory();
+        assert!(profiles.allows(S686, Choke));
+        assert!(!profiles.allows(S686, Suppressor));
+        assert!(!profiles.allows(S686, VerticalGrip));
+        assert!(!profiles.allows(S686, Scope4));
+        assert!(profiles.allows(S686, RedDot) && profiles.allows(S686, Scope2));
+        assert!(profiles.allows(S12K, Choke) && profiles.allows(S12K, Suppressor));
+        assert!(!profiles.allows(S12K, Scope8));
+        assert!(profiles.allows(Groza, Suppressor));
+        assert!(!profiles.allows(Groza, MuzzleBrake));
+        assert!(!profiles.allows(Groza, VerticalGrip));
+        assert!(!profiles.allows(Groza, Stock));
+        assert!(profiles.allows(M16A4, VerticalGrip) && profiles.allows(M16A4, AngledGrip));
+        assert!(!profiles.allows(Akm, VerticalGrip));
+        assert!(!profiles.allows(Pp19Bizon, Extended));
+        assert!(!profiles.allows(Pp19Bizon, Scope4));
+        assert!(profiles.allows(Mp5, VerticalGrip) && profiles.allows(Mp5, Extended));
+        assert!(profiles.allows(Mini14, Scope8) && !profiles.allows(Mini14, Stock));
+        assert!(profiles.allows(Slr, Scope8) && profiles.allows(Slr, Stock));
+        assert!(profiles.allows(Mk14, Scope8) && !profiles.allows(Mk14, VerticalGrip));
+        // Developer panel can unlock restricted slots/parts and reset back to realistic defaults.
+        profiles.select_parts(Groza, AttachmentSlot::Foregrip, VerticalGrip.bit());
+        assert!(profiles.allows(Groza, VerticalGrip));
+        profiles.reset_parts(Groza);
+        assert!(!profiles.allows(Groza, VerticalGrip));
+
+        // 5. Survival ground loot spawns all 8 non-airdrop new guns & 0 airdrop weapons;
+        //    airdrop pool covers all 3 (Frost, Groza, Mk14).
+        let mut ground_seen = std::collections::HashSet::new();
+        for seed in 1..=16u64 {
+            let g = game(seed, false);
+            let b = g.battle.as_ref().unwrap();
+            for d in &b.drops {
+                if let DropItem::Slot(e) = d.item
+                    && let SlotItem::Weapon(w) = e.item
+                {
+                    assert!(
+                        !AIRDROP_WEAPONS.contains(&w),
+                        "airdrop weapon {w:?} spawned on ground"
+                    );
+                    ground_seen.insert(w as usize);
+                }
+            }
+        }
+        for w in [S686, S12K, Akm, M16A4, Pp19Bizon, Mp5, Mini14, Slr] {
+            assert!(
+                ground_seen.contains(&(w as usize)),
+                "ground weapon {w:?} missing from survival pool"
+            );
+        }
+        let mut g = game(42, false);
+        let b = g.battle.as_mut().unwrap();
+        let mut air_seen = std::collections::HashSet::new();
+        for _ in 0..96 {
+            let items = b.airdrop_items(AIRDROP_WEAPONS);
+            let DropItem::Slot(e) = items[0] else { panic!() };
+            let SlotItem::Weapon(w) = e.item else { panic!() };
+            assert!(AIRDROP_WEAPONS.contains(&w));
+            let DropItem::Ammo { caliber, count } = items[1] else { panic!() };
+            assert_eq!(caliber, AmmoCaliber::for_weapon(w).unwrap());
+            assert_eq!(count, paired(w, true));
+            air_seen.insert(w as usize);
+        }
+        for w in AIRDROP_WEAPONS {
+            assert!(air_seen.contains(&(*w as usize)), "airdrop pool missed {w:?}");
+        }
+
+        // 6. Real display names for all 10 new weapons.
+        use crate::localization::Language;
+        for (w, expected_name) in [
+            (S686, "S686"),
+            (S12K, "S12K"),
+            (Akm, "AKM"),
+            (M16A4, "M16A4"),
+            (Groza, "Groza"),
+            (Pp19Bizon, "PP-19 Bizon"),
+            (Mp5, "MP5"),
+            (Mini14, "Mini 14"),
+            (Slr, "SLR"),
+            (Mk14, "Mk14"),
+        ] {
+            assert_eq!(profiles.name(w, Language::English), expected_name);
+            assert_eq!(profiles.name(w, Language::SimplifiedChinese), expected_name);
+        }
+
+        // 7. Gun enum round-trip for every new firearm.
+        for w in [S686, S12K, Akm, M16A4, Groza, Pp19Bizon, Mp5, Mini14, Slr, Mk14] {
+            let idx = w.asset_index().unwrap();
+            assert_eq!(WeaponKind::from_gun(Gun::Catalog(idx)), w);
+        }
     }
 }

@@ -853,10 +853,16 @@ impl Default for Tuning {
     fn default() -> Self {
         Self {
             catalog: std::array::from_fn(|i| {
-                if crate::weapon::FIREARMS[i].kind == crate::weapon::WeaponKind::Frost {
-                    GunSettings::factory(Gun::Catalog(i))
-                } else {
+                let k = crate::weapon::FIREARMS[i].kind;
+                if matches!(
+                    k,
+                    crate::weapon::WeaponKind::Pistol
+                        | crate::weapon::WeaponKind::Rifle
+                        | crate::weapon::WeaponKind::Catalog2
+                ) {
                     GunSettings::defaults(Gun::Catalog(i))
+                } else {
+                    GunSettings::factory(Gun::Catalog(i))
                 }
             }),
             carbine: GunSettings::defaults(Gun::Carbine),

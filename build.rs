@@ -50,6 +50,43 @@ fn emit_firearms(manifest_dir: &Path, out_dir: &Path) {
         }
     }
 
+    let appended_weapons: &[(&str, &str, &str)] = &[
+        ("shotguns", "s686", "S686"),
+        ("shotguns", "s12k", "S12K"),
+        ("rifles", "akm", "Akm"),
+        ("rifles", "m16a4", "M16A4"),
+        ("rifles", "groza", "Groza"),
+        ("smgs", "pp19_bizon", "Pp19Bizon"),
+        ("smgs", "mp5", "Mp5"),
+        ("dmrs", "mini_14", "Mini14"),
+        ("dmrs", "slr", "Slr"),
+        ("dmrs", "mk14", "Mk14"),
+    ];
+
+    let collect_shots = |group_dir: &Path, id: &str| -> Vec<PathBuf> {
+        let mut entries: Vec<PathBuf> = fs::read_dir(group_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
+        entries.sort();
+        let prefix = format!("{id}-");
+        let mut shots: Vec<PathBuf> = entries
+            .into_iter()
+            .filter(|p| {
+                p.extension().and_then(|e| e.to_str()) == Some("wav")
+                    && p.file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|stem| stem == id || stem.starts_with(&prefix))
+            })
+            .collect();
+        shots.sort();
+        shots
+    };
+
     let mut firearms: Vec<FirearmSpec> = Vec::new();
     for group in &groups {
         let group_dir = firearms_root.join(group);
@@ -74,8 +111,12 @@ fn emit_firearms(manifest_dir: &Path, out_dir: &Path) {
             else {
                 continue;
             };
-            // Append exclusives after the legacy catalog to keep save and wire IDs stable.
-            if group == "snipers" && id == "frost" {
+            // Append exclusives and v26 firearms after the legacy catalog to keep save and wire IDs 0..=9 stable.
+            if (group == "snipers" && id == "frost")
+                || appended_weapons
+                    .iter()
+                    .any(|&(ag, aid, _)| ag == group.as_str() && aid == id.as_str())
+            {
                 continue;
             }
             let idx = firearms.len();
@@ -88,18 +129,7 @@ fn emit_firearms(manifest_dir: &Path, out_dir: &Path) {
                     v
                 }
             };
-            let prefix = format!("{id}-");
-            let mut shots: Vec<PathBuf> = entries
-                .iter()
-                .filter(|p| {
-                    p.extension().and_then(|e| e.to_str()) == Some("wav")
-                        && p.file_stem().and_then(|s| s.to_str()).is_some_and(|stem| {
-                            stem == id || stem.starts_with(&prefix)
-                        })
-                })
-                .cloned()
-                .collect();
-            shots.sort();
+            let shots = collect_shots(&group_dir, &id);
 
             firearms.push(FirearmSpec {
                 kind_variant,
@@ -119,6 +149,28 @@ fn emit_firearms(manifest_dir: &Path, out_dir: &Path) {
         image: firearms_root.join("snipers/frost.png"),
         shots: vec![firearms_root.join("snipers/sniper.wav")],
     });
+
+    for &(group, id, variant) in appended_weapons {
+        let group_dir = firearms_root.join(group);
+        let img_path = group_dir.join(format!("{id}.png"));
+        assert!(
+            img_path.is_file(),
+            "missing expected firearm sprite: {}",
+            img_path.display()
+        );
+        let mut shots = collect_shots(&group_dir, id);
+        if shots.is_empty() {
+            shots.push(firearms_root.join("smgs/v9.wav"));
+        }
+        variants.push(variant.to_owned());
+        firearms.push(FirearmSpec {
+            kind_variant: variant.to_owned(),
+            id: id.to_owned(),
+            group: group.to_owned(),
+            image: img_path,
+            shots,
+        });
+    }
 
     let enum_body = variants
         .iter()
@@ -159,10 +211,10 @@ fn emit_firearms(manifest_dir: &Path, out_dir: &Path) {
         .collect::<Vec<_>>()
         .join(",");
 
-    let collect_group = |target: &str, prepend_carbine: bool| -> String {
+    let collect_group = |target: &str, prepend: Option<&str>| -> String {
         let mut items: Vec<String> = Vec::new();
-        if prepend_carbine {
-            items.push("WeaponKind::Carbine".to_owned());
+        if let Some(first) = prepend {
+            items.push(first.to_owned());
         }
         for f in &firearms {
             if f.group == target {
@@ -179,13 +231,17 @@ fn emit_firearms(manifest_dir: &Path, out_dir: &Path) {
          pub const PISTOLS: &[WeaponKind] = &[{}];\n\
          pub const SNIPERS: &[WeaponKind] = &[{}];\n\
          pub const RIFLES: &[WeaponKind] = &[{}];\n\
-         pub const SMGS: &[WeaponKind] = &[{}];\n",
+         pub const SMGS: &[WeaponKind] = &[{}];\n\
+         pub const SHOTGUNS: &[WeaponKind] = &[{}];\n\
+         pub const DMRS: &[WeaponKind] = &[{}];\n",
         variants.len(),
         firearms.len(),
-        collect_group("pistols", false),
-        collect_group("snipers", false),
-        collect_group("rifles", true),
-        collect_group("smgs", false),
+        collect_group("pistols", None),
+        collect_group("snipers", None),
+        collect_group("rifles", Some("WeaponKind::Carbine")),
+        collect_group("smgs", None),
+        collect_group("shotguns", Some("WeaponKind::Shotgun")),
+        collect_group("dmrs", None),
     );
     fs::write(out_dir.join("weapons.rs"), code).expect("write weapons.rs");
 }

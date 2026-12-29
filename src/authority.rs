@@ -120,23 +120,28 @@ fn build_training_racks() -> Vec<(Vec2, crate::editor::combat::DropItem)> {
     use crate::grenade::{GrenadeKind, SlotEntry};
     use crate::inventory::{BackpackKind, Medicine};
 
-    let mut racks = Vec::with_capacity(40);
-    // All 10 weapons (Room 0 Armory north wall)
+    let mut racks = Vec::with_capacity(56);
+    // All 20 weapons in two tidy rows of 10 (Room 0 Armory north half)
     for (i, &w) in WeaponKind::ALL.iter().enumerate() {
-        racks.push((vec2(76.0 + i as f32 * 60.0, 80.0), DropItem::Slot(SlotEntry::weapon(w))));
+        let col = (i % 10) as f32;
+        let row = (i / 10) as f32;
+        racks.push((
+            vec2(76.0 + col * 60.0, 72.0 + row * 36.0),
+            DropItem::Slot(SlotEntry::weapon(w)),
+        ));
     }
     // All 6 ammo calibers (generous stacks)
     for (i, &caliber) in AmmoCaliber::ALL.iter().enumerate() {
         let count = (caliber.pickup_box_count() * 2).max(60);
-        racks.push((vec2(76.0 + i as f32 * 52.0, 136.0), DropItem::Ammo { caliber, count }));
+        racks.push((vec2(76.0 + i as f32 * 52.0, 152.0), DropItem::Ammo { caliber, count }));
     }
     // Armor Lv1/Lv2/Lv3
     for (i, &lv) in ArmorLevel::ALL_VESTS.iter().enumerate() {
-        racks.push((vec2(420.0 + i as f32 * 48.0, 136.0), DropItem::Armor(ArmorState::from_level(lv))));
+        racks.push((vec2(420.0 + i as f32 * 48.0, 152.0), DropItem::Armor(ArmorState::from_level(lv))));
     }
     // Backpack Lv1/Lv2/Lv3
     for (i, &bp) in BackpackKind::ALL.iter().enumerate() {
-        racks.push((vec2(568.0 + i as f32 * 48.0, 136.0), DropItem::Backpack(bp)));
+        racks.push((vec2(568.0 + i as f32 * 48.0, 152.0), DropItem::Backpack(bp)));
     }
     // Grenades Frag/Smoke/Incendiary
     for (i, &gk) in GrenadeKind::ALL.iter().enumerate() {
@@ -1490,10 +1495,10 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         continue;
                     }
                     let Some(pkt) = decode_packet::<ClientPacket>(&recv_buf[..len]) else {
-                        // v23 and v24 share the error envelope. Reject before decoding inventory.
+                        // v23..=v25 share the error envelope. Reject before decoding inventory.
                         if len >= 21 && recv_buf[..4] == crate::net::protocol::PROTOCOL_MAGIC.to_le_bytes()
-                            && matches!(u16::from_le_bytes([recv_buf[4],recv_buf[5]]),23|24)
-                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v25".into()))
+                            && matches!(u16::from_le_bytes([recv_buf[4],recv_buf[5]]),23|24|25)
+                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v26".into()))
                         {
                             reply[4..6].copy_from_slice(&recv_buf[4..6]);
                             let _ = socket.send_to(&reply, src);

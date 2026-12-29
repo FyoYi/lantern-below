@@ -463,11 +463,23 @@ pub fn bore(kind: WeaponKind, kit: crate::attachments::WeaponAttachments) -> Vec
             crate::shotgun::SPRITE_SCALE,
         ),
         Crossbow => (vec2(6.5, 5.5), vec2(19., 6.), vec2(18., 4.), WEAPON_SCALE),
-        Pistol | Catalog2 | Frost => {
+        Pistol | Catalog2 | Frost | S686 | S12K | Akm | M16A4 | Groza | Pp19Bizon | Mp5
+        | Mini14 | Slr | Mk14 => {
             let (tip, mount) = match kind {
                 Pistol => (vec2(16., 2.5), vec2(15., 1.)),
                 Catalog2 => (vec2(20., 4.), vec2(19., 2.)),
-                _ => (vec2(44., 4.), vec2(43., 2.)),
+                Frost => (vec2(44., 4.), vec2(43., 2.)),
+                S686 => (vec2(34., 4.5), vec2(33., 2.)),
+                S12K => (vec2(33., 3.5), vec2(32., 1.)),
+                Akm => (vec2(32., 4.), vec2(31., 2.)),
+                M16A4 => (vec2(32., 5.), vec2(31., 3.)),
+                Groza => (vec2(31., 6.), vec2(30., 4.)),
+                Pp19Bizon => (vec2(27., 3.5), vec2(26., 2.)),
+                Mp5 => (vec2(26., 4.), vec2(25., 2.)),
+                Mini14 => (vec2(34., 3.5), vec2(33., 2.)),
+                Slr => (vec2(37., 3.5), vec2(36., 2.)),
+                Mk14 => (vec2(38., 3.), vec2(37., 1.)),
+                _ => unreachable!(),
             };
             (
                 crate::weapon::FIREARMS[kind.asset_index().unwrap()].grip(),

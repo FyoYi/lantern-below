@@ -35,10 +35,20 @@ impl FirearmAsset {
         )
     }
     pub fn grip(&self) -> Vec2 {
-        if self.group == "smgs" && self.id == "v9" {
-            return vec2(6.5, 5.5);
+        match (self.group, self.id) {
+            ("smgs", "v9") => vec2(6.5, 5.5),
+            ("shotguns", "s686") => vec2(10.0, 5.5),
+            ("shotguns", "s12k") => vec2(9.5, 7.0),
+            ("rifles", "akm") => vec2(9.5, 7.0),
+            ("rifles", "m16a4") => vec2(9.5, 7.5),
+            ("rifles", "groza") => vec2(17.5, 9.0),
+            ("smgs", "pp19_bizon") => vec2(8.5, 7.0),
+            ("smgs", "mp5") => vec2(9.5, 7.0),
+            ("dmrs", "mini_14") => vec2(10.5, 5.5),
+            ("dmrs", "slr") => vec2(9.5, 7.0),
+            ("dmrs", "mk14") => vec2(10.0, 7.0),
+            _ => self.size() * vec2(if self.group == "pistols" { 0.22 } else { 0.32 }, 0.65),
         }
-        self.size() * vec2(if self.group == "pistols" { 0.22 } else { 0.32 }, 0.65)
     }
 }
 include!(concat!(env!("OUT_DIR"), "/weapons.rs"));
@@ -80,7 +90,10 @@ impl WeaponKind {
         if self == Self::Crossbow || SNIPERS.contains(&self) {
             return max_hp.div_ceil(2);
         }
-        if self == Self::Shotgun {
+        if DMRS.contains(&self) {
+            return max_hp.div_ceil(5);
+        }
+        if SHOTGUNS.contains(&self) {
             let total_blast = max_hp.div_ceil(3);
             let n = (pellets.round() as u32).max(1);
             return total_blast.div_ceil(n);

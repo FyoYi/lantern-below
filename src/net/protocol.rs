@@ -19,8 +19,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-// v25 adds survival flights and released cargo. Contents use the existing cache IDs.
-pub const PROTOCOL_VERSION: u16 = 25;
+// v26 adds 10 new real-named firearms (incl. airdrop Groza & Mk14) appended after Frost.
+pub const PROTOCOL_VERSION: u16 = 26;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -1411,7 +1411,7 @@ fn unified_play_jump_retries_are_edges_not_held_inputs() {
 #[cfg(test)]
 #[test]
 fn unified_play_motion_requires_matching_wire_versions() {
-    assert_eq!(PROTOCOL_VERSION,25);
+    assert_eq!(PROTOCOL_VERSION,26);
     let old = WirePacket {
         magic: PROTOCOL_MAGIC,
         version: PROTOCOL_VERSION - 1,
