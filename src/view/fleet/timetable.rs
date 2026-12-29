@@ -1,6 +1,8 @@
 //! Inspect public services without sending a ping or revealing passengers.
 use super::*;
+mod shore;
 use crate::editor::combat::survival::fleet::call;
+pub(in crate::view) use shore::Pinned;
 
 fn nearest(p: Vec2) -> usize {
     (0..16)
@@ -46,10 +48,18 @@ pub(super) fn side_name(side: f32, lang: Language) -> &'static str {
     }
 }
 
-pub(in crate::view) fn show(b: &Battle, pos: Vec2, pointer: Vec2, map: Rect, lang: Language) {
+pub(in crate::view) fn show(
+    b: &Battle,
+    game: &Game,
+    pointer: Vec2,
+    map: Rect,
+    lang: Language,
+    pinned: &mut Pinned,
+) {
     let Some(s) = b.survival.as_ref().filter(|s| !s.boats.is_empty()) else {
         return;
     };
+    let pos = game.camera_subject();
     let project = |p: Vec2| map.point() + p * (map.w / b.board.size());
     let pick = |q: Vec2, radius: f32| {
         let i = nearest(q);
@@ -69,14 +79,24 @@ pub(in crate::view) fn show(b: &Battle, pos: Vec2, pointer: Vec2, map: Rect, lan
         .find(|v| v.line.is_some() && v.wait <= 0. && v.deck().holds(pos))
         .and_then(Boat::arrival)
         .filter(|_| hovered.is_none() && mark.is_none());
-    let (stop, source) = if let Some(i) = hovered {
+    let checking = hovered.is_none() || hovered == mark;
+    let shore = checking && aboard.is_none() && !b.aboard(pos) && !b.board.water(pos);
+    let walk = if shore {
+        shore::route(pos, mark, pinned)
+    } else {
+        None
+    };
+    let no_path = shore && mark.is_some() && walk.is_none();
+    let (stop, source) = if let Some(i) = hovered.filter(|_| !checking) {
         (i, lang.text("Selected", "正在查看"))
     } else if let Some(i) = mark {
         (i, lang.text("Pinned", "标记码头"))
     } else if let Some((stop, _, _)) = aboard {
         (stop, lang.text("Under way", "正在搭乘"))
+    } else if let Some(w) = &walk {
+        (w.stop(), lang.text("On foot", "可步行抵达"))
     } else {
-        (nearest(pos), lang.text("Nearest", "最近码头"))
+        (nearest(pos), lang.text("By distance", "直线最近"))
     };
     let Some(c) = call(&s.boats, stop) else {
         return;
@@ -87,6 +107,9 @@ pub(in crate::view) fn show(b: &Battle, pos: Vec2, pointer: Vec2, map: Rect, lan
     let from = project(at(chart().gangways[stop]));
     let to = project(at(chart().gangways[stop ^ 1]));
     atlas::clip(Some(atlas::FIELD));
+    if let Some(w) = &walk {
+        w.dots(project);
+    }
     for pair in chart().routes[leg].2.windows(2) {
         let p = project(at(pair[0]));
         let q = project(at(pair[1]));
@@ -116,6 +139,10 @@ pub(in crate::view) fn show(b: &Battle, pos: Vec2, pointer: Vec2, map: Rect, lan
     };
     row(&route, 0., 0.74, accent);
     row(source, 15., 0.53, TEXT_SECONDARY);
+    if let Some(w) = &walk {
+        let dist = format!("~{} {}", w.distance(), lang.text("tiles", "格"));
+        label(&dist, x + 104. - width(&dist, 0.55), y + 15., 0.55, accent);
+    }
     row(
         &format!("{}  >  {}", name(c.from, lang), name(c.to, lang)),
         25.,
@@ -177,10 +204,35 @@ pub(in crate::view) fn show(b: &Battle, pos: Vec2, pointer: Vec2, map: Rect, lan
         0.53,
         TEXT_SECONDARY,
     );
-    row(
-        lang.text("Walk from shore only", "放板后从岸上步行登船"),
-        109.,
-        0.53,
-        TEXT_SECONDARY,
-    );
+    if let Some(w) = walk.filter(|w| {
+        w.distance() > 3 && game.has_live_player() && pos.distance(game.player.pos) < 32.
+    }) {
+        let speed = game.player.movement_speed(true, Vec2::X).0;
+        let eta = (w.distance() as f32 * crate::editor::board::TILE / speed.max(1.)).ceil();
+        let tight = eta + 2. > c.closes;
+        let mut estimate = format!("{} ~{eta:.0}s", lang.text("To pier", "预计到站"));
+        if tight {
+            estimate.push_str(lang.text(" / Tight", " · 本班偏紧"));
+        }
+        row(
+            &estimate,
+            109.,
+            0.6,
+            if tight { paint(0xffb77a) } else { accent },
+        );
+    } else if no_path {
+        row(
+            lang.text("No dry route", "未找到干地路线"),
+            109.,
+            0.6,
+            paint(0xffb77a),
+        );
+    } else {
+        row(
+            lang.text("Walk from shore only", "放板后从岸上步行登船"),
+            109.,
+            0.53,
+            TEXT_SECONDARY,
+        );
+    }
 }

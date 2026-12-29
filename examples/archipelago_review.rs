@@ -640,7 +640,7 @@ async fn main() {
         g.update(1./60.,Default::default());
     }
     if out.contains("timetable") {
-        shots=vec!["nearest","outbound","inbound","close","pinned","zoomed","approach","aboard","english"];
+        shots=vec!["pin-local-bank","pin-far-bank","west-bank","across","south-bank","east-bank","wrong-bank","nearest","outbound","inbound","close","pinned","zoomed","approach","aboard","english"];
     }
     for name in shots {
         let vessel=name.starts_with("cargo")||name.starts_with("liner");
@@ -716,6 +716,11 @@ async fn main() {
                     (Ruin::Frost, "interior") => ivec2(51, 39),
                     (Ruin::Frost, "landmark") => ivec2(145, 42),
                     (Ruin::Frost, _) => ivec2(181, 184),
+                    (_, "west-bank") => ivec2(40,118),
+                    (_, "across") => ivec2(67,193),
+                    (_, "south-bank") => ivec2(105,311),
+                    (_, "east-bank") => ivec2(324,197),
+                    (_, "wrong-bank"|"pin-local-bank"|"pin-far-bank") => ivec2(136,93),
                     (_, "interior") => ivec2(172, 174),
                     (_, "landmark") => ivec2(264, 183),
                     (_, "ferry") => ivec2(93, 90),
@@ -814,13 +819,14 @@ async fn main() {
             if timetable {
                 use survival::fleet::{at,chart};
                 b.time=match name {"close"|"pinned"|"zoomed"=>322./60.,"aboard"|"english"=>975./60.,_=>0.};
-                let i = match name {"outbound"=>16, "inbound"=>17, "zoomed"|"english"=>22, _=>0};
+                let i = match name {"pin-far-bank"=>2,"pin-local-bank"=>22,"outbound"=>16, "inbound"=>17, "zoomed"|"english"=>22, _=>0};
                 let p = at(chart().gangways[i]);
                 if name=="close" {for _ in 0..322 { b.step_fleet(1./60.); }}
-                b.marks[0]=(name=="pinned").then_some(p);
-                atlas::focus(p/b.board.size(),if name=="zoomed"{6.}else{1.});
+                b.marks[0]=(name=="pinned"||name.starts_with("pin-")).then_some(p);
+                let shore=name.ends_with("-bank")||name=="across";
+                atlas::focus(if shore { pos } else {p}/b.board.size(),if name=="zoomed"{6.}else if shore{1.7}else{1.});
                 let m=atlas::bounds(atlas::FIELD);
-                if !matches!(name,"nearest"|"pinned"|"aboard"){pointer=m.point()+p*m.w/b.board.size();}
+                if !shore && !matches!(name,"nearest"|"pinned"|"aboard"){pointer=m.point()+p*m.w/b.board.size();}
                 if name=="english"{settings.language=localization::Language::English;}
             }
             draw_match(

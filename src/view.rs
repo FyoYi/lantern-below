@@ -107,6 +107,7 @@ fn survey_title(b: &Battle, lang: Language) -> &'static str {
 }
 
 pub struct MinimapCache {
+    pinned_pier: fleet::timetable::Pinned,
     overhead: Option<airlift::Overhead>,
     survey: Option<crate::editor::delta::Survey>,
     side: usize,
@@ -128,6 +129,7 @@ impl MinimapCache {
             image,
             texture,
             overhead:None,
+            pinned_pier: Default::default(),
             survey: None,
             last_refresh: -10.0,
             last_ignore_fog: false,
@@ -4873,7 +4875,7 @@ fn deployment_map(
     );
     survival::routes(b, origin, extent, true);
     atlas::clip(None);
-    fleet::timetable::show(b, game.camera_subject(), pointer, a, lang);
+    fleet::timetable::show(b, game, pointer, a, lang, &mut minimap_cache.pinned_pier);
     draw_hairline_rect(frame, BORDER_SUBTLE);
     atlas::legend(r.x, 246.5, lang);
 }
