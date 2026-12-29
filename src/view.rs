@@ -107,6 +107,7 @@ fn survey_title(b: &Battle, lang: Language) -> &'static str {
 }
 
 pub struct MinimapCache {
+    last_freefall: Option<(u8, f32)>,
     pinned_pier: fleet::timetable::Pinned,
     overhead: Option<airlift::Overhead>,
     survey: Option<crate::editor::delta::Survey>,
@@ -129,6 +130,7 @@ impl MinimapCache {
             image,
             texture,
             overhead:None,
+            last_freefall: None,
             pinned_pier: Default::default(),
             survey: None,
             last_refresh: -10.0,

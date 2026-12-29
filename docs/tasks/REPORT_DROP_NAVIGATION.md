@@ -78,3 +78,9 @@
 
 - 开关迷雾分别得到 0 条枪声、0 艘快艇，事件 1 为 Hidden，事件 2 为 Kill，保留击杀信息。公开观战收到 23 艘船和原始爆炸坐标。
 - `cargo test --no-default-features --features server --lib --no-run` 后用该产物运行 `authority::airlift_ archipelago_ landscapes_ editor::combat::survival:: editor::combat::guards:: ruins_human_rounds valley_private_warning_and_furniture_snapshot water_shallow_no_run_jump_into_deep_restore_weapon_and_muzzle_attachments cache_pickup_two_humans --nocapture --test-threads=1`，65/65，20.30 秒，退出 0。用例包含合成声源和真实权威序列化前的结构检查，不把它计作网络抓包。
+
+## 水平漂移与开伞辨识
+
+联机录制中发现原人物始终朝同一方向，减速停住后左上角还会回显飞机航向。新版自由落体人物沿实际水平速度转身，四肢、头盔、伞包和绑带分层。伞下左右移动会改变伞翼倾角和两侧操纵绳高度，伞翼有独立气室和进气口。由自由落体切换到伞降的 0.34 秒内从束紧状态展开，客户端只根据看到的阶段和飞行时钟绘制。晚加入看不到展开过程时直接显示充满的伞。人物使用所选皮肤对应的装备配色。
+
+左侧附加每秒水平格数，琥珀色折角表示当前漂移方向，薄荷色三角表示导航目标。空中减速到不足每秒 1 世界像素时不显示航向。地图四周挡住的速度分量不计入表显，北向不会四舍五入成 360°。界面没有改变运动、遮挡、镜头缩放、预测和协议。对全部 360 个整度、边界、静止及开伞计时做回归，含路径和视野共 7/7，1.48 秒，退出 0。用同一 LAN 收包流前后重绘，群岛双人搜物与首席接船共 8209 步状态表逐字节相同（live39、pilot 两目录）。

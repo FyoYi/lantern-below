@@ -243,80 +243,7 @@ fn plane(p: Vec2, f: Vec2, t: f32, scale: f32) {
     plate(1., -4., 3., 8., 0xf7f9e0);
     plate(-1., -2., 7., 3., 0xf7f9e0);
 }
-fn pilot(a: &Jumper, p: Vec2, t: f32) {
-    let v = Vec2::from_array(a.velocity);
-    let shade = p + vec2(6., 7.) * (a.altitude / 48.).min(1.);
-    draw_ellipse(
-        shade.x,
-        shade.y,
-        9.,
-        4.,
-        0.,
-        Color::new(0.03, 0.09, 0.14, 0.42),
-    );
-    let foot = p - Vec2::Y * (a.altitude * 0.7).min(14.);
-    let boxy = |x: f32, y: f32, w: f32, h: f32, c| {
-        draw_rectangle((foot.x + x).round(), (foot.y + y).round(), w, h, col(c))
-    };
-    if a.phase == Phase::Canopy {
-        let lean = (v.x / 62.).clamp(-3., 3.);
-        let offset = vec2(lean, (t * 4.).sin());
-        let top = foot - Vec2::Y * 36. + offset;
-        for s in [-1., 1.] {
-            for k in [10., 24., 32.] {
-                let ring = foot + vec2(s * 5., -10.);
-                let node = top + vec2(s * k, (k * 0.14).floor());
-                line(ring, node, 1.65, col(0x263140));
-                line(ring, node, 0.7, col(0xffefc0));
-            }
-        }
-        for j in -5i32..=5 {
-            let x = j as f32 * 6.;
-            let y = (j * j) as f32 * 0.36;
-            let u = top + vec2(x - 3., y - 10.);
-            let panel = |dx, dy, w, h, c| {
-                draw_rectangle(
-                    (u.x + dx as f32).round(),
-                    (u.y + dy as f32).round(),
-                    w,
-                    h,
-                    col(c),
-                )
-            };
-            let (hi, base, lo) = match j.abs() {
-                0 | 3 => (0xfff1c9, 0xf1dba6, 0xb98b63),
-                4 | 5 => (0x6ed0c8, 0x227c89, 0x164356),
-                _ => (0xffaf51, 0xef6530, 0x953d30),
-            };
-            panel(-1, -1, 8., 16., 0x142c3b);
-            panel(0, 0, 6., 13., lo);
-            panel(0, 0, 5., 10., base);
-            panel(0, 1, 5., 2., hi);
-            panel(1, 0, 3., 2., hi);
-            panel(1, 12, 4., 2., 0x273542);
-        }
-    }
-    let spread = if a.phase == Phase::Canopy { 4. } else { 9. };
-    for s in [-1., 1.] {
-        let hand = foot + vec2(s * spread, -14.);
-        line(foot + vec2(0., -9.), hand, 4., col(0x1f263c));
-        line(foot + vec2(s * 2., -10.), hand, 2., col(0x7697b0));
-        line(
-            foot - Vec2::Y * 7.,
-            foot + Vec2::X * (s * (spread * 0.6)),
-            4.,
-            col(0x14253b),
-        );
-    }
-    boxy(-5., -13., 10., 10., 0x182335);
-    boxy(-4., -11., 8., 6., 0x56728e);
-    boxy(-3., -10., 6., 5., 0x92412e);
-    boxy(-3., -9., 6., 2., 0xffb23e);
-    boxy(-5., -20., 10., 8., 0x172133);
-    boxy(-4., -19., 8., 4., 0x626f9f);
-    boxy(-3., -19., 4., 1., 0xbfc5e1);
-    boxy(-3., -15., 6., 2., 0x99edef);
-}
+mod canopy;
 fn track(b: &Battle, route: &Flight, origin: Vec2, unit: f32, slot: usize) {
     let start = origin + Vec2::from_array(route.from) * unit;
     let end = origin + Vec2::from_array(route.to) * unit;
@@ -563,6 +490,8 @@ pub(super) fn show(
     let r = b.flight().unwrap();
     let course = b.marks[slot].map(|mark| Course::plan(r, *a, mark));
     let p = a.pos();
+    let velocity = canopy::drift(a, b.board.size());
+    let spread = canopy::inflation(&mut cache.last_freefall, a);
     let z = a.altitude / ALTITUDE;
     let focus = vec2(WIDTH * 0.5, HEIGHT * 0.54);
     let zoom = 1. / (1. + z * 10.5);
@@ -669,7 +598,7 @@ pub(super) fn show(
                 );
             }
         }
-        pilot(a, focus, t);
+        canopy::pilot(a, focus, t, velocity, b.slot_skins[slot], spread);
     }
     let movement = [
         BindAction::MoveUp,
@@ -688,18 +617,15 @@ pub(super) fn show(
         Phase::Canopy if a.guide.is_some() => lang.text("FINAL APPROACH", "着陆修正"),
         Phase::Canopy => lang.text("CANOPY", "伞降滑翔"),
     };
-    let heading = if a.phase == Phase::Cabin {
-        f
-    } else {
-        Vec2::from_array(a.velocity).try_normalize().unwrap_or(f)
-    };
-    let bearing = (heading.to_angle().to_degrees() + 90.).rem_euclid(360.);
+    let heading = if a.phase == Phase::Cabin { f } else { velocity };
+    let bearing = canopy::heading(heading)
+        .map_or_else(|| "---".to_string(), |degrees| format!("{degrees:03}°"));
     let navy = Color::new(0.03, 0.09, 0.14, 0.91);
     draw_rectangle(9., 9., 94., 34., navy);
     draw_rectangle(9., 9., 2., 34., ACCENT_GOLD);
     label(phase, 17., 14., 0.69, WHITE);
     label(
-        &format!("{:.0} m    {:03.0}°", a.altitude, bearing),
+        &format!("{:.0} m    {bearing}", a.altitude.ceil()),
         17.,
         28.,
         0.61,
@@ -717,6 +643,10 @@ pub(super) fn show(
             WHITE,
         );
     } else if !map {
+        let speed = format!("{:.1} {}", velocity.length() / 32., lang.text("tiles/s", "格/秒"));
+        let width = width(&speed, 0.57);
+        draw_rectangle(21., 51., width + 9., 13., navy);
+        label(&speed, 25., 53., 0.57, ACCENT_GOLD);
         draw_rectangle(10., 51., 6., 116., navy);
         draw_rectangle(11., 52. + 114. * (1. - z), 4., 114. * z, ACCENT_GOLD);
         draw_rectangle(9., 145., 9., 1., WHITE);
