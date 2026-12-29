@@ -575,6 +575,7 @@ impl WorldVision<'_> {
 pub mod facility;
 mod fleet;
 mod airlift;
+mod pickup;
 mod touchdown;
 pub fn draw_world(
     game: &Game,
@@ -585,6 +586,7 @@ pub fn draw_world(
     language: Language,
     fog_renderer: &mut FogRenderer,
     free_cam: bool,
+    keybinds: &KeyBindings,
 ) {
     let active_fog = if free_cam
         || game.drill().is_some_and(|d| !d.fog_on())
@@ -1279,57 +1281,9 @@ pub fn draw_world(
         air::cargo_layer(b, visible, false);
     }
 
+    let pickup_hint = |pos| pickup_hint(pos, keybinds.get(BindAction::Interact).label(language));
     if game.can_use_target_console() {
         pickup_hint(TARGET_CONSOLE_POS - Vec2::Y * 33.0);
-    } else if active
-        && let Some(b) = &game.battle
-        && let Some((pos, _)) = b.nearest_interactable(player.pos)
-    {
-        if player.inventory.pickup_blocked_until > b.time || b.drops.iter().any(|d| d.death.is_some() && d.pos == pos) {
-            let bag_full = player.inventory.pickup_blocked_until > b.time;
-            let inv_key = inventory_key_label();
-            let hint_owned = match language {
-                Language::English => format!("{inv_key} LOOT"),
-                Language::SimplifiedChinese => format!("{inv_key} 搜刮"),
-            };
-            let air_hint = b.nearby_airdrop(player.pos);
-            let pos = if air_hint { pos - Vec2::Y * 8. } else { pos };
-            let hint = if air_hint {
-                language.text("F / TAB  AIRDROP", "F / TAB 搜刮空投")
-            } else {
-                hint_owned.as_str()
-            };
-            let w = width(hint, 0.68);
-            let pill = Rect::new((pos.x - w * 0.5 - 4.).round(), (pos.y - 29.).round(), (w + 8.).round(), 11.);
-            draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 188));
-            draw_hairline_rect(pill, BORDER_SUBTLE);
-            label(hint, (pos.x - w * 0.5).round(), (pos.y - 26.5).round(), 0.68, ACCENT_GOLD);
-            if bag_full {
-                let ftxt = language.text("BAG FULL", "背包已满");
-                let fw = width(ftxt, 0.58);
-                let fpill = Rect::new((pos.x - fw * 0.5 - 3.).round(), (pos.y - 17.).round(), (fw + 6.).round(), 9.5);
-                draw_rectangle(fpill.x, fpill.y, fpill.w, fpill.h, color_u8!(13, 17, 23, 210));
-                draw_hairline_rect(fpill, SEMANTIC_DANGER);
-                label(ftxt, (pos.x - fw * 0.5).round(), (pos.y - 15.).round(), 0.58, SEMANTIC_DANGER);
-            }
-        } else if let Some(text) = game.online_interact {
-            let w = width(text, 0.68);
-            draw_circle_lines(
-                pos.x,
-                pos.y,
-                crate::editor::combat::INTERACT_RADIUS,
-                0.7,
-                with_alpha(ACCENT_GOLD, 0.6),
-            );
-            let pill = Rect::new((pos.x - w * 0.5 - 3.5).round(), (pos.y - 19.).round(), (w + 7.).round(), 11.);
-            draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 188));
-            draw_hairline_rect(pill, BORDER_SUBTLE);
-            label(text, (pos.x - w * 0.5).round(), (pos.y - 16.5).round(), 0.68, ACCENT_GOLD);
-        } else {
-            let pulse = 0.45 + 0.35 * (game.time * 5.0).sin();
-            draw_circle_lines(pos.x, pos.y, 8.0 + pulse * 1.5, 1.0, with_alpha(GOLD, pulse));
-            pickup_hint(pos + vec2(12.0, -24.0));
-        }
     } else if let Some((pos, _)) = game
         .training
         .as_ref()
@@ -2091,12 +2045,13 @@ fn draw_crossbow_rig(
     }
 }
 
-fn pickup_hint(pos: Vec2) {
+fn pickup_hint(pos: Vec2, key: &str) {
     let Vec2 { x, y } = pos.round();
-    let r = Rect::new(x - 5.0, y, 11.0, 12.0);
+    let w = width(key, 0.92);
+    let r = Rect::new(x - w * 0.5 - 3., y, w + 6., 12.0);
     draw_rectangle(r.x, r.y, r.w, r.h, color_u8!(13, 17, 23, 188));
     draw_hairline_rect(r, BORDER_SUBTLE);
-    label("F", x - 2.0, y + 2.0, 0.92, ACCENT_GOLD);
+    label(key, (x - w * 0.5).round(), y + 2.0, 0.92, ACCENT_GOLD);
 }
 
 pub fn draw_ui(
@@ -2317,28 +2272,15 @@ pub fn draw_ui(
         }
     }
     if game.has_live_player() && !bag_open && !show_map {
-        hud(game, weapons, language, shatter_flash);
+        hud(game, weapons, language, shatter_flash, keybinds);
         fleet::prompt(game,language,&keybinds.get(BindAction::Interact).label(language));
     }
     if !paused && !matches!(game.phase, Phase::Won | Phase::Lost) && !show_map && !bag_open {
         if let Some(b) = &game.battle {
             air::notice(b,language);
             atlas::marks(b, Vec2::ZERO, 0., Some(world_view));
-            if let Some(t) = b.interact_door(game.player.pos) {
-                let dtxt = format!(
-                    "[{}] {}",
-                    keybinds.get(BindAction::Interact).label(language),
-                    if b.board.wall(t) {
-                        language.text("Open Door", "开门")
-                    } else {
-                        language.text("Close Door", "关门")
-                    }
-                );
-                let dw = width(&dtxt, 0.80);
-                let pill = Rect::new((240. - dw * 0.5 - 5.).round(), 172., (dw + 10.).round(), 14.);
-                draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 188));
-                draw_hairline_rect(pill, BORDER_SUBTLE);
-                label(&dtxt, (240. - dw * 0.5).round(), 175., 0.80, ACCENT_GOLD);
+            if game.has_live_player() {
+                pickup::prompt(game, b, language, keybinds, world_view);
             }
             if (!b.aboard(game.player.pos) && b.board.deep(game.player.pos)) || game.player.oxygen < 1. {
                 let o = game.player.oxygen;
@@ -4334,7 +4276,7 @@ fn update_and_draw_contextual_tips(
     });
 }
 
-fn hud(game: &Game, weapons: &WeaponSprites, language: Language, shatter_flash: f32) {
+fn hud(game: &Game, weapons: &WeaponSprites, language: Language, shatter_flash: f32, binds: &KeyBindings) {
     let y = HEIGHT - 26.0;
     let ratio = game.player_health_ratio();
     let trail = game.health_trail.clamp(ratio, 1.0);
@@ -4566,7 +4508,7 @@ fn hud(game: &Game, weapons: &WeaponSprites, language: Language, shatter_flash: 
         }
     }
 
-    draw_loadout_hud(game, weapons, language, y);
+    draw_loadout_hud(game, weapons, language, y, binds);
     draw_fire_mode_toast(language);
 }
 
@@ -8682,8 +8624,9 @@ pub(crate) fn draw_throwable_silhouette_outlined(
 fn draw_loadout_hud(
     game: &Game,
     weapons: &WeaponSprites,
-    _language: Language,
+    language: Language,
     y: f32,
+    binds: &KeyBindings,
 ) {
     let player = &game.player;
     let active_idx = player.loadout.active.min(crate::grenade::COMBAT_SLOTS - 1);
@@ -8798,9 +8741,12 @@ fn draw_loadout_hud(
                 IVORY,
             );
 
-            if let Some((rounds, reserve, _mode, reload, big_txt, sub_txt, big_x, sub_x)) =
+            if let Some((rounds, reserve, mode, reload, big_txt, sub_txt, big_x, sub_x)) =
                 firearm_layout
             {
+                if game.battle.as_ref().is_some_and(|b| b.survival.is_some()) {
+                    pickup::weapon_status(game, kind, language, binds, y, (rounds, reserve, mode, reload));
+                }
                 let big_col = if rounds == 0 { GOLD } else { IVORY };
                 let sub_col = match reserve {
                     Some(0) => SEMANTIC_DANGER,
@@ -8980,6 +8926,7 @@ pub fn draw_match(
         language,
         fog_renderer,
         spectator_ui.0,
+        hud_binds.1,
     );
 
     camera.zoom = base_zoom;

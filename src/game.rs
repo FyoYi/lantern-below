@@ -4863,6 +4863,11 @@ impl Game {
                     .is_none_or(|old| old.tier() < kind.tier()) =>
             {
                 if let Some(old) = self.inv_equip_backpack(kind) {
+                    if self.battle.as_mut().is_some_and(|b| {
+                        b.return_to_death_cache(Backpack(old).to_drop_item())
+                    }) {
+                        return true;
+                    }
                     if let Some(extra) = self.player.inventory.add_item(Backpack(old)) {
                         if let Some(b) = &mut self.battle {
                             b.drop_displaced(self.player.pos, extra.to_drop_item());
@@ -4875,6 +4880,12 @@ impl Game {
             }
             Armor(a) if a.is_upgrade_over(self.player.armor) => {
                 let old = self.player.armor;
+                if old.is_intact() && self.battle.as_mut().is_some_and(|b| {
+                    b.return_to_death_cache(Armor(old).to_drop_item())
+                }) {
+                    self.inv_equip_armor(a);
+                    return true;
+                }
                 if old.is_intact() && self.player.inventory.add_item(Armor(old)).is_some() {
                     if let Some(b) = self.battle.as_mut().filter(|b| b.rack_pickup()) {
                         b.drop_displaced(self.player.pos, Armor(old).to_drop_item());

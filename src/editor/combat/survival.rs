@@ -510,6 +510,42 @@ mod tests {
         g
     }
     #[test]
+    fn survival_pickup_preview_matches_authority() {
+        let mut world = game(117, true);
+        let b = world.battle.as_mut().unwrap();
+        b.begin_airlift();
+        let held = Loadout::single_weapon(WeaponKind::Carbine);
+        let pos = b.fighters[0].as_ref().unwrap().pos;
+        assert!(b.interaction_at(pos, &held).is_none());
+        assert!(b.take_nearest_human_interact().is_none());
+        b.survival.as_mut().unwrap().flight = None;
+        b.set_inventory_slot(Some(0));
+        let pos = center(ivec2(6, 6));
+        b.board = Board::blank();
+        let actor = b.fighters[0].as_mut().unwrap();
+        actor.pos = pos;
+        actor.loadout = held;
+        let gun = DropItem::Slot(SlotEntry::weapon(WeaponKind::Shotgun));
+        let compatible = DropItem::Ammo {
+            caliber: AmmoCaliber::for_weapon(WeaponKind::Carbine).unwrap(), count: 30,
+        };
+        let other = DropItem::Ammo { caliber: AmmoCaliber::Gauge12, count: 8 };
+        for ordered in [[gun, compatible, other], [other, compatible, gun], [compatible, gun, other]] {
+            b.drops.clear();
+            for item in ordered {
+                b.push_ground_drop(pos, item);
+                b.drops.last_mut().unwrap().ttl = 10.;
+            }
+            for expected in [gun, compatible, other] {
+                let Some(Interaction::Ground(i)) = b.interaction_at(pos, &held) else { panic!() };
+                assert_eq!(b.drops[i].item, expected);
+                assert_eq!(b.take_nearest_human_interact().unwrap().1, Some(expected));
+            }
+            assert!(b.interaction_at(pos, &held).is_none());
+        }
+    }
+
+    #[test]
     fn airlift_last_squad_survives() {
         for (preset, count, size) in [
             (TeamPreset::Solo, 16, 1),

@@ -1184,6 +1184,14 @@ pub struct KillEvent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Interaction {
+    Recover(usize),
+    Door(IVec2),
+    Crate(usize),
+    Ground(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropItem {
     Med(crate::inventory::Medicine,u8),
     Slot(SlotEntry),
@@ -3177,29 +3185,53 @@ impl Battle {
         (!loot_first).then_some(t)
     }
 
-    pub fn nearest_interactable(&self, pos: Vec2) -> Option<(Vec2, Option<DropItem>)> {
-        let max_sq = INTERACT_RADIUS * INTERACT_RADIUS;
-        if let Some(cr) = self
-            .crates
-            .iter()
-            .filter(|c| c.pos.distance_squared(pos) <= max_sq)
-            .min_by(|a, b| {
-                a.pos
-                    .distance_squared(pos)
-                    .total_cmp(&b.pos.distance_squared(pos))
-            })
-        {
-            return Some((cr.pos, None));
+    fn personal_throw_index(&self, seat: usize) -> Option<usize> {
+        let actor = self.fighters[seat].as_ref()?;
+        if !actor.loadout.thrown || actor.hp <= 0. || actor.lift >= 6. {
+            return None;
         }
-        self.drops
-            .iter()
-            .filter(|d| d.landing.is_none() && d.pos.distance_squared(pos) <= max_sq && self.loot_reachable(pos, d.pos))
-            .min_by(|a, b| {
-                a.pos
-                    .distance_squared(pos)
-                    .total_cmp(&b.pos.distance_squared(pos))
-            })
-            .map(|d| (d.pos, Some(d.item)))
+        self.drops.iter().enumerate().filter(|(_, d)| {
+            d.landing.is_some_and(|(owner, _, height)| owner == seat && height == 0.)
+                && d.pos.distance_squared(actor.pos) <= crate::game::SPEAR_PICKUP_RADIUS.powi(2)
+        }).min_by(|(_, a), (_, b)| a.pos.distance_squared(actor.pos)
+            .total_cmp(&b.pos.distance_squared(actor.pos))).map(|(i, _)| i)
+    }
+
+    // Read-only selection for the interaction prompt and the authority. The
+    // client can preview against its predicted position, never submit an index.
+    pub(crate) fn interaction_at(&self, pos: Vec2, held: &Loadout) -> Option<Interaction> {
+        let seat = self.inventory_owner()?;
+        if self.airborne(seat) || !self.fighters[seat].as_ref()?.alive() { return None; }
+        if let Some(i) = self.personal_throw_index(seat) {
+            return Some(Interaction::Recover(i));
+        }
+        if let Some(t) = self.interact_door(pos) {
+            return Some(Interaction::Door(t));
+        }
+        let max_sq = INTERACT_RADIUS * INTERACT_RADIUS;
+        if let Some((i, _)) = self.crates.iter().enumerate()
+            .filter(|(_, c)| c.pos.distance_squared(pos) <= max_sq)
+            .min_by(|(_, a), (_, b)| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
+        {
+            return Some(Interaction::Crate(i));
+        }
+        let active = held.active_weapon().and_then(AmmoCaliber::for_weapon);
+        let priority = |d: &GroundDrop| {
+            if d.rack() { return 0; }
+            match d.item {
+                DropItem::Slot(SlotEntry { item: SlotItem::Weapon(w), .. })
+                    if !held.slots.iter().flatten().any(|e| e.item == SlotItem::Weapon(w)) => 1,
+                DropItem::Ammo { caliber, .. } if active == Some(caliber) => 2,
+                _ => 3,
+            }
+        };
+        self.drops.iter().enumerate()
+            .filter(|(_, d)| d.landing.is_none() && d.pos.distance_squared(pos) <= max_sq
+                && self.loot_reachable(pos, d.pos))
+            .min_by(|(_, a), (_, b)| a.pos.distance_squared(pos)
+                .total_cmp(&b.pos.distance_squared(pos))
+                .then_with(|| priority(a).cmp(&priority(b))))
+            .map(|(i, _)| Interaction::Ground(i))
     }
 
     fn roll_crate_item(&mut self) -> CrateItem {
@@ -3678,6 +3710,19 @@ impl Battle {
         }
     }
 
+    // Automatic upgrades from a death cache are exchanges. Keep the old
+    // equipment in that exact cache, but issue a new item ID so a delayed
+    // request for the upgrade cannot claim its replacement. Airdrops use
+    // the reserved owner u64::MAX and retain their original emptying rules.
+    pub(crate) fn return_to_death_cache(&mut self, item: DropItem) -> bool {
+        let Some(src) = self.pickup_source.filter(|d| {
+            d.death.is_some_and(|(owner, _)| owner != u64::MAX)
+        }) else { return false };
+        self.pickup_source = None;
+        self.place_loot(src.pos, src.pos, item, src.death);
+        true
+    }
+
     pub(crate) fn rack_pickup(&self) -> bool {
         self.pickup_source.is_some_and(|s| s.rack())
     }
@@ -3735,84 +3780,33 @@ impl Battle {
 
     pub fn recover_personal_throw(&mut self) -> Option<(Vec2, Option<DropItem>, bool)> {
         let human_slot = self.inventory_owner()?;
-        let actor = self.fighters[human_slot].as_ref()?;
-        if actor.loadout.thrown && actor.hp > 0. && actor.lift < 6.
-            && let Some((idx, _)) = self.drops.iter().enumerate().filter(|(_, d)| {
-                d.landing.is_some_and(|(owner, _, height)| owner == human_slot && height == 0.)
-                    && d.pos.distance_squared(actor.pos) <= crate::game::SPEAR_PICKUP_RADIUS.powi(2)
-            }).min_by(|(_, a), (_, b)| a.pos.distance_squared(actor.pos)
-                .total_cmp(&b.pos.distance_squared(actor.pos)))
-        {
-            let d = self.drops.swap_remove(idx);
-            self.fighters[human_slot].as_mut()?.loadout.thrown = false;
-            self.cues.push((human_slot, WeaponCue::Action(SoundCue::SpearPickup)));
-            return Some((d.pos, Some(d.item), false));
-        }
-        None
+        let idx = self.personal_throw_index(human_slot)?;
+        let d = self.drops.swap_remove(idx);
+        self.fighters[human_slot].as_mut()?.loadout.thrown = false;
+        self.cues.push((human_slot, WeaponCue::Action(SoundCue::SpearPickup)));
+        Some((d.pos, Some(d.item), false))
     }
 
     pub fn take_nearest_human_interact(&mut self) -> Option<(Vec2, Option<DropItem>, bool)> {
-        if self.local_in_air() {return None;}
+        if self.local_in_air() { return None; }
         self.pickup_source = None;
-        if let Some(result) = self.recover_personal_throw() {
-            return Some(result);
-        }
-        let human_slot = self.inventory_owner()?;
-        let f_pos = self.fighters[human_slot]
-            .as_ref()
-            .filter(|f| f.hp > 0.)?
-            .pos;
-        let max_sq = INTERACT_RADIUS * INTERACT_RADIUS;
-        if let Some(t) = self.interact_door(f_pos) {
-            if !self.toggle_threshold(human_slot,t){return None;}
-            return Some((f_pos, None, true));
-        }
-        if let Some(crate_idx) = self
-            .crates
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.pos.distance_squared(f_pos) <= max_sq)
-            .min_by(|(_, a), (_, b)| {
-                a.pos
-                    .distance_squared(f_pos)
-                    .total_cmp(&b.pos.distance_squared(f_pos))
-            })
-            .map(|(i, _)| i)
-        {
-            let cr = self.crates.swap_remove(crate_idx);
-            self.notify_sound_event(SoundEvent::new(Some(human_slot), f_pos, SoundKind::Crate));
-            self.scatter_crate(cr.pos, Some(human_slot));
-            return Some((cr.pos, None, true));
-        }
-
-        let held = self.fighters[human_slot].as_ref()?.loadout;
-        let active = held.active_weapon();
-        let priority = |d: &GroundDrop| {
-            if d.rack() {
-                return 0;
+        let seat = self.inventory_owner()?;
+        let actor = self.fighters[seat].as_ref()?;
+        let pos = actor.pos;
+        match self.interaction_at(pos, &actor.loadout)? {
+            Interaction::Recover(_) => self.recover_personal_throw(),
+            Interaction::Door(t) => self.toggle_threshold(seat, t).then_some((pos, None, true)),
+            Interaction::Crate(index) => {
+                let cr = self.crates.swap_remove(index);
+                self.notify_sound_event(SoundEvent::new(Some(seat), pos, SoundKind::Crate));
+                self.scatter_crate(cr.pos, Some(seat));
+                Some((cr.pos, None, true))
             }
-            match d.item {
-                DropItem::Slot(SlotEntry { item: SlotItem::Weapon(w), .. }) if !held.slots.iter().flatten().any(|e| e.item == SlotItem::Weapon(w)) => 1,
-                DropItem::Ammo { caliber, .. } if active.and_then(AmmoCaliber::for_weapon) == Some(caliber) => 2,
-                _ => 3,
+            Interaction::Ground(index) => {
+                let d = self.drops[index];
+                Some((d.pos, Some(self.take_ground_drop(d.id)?), false))
             }
-        };
-        let drop_idx = self
-            .drops
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| d.landing.is_none() && d.pos.distance_squared(f_pos) <= max_sq && self.loot_reachable(f_pos, d.pos))
-            .min_by(|(_, a), (_, b)| {
-                a.pos
-                    .distance_squared(f_pos)
-                    .total_cmp(&b.pos.distance_squared(f_pos))
-                    .then_with(|| priority(a).cmp(&priority(b)))
-            })
-            .map(|(i, _)| i)?;
-        let pos = self.drops[drop_idx].pos;
-        let id = self.drops[drop_idx].id;
-        let item = self.take_ground_drop(id)?;
-        Some((pos, Some(item), false))
+        }
     }
 
     // Only for an unaccepted remainder, never for a displaced or re-dropped item.
@@ -9873,6 +9867,51 @@ mod tests {
     }
 
     #[test]
+    fn cache_exchange_keeps_identity_and_full_bag() {
+        use crate::game::{Game, VicinityRef};
+        use crate::inventory::InvItemKind;
+        use crate::inventory_action::{InventoryAction, PendingOrigin};
+        let mut game = Box::new(Game::for_map(crate::arena::Map::Combat));
+        let pos = center(ivec2(9, 9));
+        let worn = ArmorState::from_level(ArmorLevel::Lv1);
+        let best = ArmorState::from_level(ArmorLevel::Lv3);
+        for cache in [None, Some((u64::MAX, 1)), Some((106, 3))] {
+            let mut b = network_duel();
+            let f = b.fighters[0].as_mut().unwrap();
+            f.pos = pos;
+            f.armor = worn;
+            f.inventory.clear();
+            let filler = InvItemKind::from_drop_item(DropItem::Slot(SlotEntry::weapon(WeaponKind::Carbine)));
+            assert_eq!(f.inventory.add_item(filler), None);
+            assert!(f.inventory.remaining_capacity() < InvItemKind::Armor(worn).total_weight());
+            let at = pos + Vec2::X * 5.;
+            b.place_loot(at, at, DropItem::Armor(best), cache);
+            let id = b.drops.last().unwrap().id;
+            let take = InventoryAction::Quick(PendingOrigin::Vicinity(VicinityRef::SkirmishDrop(id)));
+            game.battle = Some(Box::new(b));
+            game.slot_inventory(0, Some(take));
+            game.slot_inventory(0, Some(take));
+            let b = game.battle.as_ref().unwrap();
+            let f = b.fighters[0].as_ref().unwrap();
+            assert_eq!(f.inventory.items.len(), 1);
+            assert_eq!(f.inventory.items[0].kind, filler);
+            assert_eq!(b.drops.len(), 1);
+            let d = b.drops[0];
+            assert_eq!(d.death, cache);
+            assert_eq!(d.pos, at);
+            if cache == Some((106, 3)) {
+                assert_eq!(f.armor, best);
+                assert_eq!(d.item, DropItem::Armor(worn));
+                assert_ne!(d.id, id);
+            } else {
+                assert_eq!(f.armor, worn);
+                assert_eq!(d.item, DropItem::Armor(best));
+                assert_eq!(d.id, id);
+            }
+        }
+    }
+
+    #[test]
     fn cache_pickup_two_humans() {
         use crate::{
             game::{Game, VicinityRef},
@@ -9916,6 +9955,8 @@ mod tests {
         assert!(f.inventory.items.is_empty());
         assert_eq!(b.drops.len(), 1);
         assert_eq!(b.drops[0].item, DropItem::Armor(worn));
+        assert_eq!(b.drops[0].death, Some((90, 1)));
+        assert_eq!(b.fighters[1].as_ref().unwrap().armor, ArmorState::NONE);
         let best = ArmorState::from_level(ArmorLevel::Lv3);
         let take = insert(&mut game, DropItem::Armor(best));
         game.slot_inventory(0, Some(take));
