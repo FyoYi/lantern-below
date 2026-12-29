@@ -2637,7 +2637,7 @@ pub fn draw_ui(
                 }
                 if show_map {
                     mark_tip_seen(1 << 3);
-                    deployment_map(game, b, setup, language, free_cam, minimap_cache);
+                    deployment_map(game, b, setup, language, free_cam, minimap_cache, pointer);
                 } else if !bag_open && respawn_rem.is_none() && game.has_live_player() {
                     update_and_draw_contextual_tips(
                         game,
@@ -4861,6 +4861,7 @@ fn deployment_map(
     lang: Language,
     free_cam: bool,
     minimap_cache: &mut MinimapCache,
+    pointer: Vec2,
 ) {
     let title = if b.rules.battle().elimination {
         survey_title(b,lang)
@@ -4915,6 +4916,7 @@ fn deployment_map(
     );
     survival::routes(b, origin, extent, true);
     atlas::clip(None);
+    fleet::timetable::show(b, game.camera_subject(), pointer, a, lang);
     draw_hairline_rect(frame, BORDER_SUBTLE);
     atlas::legend(r.x, 246.5, lang);
 }

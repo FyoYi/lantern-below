@@ -494,12 +494,15 @@ async fn main() {
     shots.extend(towns.iter().map(String::as_str));
     let stations: Vec<_> = (0..16).step_by(2).chain((1..16).step_by(2))
         .map(|n|format!("berth-{:02}",n+1)).collect();
-    if out.contains("berths") {
+    if out.contains("berths") || out.contains("timetable") {
         shots=stations.iter().map(String::as_str).collect();
         let b=g.battle.as_mut().unwrap();
         b.set_human_spawn_choice(SpawnChoice::Point(0));
         b.request_human_respawn();
         g.update(1./60.,Default::default());
+    }
+    if out.contains("timetable") {
+        shots=vec!["nearest","outbound","inbound","close","pinned","zoomed","approach","aboard","english"];
     }
     for name in shots {
         let vessel=name.starts_with("cargo")||name.starts_with("liner");
@@ -610,7 +613,10 @@ async fn main() {
                 g.update(1. / 60., Default::default());
             }
             let b = g.battle.as_mut().unwrap();
-            let pos = if let Some(n)=station {
+            let pos = if matches!(name,"aboard"|"approach") {
+                if name=="approach" {for _ in 322..975 { b.step_fleet(1./60.); }}
+                b.survival.as_ref().unwrap().boats[0].deck().world(vec2(-44.,55.))
+            } else if let Some(n)=station {
                 let id=if n<8 {n/2} else {4+(n-8)/2};
                 let mut shot=None;
                 for _ in 0..=14401 {
@@ -648,7 +654,7 @@ async fn main() {
             if station.is_some() || vessel{assert!(b.aboard(pos));}
             g.player.pos = pos;
             b.fighters[0].as_mut().unwrap().pos = pos;
-            b.time = 96.;
+            b.time = if name=="approach" {975./60.}else{96.};
             if name == "launch" {
                 if b.vessel(0).is_some() {
                     b.toggle_boat(0);
@@ -665,6 +671,20 @@ async fn main() {
                 rotation: 0.,
                 zoom,
             };
+            let mut pointer=Vec2::ZERO;
+            let timetable=out.contains("timetable") && name!="approach";
+            if timetable {
+                use survival::fleet::{at,chart};
+                b.time=match name {"close"|"pinned"|"zoomed"=>322./60.,"aboard"|"english"=>975./60.,_=>0.};
+                let i = match name {"outbound"=>16, "inbound"=>17, "zoomed"|"english"=>22, _=>0};
+                let p = at(chart().gangways[i]);
+                if name=="close" {for _ in 0..322 { b.step_fleet(1./60.); }}
+                b.marks[0]=(name=="pinned").then_some(p);
+                atlas::focus(p/b.board.size(),if name=="zoomed"{6.}else{1.});
+                let m=atlas::bounds(atlas::FIELD);
+                if !matches!(name,"nearest"|"pinned"|"aboard"){pointer=m.point()+p*m.w/b.board.size();}
+                if name=="english"{settings.language=localization::Language::English;}
+            }
             draw_match(
                 &mut camera,
                 z,
@@ -675,10 +695,10 @@ async fn main() {
                 &g,
                 &weapons,
                 false,
-                (None, Vec2::ZERO),
+                (None, pointer),
                 v,
                 settings.language,
-                (name == "map", &settings.keybinds),
+                (name == "map" || timetable, &settings.keybinds),
                 &Default::default(),
                 (false, 1.),
                 &mut cache,

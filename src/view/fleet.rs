@@ -1,6 +1,7 @@
 mod ocean;
+pub(super) mod timetable;
 use super::*;
-use crate::editor::combat::survival::fleet::{Boat, at, chart};
+use crate::editor::combat::survival::fleet::{Boat, CLOSE, EXTEND, at, chart};
 fn paint(n: u32) -> Color {
     Color::from_hex(n)
 }
@@ -195,6 +196,23 @@ fn liner(b: &Boat, t: f32, eye: Option<Vec2>) {
         }
     };
     threshold();
+    // Only a person aboard sees the approach chevrons. Never draw a false bridge.
+    if b.wait <= 0.
+        && eye.is_some_and(|q| b.deck().holds(q))
+        && let Some((_, side, seconds)) = b.arrival()
+        && seconds <= 6.
+    {
+        let d = b.deck();
+        let n = d.axis().perp() * side;
+        for i in 0..2 {
+            let tip = p + n * (54. + 9. * i as f32);
+            for sign in [-1., 1.] {
+                let a = tip - n * 5. + d.axis() * sign * 9.;
+                line(a, tip, 4., 0x1b3944);
+                line(a, tip, 2., 0xffdc81);
+            }
+        }
+    }
 }
 pub fn rail(b: &Boat) {
     if b.line.is_some() {
@@ -376,20 +394,8 @@ pub fn prompt(game: &Game, lang: Language, key: &str) {
                 .gangways
                 .iter()
                 .position(|&p| at(p).distance(pos) < 64.)
-            && let Some(seconds) = r
-                .boats
-                .iter()
-                .filter_map(|v| v.eta(stop))
-                .min_by(f32::total_cmp)
+            && let Some(call) = crate::editor::combat::survival::fleet::call(&r.boats, stop)
         {
-            let (from, to, _) = &chart().routes[stop / 2];
-            let target = if stop < 16 {
-                chart().routes[(stop / 2 + stop % 2) % 8].1
-            } else if stop % 2 == 0 {
-                *to
-            } else {
-                *from
-            };
             let text = format!(
                 "{}  >  {}   {:.0}s",
                 if stop < 16 {
@@ -397,41 +403,49 @@ pub fn prompt(game: &Game, lang: Language, key: &str) {
                 } else {
                     lang.text("Cargo", "接驳货轮")
                 },
-                chart().names[target],
-                seconds.ceil()
+                timetable::name(call.to, lang),
+                call.opens.ceil()
             );
             center_label(&text, HEIGHT - 62., 0.58, ACCENT_GOLD);
         }
         return;
     };
     let text = if let Some(i) = v.line {
-        let action = if v.wait <= 0. {
-            lang.text("At sea", "航行中")
-        } else if v.ramp() < 1. {
-            lang.text("Ramp moving", "跳板收放中")
-        } else if v.wait < 2.5 {
-            lang.text("Gangway closing soon", "即将收板，请离开跳板")
-        } else if v.deck().holds(pos) {
-            lang.text("Walk ashore", "沿跳板步行离船")
+        let service = if v.ring() {
+            format!("{} R{}", lang.text("Loop", "环线"), v.leg + 1)
         } else {
-            lang.text("Walk aboard", "沿跳板步行登船")
+            format!("{} C{}", lang.text("Cargo", "货轮"), i - 7)
         };
-        let wait = if v.wait > 0. {
-            format!("  {:.0}s", v.wait.ceil())
+        let next = timetable::name(v.next(), lang);
+        let (stop, side, remaining) = v.arrival().unwrap();
+        if v.wait <= 0. {
+            let exit = timetable::side_name(side, lang);
+            format!(
+                "{service}  >  {next}   {exit}   {:.0}s",
+                (remaining + EXTEND).ceil()
+            )
         } else {
-            String::new()
-        };
-        format!(
-            "{}   {}  >  {}{}",
-            if v.ring() {
-                format!("{} R{}", lang.text("Loop", "环线"), v.leg + 1)
+            let on = v.deck().holds(pos);
+            let action = if v.ramp() < 1. {
+                lang.text("Ramp moving", "跳板收放中")
+            } else if v.wait - CLOSE < 2.5 {
+                lang.text("Clear gangway", "即将收板，请离开跳板")
+            } else if !on && v.deck().walkway(pos) {
+                lang.text("Two-way gangway", "跳板双向通行")
+            } else if on {
+                lang.text("Walk ashore", "沿跳板步行离船")
             } else {
-                format!("{} C{}", lang.text("Cargo", "货轮"), i - 7)
-            },
-            action,
-            chart().names[v.next()],
-            wait
-        )
+                lang.text("Walk aboard", "沿跳板步行登船")
+            };
+            let wait = if v.ramp() == 1. {
+                format!("  {} {:.0}s", lang.text("Closes", "收板"), (v.wait - CLOSE).ceil())
+            } else {
+                String::new()
+            };
+            let from = if stop < 16 { stop / 2 } else { stop - 8 };
+            let here = timetable::name(from, lang);
+            format!("{service}   {here} > {next}   {action}{wait}")
+        }
     } else if riding.is_none() {
         lang.text("F Board launch", "F 登上快艇").into()
     } else if v.seats[0] == Some(slot as u8) {

@@ -13,6 +13,10 @@ pub struct Chart {
     pub timetable: Vec<[f32; 2]>,
     pub routes: Vec<(usize, usize, Vec<[i32; 2]>)>,
 }
+// Ramp travel and safety margin are shared by collision, HUD and timetable.
+pub const EXTEND: f32 = 0.5;
+const MARGIN: f32 = 0.15;
+pub const CLOSE: f32 = EXTEND + MARGIN;
 pub fn chart() -> &'static Chart {
     static C: std::sync::OnceLock<Chart> = std::sync::OnceLock::new();
     C.get_or_init(|| serde_json::from_str(include_str!("../../routes.json")).unwrap())
@@ -77,6 +81,28 @@ impl Boat {
             None
         }
     }
+    /// Outbound gangway and the side of the hull used after the upcoming turn.
+    /// Freight shuttles reverse under power without turning the hull around.
+    pub fn arrival(&self) -> Option<(usize, f32, f32)> {
+        self.line?;
+        let leg = self.leg as usize;
+        let stop = 2 * leg + usize::from(self.back);
+        let path = &chart().routes[leg].2;
+        let (i, j) = if self.back {
+            (0, 1)
+        } else {
+            (path.len() - 1, path.len() - 2)
+        };
+        let dir = (at(path[i]) - at(path[j])) * if self.back { -1. } else { 1. };
+        let side = dir
+            .perp_dot(at(chart().gangways[stop ^ 1]) - at(path[i]))
+            .signum();
+        Some((
+            stop,
+            side,
+            self.wait + chart().timetable[leg][1] - self.sailing,
+        ))
+    }
     pub fn pier(&self) -> Vec2 {
         at(chart().gangways[2 * self.leg as usize + usize::from(self.back)])
     }
@@ -97,7 +123,7 @@ impl Boat {
                 self.leg as usize
             }][1]
         };
-        ((self.wait - 0.15).min(dwell - self.wait) * 2.).clamp(0., 1.)
+        ((self.wait - MARGIN).min(dwell - self.wait) / EXTEND).clamp(0., 1.)
     }
     // The first dry tile is six cells from the centre. The telescoping
     // section spans water up to its near edge, then rests on the fixed lip.
@@ -205,6 +231,70 @@ fn clear(b: &Board, p: Vec2) -> bool {
         })
     })
 }
+/// First boardable call, in seconds relative to the authoritative boat sample.
+/// Paired ring endpoints share one quay. Cargo calls reverse at each end.
+#[derive(Debug)]
+pub struct Call {
+    pub from: usize,
+    pub to: usize,
+    pub opens: f32,
+    pub closes: f32,
+    pub arrives: f32,
+    pub following: f32,
+}
+
+pub fn call(boats: &[Boat], stop: usize) -> Option<Call> {
+    let c = chart();
+    let pier = at(*c.gangways.get(stop)?);
+    let ring = stop < 16;
+    let leg = if ring {
+        (stop / 2 + stop % 2) % 8
+    } else {
+        stop / 2
+    };
+    let (a, b, _) = c.routes[leg];
+    let (from, to) = if ring || stop % 2 == 0 {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let incoming = if ring { (leg + 7) % 8 } else { leg };
+    let dwell = 30. - c.timetable[incoming][1];
+    let mut next = f32::INFINITY;
+    let mut current = None;
+    for v in boats {
+        let Some(eta) = v.eta(stop) else {
+            continue;
+        };
+        next = next.min(eta);
+        if v.wait >= CLOSE && v.pier() == pier {
+            let delay = if v.opening {
+                0.
+            } else {
+                (EXTEND - dwell + v.wait).max(0.)
+            };
+            current = Some((delay, v.wait));
+        }
+    }
+    if !next.is_finite() {
+        return None;
+    }
+    let (opens, departs) = current.unwrap_or((next + EXTEND, next + dwell));
+    Some(Call {
+        from,
+        to,
+        opens,
+        closes: departs - CLOSE,
+        arrives: departs + c.timetable[leg][1],
+        // Adjacent liners start two 30 s legs apart. A cargo round trip takes two legs.
+        following: if current.is_some() {
+            next + EXTEND
+        } else {
+            next + 60. + EXTEND
+        },
+    })
+}
+
 pub fn fresh() -> Vec<Boat> {
     let c = chart();
     let mut v = vec![];
@@ -645,4 +735,57 @@ fn landscapes_all_crossings() {
         "4 circuits and 4 round trips, max crossing {longest:.2}s, shore margin {minimum:.2}px, 120 helm bearings, {:?}",
         start.elapsed()
     );
+}
+
+#[test]
+fn landscapes_every_timetable_window_matches_physical_gangways() {
+    let mut v = fresh();
+    assert!(call(&[], 0).is_none() && call(&v, 24).is_none());
+    let dt = 1. / 60.;
+    let mut visits = [0; 24];
+    let mut previous = [false; 24];
+    let mut predictions: [Option<f32>; 24] = [None; 24];
+    let mut landings = Vec::new();
+    for frame in 0..=60 * 300 {
+        let now = frame as f32 * dt;
+        for (stop, &p) in chart().gangways.iter().enumerate() {
+            let c = call(&v, stop).unwrap();
+            let on = v.iter().position(|b| b.ramp() == 1. && b.pier() == at(p));
+            assert_eq!(
+                on.is_some(),
+                c.opens <= 0. && c.closes >= 0.,
+                "{frame} {stop} {c:?}"
+            );
+            assert!(c.opens < c.following && c.closes < c.arrives);
+            if let Some(i) = on {
+                assert_eq!(c.to, v[i].next());
+                if !previous[stop] {
+                    visits[stop] += 1;
+                    if let Some(eta) = predictions[stop] {
+                        assert!((now - eta).abs() < 0.04, "{stop} {now} {eta}");
+                    }
+                    predictions[stop] = Some(now + c.following);
+                    let (_, side, remaining) = v[i].arrival().unwrap();
+                    assert!((remaining - c.arrives).abs() < 0.001);
+                    landings.push((now + c.arrives, i, c.to, side));
+                }
+            }
+            previous[stop] = on.is_some();
+        }
+        landings.retain(|&(eta, i, to, side)| {
+            if now < eta + dt {
+                return true;
+            }
+            assert_eq!(v[i].deck().local(v[i].pier()).y.signum(), side);
+            assert!(
+                v[i].wait > 0.
+                    && v[i].pier() == at(chart().gangways[if to < 8 { 2 * to } else { to + 8 }])
+            );
+            false
+        });
+        for b in v.iter_mut().filter(|v| v.line.is_some()) {
+            b.shuttle(dt);
+        }
+    }
+    assert!(visits.iter().all(|&n| n >= 5), "{visits:?}");
 }
