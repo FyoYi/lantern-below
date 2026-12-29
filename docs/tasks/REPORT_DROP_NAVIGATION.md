@@ -69,3 +69,12 @@
 拍摄脚本在第 128 步走与右键相同的条目命中与标记函数，离机及落地均通过游戏 Controls，没有操作桌面鼠标或注入落点。群岛特意选浮木村栈桥屋，俯冲后正常开伞；另两图走常规下降。脚本知道目标房和库存位置，沿实测室内格走到第一把可达的枪，再拾对应弹药并装填，仅用于可复核拍摄。首次回放取最近物品，河谷和雪原未满足背包里出现物品或枪的检查。保留 `siteproof` 记录，改为精确核对连续生成的枪弹 ID 已拾取、武器已装备、弹匣有弹。三段最终退出均为 0。
 
 复测 `cargo test --lib -- airlift_public_site airlift_course airlift_landing airlift_prediction airlift_private_snapshot airlift_normal_controls airlift_udp_split airlift_udp_delayed_and_reordered --nocapture --test-threads=1`，10/10，退出 0，334.65 秒。包含 12 局真实 UDP 回环和延迟乱序测试，版本 v36。双端 check、Release 全部退出 0。地图标记测试逐个核对条目、地图上的 A/B 以及 6 倍缩放，清空掉落物和守卫后仍选到同样的落点，设置及取消标记前后飞行状态序列化结果完全相同。
+
+## 落地前的信息边界（v38）
+
+对空中席注入同坐标的敌方快艇、一声枪响、一枚破片弹爆炸和一条击杀公告。旧实现虽然在俯视画面里隐藏了人物，仍在 `WorldSnapshot` 发送地面音源，`authority::airlift_private_snapshot` 新增断言首次在 `s.sound_events.is_empty()` 失败（`coast/planeprior`）。
+
+现在对实际飞行席与受限制的跟随视角，只发送本队成员、公共航班、定线船和公开战况。地面声纹、弹道、投掷物、烟火、现场门窗变化和可驾驶快艇不进入空中快照。可靠事件在产生时按空中席屏蔽，保留连续序号，避免落地后的重传暴露先前的爆炸点。单机俯视渲染也排除快艇。公开观战身份保留原权限。没有修改协议结构、武器或地图参数。
+
+- 开关迷雾分别得到 0 条枪声、0 艘快艇，事件 1 为 Hidden，事件 2 为 Kill，保留击杀信息。公开观战收到 23 艘船和原始爆炸坐标。
+- `cargo test --no-default-features --features server --lib --no-run` 后用该产物运行 `authority::airlift_ archipelago_ landscapes_ editor::combat::survival:: editor::combat::guards:: ruins_human_rounds valley_private_warning_and_furniture_snapshot water_shallow_no_run_jump_into_deep_restore_weapon_and_muzzle_attachments cache_pickup_two_humans --nocapture --test-threads=1`，65/65，20.30 秒，退出 0。用例包含合成声源和真实权威序列化前的结构检查，不把它计作网络抓包。

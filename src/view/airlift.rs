@@ -586,7 +586,8 @@ pub(super) fn show(
             }
         }
         if let Some(s) = &b.survival {
-            for boat in &s.boats {
+            // Only scheduled ships have publicly knowable positions.
+            for boat in s.boats.iter().filter(|v| v.line.is_some()) {
                 if boat.pos().distance(p) < 1200. {
                     fleet::ship(boat, b.time, None);
                 }

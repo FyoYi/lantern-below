@@ -180,6 +180,16 @@ impl RunningMatch {
                 ) { mask | (1 << viewer) } else { mask }
             })
         });
+        // Keep reliable IDs continuous, but never replay the position of
+        // a surface event to someone who was still flying when it happened.
+        let mut mask = mask;
+        if !matches!(kind, NetEventKind::Kill { .. })
+            && let Some(route) = self.battle.flight()
+        {
+            for pilot in &route.crew {
+                mask &= !(1 << pilot.slot);
+            }
+        }
         self.event_ring.push_back((NetEvent { id: self.next_event_id, kind }, mask));
         while self.event_ring.len() > MAX_RETAINED_EVENTS {
             self.event_ring.pop_front();
@@ -920,6 +930,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         .and_then(|slot| b.observed_for(usize::from(slot), restricted.then_some(ls)));
     let in_air = b.airborne(ls) || followed.is_some_and(|(i, _)| b.airborne(i));
     let fog_of_war = fog_of_war && !full_view;
+    let airborne_view = in_air && !full_view;
 
     let mut prep_ready_mask = 0u64;
     for i in 0..MAX_SLOTS {
@@ -1249,7 +1260,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         })
         .collect();
 
-    WorldSnapshot {
+    let mut out = WorldSnapshot {
         transport:b.flight().cloned().map(|mut f|{
             f.crew.retain(|a| full_view || a.slot as usize==ls || b.same_team(ls,a.slot as usize));
             f
@@ -1376,7 +1387,32 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         sound_events,
         stats,
         events,
+    };
+    if airborne_view {
+        // A teammate on land can still see their own surroundings. Their
+        // vision and the no-fog switch must not turn a pilot into a scout.
+        // Keep public timetables, the kill feed, squad and flight state.
+        out.fighters.retain(|f| f.slot as usize == ls || b.same_team(ls, f.slot as usize));
+        out.boats.retain(|v| v.line.is_some());
+        out.warnings.clear();
+        out.trails.clear();
+        out.sound_events.clear();
+        out.landed.clear();
+        out.projectiles.clear();
+        out.grenades.clear();
+        out.fire_zones.clear();
+        out.smoke_zones.clear();
+        out.crates.clear();
+        out.shattered.clear();
+        out.damaged_tiles.clear();
+        out.shut = b.board.house_doors().iter().map(|t| [t.x as u16,t.y as u16]).collect();
+        for e in &mut out.events {
+            if !matches!(e.kind, NetEventKind::Kill { .. }) {
+                e.kind = NetEventKind::Hidden;
+            }
+        }
     }
+    out
 }
 
 fn send_pkt(socket: &UdpSocket, addr: SocketAddr, pkt: &ServerPacket) {
@@ -2688,6 +2724,35 @@ fn airlift_private_snapshot() {
         assert!(s.guard_positions.is_empty() && s.drops.is_empty());
         assert!(s.fighters.iter().all(|f|f.slot<2));
     }
+    // A moving launch, a nearby report, and the reliable impact stream
+    // must not identify action on the ground to a pilot. Fog on/off must
+    // agree until touchdown. This uses a synthetic acoustic source.
+    let p=rm.battle.fighters[0].as_ref().unwrap().pos;
+    let mut fleet=survival::fleet::fresh();
+    let launch=fleet.iter_mut().find(|v|v.line.is_none()).unwrap();
+    launch.xy=p.to_array();
+    launch.seats[0]=Some(2);
+    rm.battle.survival.as_mut().unwrap().boats=fleet;
+    rm.recent_sounds.push(crate::sound_print::SoundEvent::new(Some(2),p,crate::sound_print::SoundKind::Gunshot));
+    rm.push_event(NetEventKind::FragExplode{x:p.x,y:p.y});
+    rm.push_event(NetEventKind::Kill{killer:2,victim:3,cause_tag:0,cause_sub:0,time:1.});
+    for fog in [true,false] {
+        let s=build_snapshot_for_human(false,fog,&rm,&h);
+        println!("air fog={fog} shots={} launch={} events={:?}",s.sound_events.len(),s.boats.iter().filter(|v|v.line.is_none()).count(),s.events);
+        assert!(s.sound_events.is_empty());
+        assert_eq!(s.boats.len(),8);
+        assert!(s.boats.iter().all(|v| v.line.is_some()));
+        assert!(matches!(s.events.as_slice(),[
+            NetEvent{id:1,kind:NetEventKind::Hidden},
+            NetEvent{id:2,kind:NetEventKind::Kill{..}}]));
+    }
+    assert_eq!(rm.event_ring[0].1&1,0,"lost ACK must not reveal ground action on landing");
+    let mut watch=h.clone();
+    watch.spectator=true;
+    watch.slot=3;
+    let s=build_snapshot_for_human(false,true,&rm,&watch);
+    assert_eq!(s.boats.len(),23);
+    assert!(matches!(s.events[0].kind,NetEventKind::FragExplode{..}));
     rm.battle.forfeit(0);
     let mut h = h;
     h.observe = (1, Some(2));
