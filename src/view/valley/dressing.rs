@@ -198,17 +198,17 @@ impl Art {
         self.r(27, 11, 3, 5, SUN)
     }
 }
-fn is_bed(x: i32, y: i32, u: i32) -> bool {
-    u <= 3 || (u == 4 && (1..4).all(|j| delta::art(x + j, y + 1) != b'b'))
+fn is_bed(s:delta::Survey,x: i32, y: i32, u: i32) -> bool {
+    u <= 3 || (u == 4 && (1..4).all(|j| s.art(x + j, y + 1) != b'b'))
 }
 pub fn field_crate(p: IVec2) {
     let a = Art(p.x * 32, p.y * 32);
     a.parcel(32, 29, 0x977146);
     a.r(6, 3, 17, 4, 0x525b39);
 }
-pub fn furniture(p: IVec2) {
+pub fn furniture(s:delta::Survey,p: IVec2) {
     let a = Art(p.x * 32, p.y * 32);
-    match delta::art(p.x, p.y) {
+    match s.art(p.x, p.y) {
         b'B' if p.x % 3 == 0 => {
             let a = a.at(0, -6);
             a.wood(32, 38);
@@ -260,7 +260,7 @@ pub fn furniture(p: IVec2) {
         }
         _ => {}
     }
-    let Some((i, &(x, y, w, _))) = delta::map()
+    let Some((i, &(x, y, w, _))) = s.map()
         .homes
         .iter()
         .enumerate()
@@ -272,7 +272,7 @@ pub fn furniture(p: IVec2) {
     let u = p.x - x;
     let top = p.y == y + 1;
     match i % 5 {
-        0 | 3 if top && is_bed(x, y, u) => {
+        0 | 3 if top && is_bed(s,x, y, u) => {
             a.wood(32, 32);
             a.r(2, 4, 28, 28, 0xc9b28d);
             a.at(4, 5).oval(24, 13, LINEN);
@@ -397,9 +397,10 @@ impl Art {
     }
 }
 pub fn details(b: &Board, first: IVec2, last: IVec2) {
+    let s=b.survey().unwrap();
     for y in first.y.max(0)..=last.y.min(383) {
         for x in first.x.max(0)..=last.x.min(383) {
-            if b"bclBCVFEL".contains(&delta::art(x, y)) && !b.wall(ivec2(x, y)) {
+            if b"bclBCVFEL".contains(&s.art(x, y)) && !b.wall(ivec2(x, y)) {
                 let a = Art(x * 32, y * 32);
                 for (u, v) in [(3, 8), (19, 24), (8, 20), (17, 10)] {
                     a.r(u, v, 8, 3, OAK);
@@ -409,7 +410,7 @@ pub fn details(b: &Board, first: IVec2, last: IVec2) {
         }
     }
     let visible = |x, y, w, h| x + w >= first.x && y + h >= first.y && x <= last.x && y <= last.y;
-    for (i, &(x, y, w, h)) in delta::map().homes.iter().enumerate() {
+    for (i, &(x, y, w, h)) in s.map().homes.iter().enumerate() {
         if !visible(x - 1, y - 1, w + 4, h + 6) {
             continue;
         }
@@ -421,13 +422,13 @@ pub fn details(b: &Board, first: IVec2, last: IVec2) {
         if i % 5 == 0
             && (0..3).all(|u| {
                 (0..3)
-                    .all(|v| matches!(delta::art(x + u, y + h + 2 + v), b'g' | b'.' | b'S' | b'p'))
+                    .all(|v| matches!(s.art(x + u, y + h + 2 + v), b'g' | b'.' | b'S' | b'p'))
             })
         {
             a.at(0, h * 32 + 64).garden();
         }
     }
-    if visible(199, 352, 10, 11) {
+    if s==delta::Survey::Delta && visible(199, 352, 10, 11) {
         let a = Art(204 * 32, 354 * 32);
         a.at(-111, 15).net();
         a.at(-81, 46).coil();

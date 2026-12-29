@@ -68,7 +68,28 @@ pub const PING_WHEEL_SECTORS: [TeamSignal; 6] = [
     TeamSignal::LootDrop,
 ];
 
+const ISLAND_NAMES: [&str; 10] = [
+    "Tide Light",
+    "Driftwood",
+    "Palm Lagoon",
+    "N. Docks",
+    "Wreck Reef",
+    "Coral Atoll",
+    "South Fort",
+    "Fisher Bay",
+    "Salt Twins",
+    "Reef Light",
+];
+fn survey_title(b: &Battle, lang: Language) -> &'static str {
+    if b.board.survey() == Some(crate::editor::delta::Survey::Archipelago) {
+        lang.text("Azure Archipelago", "苍溟群岛")
+    } else {
+        lang.text("Mist Valley", "雾汀河谷")
+    }
+}
+
 pub struct MinimapCache {
+    survey: Option<crate::editor::delta::Survey>,
     side: usize,
     image: Image,
     texture: Texture2D,
@@ -87,6 +108,7 @@ impl MinimapCache {
             side: 0,
             image,
             texture,
+            survey: None,
             last_refresh: -10.0,
             last_ignore_fog: false,
             last_board_ver: u32::MAX,
@@ -108,7 +130,7 @@ impl MinimapCache {
         let board_ver = b.board_version;
         let match_restarted = game.time < self.last_time;
         self.last_time = game.time;
-        let dirty = self.side != side
+        let dirty = self.survey != b.board.survey() || self.side != side
             || self.last_ignore_fog != ignore_fog
             || self.last_board_ver != board_ver
             || match_restarted
@@ -186,7 +208,7 @@ impl MinimapCache {
                         } else if b.board.broken_pane(ivec2(x, y)) {
                             color_u8!(120, 94, 78, 255)
                         } else if matches!(side, 193 | 255 | 384) {
-                            valley::swatch(side, x, y)
+                            valley::swatch(&b.board, x, y)
                         } else {
                             color
                         };
@@ -197,6 +219,7 @@ impl MinimapCache {
             self.last_refresh = game.time;
             self.last_ignore_fog = ignore_fog;
             self.last_board_ver = board_ver;
+            self.survey=b.board.survey();
         }
         draw_texture_ex(
             &self.texture,
@@ -208,22 +231,22 @@ impl MinimapCache {
                 ..Default::default()
             },
         );
-        if side==crate::editor::delta::N {
+        if let Some(survey)=b.board.survey() {
             let unit=extent/side as f32;
-            for y in crate::editor::delta::CROSS{
+            if survey==crate::editor::delta::Survey::Delta {for y in crate::editor::delta::CROSS{
                 let (x,w)=crate::editor::delta::channel(y);
                 let (x,w,y)=(x*3/2+1,w*3/2,y*3/2+1);
-                let col=if crate::editor::delta::art(x,y)==b'~'{SEMANTIC_OXYGEN}else{ACCENT_GOLD};
+                let col=if survey.art(x,y)==b'~'{SEMANTIC_OXYGEN}else{ACCENT_GOLD};
                 draw_rectangle(origin.x+(x-w-1)as f32*unit,origin.y+y as f32*unit,(w*2+3)as f32*unit,1.5,col);
-            }
+            }}
 
             if show_labels {
-                for (index, (x, y, name)) in crate::editor::delta::TOWNS.into_iter().enumerate() {
+                for (index, (x, y, name)) in survey.towns().into_iter().enumerate() {
                     let text = lang.text(
-                        [
+                        if survey==crate::editor::delta::Survey::Archipelago {ISLAND_NAMES[index]} else {[
                             "Pine", "Mill", "Port", "Clay", "Fields", "Beacon", "Salt", "Quarry",
                             "Reeds", "South",
-                        ][index],
+                        ][index]},
                         name,
                     );
                     let at = origin + vec2(x as f32, y as f32) * unit;
@@ -672,7 +695,7 @@ pub fn draw_world(
         for &t in &b.scorched {
             let p = crate::editor::board::center(t);
             if visible.contains(p) && vision_mask.is_none_or(|v| v.is_world_visible(p)) {
-                if crate::editor::delta::cover(b.board.side(), t) {
+                if b.board.cover(t) {
                     draw_rectangle(p.x - 16., p.y - 16., 32., 32., color_u8!(59, 49, 35, 255));
                 }
                 draw_ellipse(p.x, p.y, 16., 14., 0., color_u8!(29, 20, 16, 174));
@@ -1185,7 +1208,7 @@ pub fn draw_world(
         }
     }
     for t in crowns {
-        valley::canopy(t, &people);
+        valley::canopy(game.battle.as_ref().is_some_and(|b|b.board.snow(t)),t, &people);
     }
     draw_smoke_clouds(game, active_grenades, vision_mask, game.time);
     if let Some(b) = &game.battle {
@@ -2816,7 +2839,7 @@ fn match_floor(
             let base = tile.as_vec2() * TILE;
             let scorched = battle.is_some_and(|b| b.is_scorched(tile));
             if matches!(board_side, 193 | 255 | 384) {
-                valley::ground_scorched(board_side as usize, tile, scorched);
+                valley::ground_scorched(board, tile, scorched);
                 continue;
             }
             if kind == CellKind::Floor && scorched {
@@ -2867,7 +2890,7 @@ fn match_floor(
             }
         }
     }
-    if board_side==384 { valley::details(board,first,last); }
+    if board.survey().is_some() { valley::details(board,first,last); }
     // Online spawn choices are shared, not permanent per-player locations.
     // Draw them on the deployment map only, independent of live fighter visibility.
     if battle.is_some_and(|b| b.server_authoritative) {
@@ -4150,8 +4173,7 @@ fn update_and_draw_contextual_tips(
             let has_med = game.player.inventory.items.iter().any(|e| {
                 matches!(e.kind, crate::inventory::InvItemKind::Med(_, 1..))
             });
-            let in_grass = crate::editor::delta::cover(
-                b.board.side(),
+            let in_grass = b.board.cover(
                 crate::editor::board::cell(game.player.pos),
             );
             if seen & (1 << 0) == 0
@@ -4746,7 +4768,7 @@ fn deployment_map(
     minimap_cache: &mut MinimapCache,
 ) {
     let title = if b.rules.battle().elimination {
-        lang.text("Mist Valley", "雾汀河谷")
+        survey_title(b,lang)
     } else if b.facility.is_some() {
         lang.text("Training Base", "综合训练基地")
     } else if let Some(ruin) = crate::editor::ruins::Ruin::identify(&b.board) {
@@ -4755,6 +4777,7 @@ fn deployment_map(
             (crate::editor::ruins::Ruin::Court, Language::English) => "Lantern Court",
             (crate::editor::ruins::Ruin::Bridge, Language::English) => "Broken Bridge",
             (crate::editor::ruins::Ruin::Moon, Language::English) => "Moon Dock",
+            (crate::editor::ruins::Ruin::Archipelago, Language::English) => "Azure Archipelago",
             (crate::editor::ruins::Ruin::Delta, Language::English) => "Mist Valley",
             (r, Language::SimplifiedChinese) => r.title(),
         }

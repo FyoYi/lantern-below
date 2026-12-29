@@ -1245,6 +1245,24 @@ mod tests {
     }
 
     #[test]
+    fn archipelago_bridge_fire() {
+        let board = crate::editor::ruins::Ruin::Archipelago.board();
+        let map = Map::Skirmish(test_setup(board));
+        let origin = center(ivec2(264, 183)) - Vec2::splat(8.);
+        assert!(board.is_wood_floor(origin));
+        let mut world = GrenadeWorld::default();
+        world.detonate_immediate(GrenadeKind::Incendiary, origin, None, map);
+        world.step(map, 3.);
+        let r = crate::balance::combat_balance().fire_spread_radius;
+        let far = world.fires[0]
+            .patches
+            .iter()
+            .map(|p| p.pos.distance(origin))
+            .fold(0., f32::max);
+        assert!(far >= 128. && far <= 2. * r);
+    }
+
+    #[test]
     fn parity_wood_grows_reopens_and_expires_in_waves() {
         let mut board = Board::blank_with_side(384);
         let origin = center(ivec2(275, 23)) - Vec2::splat(8.);

@@ -232,7 +232,10 @@ impl Post {
     }
 }
 fn walkable(b: &Board, t: IVec2) -> bool {
-    b.in_bounds(t) && (!b.wall(t) || b.material_is(t, b'd')) && !b.deep(center(t))
+    b.in_bounds(t)
+        && (!b.wall(t) || b.material_is(t, b'd'))
+        && !b.deep(center(t))
+        && !(b.survey() == Some(delta::Survey::Archipelago) && b.shallow(center(t)))
 }
 pub fn snap(b: &Board, t: IVec2) -> Option<[u16; 2]> {
     (0i32..=8)
@@ -249,8 +252,15 @@ pub fn defaults(board: &Board, seed: u64) -> Vec<Post> {
         ((rng >> 32) % 11) as i32 - 5
     };
     let mut posts = Vec::new();
-    for (x, y, _) in delta::TOWNS {
-        if let Some(p) = snap(board, ivec2(x + roll(), y + roll())) {
+    let islands = board.survey() == Some(delta::Survey::Archipelago);
+    for (x, y, _) in board.survey().unwrap_or(delta::Survey::Delta).towns() {
+        if let Some(p) = snap(board, ivec2(x + roll(), y + roll())).or_else(|| {
+            if islands {
+                snap(board, ivec2(x, y))
+            } else {
+                None
+            }
+        }) {
             posts.push(Post {
                 name: String::new(),
                 zone: false,
@@ -265,6 +275,7 @@ pub fn defaults(board: &Board, seed: u64) -> Vec<Post> {
             });
         }
     }
+    // The six additional bank patrols are specific to Mist Valley.
     for (x, y) in [
         (92, 118),
         (175, 211),
@@ -272,7 +283,10 @@ pub fn defaults(board: &Board, seed: u64) -> Vec<Post> {
         (106, 272),
         (326, 93),
         (105, 65),
-    ] {
+    ]
+    .into_iter()
+    .filter(|_| !islands)
+    {
         let t = ivec2(x + roll(), y + roll());
         let points = [t, t + ivec2(13, 4), t + ivec2(21, -6)]
             .into_iter()
@@ -300,6 +314,7 @@ pub fn defaults(board: &Board, seed: u64) -> Vec<Post> {
     posts.truncate(20);
     posts
 }
+
 // Bounded, cached cardinal routes. Door thresholds are traversable edges.
 fn path(b: &Board, post: &Post, start: IVec2, goal: IVec2) -> Vec<IVec2> {
     // Prefer paths towards the waypoint so that long patrol legs stay inexpensive.

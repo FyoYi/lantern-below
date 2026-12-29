@@ -1,13 +1,13 @@
 //! One terrain key for the lobby, tactical maps and the world.
 mod dressing;
-use crate::editor::delta::material;
+use crate::editor::{board::Board,delta::Survey};
 pub use dressing::details;
 use macroquad::prelude::*;
 fn rgb(c: u32) -> Color {
     Color::from_hex(c)
 }
-pub fn swatch(side: usize, x: i32, y: i32) -> Color {
-    rgb(match material(side, x, y) {
+pub fn swatch(board: &Board, x: i32, y: i32) -> Color {
+    rgb(match board.material(x, y) {
         b'D' => 0x112e4a,
         b'S' => 0xc3d9dd,
         b'P' => 0x8ea5ac,
@@ -31,19 +31,20 @@ pub fn swatch(side: usize, x: i32, y: i32) -> Color {
         _ => 0x45654b,
     })
 }
-pub fn ground(side: usize, p: IVec2) {
-    ground_at_scorched(side, p, p.as_vec2() * 32., false);
+pub fn ground(board: &Board, p: IVec2) {
+    ground_at_scorched(board, p, p.as_vec2() * 32., false);
 }
-pub fn ground_scorched(side: usize, p: IVec2, scorched: bool) {
-    ground_at_scorched(side, p, p.as_vec2() * 32., scorched);
+pub fn ground_scorched(board: &Board, p: IVec2, scorched: bool) {
+    ground_at_scorched(board, p, p.as_vec2() * 32., scorched);
 }
 #[allow(dead_code)]
-pub(crate) fn ground_at(side: usize, p: IVec2, at: Vec2) {
-    ground_at_scorched(side, p, at, false);
+pub(crate) fn ground_at(board: &Board, p: IVec2, at: Vec2) {
+    ground_at_scorched(board, p, at, false);
 }
-pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool) {
-    let a = match material(side,p.x,p.y) {
-        b'V'|b'C'|b'F'|b'L'|b'E'|b'Q' if side==384 => b'p',
+pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bool) {
+    let side=board.side();
+    let a = match board.material(p.x,p.y) {
+        b'V'|b'C'|b'F'|b'L'|b'E'|b'Q' if board.survey().is_some() => b'p',
         key=>key,
     };
     let x=at.x; let y=at.y;
@@ -74,7 +75,7 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
                 if nx < 0 || ny < 0 || nx >= side as i32 || ny >= side as i32 {
                     return false;
                 }
-                let m = material(side, nx, ny);
+                let m = board.material(nx, ny);
                 if !matches!(m, b'g' | b'u' | b'm' | b's' | b'r' | b'p') {
                     return false;
                 }
@@ -87,7 +88,7 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
                     && ny >= 0
                     && nx < side as i32
                     && ny < side as i32
-                    && material(side, nx, ny) == b'P'
+                    && board.material(nx, ny) == b'P'
             };
             let is_snow_neighbor = |dx: i32, dy: i32| {
                 let (nx, ny) = (p.x + dx, p.y + dy);
@@ -95,7 +96,7 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
                     && ny >= 0
                     && nx < side as i32
                     && ny < side as i32
-                    && material(side, nx, ny) == b'S'
+                    && board.material(nx, ny) == b'S'
             };
             let frost_mid = 0x94aca9;
             let grass_edge = 0x627c5e;
@@ -206,17 +207,17 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
                 r(wave, 8., 12., 1., 0xa4e6d2);
                 r(wave+9., 9., 6., 1., 0x8fcfc0);
                 // Coastal pixel foam along non-water banks.
-                let is_water = |dx: i32, dy: i32| matches!(material(side, p.x + dx, p.y + dy), b'W' | b'~' | b'D');
+                let is_water = |dx: i32, dy: i32| matches!(board.material(p.x + dx, p.y + dy), b'W' | b'~' | b'D');
                 if !is_water(0, -1) { r(0., 0., 32., 2., 0x8fd2c8); }
                 if !is_water(0, 1) { r(0., 30., 32., 2., 0x8fd2c8); }
                 if !is_water(-1, 0) { r(0., 0., 2., 32., 0x8fd2c8); }
                 if !is_water(1, 0) { r(30., 0., 2., 32., 0x8fd2c8); }
             } else {
                 // Depth transition step where deep water meets shallow shoals.
-                if material(side, p.x, p.y - 1) == b'~' { r(0., 0., 32., 3., 0x276e88); }
-                if material(side, p.x, p.y + 1) == b'~' { r(0., 29., 32., 3., 0x276e88); }
-                if material(side, p.x - 1, p.y) == b'~' { r(0., 0., 3., 32., 0x276e88); }
-                if material(side, p.x + 1, p.y) == b'~' { r(29., 0., 3., 32., 0x276e88); }
+                if board.material(p.x, p.y - 1) == b'~' { r(0., 0., 32., 3., 0x276e88); }
+                if board.material(p.x, p.y + 1) == b'~' { r(0., 29., 32., 3., 0x276e88); }
+                if board.material(p.x - 1, p.y) == b'~' { r(0., 0., 3., 32., 0x276e88); }
+                if board.material(p.x + 1, p.y) == b'~' { r(29., 0., 3., 32., 0x276e88); }
             }
         }
         b'=' => {
@@ -227,7 +228,7 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
                 r(u, 0., 2., 32., 0xd99d55);
                 r(u + 3., rand(16), 1., 11., 0x855532);
             }
-            if side == 384 && p.y > 345 && p.y % 3 == 0 {
+            if board.survey()==Some(Survey::Delta) && p.y > 345 && p.y % 3 == 0 {
                 let u = if p.x % 2 == 0 { 0. } else { 22. };
                 r(u, 9., 10., 11., 0x352923);
                 r(u, 6., 10., 9., 0x644033);
@@ -264,15 +265,15 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
                 for u in [11., 17., 23.] {
                     r(u, 24., 3., 3., 0xe5aa5a);
                 }
-            } else if side == 384
+            } else if board.survey().is_some()
                 && let Some((index, &(x, y, w, h))) =
-                    crate::editor::delta::map().homes.iter().enumerate().find(
+                    board.survey().unwrap().map().homes.iter().enumerate().find(
                         |(_, (x, y, w, h))| p.x >= *x && p.x < x + w && p.y >= *y && p.y < y + h,
                     )
             {
                 let (u, v) = (p.x - x, p.y - y);
                 let theme = index % 5;
-                if theme == 3 {
+                if theme == 3 && board.survey()==Some(Survey::Delta) {
                     for i in [0., 16.] {
                         for j in [0., 16.] {
                             r(i, j, 16., 16., 0x505d59);
@@ -315,7 +316,7 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
         }
         _ => {
             let sand = matches!(a, b's' | b'r' | b'p');
-            let in_snow = side == 384
+            let in_snow = board.survey()==Some(Survey::Delta)
                 && matches!(a, b't' | b'l' | b'o' | b'k' | b'#')
                 && (p.y < 74
                     || [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -326,7 +327,7 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
                                 && ny >= 0
                                 && nx < side as i32
                                 && ny < side as i32
-                                && matches!(material(side, nx, ny), b'S' | b'P')
+                                && matches!(board.material(nx, ny), b'S' | b'P')
                         }));
             if in_snow {
                 r(0., 0., 32., 32., 0xb7cfd5);
@@ -388,7 +389,7 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
                     );
                 }
             }
-            if !scorched && crate::editor::delta::cover(side, p) {
+            if !scorched && board.cover(p) {
                 let straw = a == b'f';
                 let (shade, stalk, tip) = if straw {
                     (0x67431f, 0xc18a32, 0xffdb73)
@@ -421,7 +422,7 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
                     if p.x <= 0 || p.y <= 0 || p.x >= side as i32 - 1 || p.y >= side as i32 - 1 {
                         continue;
                     }
-                    let color = match material(side, p.x + dx, p.y + dy) {
+                    let color = match board.material(p.x + dx, p.y + dy) {
                         b'g' => 0x506d39,
                         b'u' => 0x294a38,
                         b'm' => 0x597142,
@@ -454,7 +455,7 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
                     );
                 }
             }
-            if !scorched && matches!(a, b's' | b'm') && !(side == 384 && p.y > 345 && a == b's') {
+            if !scorched && matches!(a, b's' | b'm') && !(board.survey()==Some(Survey::Delta) && p.y > 345 && a == b's') {
                 for _ in 0..5 {
                     let u = rand(26);
                     let v = rand(22);
@@ -481,11 +482,12 @@ pub(crate) fn ground_at_scorched(side: usize, p: IVec2, at: Vec2, scorched: bool
     }
 }
 pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
-    let side = b.board.side();
+    let board=&b.board;
+    let side = board.side();
     let x = p.x as f32 * 32.;
     let y = p.y as f32 * 32.;
     let r = |u: f32, v: f32, w: f32, h: f32, c| draw_rectangle(x + u, y + v, w, h, rgb(c));
-    match material(side, p.x, p.y) {
+    match board.material(p.x, p.y) {
         b't' if side >= 255 && size(p) > 0 => {
             // 2.5D tree root base only (opaque); upper trunk + foliage render in canopy() with smooth player fade.
             draw_ellipse(
@@ -542,7 +544,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 .shattered
                 .iter()
                 .rev()
-                .find(|&&(i, _)| crate::editor::delta::panes()[i as usize] == p)
+                .find(|&&(i, _)| board.house_panes()[i as usize] == p)
             {
                 let t = (b.time - time) / 0.32;
                 if (0.0..1.).contains(&t) {
@@ -593,7 +595,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
             r(13., 21., 4., 7., 0xab7445);
         }
         b'H' | b'J' => {
-            let at = |dx, dy| material(side, p.x + dx, p.y + dy);
+            let at = |dx, dy| board.material(p.x + dx, p.y + dy);
             let [n, e, s, w] = [(0, -1), (1, 0), (0, 1), (-1, 0)]
                 .map(|(a, b)| matches!(at(a, b), b'H' | b'J' | b'G' | b'd'));
             let roof = if at(0, 0) == b'H' { 0x476173 } else { 0x984737 };
@@ -616,7 +618,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 r(u, top, 2., h, 0x302e38);
                 r(u + 2., top, 1., h, 0xb7835c);
             }
-            if !n && side == 384 && p.y < 74 {
+            if !n && board.survey()==Some(Survey::Delta) && p.y < 74 {
                 r(0., top - 2., 32., 7., 0x849eae);
                 r(0., top - 3., 32., 5., 0xe0eae3);
                 for x in [4., 13., 25.] {
@@ -656,21 +658,21 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 r(13., 13., 6., 8., 0xffdb79);
             }
         }
-        b'A' | b'B' | b'Q' | b'C' | b'V' | b'F' | b'E' | b'L' | b'b' | b'c' if side == 384 => dressing::furniture(p),
+        b'A' | b'B' | b'Q' | b'C' | b'V' | b'F' | b'E' | b'L' | b'b' | b'c' if board.survey().is_some() => dressing::furniture(board.survey().unwrap(),p),
         b'b' => {
             r(0., 0., 32., 32., 0x392421);
             r(2., 0., 28., 32., 0xa06946);
             r(4., 0., 24., 32., 0x306272);
             r(6., 0., 3., 32., 0x619892);
-            if material(side, p.x, p.y - 1) != b'b' {
+            if board.material(p.x, p.y - 1) != b'b' {
                 r(6., 2., 20., 11., 0xffdfac);
                 r(4., 16., 24., 4., 0xd3a45a);
             } else {
                 r(2., 28., 28., 4., 0x6c4330);
             }
         }
-        b'l' if side==384 && (p.x+3*p.y).rem_euclid(5)==0 => dressing::field_crate(p),
-        b'o' if side==384 && (p.x+7*p.y).rem_euclid(4)==0 => {
+        b'l' if board.survey().is_some() && (p.x+3*p.y).rem_euclid(5)==0 => dressing::field_crate(p),
+        b'o' if board.survey().is_some() && (p.x+7*p.y).rem_euclid(4)==0 => {
             // Broken courses retain the same low stone collision footprint.
             for (u,v,w) in [(0.,18.,16.),(16.,18.,16.),(1.,8.,10.),(11.,8.,20.),(4.,0.,14.)] {
                 r(u,v,w,12.,0x343a37);
@@ -738,7 +740,7 @@ fn survival_lamp_and_canopy() {
 fn size(t: IVec2) -> i32 {
     (t.x * 13 + t.y * 17 + t.x * t.y).rem_euclid(3)
 }
-pub fn canopy(t: IVec2, people: &[Vec2]) {
+pub fn canopy(snow:bool,t: IVec2, people: &[Vec2]) {
     let k = size(t);
     let tx = t.x as f32 * 32.;
     let ty = t.y as f32 * 32.;
@@ -759,7 +761,7 @@ pub fn canopy(t: IVec2, people: &[Vec2]) {
         })
         .fold(2., f32::min);
     let alpha = crown_alpha(d);
-    let snow = t.y < 74;
+
     let faded = alpha < 0.96;
     let rgba = |c: u32, a: f32| {
         let mut col = rgb(c);

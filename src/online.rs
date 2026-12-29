@@ -430,7 +430,7 @@ impl OnlineMatchState {
         if let Some(b) = self.game.battle.as_mut() {
             if matches!(b.board.side(), 193 | 255 | 384) {
                 for &(id, time) in &snap.shattered {
-                    if let Some(&t) = crate::editor::delta::house_panes(b.board.side()).get(id as usize) {
+                    if let Some(&t) = b.board.house_panes().get(id as usize) {
                         if b.shatter(t, time) && self.heard_initial_world && snap.time - time < 0.35
                         {
                             let eye = if self.init.spectator {
@@ -448,7 +448,7 @@ impl OnlineMatchState {
                     }
                 }
                 self.heard_initial_world = true;
-                for &t in crate::editor::delta::house_doors(b.board.side()) {
+                for &t in b.board.house_doors() {
                     let close = snap.shut.contains(&[t.x as u16, t.y as u16]);
                     if close != b.board.wall(t) {
                         b.board.set_cell(
@@ -2171,7 +2171,7 @@ impl OnlineController {
             let ready=me.is_some_and(|s|s.ready);
             let my_team=me.map_or(0,|s|s.team);
             let remote_profile = self.client.as_ref().and_then(|c| c.download.profile.as_deref());
-            let count=remote_profile.map_or_else(||crate::editor::combat::guards::total(&crate::profile::local()),|p|crate::editor::combat::guards::total(&p.guards));
+            let count=if lobby.config.is_survival() && lobby.custom_map.as_ref().is_some_and(|m|m.is_archipelago()) {crate::editor::delta::Survey::Archipelago.towns().len()}else{remote_profile.map_or_else(||crate::editor::combat::guards::total(&crate::profile::local()),|p|crate::editor::combat::guards::total(&p.guards))};
             let unready_flash = now < self.unready_flash_until;
             room_stage(&lobby,hero,&self.preview_anim,now,ping_ms as u32,count,self.seats_open,unready_flash,lang);
             let diff_card = Rect::new(306., 34., 168., 92.);
@@ -2394,8 +2394,9 @@ impl OnlineController {
             } else {
                 1usize
             };
+            let islands=lobby.custom_map.as_ref().is_some_and(|m|m.is_archipelago());
             let mode_titles = [
-                lang.text("Mist Valley", "雾汀河谷"),
+                if islands {lang.text("Azure Archipelago","苍溟群岛")}else{lang.text("Mist Valley", "雾汀河谷")},
                 lang.text("Custom", "自定义对战"),
                 lang.text("Training", "综合训练基地"),
             ];
@@ -2428,11 +2429,11 @@ impl OnlineController {
                 }
                 let img_h = (r.h - 5.).clamp(16., 22.);
                 let img_w = (img_h * 39. / 22.).round();
-                crate::menu::backdrop::picture(
+                if idx==0 {crate::menu::tactical_thumbnail(r,islands);}else{crate::menu::backdrop::picture(
                     idx,
                     Rect::new(r.x + 4., (r.center().y - img_h * 0.5).round(), img_w, img_h),
                     1.,
-                );
+                );}
                 let tx = r.x + img_w + 8.;
                 let tw = r.w - img_w - 11.;
                 let t_str = mode_titles[idx];
@@ -2444,7 +2445,9 @@ impl OnlineController {
                     ts,
                     if is_active { ACCENT_GOLD } else { TEXT_PRIMARY },
                 );
-                if show_switch && lobby.is_host {
+                if show_switch && lobby.is_host && idx==0 {
+                    crate::menu::survey_actions(r,lang,pointer);
+                }else if show_switch && lobby.is_host {
                     let sw_lbl = lang.text("Switch", "切换");
                     let sc = 0.50f32.min((tw - 10.) / width(sw_lbl, 1.).max(1.));
                     let sw = width(sw_lbl, sc);
@@ -2510,7 +2513,11 @@ impl OnlineController {
             } else {
                 // Collapsed Visual Mode Thumbnail Card (identical to Singleplayer!)
                 if draw_mode_card(Rect::new(14., 148., 128., 36.), stage_mode, false, true) {
-                    self.mode_picker_open = true;
+                    if stage_mode==0 && pointer.x<102. {
+                        use crate::editor::ruins::Ruin;
+                        let next=if islands {Ruin::Delta}else{Ruin::Archipelago};
+                        if let Some(c)=&self.client {c.send(&crate::net::protocol::ClientPacket::HostSetCustomMap(next.packet()));}
+                    }else{self.mode_picker_open = true;}
                     audio.play_ui_sfx(UiSfx::Click, now);
                 }
 
@@ -2760,7 +2767,7 @@ impl OnlineController {
             for ty in 0..pb.side() as i32 {
                 for tx in 0..pb.side() as i32 {
                     let kind = pb.cell_kind(ivec2(tx, ty));
-                    let col = if matches!(pb.side(),193|255|384) {crate::view::valley::swatch(pb.side(),tx,ty)}else{match kind {
+                    let col = if matches!(pb.side(),193|255|384) {crate::view::valley::swatch(pb,tx,ty)}else{match kind {
                         CellKind::Void => color_u8!(7, 10, 16, 255),
                         CellKind::Floor => {
                             if (tx + ty) % 2 == 0 {
@@ -2806,6 +2813,7 @@ impl OnlineController {
                             Court => "4-12 · Three lanes",
                             Bridge => "6-16 · Mixed ranges",
                             Moon => "4v4 · Two zones",
+                            Archipelago => "8-32 · Island combat",
                             Delta => "8-32 · Valley trek",
                         },r.hint()).to_owned()
                     },
@@ -2982,7 +2990,7 @@ impl OnlineController {
         };
         let tab_w = ((rw - 12.) / 3.).floor();
         let tab_labels = [
-            lang.text("Valley", "河谷"),
+            lang.text("Survival", "生存"),
             lang.text("Custom", "自定义"),
             lang.text("Training", "训练营"),
         ];
@@ -3137,15 +3145,15 @@ impl OnlineController {
             lang.text("44x44 Base", "44×44 训练基地").to_owned()
         } else {
             ruin.map_or_else(|| if lobby.custom_map.is_some() { lang.text("Custom","自制图").into() }
-                else { format!("{} #{}",lang.text("Seed","随机"), cfg.seed % 1_000_000) }, |r| lang.text(match r{Ruin::Delta=>"Valley",Ruin::Moon=>"Dock",Ruin::Kiln=>"Kiln",Ruin::Bridge=>"Bridge",Ruin::Court=>"Court"},r.title()).to_owned())
+                else { format!("{} #{}",lang.text("Seed","随机"), cfg.seed % 1_000_000) }, |r| lang.text(match r{Ruin::Archipelago=>"Azure Archipelago",Ruin::Delta=>"Valley",Ruin::Moon=>"Dock",Ruin::Kiln=>"Kiln",Ruin::Bridge=>"Bridge",Ruin::Court=>"Court"},r.title()).to_owned())
         };
         label(&caption, cfg_box.x + 6., cfg_box.y + 58., 0.50, TEXT_SECONDARY);
-        if lobby.is_host && !cfg.survival {
+        if lobby.is_host && !cfg.is_training() {
             let pick = Rect::new(cfg_box.right()-93., cfg_box.y+55., 39., 14.);
             if rpg_button(pick, lang.text("Map >","预设 >"), ButtonStyle::Ghost, false, pointer, click, &mut self.hover, 9160).0
                 && let Some(c) = &mut self.client {
-                let next=Ruin::next(ruin).unwrap_or(Ruin::Kiln);
-                if next==Ruin::Delta && !c.valley_v2 {
+                let next=if cfg.is_survival() {if ruin==Some(Ruin::Archipelago){Ruin::Delta}else{Ruin::Archipelago}}else{Ruin::next(ruin).unwrap_or(Ruin::Kiln)};
+                if matches!(next,Ruin::Delta|Ruin::Archipelago) && !c.valley_v2 {
                     c.last_error=Some("尚未确认新版河谷支持，请重试或更新房主服务端".into());
                 } else { c.send(&crate::net::protocol::ClientPacket::HostSetCustomMap(next.packet())); }
             }
@@ -3171,16 +3179,16 @@ impl OnlineController {
             label(lang.text("Dummies + Sparring AI", "含3靶场假人 + 2陪练AI"), cfg_box.x + 8., cfg_box.y + 80., 0.54, ACCENT_GOLD);
             label(lang.text("All loot auto-replenishes", "军械库全物资自动刷新"), cfg_box.x + 8., cfg_box.y + 96., 0.50, TEXT_SECONDARY);
         } else if cfg.is_survival() {
-            let guard_count = self
+            let guard_count = if ruin==Some(Ruin::Archipelago){crate::editor::delta::Survey::Archipelago.towns().len()}else{self
                 .client
                 .as_ref()
                 .and_then(|c| c.download.profile.as_deref())
                 .map_or_else(
                     || crate::editor::combat::guards::total(&crate::profile::local()),
                     |p| crate::editor::combat::guards::total(&p.guards),
-                );
+                )};
             label(
-                lang.text("Solo/Squad · Players + Guards", "支持单/多排 · 玩家与河谷守卫"),
+                lang.text("Solo/Squad · Players + Guards", "支持单/多排 · 玩家与守卫"),
                 cfg_box.x + 6.,
                 cfg_box.y + 72.,
                 0.50,
@@ -5144,8 +5152,8 @@ pub fn review(name:&str,p:&crate::profile::Profile,hero:&HeroArt,audio:&mut Game
     o.client=Some(c);o.draw_browser(Vec2::ZERO,t,lang,hero,audio);return;
  }
  let n=if matches!(name,"drawer"|"drawer-end"|"rules"){16}else{4};
- c.lobby=Some(LobbySnapshot{profile_name:"Valley".into(),profile_crc:p.crc(),custom_map:Some(crate::editor::ruins::Ruin::Delta.packet()),code:"GBVH".into(),your_slot:0,is_host:true,in_match:false,config:RoomConfig{survival:true,..Default::default()},slots:(0..n).map(|i|LobbySlotInfo{spectator:false,slot:i,is_human:true,is_host:i==0,name:format!("River{:02}",i+1),skin:i%5,team:i%4,bot_preset:0,ping_ms:1,ready:i%3!=2}).collect()});
- o.client=Some(c);o.drawer=name=="rules";o.seats_open=name.starts_with("drawer");if name=="drawer-end"{o.seat_scroll=6;}o.preview_anim.advance(t,false,false,false);
+ c.lobby=Some(LobbySnapshot{profile_name:"Valley".into(),profile_crc:p.crc(),custom_map:Some(if name.starts_with("islands"){crate::editor::ruins::Ruin::Archipelago.packet()}else{crate::editor::ruins::Ruin::Delta.packet()}),code:"GBVH".into(),your_slot:0,is_host:true,in_match:false,config:RoomConfig{survival:true,..Default::default()},slots:(0..n).map(|i|LobbySlotInfo{spectator:false,slot:i,is_human:true,is_host:i==0,name:format!("River{:02}",i+1),skin:i%5,team:i%4,bot_preset:0,ping_ms:1,ready:i%3!=2}).collect()});
+ o.client=Some(c);o.drawer=name.ends_with("rules");o.seats_open=name.starts_with("drawer");if name=="drawer-end"{o.seat_scroll=6;}o.preview_anim.advance(t,false,false,false);
  o.draw_room_lobby(Vec2::ZERO,t,lang,hero,audio);
 }
 

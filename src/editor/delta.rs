@@ -1,4 +1,4 @@
-//! Mistwater valley. Materials are derived from an immutable survey, damage lives on Board.
+//! Authored survival maps. Materials are derived from an immutable survey, damage lives on Board.
 use super::board::{Board, CellKind::*, MAX_SLOTS};
 use crate::sim_math::*;
 pub const N: usize = 384;
@@ -105,7 +105,7 @@ pub fn panes() -> &'static [IVec2] {
     })
 }
 pub fn with_open_doors(mut board: Board) -> Board {
-    for &t in doors() {
+    for &t in board.house_doors() {
         assert!(board.wall(t));
         board.set_cell(t, Floor);
     }
@@ -178,9 +178,9 @@ fn terrain(a: u8) -> super::board::CellKind {
         _ => Floor,
     }
 }
-fn build() -> Valley {
+fn grid(source:&str) -> (Board,Vec<u8>) {
     let mut board = Board::blank_with_side(N);
-    let art: Vec<_> = include_str!("valley384.txt")
+    let art: Vec<_> = source
         .lines()
         .flat_map(str::bytes)
         .collect();
@@ -188,6 +188,10 @@ fn build() -> Valley {
     for (i, &a) in art.iter().enumerate() {
         board.set_cell(ivec2((i % N) as i32, (i / N) as i32), terrain(a));
     }
+    (board,art)
+}
+fn build() -> Valley {
+    let (board,art)=grid(include_str!("valley384.txt"));
     Valley {
         board,
         art,
@@ -505,4 +509,114 @@ fn valley_coast_and_density(){
     assert!(count(b"okl")*255*255>(1944+390+342)*N*N);
     assert!(count(b"fm")*255*255>(3349+1857)*N*N);
     println!("trees={} cover={} grass={} shallow={} deep={} furniture={} doors={} windows={}",count(b"t"),count(b"okl"),count(b"fm"),count(b"~"),count(b"W"),count(b"bcABQCVFEL"),doors().len(),panes().len());
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Survey {
+    Delta,
+    Archipelago,
+}
+
+#[derive(serde::Deserialize)]
+struct Atlas<'a> {
+    homes: Vec<(i32, i32, i32, i32)>,
+    #[serde(borrow)]
+    towns: [(i32, i32, &'a str); 10],
+    spawns: [(i32, i32); 32],
+}
+fn atlas() -> &'static Atlas<'static> {
+    static META: std::sync::OnceLock<Atlas<'static>> = std::sync::OnceLock::new();
+    META.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../docs/tasks/archipelago/archipelago_meta.json"
+        ))
+        .unwrap()
+    })
+}
+impl Survey {
+    pub fn map(self) -> &'static Valley {
+        if self == Self::Delta {
+            return map();
+        }
+        static ISLANDS: std::sync::OnceLock<Valley> = std::sync::OnceLock::new();
+        ISLANDS.get_or_init(|| {
+            let (board, art) = grid(include_str!("archipelago384.txt"));
+            Valley {
+                board,
+                art,
+                homes: atlas().homes.clone(),
+            }
+        })
+    }
+    pub fn towns(self) -> [(i32, i32, &'static str); 10] {
+        match self {
+            Self::Delta => TOWNS,
+            Self::Archipelago => atlas().towns,
+        }
+    }
+    pub fn points(self, n: usize) -> Vec<IVec2> {
+        if self == Self::Delta {
+            return points(n);
+        }
+        atlas()
+            .spawns
+            .iter()
+            .take(n.clamp(2, 32))
+            .map(|&(x, y)| ivec2(x, y))
+            .collect()
+    }
+    pub fn art(self, x: i32, y: i32) -> u8 {
+        self.map().art[y as usize * N + x as usize]
+    }
+    fn island_sites(self, key: u8) -> &'static [IVec2] {
+        static WINDOWS: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
+        static DOORS: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
+        let cache = if key == b'd' { &DOORS } else { &WINDOWS };
+        cache.get_or_init(|| {
+            self.map()
+                .art
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| **a == key)
+                .map(|(i, _)| ivec2((i % N) as i32, (i / N) as i32))
+                .collect()
+        })
+    }
+}
+impl Board {
+    pub fn survey(&self) -> Option<Survey> {
+        (self.side() == N).then(|| {
+            if self.cell_kind(ivec2(4, 3)) == Boundary {
+                Survey::Archipelago
+            } else {
+                Survey::Delta
+            }
+        })
+    }
+    pub fn material(&self, x: i32, y: i32) -> u8 {
+        match self.survey() {
+            Some(s) => s.art(x, y),
+            None => material(self.side(), x, y),
+        }
+    }
+    pub fn cover(&self, t: IVec2) -> bool {
+        matches!(self.side(), 193 | 255 | N)
+            && self.in_bounds(t)
+            && matches!(self.material(t.x, t.y), b'f' | b'm')
+    }
+    pub fn house_doors(&self) -> &'static [IVec2] {
+        match self.survey() {
+            Some(s @ Survey::Archipelago) => s.island_sites(b'd'),
+            _ => house_doors(self.side()),
+        }
+    }
+    pub fn house_panes(&self) -> &'static [IVec2] {
+        match self.survey() {
+            Some(s @ Survey::Archipelago) => s.island_sites(b'G'),
+            _ => house_panes(self.side()),
+        }
+    }
+    pub fn snow(&self, t: IVec2) -> bool {
+        self.survey() == Some(Survey::Delta) && t.y < 74
+    }
 }

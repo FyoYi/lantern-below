@@ -61,6 +61,15 @@ pub(super) fn confirm_double(b: &Battle, p: Vec2) -> bool {
     false
 }
 fn sector_name(b: &Battle, tile: IVec2, lang: Language) -> &'static str {
+    if let Some(s @ crate::editor::delta::Survey::Archipelago) = b.board.survey() {
+        let (i, (_, _, name)) = s
+            .towns()
+            .into_iter()
+            .enumerate()
+            .min_by_key(|(_, (x, y, _))| (tile - ivec2(*x, *y)).length_squared())
+            .unwrap();
+        return lang.text(ISLAND_NAMES[i], name);
+    }
     let side = b.board.side() as i32;
     let cx = side / 2;
     let cy = side / 2;
@@ -90,6 +99,7 @@ fn sector_name(b: &Battle, tile: IVec2, lang: Language) -> &'static str {
         lang.text("East Riverbank", "东岸高地")
     }
 }
+
 fn project(b: &Battle, k: usize) -> Vec2 {
     ORIGIN + center(b.spawn_points[k]) * SIDE / b.board.size()
 }
@@ -108,7 +118,8 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
     rect(0., 0., WIDTH, HEIGHT, color_u8!(10, 14, 20, 240));
     let panel = Rect::new(10., 12., 198., 246.);
     draw_flat_panel(panel, SURFACE_1, BORDER_SUBTLE);
-    label(lang.text("Mist Valley","雾汀河谷"), 22., 26., 1.45, TEXT_PRIMARY);
+    let title=survey_title(b,lang);
+    label(title,22.,26.,1.45f32.min(174./width(title,1.)),TEXT_PRIMARY);
     let mode_sub = match b.rules.team_preset {
         crate::editor::combat::TeamPreset::Solo => {
             lang.text("Survival  /  Solo", "生存模式  /  个人单排")
@@ -182,7 +193,7 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
     }
     let (ready, total) = b.prep_ready_counts();
     let plan_guards = crate::editor::combat::guards::total(&round.posts);
-    let guards_n = if plan_guards > 0 {
+    let guards_n = if b.board.survey()==Some(crate::editor::delta::Survey::Archipelago) {crate::editor::delta::Survey::Archipelago.towns().len()}else if plan_guards > 0 {
         plan_guards
     } else {
         crate::editor::combat::guards::total(&crate::profile::local())

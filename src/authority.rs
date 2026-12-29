@@ -294,7 +294,8 @@ impl Room {
             bots: self.bots.len() as u8,
             survival: self.config.survival,
             control_point: self.config.control_point,
-            custom: self.custom_map.is_some(),
+            // In survival the alternate preset is Archipelago. Delta remains the default.
+            custom: if self.config.is_survival(){self.custom_map.as_ref().is_some_and(CustomMap::is_archipelago)}else{self.custom_map.is_some()},
             map_players: usize::from(self.config.map_players)
                 .max(players + self.bots.len()).clamp(4, MAX_SLOTS) as u8,
             state: match &self.running {
@@ -341,7 +342,7 @@ impl Room {
         } else if is_survival {
             self.config.seed = crate::editor::combat::survival::seed();
             self.config.control_point = false;
-            self.custom_map = Some(crate::editor::ruins::Ruin::Delta.packet());
+            self.custom_map.get_or_insert_with(||crate::editor::ruins::Ruin::Delta.packet());
             self.bots.clear();
         }
         let total_participants =
@@ -1117,8 +1118,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         })
         .collect();
 
-    let side = b.board.side();
-    let shut = crate::editor::delta::house_doors(side).iter()
+    let shut = b.board.house_doors().iter()
         .filter(|&&t| b.board.cell_kind(t) == crate::editor::board::CellKind::StoneHigh)
         .map(|t| [t.x as u16, t.y as u16]).collect();
     let damaged = |tile: IVec2| {
@@ -1495,10 +1495,10 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         continue;
                     }
                     let Some(pkt) = decode_packet::<ClientPacket>(&recv_buf[..len]) else {
-                        // v23..=v25 share the error envelope. Reject before decoding inventory.
+                        // v23..=v26 share the error envelope. Reject before decoding inventory.
                         if len >= 21 && recv_buf[..4] == crate::net::protocol::PROTOCOL_MAGIC.to_le_bytes()
-                            && matches!(u16::from_le_bytes([recv_buf[4],recv_buf[5]]),23|24|25)
-                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v26".into()))
+                            && matches!(u16::from_le_bytes([recv_buf[4],recv_buf[5]]),23|24|25|26)
+                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v27".into()))
                         {
                             reply[4..6].copy_from_slice(&recv_buf[4..6]);
                             let _ = socket.send_to(&reply, src);
@@ -1777,7 +1777,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 && room.running.is_none()
                                 && map.decode().is_some()
                             {
-                                if room.config.survival
+                                if room.config.is_training() || (room.config.is_survival() && (map.side!=384 || map.deployment.is_some()))
                                     || map.deployment.as_ref().is_some_and(|d| d.config.survival)
                                 {
                                     continue;
@@ -1805,7 +1805,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                             {
                                 let was_training = room.config.is_training();
                                 let was_survival = room.config.is_survival();
-                                if config.seed != room.config.seed {
+                                if config.seed != room.config.seed && !(was_survival && config.is_survival()) {
                                     room.custom_map = None;
                                 }
                                 room.config = config;
@@ -1821,8 +1821,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     if was_training {
                                         room.config.fog_of_war = true;
                                     }
-                                    room.custom_map =
-                                        Some(crate::editor::ruins::Ruin::Delta.packet());
+                                    if !was_survival || room.custom_map.is_none() {room.custom_map = Some(crate::editor::ruins::Ruin::Delta.packet());}
                                     room.bots.clear();
                                 } else {
                                     if was_training {
@@ -1914,7 +1913,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 }
                                 let human_count = room.humans.iter().filter(|h| !h.spectator).count();
                                 let guards_present =
-                                    crate::editor::combat::guards::total(&room.package.p.guards) > 0;
+                                    room.custom_map.as_ref().is_some_and(|m|m.is_archipelago()) || crate::editor::combat::guards::total(&room.package.p.guards) > 0;
                                 let min_ok = if room.config.is_training() {
                                     human_count >= 1
                                 } else if room.config.is_survival() && guards_present {
@@ -2657,7 +2656,7 @@ fn air_loopback(rm: &mut RunningMatch, h: &HumanMember) {
         use crate::net::protocol::{WorldAssembly, world_datagrams};
         let frames = world_datagrams(&packet);
         println!(
-            "v25 snapshot {} bytes {} drops {} frames {} wire bytes",
+            "v27 snapshot {} bytes {} drops {} frames {} wire bytes",
             packet.len(),
             snap.drops.len(),
             frames.len(),
@@ -2802,6 +2801,16 @@ fn multiplayer_training_camp_and_survival_squad_start() {
     assert!(sinits[0].1.config.is_survival());
     assert_eq!(sinits[0].1.config.team_preset, 1);
     assert!(sroom.running.as_ref().unwrap().battle.survival.is_some());
+    sroom.running=None;
+    sroom.custom_map=Some(crate::editor::ruins::Ruin::Archipelago.packet());
+    let starts=sroom.start_match(&p.tuning,&p.weapons);
+    assert_eq!(starts.len(),2);
+    for (_,init) in starts {
+        let board=crate::net::protocol::decode_board_rle(init.board_side,&init.board_rle);
+        assert_eq!(board.survey(),Some(crate::editor::delta::Survey::Archipelago));
+        assert!(!board.water(Vec2::from_array(init.survival_geometry.unwrap()[2])));
+        assert!(init.spawn_points.iter().all(|&(x,y)|!board.water(crate::editor::board::center(ivec2(x.into(),y.into())))));
+    }
 }
 
 #[test]
@@ -2926,4 +2935,71 @@ fn parity_wire_fire_and_anonymous_laser() {
     };
     check(false);
     check(true);
+}
+
+#[test]
+fn archipelago_snapshot() {
+    use crate::editor::combat::survival;
+    let mut world = Box::new(crate::game::Game::for_map(survival::solo_on(
+        crate::editor::ruins::Ruin::Archipelago,
+    )));
+    let b = world.battle.as_mut().unwrap();
+
+    b.set_human_spawn_choice(crate::editor::combat::SpawnChoice::Point(0));
+    b.request_human_respawn();
+    world.update(1. / 60., Default::default());
+    let mut rm = RunningMatch {
+        deploy_seq: [0; MAX_SLOTS],
+        match_id: 1,
+        starts: vec![],
+        paths: VecDeque::new(),
+        shot_count: [0; MAX_SLOTS],
+        battle: MatchWorld(world),
+        tick: 1,
+        next_event_id: 0,
+        event_ring: VecDeque::new(),
+        recent_sounds: vec![],
+        prev_kill_count: 0,
+        ended: false,
+        training_racks: Vec::new(),
+        training_wood_cells: Vec::new(),
+        training_replenish_timer: 0.0,
+        training_restore_timer: 0.0,
+        training_restore_flash: 0.0,
+        training_next_drop_id: 100_000,
+        training_dummy_slots: Vec::new(),
+        training_sparring_slots: Vec::new(),
+        training_respawn_timers: [0.0; MAX_SLOTS],
+    };
+    let h = HumanMember {
+        valley_v2: true,
+        spectator: false,
+        addr: "127.0.0.1:1".parse().unwrap(),
+        slot: 0,
+        name: String::new(),
+        skin: 0,
+        team: 0,
+        ready: true,
+        last_seen: Instant::now(),
+        ping_ms: 0,
+        observe: (0, None),
+        inventory_seq: 0,
+        last_input_seq: 0,
+        motion: Default::default(),
+        pending_jump: 0,
+        input_time: Instant::now(),
+        last_ack_event_id: 0,
+    };
+
+    let door = rm.battle.board.house_doors()[178];
+    let pane = rm.battle.board.house_panes()[254];
+    rm.battle
+        .board
+        .set_cell(door, crate::editor::board::CellKind::Floor);
+    assert!(rm.battle.shatter(pane, 0.));
+    let s = build_snapshot_for_human(false, true, &rm, &h);
+    assert_eq!(s.shut.len(), 178);
+    assert!(!s.shut.contains(&[door.x as u16, door.y as u16]));
+    assert_eq!(s.shattered[0].0, 254);
+    air_loopback(&mut rm, &h);
 }

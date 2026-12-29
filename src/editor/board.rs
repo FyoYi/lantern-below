@@ -791,7 +791,7 @@ impl Board {
     pub fn material_is(&self, t: IVec2, m: u8) -> bool {
         (self.side() >= 255 || (self.side() == 193 && m == b'd'))
             && self.in_bounds(t)
-            && super::delta::material(self.side(), t.x, t.y) == m
+            && self.material(t.x, t.y) == m
     }
     pub fn water(&self, pos: Vec2) -> bool {
         self.deep(pos) || self.shallow(pos)
@@ -855,16 +855,17 @@ impl Board {
         if !self.in_bounds(t) {
             return false;
         }
-        let m = super::delta::material(side, t.x, t.y);
+        let m = self.material(t.x, t.y);
         if m == b'=' {
             return true;
         }
         if !matches!(m, b'i' | b'd' | b'A' | b'B' | b'c' | b'b' | b'V' | b'C' | b'F' | b'E' | b'L') {
             return false;
         }
-        if side == super::delta::N {
+        if let Some(survey) = self.survey() {
+            if survey == super::delta::Survey::Archipelago { return true; }
             // Theme 3 houses have checkered stone tile floors; themes 0, 1, 2, 4 have wooden plank floors.
-            if let Some((index, _)) = super::delta::map()
+            if let Some((index, _)) = survey.map()
                 .homes
                 .iter()
                 .enumerate()
@@ -887,7 +888,7 @@ impl Board {
             return ObstacleDurability::GunDestructible;
         }
         if self.side() >= 193 {
-            let m = super::delta::material(self.side(), tile.x, tile.y);
+            let m = self.material(tile.x, tile.y);
             if matches!(m, b'H' | b'J' | b'd' | b'G' | b't') {
                 return ObstacleDurability::GrenadeOnly;
             }
@@ -899,7 +900,7 @@ impl Board {
             ObstacleDurability::Indestructible => 0,
             ObstacleDurability::GunDestructible => self.cell_kind(tile).max_hp(),
             ObstacleDurability::GrenadeOnly => {
-                match super::delta::material(self.side(), tile.x, tile.y) {
+                match self.material(tile.x, tile.y) {
                     b'H' | b'J' => HOUSE_WALL_HP,
                     b'd' => DOOR_HP,
                     b'G' => WINDOW_SILL_HP,
@@ -915,7 +916,7 @@ impl Board {
             ObstacleDurability::GrenadeOnly => {
                 self.side() >= 193
                     && matches!(
-                        super::delta::material(self.side(), tile.x, tile.y),
+                        self.material(tile.x, tile.y),
                         b't' | b'd'
                     )
             }
@@ -944,7 +945,7 @@ impl Board {
     }
     pub(super) fn reset_house_state(&mut self) {
         self.broken.fill(0);
-        for &t in super::delta::house_doors(self.side()) {
+        for &t in self.house_doors() {
             self.set_cell(t, CellKind::StoneHigh);
         }
     }
@@ -981,7 +982,7 @@ impl Board {
         if !self.material_is(t, b'G') {
             return None;
         }
-        super::delta::house_panes(self.side())
+        self.house_panes()
             .binary_search_by_key(&index(t), |&p| index(p))
             .ok()
     }

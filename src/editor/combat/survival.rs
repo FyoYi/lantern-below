@@ -1,4 +1,4 @@
-//! Valley solo survival. Geometry in world pixels, times in authority seconds.
+//! Shared survival simulation. Geometry in world pixels, times in authority seconds.
 use super::*;
 use crate::editor::{Setup, board::TILE, delta, ruins::Ruin};
 
@@ -11,6 +11,9 @@ pub fn seed() -> u64 {
     u64::from_le_bytes(bytes)
 }
 pub fn solo() -> Map {
+    solo_on(Ruin::Delta)
+}
+pub fn solo_on(ruin: Ruin) -> Map {
     let mut slots = [Slot::empty(IVec2::ZERO); MAX_SLOTS];
     slots[0] = Slot {
         tile: ivec2(192, 192),
@@ -21,7 +24,7 @@ pub fn solo() -> Map {
     Map::Skirmish(Setup {
         slots,
         seed: seed(),
-        board: Ruin::Delta.board(),
+        board: ruin.board(),
         fog_of_war: true,
         config: Default::default(),
         rules: MatchRules {
@@ -30,6 +33,7 @@ pub fn solo() -> Map {
         },
     })
 }
+
 struct Roll(u64);
 impl Roll {
     fn next(&mut self) -> usize {
@@ -44,18 +48,55 @@ impl Roll {
     }
 }
 
-fn reachable(p:IVec2)->bool{
-    static DIST:std::sync::OnceLock<Vec<u16>>=std::sync::OnceLock::new();
-    DIST.get_or_init(||delta::with_open_doors(delta::map().board).distances(ivec2(192,192)))[crate::editor::board::index(p)]!=u16::MAX
+fn reachable(survey: delta::Survey, p: IVec2) -> bool {
+    static ISLANDS: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+    if survey == delta::Survey::Archipelago {
+        return ISLANDS
+            .get_or_init(|| delta::with_open_doors(survey.map().board).distances(ivec2(184, 174)))
+            [crate::editor::board::index(p)]
+            != u16::MAX;
+    }
+    static DIST: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+    DIST.get_or_init(|| delta::with_open_doors(survey.map().board).distances(ivec2(192, 192)))
+        [crate::editor::board::index(p)]
+        != u16::MAX
 }
 
 fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>) {
+    let survey = board.survey().unwrap();
+    if survey == delta::Survey::Archipelago {
+        let mut points = survey.points(32);
+        for i in 1..points.len() {
+            points.swap(i, r.next() % (i + 1));
+        }
+        points.truncate(count - 2);
+        let mut sites = survey
+            .map()
+            .homes
+            .iter()
+            .map(|&(x, y, w, h)| ivec2(x + w / 2, y + h / 2))
+            .filter(|p| {
+                (p.x - 192).abs().max((p.y - 192).abs()) > 110
+                    && !points.contains(p)
+                    && !board.blocked(center(*p), RADIUS)
+                    && !board.water(center(*p))
+                    && reachable(survey, *p)
+            })
+            .collect::<Vec<_>>();
+        let rich = std::array::from_fn(|_| center(sites.swap_remove(r.next() % sites.len())));
+        points.extend(rich.map(crate::editor::board::cell));
+        for i in 1..points.len() {
+            points.swap(i, r.next() % (i + 1));
+        }
+        return (rich, points);
+    }
     let mut points = Vec::new();
     // Sample each of twenty strata before drawing additional sites.
     for k in 0..count {
         let x = (k % 5) as i32 * 76 + 3;
         let y = (k % 20 / 5) as i32 * 94 + 3;
-        let sites = delta::map()
+        let sites = survey
+            .map()
             .homes
             .iter()
             .map(|&(a, b, w, h)| ivec2(a + w / 2, b + h / 2))
@@ -66,7 +107,9 @@ fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>)
             })
             .collect::<Vec<_>>();
         // Keep a reed-bank insertion alongside the indoor and upland sectors.
-        let mut p = if k==7 {ivec2(164+(r.next()%2)as i32,125)} else if sites.is_empty() {
+        let mut p = if k == 7 {
+            ivec2(164 + (r.next() % 2) as i32, 125)
+        } else if sites.is_empty() {
             ivec2(
                 x + 5 + (r.next() % 65) as i32,
                 y + 5 + (r.next() % 83) as i32,
@@ -74,8 +117,9 @@ fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>)
         } else {
             r.pick(&sites)
         };
-        while !reachable(p) || board.blocked(center(p), RADIUS)
-            || delta::art(p.x, p.y) == b'W'
+        while !reachable(survey, p)
+            || board.blocked(center(p), RADIUS)
+            || board.material(p.x, p.y) == b'W'
             || points.iter().any(|q| (p - *q).length_squared() < 100)
         {
             p = ivec2(
@@ -90,7 +134,8 @@ fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>)
         .copied()
         .filter(|p| {
             (p.x - 192).abs().max((p.y - 192).abs()) > 110
-                && delta::map()
+                && survey
+                    .map()
                     .homes
                     .iter()
                     .any(|&(x, y, w, h)| *p == ivec2(x + w / 2, y + h / 2))
@@ -103,6 +148,7 @@ fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>)
     }
     (rich, points)
 }
+
 mod supply;
 pub use supply::*;
 pub struct Round {
@@ -184,43 +230,77 @@ impl Round {
 impl Battle {
     pub(super) fn init_survival(&mut self, seed: u64) {
         let mut r = Roll(seed);
-        let players = self.fighters.iter().flatten().filter(|f|f.slot.role==Role::Human).count();
+        let players = self
+            .fighters
+            .iter()
+            .flatten()
+            .filter(|f| f.slot.role == Role::Human)
+            .count();
         let (rich, points) = sectors(&self.board, &mut r, players.max(20));
         self.spawn_points = points;
         self.selected_spawn.fill(None);
         self.prep_timer = 20.;
-        for (i,seat) in self.fighters.iter_mut().enumerate() {
-            let Some(f)=seat.as_mut() else {continue};
-            if i>=guards::FIRST && f.slot.role.is_bot(){
-                f.hp=0.;
+        for (i, seat) in self.fighters.iter_mut().enumerate() {
+            let Some(f) = seat.as_mut() else { continue };
+            if i >= guards::FIRST && f.slot.role.is_bot() {
+                f.hp = 0.;
 
-                let caliber=AmmoCaliber::for_weapon(f.slot.weapon).unwrap();
-                f.inventory.add_item(crate::inventory::InvItemKind::Ammo{caliber,count:60});
+                let caliber = AmmoCaliber::for_weapon(f.slot.weapon).unwrap();
+                f.inventory
+                    .add_item(crate::inventory::InvItemKind::Ammo { caliber, count: 60 });
                 continue;
             }
             f.loadout = Loadout::empty();
             f.armor = ArmorState::NONE;
             f.inventory.clear();
         }
-        let mut focus = center(ivec2(192, 192));
+        let islands = self.board.survey() == Some(delta::Survey::Archipelago);
+        let mut focus = center(if islands {
+            ivec2(184, 174)
+        } else {
+            ivec2(192, 192)
+        });
         for _ in 0..256 {
             let p = ivec2(32 + (r.next() % 319) as i32, 32 + (r.next() % 319) as i32);
-            if !self.board.water(center(p)) && !self.board.blocked(center(p), TILE * 1.5) {
+            if !self.board.water(center(p))
+                && !self.board.blocked(center(p), TILE * 1.5)
+                && (!islands
+                    || (-5..=5)
+                        .flat_map(|x| (-5..=5).map(move |y| p + ivec2(x, y)))
+                        .filter(|&q| !self.board.water(center(q)) && !self.board.wall(q))
+                        .count()
+                        >= 80)
+            {
                 focus = center(p);
                 break;
             }
         }
-        self.survival = Some(Round { air:Default::default(),pending:vec![],launched:0,
-            posts:crate::profile::current(|p|p.guards.clone()).unwrap_or_else(crate::profile::local), revision:0,editable:true,debug_routes:false,warnings:vec![],guard_positions:vec![],seed,
+        self.survival = Some(Round {
+            air: Default::default(),
+            pending: vec![],
+            launched: 0,
+            posts: if islands {
+                guards::defaults(&self.board, seed)
+            } else {
+                crate::profile::current(|p| p.guards.clone()).unwrap_or_else(crate::profile::local)
+            },
+            revision: 0,
+            editable: !islands,
+            debug_routes: false,
+            warnings: vec![],
+            guard_positions: vec![],
+            seed,
             online_alive: None,
             rich,
             players,
             focus,
             pulse: 0.,
         });
-        self.stock_homes(&mut r,rich);
+        self.stock_homes(&mut r, rich);
     }
+
     pub(super) fn deploy_survival(&mut self, dt: f32) {
+        let islands=self.board.survey()==Some(delta::Survey::Archipelago);
         self.prep_timer = (self.prep_timer - dt).max(0.);
         if self.prep_timer > 0. && !self.all_active_prep_ready() {
             return;
@@ -292,7 +372,10 @@ impl Battle {
                 .find(|&p| {
                     self.board.in_bounds(p)
                         && !self.board.blocked(center(p), RADIUS)
-                        && delta::art(p.x, p.y) != b'W'
+                        && !self.board.deep(center(p))
+                        // A passable edge of a tree tile is not a navigable landing cell.
+                        && (!islands || (!self.board.shallow(center(p))
+                            && reachable(delta::Survey::Archipelago,p)))
                         && ((p-anchor).length_squared()>144 || starts.iter().all(|q|(p-*q).length_squared()>=64))
                         && landed.iter().all(|q| (p - *q).length_squared() >= 16)
                 })
@@ -396,6 +479,206 @@ mod tests {
         }
         g
     }
+    #[test]
+    fn archipelago_topology() {
+        use crate::net::protocol::*;
+        use delta::Survey::*;
+        for (r, s) in [(Ruin::Delta, Delta), (Ruin::Archipelago, Archipelago)] {
+            let b = r.board();
+            assert_eq!(b.survey(), Some(s));
+            assert_eq!(Ruin::identify(&b), Some(r));
+            let (side, data) = encode_board_rle(&b);
+            assert_eq!(decode_board_rle(side, &data).survey(), Some(s));
+            let (decoded, points) = r.packet().decode().unwrap();
+            assert_eq!(decoded.survey(), Some(s));
+            assert_eq!(points, r.points(MAX_SLOTS));
+        }
+        let b = delta::with_open_doors(Archipelago.map().board);
+        assert_eq!(b.house_doors().len(), 179);
+        assert_eq!(b.house_panes().len(), 255);
+        assert_eq!(Archipelago.map().homes.len(), 64);
+        let dist = b.distances(ivec2(184, 174));
+        let mut floors = 0;
+        for y in 0..384 {
+            for x in 0..384 {
+                let p = ivec2(x, y);
+                assert!(!b.snow(p));
+                if !b.wall(p) {
+                    assert_ne!(dist[index(p)], u16::MAX, "{p:?}");
+                    floors += 1;
+                }
+                if b.material(x, y) == b'=' {
+                    assert!(b.is_wood_floor(center(p)));
+                }
+            }
+        }
+        for &(x, y, w, h) in &Archipelago.map().homes {
+            assert!(
+                (x + 1..x + w - 1)
+                    .any(|u| (y + 1..y + h - 1).any(|v| dist[index(ivec2(u, v))] != u16::MAX))
+            );
+        }
+        for p in Archipelago.points(32) {
+            assert!(!b.water(center(p)) && !b.blocked(center(p), RADIUS) && dist[index(p)] != u16::MAX);
+        }
+        println!("{floors} reachable tiles");
+    }
+    #[test]
+    fn archipelago_survival() {
+        use WeaponKind::*;
+        let survey = delta::Survey::Archipelago;
+        let mut guns = vec![];
+        let mut crates = 0;
+        for seed in 0..32 {
+            let Map::Skirmish(mut setup) = solo_on(Ruin::Archipelago) else {
+                unreachable!()
+            };
+            setup.seed = seed;
+            let mut g = Box::new(Game::for_map(Map::Skirmish(setup)));
+            let b = g.battle.as_mut().unwrap();
+            if seed % 2 == 1 {
+                b.enable_server_authoritative();
+            }
+            let board = &survey.map().board;
+            let r = b.survival.as_ref().unwrap();
+            assert!(!board.water(r.focus) && !board.blocked(r.focus, RADIUS));
+            let focus=cell(r.focus);
+            assert!((-5..=5).flat_map(|x|(-5..=5).map(move|y|focus+ivec2(x,y)))
+                .filter(|&p|!board.water(center(p))&&!board.wall(p)).count()>=80);
+            assert_eq!(r.posts.len(), 10);
+            assert!(r.posts.iter().all(|p| p.valid(board)));
+            assert_ne!(r.rich[0], r.rich[1]);
+            assert!(r.rich.iter().all(|&p| b.spawn_points.contains(&cell(p))));
+            for &p in &b.spawn_points {
+                assert!(
+                    reachable(survey, p)
+                        && !board.water(center(p))
+                        && !board.blocked(center(p), RADIUS)
+                );
+            }
+            let mut count = 0;
+            for &(x, y, w, h) in &survey.map().homes {
+                let area = (x + 1..x + w - 1)
+                    .flat_map(|u| (y + 1..y + h - 1).map(move |v| ivec2(u, v)))
+                    .filter(|&p| reachable(survey, p) && !board.blocked(center(p), RADIUS))
+                    .count();
+                let tier = supply::tier(area, r.rich.contains(&center(ivec2(x + w / 2, y + h / 2))));
+                let group: Vec<_> = b
+                    .drops
+                    .iter()
+                    .filter(|d| {
+                        let p = cell(d.pos);
+                        (x + 1..x + w - 1).contains(&p.x) && (y + 1..y + h - 1).contains(&p.y)
+                    })
+                    .collect();
+                count += group.len();
+                assert!([2..=4, 6..=13, 13..=19][tier].contains(&group.len()));
+                for (i, d) in group.iter().enumerate() {
+                    assert!(!board.water(d.pos) && reachable(survey, cell(d.pos)));
+                    match d.item {
+                        DropItem::Armor(a) => assert_ne!(a.level, ArmorLevel::Lv3),
+                        DropItem::Slot(e)
+                            if let SlotItem::Weapon(w) = e.item
+                                && let Some(caliber) = AmmoCaliber::for_weapon(w) =>
+                        {
+                            guns.push(w);
+                            assert!(!matches!(w, Frost | Groza | Mk14));
+                            assert_eq!(e.ammo, Some(0));
+                            assert_eq!(
+                                group[i + 1].item,
+                                DropItem::Ammo {
+                                    caliber,
+                                    count: supply::paired(w, false)
+                                }
+                            );
+                            assert_eq!(d.pos.distance(group[i + 1].pos), TILE);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            assert_eq!(count, b.drops.len());
+            b.deploy_survival(21.);
+            let alive = b
+                .fighters
+                .iter()
+                .flatten()
+                .filter(|f| f.hp > 0.)
+                .collect::<Vec<_>>();
+            assert_eq!(alive.len(), 11);
+            assert!(
+                alive
+                    .iter()
+                    .all(|f| !b.board.water(f.pos) && reachable(survey, cell(f.pos)))
+            );
+            let mut time = 0.;
+            for (i, (wait, moving, _, _)) in STAGES.into_iter().take(4).enumerate() {
+                b.time = time;
+                b.step_airspace();
+                let r = b.survival.as_ref().unwrap();
+                assert_eq!(r.launched, i + 1);
+                let zone = r.zone(time);
+                assert!(!r.pending.is_empty());
+                for &(_, p) in &r.pending {
+                    let t = cell(p);
+                    assert!(
+                        !board.water(p)
+                            && !board.blocked(p, TILE)
+                            && p.distance(zone.center) <= zone.radius
+                            && p.distance(zone.target) <= zone.next
+                    );
+                    assert!(!survey.map().homes.iter().any(|&(x,y,w,h)|(x..x+w).contains(&t.x)&&(y..y+h).contains(&t.y)));
+                }
+                b.time += 31.;
+                b.step_airspace();
+                let air = &b.survival.as_ref().unwrap().air;
+                assert_eq!(
+                    *air,
+                    bincode::deserialize(&bincode::serialize(air).unwrap()).unwrap()
+                );
+                for c in air
+                    .crates
+                    .clone()
+                    .into_iter()
+                    .filter(|c| c.emptied.is_none())
+                {
+                    crates += 1;
+                    b.fighters[0].as_mut().unwrap().pos = c.point.into();
+                    assert!(b.nearby_airdrop(c.point.into()));
+                    assert!(c.landed && c.smoke(b.time) > 0.);
+                    let ids = b
+                        .drops
+                        .iter()
+                        .filter(|d| d.death == Some(c.key))
+                        .map(|d| d.id)
+                        .collect::<Vec<_>>();
+                    assert_eq!(ids.len(), 6);
+                    for id in ids {
+                        assert!(b.take_ground_drop(id).is_some());
+                    }
+                }
+                b.step_airspace();
+                assert!(
+                    b.survival
+                        .as_ref()
+                        .unwrap()
+                        .air
+                        .crates
+                        .iter()
+                        .all(|c| c.emptied.is_some() && c.smoke(b.time + 1.1) == 0.)
+                );
+                time += wait + moving;
+            }
+        }
+        assert!(crates >= 128);
+        assert!(
+            [S686, S12K, Akm, M16A4, Pp19Bizon, Mp5, Mini14, Slr]
+                .iter()
+                .all(|w| guns.contains(w))
+        );
+        println!("32 rounds, 2048 homes, {crates} crates");
+    }
+
     #[test]
     fn valley_medical_authority() {
         use crate::{inventory::{Medicine::*,InvItemKind},inventory_action::{InventoryAction,PendingOrigin}};
@@ -1341,7 +1624,7 @@ mod tests {
                 counted += group.len();
                 let area = (x + 1..x + w - 1)
                     .flat_map(|u| (y + 1..y + h - 1).map(move |v| ivec2(u, v)))
-                    .filter(|&p| reachable(p) && !board.blocked(center(p), RADIUS))
+                    .filter(|&p| reachable(board.survey().unwrap(),p) && !board.blocked(center(p), RADIUS))
                     .count();
                 let rich = b
                     .survival

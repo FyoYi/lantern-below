@@ -1455,7 +1455,7 @@ impl Battle {
                 slots[i].tile = spawn_points[idx];
             }
         }
-        if rules.play_mode==PlayMode::Survival && board.side()==super::delta::N {
+        if rules.play_mode==PlayMode::Survival && board.survey().is_some() {
             for i in guards::FIRST..MAX_SLOTS {
                 if slots[i].role==Role::Empty {
                     slots[i]=Slot{tile:ivec2(192,192),weapon:WeaponKind::Carbine,role:Role::Bot(Level::Hard),armor:ArmorLevel::Lv1};
@@ -4382,8 +4382,8 @@ impl Battle {
                 let tile = ivec2(x, y);
                 if self.board.cell_kind(tile) == CellKind::Floor
                     && (self.ruin.is_none() || x.min(y).min(side-1-x).min(side-1-y) >= 6)
-                    && (self.ruin != Some(super::ruins::Ruin::Delta)
-                        || (matches!(super::delta::art(x,y), b'i' | b'r' | b'f' | b'p')
+                    && (self.board.survey().is_none()
+                        || (matches!(self.board.material(x,y), b'i' | b'r' | b'f' | b'p')
                             && self.spawn_points.iter().all(|s| (tile - *s).length_squared() > 36)))
                     && !self.crates.iter().any(|c| c.tile == tile)
                 {
@@ -7135,7 +7135,7 @@ impl Battle {
         for tile in burned_obstacles {
             let per_tick = if self.board.is_tree(tile) {
                 let tree_size = (tile.x * 13 + tile.y * 17 + tile.x * tile.y).rem_euclid(3);
-                let in_snow = self.board.side() == super::delta::N && tile.y < 74;
+                let in_snow = self.board.snow(tile);
                 // Saplings and medium dry trees burn down in ~2s; massive/snow-covered trees resist fire.
                 if tree_size <= 1 && !in_snow { 60 } else { 14 }
             } else {
@@ -9301,6 +9301,35 @@ mod tests {
     }
 
     #[test]
+    fn archipelago_human_presets() {
+        use crate::editor::ruins::Ruin;
+        let ruin = Ruin::Archipelago;
+        assert_eq!(Ruin::next(Some(Ruin::Delta)), Some(ruin));
+        for mode in [PlayMode::TeamDeathmatch, PlayMode::ControlPoint] {
+            for n in [2, 8, 16, 32] {
+                let mut slots = test_slots();
+                for (slot, tile) in slots.iter_mut().zip(ruin.points(n)) {
+                    slot.role = Role::Human;
+                    slot.tile = tile;
+                }
+                let rules = MatchRules { play_mode: mode, zone_count: 3, ..Default::default() };
+                let mut b = Battle::new_with_rules(ruin.board(),slots,MatchConfig::default(),
+                    rules,77,&Tuning::default(),&WeaponProfiles::default());
+                b.enable_server_authoritative();
+                if mode == PlayMode::TeamDeathmatch {
+                    for i in 0..n {assert!(b.request_slot_respawn(i));}
+                }
+                b.update(None,1./60.);
+                for i in 0..n {
+                    let f = b.fighters[i].as_ref().unwrap();
+                    assert!(f.hp>0. && !b.board.blocked(f.pos,RADIUS) && !b.board.water(f.pos));
+                    assert!(b.fighters[..i].iter().flatten().all(|o|o.pos.distance(f.pos)>2.*RADIUS));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn ruins_human_rounds() {
         for ruin in crate::editor::ruins::Ruin::ALL {
             for mode in [PlayMode::TeamDeathmatch, PlayMode::ControlPoint] {
@@ -9311,7 +9340,7 @@ mod tests {
                         slot.tile = tile;
                     }
                     let mut rules = MatchRules { play_mode: mode, zone_count: 3, ..Default::default() };
-                    let moon = matches!(ruin,crate::editor::ruins::Ruin::Moon|crate::editor::ruins::Ruin::Delta);
+                    let moon = matches!(ruin,crate::editor::ruins::Ruin::Moon|crate::editor::ruins::Ruin::Delta|crate::editor::ruins::Ruin::Archipelago);
                     if moon && count == 8 { rules.team_preset = TeamPreset::Squad; }
                     let config = MatchConfig { target_kills: 2, ..Default::default() };
                     let mut b = Battle::new_with_rules(ruin.board(), slots, config, rules, 77,

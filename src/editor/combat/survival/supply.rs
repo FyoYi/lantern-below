@@ -82,10 +82,11 @@ impl Battle {
                 && AmmoCaliber::for_weapon(*w).is_some_and(|a| a != AmmoCaliber::Magnum)
         })
         .collect();
-        for &(x, y, w, h) in &delta::map().homes {
+        let survey=self.board.survey().unwrap();
+        for &(x, y, w, h) in &survey.map().homes {
             let mut floor: Vec<_> = (x + 1..x + w - 1)
                 .flat_map(|u| (y + 1..y + h - 1).map(move |v| ivec2(u, v)))
-                .filter(|&p| reachable(p) && !self.board.blocked(center(p), RADIUS))
+                .filter(|&p| reachable(survey,p) && !self.board.blocked(center(p), RADIUS))
                 .collect();
             let t = tier(
                 floor.len(),
@@ -246,7 +247,7 @@ fn open(board: &Board, p: Vec2, z: &Zone, dist: &[u16]) -> bool {
         && !board.water(p)
         && !board.blocked(p, TILE)
         && dist[index(t)] != u16::MAX
-        && !delta::map()
+        && !board.survey().unwrap().map()
             .homes
             .iter()
             .any(|&(x, y, w, h)| (x..x + w).contains(&t.x) && (y..y + h).contains(&t.y))
@@ -274,23 +275,26 @@ impl Battle {
         };
         let z = r.zone(now);
         if z.stage <= 4 && z.stage > r.launched {
-            let dist = self.board.distances(ivec2(192, 192));
+            let islands = self.board.survey() == Some(delta::Survey::Archipelago);
+            let dist = self.board.distances(if islands {
+                ivec2(184, 174)
+            } else {
+                ivec2(192, 192)
+            });
             let mut rng = Roll(r.seed.wrapping_add(z.stage as u64));
             let mut site = None;
             let mut single = None;
             let double = z.stage == 3 && rng.next() % 3 == 0;
-            for _ in 0..2048 {
+            for _ in 0..(if islands { 4096 } else { 2048 }) {
                 let p = center(cell(
                     z.target
-                        + vec2(rng.next() as f32, rng.next() as f32)
-                            * (2. * z.next / u32::MAX as f32)
+                        + vec2(rng.next() as f32, rng.next() as f32) * (2. * z.next / u32::MAX as f32)
                         - Vec2::splat(z.next),
                 ));
                 if !open(&self.board, p, &z, &dist) {
                     continue;
                 }
-                let d =
-                    Vec2::from_angle(rng.next() as f32 * std::f32::consts::TAU / u32::MAX as f32);
+                let d = Vec2::from_angle(rng.next() as f32 * std::f32::consts::TAU / u32::MAX as f32);
                 let a = edge(p, -d, self.board.size());
                 let b = edge(p, d, self.board.size());
                 let q = p + (b - a) * (2.5 / TRANSIT);
@@ -301,6 +305,23 @@ impl Battle {
                 }
                 site = Some((p, a, b, q));
                 break;
+            }
+            // Exhaustive fallback in the next circle, only when random probes missed dry land.
+            if islands && site.is_none() && single.is_none() {
+                let lo = cell(z.target - Vec2::splat(z.next)).max(IVec2::ZERO);
+                let hi = cell(z.target + Vec2::splat(z.next)).min(IVec2::splat(383));
+                if let Some(p) = (lo.y..=hi.y)
+                    .flat_map(|y| (lo.x..=hi.x).map(move |x| center(ivec2(x, y))))
+                    .find(|&p| open(&self.board, p, &z, &dist))
+                {
+                    let d = Vec2::from_angle(1.);
+                    single = Some((
+                        p,
+                        edge(p, -d, self.board.size()),
+                        edge(p, d, self.board.size()),
+                        p,
+                    ));
+                }
             }
             let double = double && site.is_some();
             if let Some((p, a, b, q)) = site.or(single) {

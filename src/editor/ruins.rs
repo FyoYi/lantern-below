@@ -8,14 +8,16 @@ pub enum Ruin {
     Bridge,
     Moon,
     Delta,
+    Archipelago,
 }
 impl Ruin {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Kiln,
         Self::Court,
         Self::Bridge,
         Self::Moon,
         Self::Delta,
+        Self::Archipelago,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -23,6 +25,7 @@ impl Ruin {
             Self::Court => "三灯庭",
             Self::Bridge => "断星桥",
             Self::Moon => "蚀月坞",
+            Self::Archipelago => "苍溟群岛",
             Self::Delta => "雾汀河谷",
         }
     }
@@ -32,6 +35,7 @@ impl Ruin {
             Self::Court => "4-12人 · 三线夺点",
             Self::Bridge => "6-16人 · 长短交锋",
             Self::Moon => "推荐4v4 · 双区转线",
+            Self::Archipelago => "8–32人 · 群岛水战",
             Self::Delta => "8–32人 · 河谷远征",
         }
     }
@@ -42,6 +46,7 @@ impl Ruin {
             Some(Self::Court) => Some(Self::Bridge),
             Some(Self::Bridge) => Some(Self::Moon),
             Some(Self::Moon) => Some(Self::Delta),
+            Some(Self::Delta) => Some(Self::Archipelago),
             _ => None,
         }
     }
@@ -51,16 +56,25 @@ impl Ruin {
             Self::Court => 26,
             Self::Bridge => 28,
             Self::Moon => 24,
-            Self::Delta => 192,
+            Self::Archipelago | Self::Delta => 192,
         }
     }
     pub fn identify(b: &Board) -> Option<Self> {
+        if let Some(survey) = b.survey() {
+            let ruin = match survey {
+                super::delta::Survey::Delta => Self::Delta,
+                super::delta::Survey::Archipelago => Self::Archipelago,
+            };
+            return (b == &survey.map().board).then_some(ruin);
+        }
         Self::ALL
             .into_iter()
-            .find(|r| b.side() == if *r == Self::Delta { super::delta::N } else { (2 * r.mid() + 1) as usize } && b == &r.board())
+            .find(|r| b.side() == (2 * r.mid() + 1) as usize && b == &r.board())
     }
+
     pub fn points(self, n: usize) -> Vec<IVec2> {
         let m = self.mid();
+        if self == Self::Archipelago {return super::delta::Survey::Archipelago.points(n)}
         if self == Self::Delta {
             return super::delta::points(n);
         }
@@ -163,7 +177,7 @@ impl Ruin {
     }
     pub(super) fn inward(self, p: IVec2) -> IVec2 {
         let m = self.mid();
-        if self == Self::Delta || self == Self::Moon || p.x == 2 || p.x == 2 * m - 2 {
+        if self == Self::Archipelago || self == Self::Delta || self == Self::Moon || p.x == 2 || p.x == 2 * m - 2 {
             ivec2((m - p.x).signum(), 0)
         } else {
             ivec2(0, (m - p.y).signum())
@@ -172,6 +186,7 @@ impl Ruin {
     pub fn board(self) -> Board {
         if self == Self::Delta {
             return super::delta::map().board;
+        } else if self==Self::Archipelago {return super::delta::Survey::Archipelago.map().board;
         }
         if self == Self::Moon {
             // Hand-drawn in Board's native cell alphabet. Ignore platform line endings.
@@ -225,7 +240,7 @@ impl Ruin {
         let corner = if self == Self::Kiln { 8 } else { 9 };
         block(m - corner, m - corner, 1, 1, StoneHigh);
         match self {
-            Self::Moon | Self::Delta => unreachable!(),
+            Self::Moon | Self::Delta | Self::Archipelago => unreachable!(),
             Self::Kiln => {
                 for (x, y) in [(2, 2), (8, 2), (2, 8), (8, 8)] {
                     block(x, y, 3, 1, StoneHigh);
@@ -307,7 +322,8 @@ mod tests {
     };
     #[test]
     fn ruins_geometry() {
-        for r in Ruin::ALL.into_iter().filter(|r| *r != Ruin::Delta) {
+        // Symmetry and duel sight lines apply to the four mirrored arenas.
+        for r in [Ruin::Kiln,Ruin::Court,Ruin::Bridge,Ruin::Moon] {
             let b = r.board();
             let ps = r.points(32);
             let m = r.mid();
@@ -508,6 +524,15 @@ mod tests {
         exercise_rooms(false, false);
     }
     fn exercise_rooms(survival: bool, full: bool) {
+        exercise_rooms_on(survival, full, false);
+    }
+
+    #[test]
+    fn archipelago_udp_switch() {
+        exercise_rooms_on(true, false, true);
+    }
+
+    fn exercise_rooms_on(survival: bool, full: bool, islands: bool) {
         use crate::{
             authority,
             net::{client::NetClient, protocol::*},
@@ -575,6 +600,51 @@ mod tests {
             let code = cs[0].lobby.as_ref().unwrap().code.clone();
             cs[1].join_room(code.clone(), "B".into(), 1);
             until(&mut cs, |c| c[1].lobby.is_some());
+            if islands {
+                cfg.survival = true;
+                cs[0].host_set_config(cfg);
+                until(&mut cs, |peers| peers[..2].iter().all(|peer| {
+                    peer.valley_v2 && peer.lobby.as_ref().unwrap().config.is_survival()
+                }));
+                for ruin in [Ruin::Archipelago, Ruin::Delta, Ruin::Archipelago] {
+                    cs[0].send(&ClientPacket::HostSetCustomMap(ruin.packet()));
+                    until(&mut cs, |peers| peers[..2].iter().all(|peer| {
+                        peer.lobby.as_ref().unwrap().custom_map.as_ref()
+                            .is_some_and(|m| m.cells == ruin.packet().cells)
+                    }));
+                }
+                cfg.team_preset = 1;
+                cs[0].host_set_config(cfg);
+                cs[1].update_player(1, None, true);
+                until(&mut cs, |peers| peers[..2].iter().all(|peer| {
+                    let lobby = peer.lobby.as_ref().unwrap();
+                    lobby.config.team_preset == 1 && lobby.slots.iter().all(|s| s.ready)
+                }));
+                cs[0].host_start_match();
+                until(&mut cs, |peers| peers[..2].iter().all(|peer| {
+                    peer.pending_match_start.is_some() && peer.latest_snapshot.is_some()
+                }));
+                for (i, peer) in cs[..2].iter().enumerate() {
+                    let init = peer.pending_match_start.as_ref().unwrap();
+                    let board = decode_board_rle(init.board_side, &init.board_rle);
+                    assert_eq!(board.survey(), Some(crate::editor::delta::Survey::Archipelago));
+                    assert_eq!(init.spawn_points.len(), 20);
+                    let snap = peer.latest_snapshot.as_ref().unwrap();
+                    assert_eq!(snap.shut.len(), 179);
+                    assert_eq!(snap.guard_plan.is_some(), i == 0);
+                    peer.send(&ClientPacket::Deploy {
+                        match_id: init.match_id, seq: 1, point: i as u8, ready: true,
+                    });
+                }
+                until(&mut cs, |peers| peers[..2].iter().all(|peer| {
+                    peer.latest_snapshot.as_ref().is_some_and(|s| s.prep_timer == 0. && s.air.flight.is_some())
+                }));
+                assert_eq!(cs[0].latest_snapshot.as_ref().unwrap().guard_positions.len(), 10);
+                assert!(cs[1].latest_snapshot.as_ref().unwrap().guard_positions.is_empty());
+                tx.send(()).unwrap();
+                worker.join().unwrap();
+                continue;
+            }
             if survival {
                 if full {
                     cs.push(NetClient::connect(&addr).unwrap());

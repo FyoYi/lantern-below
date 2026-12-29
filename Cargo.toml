@@ -58,6 +58,10 @@ name="parity"
 required-features=["review"]
 
 [[example]]
+name="archipelago_review"
+required-features=["review"]
+
+[[example]]
 name="review24"
 required-features=["review"]
 

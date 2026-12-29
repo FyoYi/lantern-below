@@ -265,6 +265,7 @@ pub struct MenuSystem {
     pub profile_name: String,
     pub status: [String; 2],
     pub selection: usize,
+    pub islands: bool,
     mix: [f32; 3],
     hover_mode: Option<usize>,
     pub weapon: usize,
@@ -298,6 +299,7 @@ impl MenuSystem {
             profile_name: String::new(),
             status: ["尚未发现房间".into(), "等待连接".into()],
             selection: 0,
+            islands:false,
             mix: [0.; 3],
             hover_mode: None,
             weapon: crate::weapon::WeaponKind::Carbine as usize,
@@ -961,8 +963,9 @@ impl MenuSystem {
             }
         }
 
+        let islands=self.islands && !self.multi;
         let titles = [
-            tr("Mist Valley", "雾汀河谷"),
+            if islands {tr("Azure Archipelago","苍溟群岛")}else{tr("Mist Valley", "雾汀河谷")},
             tr("Custom", "自定义对战"),
             tr("Training", "综合训练基地"),
         ];
@@ -996,20 +999,24 @@ impl MenuSystem {
             }
             let img_h = (r.h - 5.).clamp(16., 22.);
             let img_w = (img_h * 39. / 22.).round();
-            backdrop::picture(
+            if i==0 {
+                tactical_thumbnail(r,islands);
+            }else{backdrop::picture(
                 i,
                 Rect::new(r.x + 6., (r.center().y - img_h * 0.5).round(), img_w, img_h),
                 1.,
-            );
+            );}
             let tx = r.x + img_w + 10.;
             let tw = r.w - img_w - 13.;
             center(
                 Rect::new(tx, r.y + 1., tw, r.h * 0.56),
                 titles[i],
                 if is_active { ACCENT_GOLD } else { TEXT_PRIMARY },
-                0.66,
+                0.66f32.min(tw/width(titles[i],1.).max(1.)),
             );
-            if id == 16 {
+            if id==16 && i==0 && !self.multi {
+                survey_actions(r,language,pointer);
+            }else if id == 16 {
                 let sub_lbl = if expanded {
                     tr("Hide", "收起")
                 } else {
@@ -1246,7 +1253,7 @@ impl MenuSystem {
                     }
                 }
             } else if tile(Rect::new(14., 184., 128., 38.), self.selection, 16, false, sfx_queue) {
-                self.stack.push(MenuPage::Solo);
+                if self.selection==0 && pointer.x<102. {self.islands=!self.islands;}else{self.stack.push(MenuPage::Solo);}
             }
 
             if flat_btn(
@@ -1489,10 +1496,50 @@ fn navigation_editor_settings_restore() {
 fn card(i: usize) -> Rect {
     Rect::new(14., 138. + i as f32 * 27., 128., 25.)
 }
+pub(crate) fn tactical_thumbnail(r: Rect, islands: bool) {
+    thread_local! {static MAPS:[Texture2D;2]=[survey(0),survey(3)];}
+    let h = r.h - 6.;
+    let x = r.x + 5. + (34. - h) * 0.5;
+    MAPS.with(|maps| {
+        draw_texture_ex(
+            &maps[islands as usize],
+            x,
+            r.y + 3.,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(Vec2::splat(h)),
+                ..Default::default()
+            },
+        )
+    });
+}
+pub(crate) fn survey_actions(r: Rect, lang: Language, pointer: Vec2) {
+    let y = r.bottom() - 14.;
+    let split = r.x + 88.;
+    draw_rectangle(split, y, 1., 11., BORDER_SUBTLE);
+    for (x, text, hot) in [
+        (r.x + 49., lang.text("Map >", "换图 >"), pointer.x < split),
+        (split + 6., lang.text("Mode", "模式"), pointer.x >= split),
+    ] {
+        label_shadow(
+            text,
+            x,
+            y + 1.,
+            0.52,
+            if hot && r.contains(pointer) {
+                TEXT_PRIMARY
+            } else {
+                ACCENT_GOLD
+            },
+        );
+    }
+}
+
 fn survey_image(i: usize) -> Image {
     use crate::editor::{board::CellKind::*, ruins::Ruin};
     let b = match i {
         0 => Ruin::Delta.board(),
+        3 => Ruin::Archipelago.board(),
         1 => Ruin::Kiln.board(),
         _ => crate::editor::combat::facility::setup().board,
     };
@@ -1504,8 +1551,8 @@ fn survey_image(i: usize) -> Image {
             img.set_pixel(
                 x.into(),
                 y.into(),
-                if i == 0 {
-                    crate::view::valley::swatch(b.side(), t.x, t.y)
+                if b.survey().is_some() {
+                    crate::view::valley::swatch(&b, t.x, t.y)
                 } else {
                     match b.cell_kind(t) {
                         Floor => color_u8!(59, 82, 80, 255),

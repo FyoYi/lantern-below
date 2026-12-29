@@ -1367,7 +1367,7 @@ impl GameAudio {
             let pan = view.screen_direction(p - eye).normalize_or_zero().x;
             let channel = (4. + 4. * pan).round() as usize;
             emit(
-                &self.spatial[if board.side()==384 {22 * 9 + channel}else{8 * 9 + channel}],
+                &self.spatial[if board.survey().is_some() {22 * 9 + channel}else{8 * 9 + channel}],
                 self.effective_gain() * (1. - d / event.loudness) * 0.58,
             );
         }
@@ -1397,7 +1397,7 @@ impl GameAudio {
         let i = match e.kind {
             WalkStep | RunStep => {
                 let t=crate::editor::board::cell(e.pos);
-                let surface=if board.water(e.pos){2}else if board.side()>=255 && board.in_bounds(t) {match crate::editor::delta::material(board.side(),t.x,t.y){
+                let surface=if board.water(e.pos){2}else if board.side()>=255 && board.in_bounds(t) {match board.material(t.x,t.y){
                     b'='|b'i'|b'A'|b'B'|b'b'|b'c'|b'd'|b'l'=>3,
                     // Keep stone/cobble on hard boots; route snow (S/P) & sand (s) to soft terrain steps.
                     b'r'|b'p'|b'o'|b'k'=>1,

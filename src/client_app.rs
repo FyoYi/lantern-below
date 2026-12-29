@@ -1055,7 +1055,7 @@ pub async fn run_client() {
                         return_to_codex_from_training = false;
                         training_from_editor = false;
                         enter_playing(
-                            editor::combat::survival::solo(),
+                            editor::combat::survival::solo_on(if menu_sys.islands {editor::ruins::Ruin::Archipelago}else{editor::ruins::Ruin::Delta}),
                             tuning,
                             targets,
                             &profiles,
@@ -1919,7 +1919,7 @@ pub async fn run_client() {
                     }
                     for &(id, _) in b.shattered.iter().skip(panes) {
                         let pos = crate::editor::board::center(
-                            crate::editor::delta::panes()[id as usize],
+                            b.board.house_panes()[id as usize],
                         );
                         game_audio.glass(&b.board, listener, pos, world_view);
                     }

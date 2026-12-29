@@ -167,7 +167,7 @@ fn details(r: &Entry, lang: Language) -> (String, String, &'static str) {
             lang.text("TDM", "团队死斗")
         };
         let map = if r.is_survival() {
-            lang.text("Valley", "雾汀河谷").to_owned()
+            if r.custom {lang.text("Archipelago","苍溟群岛").to_owned()}else{lang.text("Valley","雾汀河谷").to_owned()}
         } else if r.custom {
             lang.text("Custom", "自定义").to_owned()
         } else {
