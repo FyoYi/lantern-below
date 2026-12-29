@@ -168,6 +168,7 @@ fn airlift_quay_pins_and_transfer_windows() {
         let snapshot = bincode::serialize(b.flight().unwrap()).unwrap();
         let mut count = [0; 4];
         let mut worst = 0f32;
+        let departures = fresh();
         for i in (0..16).step_by(2).chain(16..24) {
             let pointer = map.point() + pier(i) * (map.w / b.board.size());
             let goal = pin_at(b, pointer, map);
@@ -185,6 +186,9 @@ fn airlift_quay_pins_and_transfer_windows() {
                     "quay {i} at {p:?}"
                 );
             }
+            let schedule = call(&departures, i).unwrap();
+            let mut waits = Vec::new();
+            let mut late = 0;
             for seed in 0..256 {
                 let mut r = Flight::new(&b.board, seed);
                 r.board(0);
@@ -215,12 +219,28 @@ fn airlift_quay_pins_and_transfer_windows() {
                         );
                         assert!(error < 0.5, "{i} {seed} {error}");
                         worst = worst.max(error);
+                        // Evaluate the advertised sailing against actual flight time.
+                        // Keep the measured walk and a margin for crossing the ramp.
+                        let actual = c.wait + tick as f32 / 60.;
+                        let (opens, closes) = schedule.window_after(eta + 4.);
+                        assert!(closes >= actual + 3.5 && closes > opens);
+                        let wait = (opens - actual - 1.).max(0.);
+                        assert!(wait < 60.);
+                        waits.push(wait);
+                        let docking = closes + schedule.arrives - schedule.closes;
+                        late += usize::from(docking >= 105.);
                         landed = true;
                         break;
                     }
                 }
                 assert!(landed);
             }
+            assert_eq!(waits.len(), 256, "unreachable pier {i}");
+            waits.sort_by(f32::total_cmp);
+            println!(
+                "pier {i} wait median {:.2} p95 {:.2} max {:.2}, dock after circle {late}/256",
+                waits[127], waits[243], waits[255]
+            );
         }
         assert_eq!(snapshot, bincode::serialize(b.flight().unwrap()).unwrap());
         if ruin == Ruin::Archipelago {

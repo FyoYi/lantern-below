@@ -1941,6 +1941,14 @@ mod tests {
                                     state.tick >= tick
                                 });
                             }
+                            // Optional first-aim replay for a reported miss at tick 284.
+                            // Do not change the trigger budget or any later cooldown.
+                            if ready.is_none() && !crowded {
+                                if let Ok(value) = std::env::var("LANTERN_LANE_AIM_TICK") {
+                                    let at = value.parse::<u32>().expect("UDP first aim tick");
+                                    until(cs, |c| c[0].latest_snapshot.as_ref().unwrap().tick >= at);
+                                }
+                            }
                             let start = cs[0].latest_snapshot.as_ref().unwrap().tick;
                             println!("lane wood={wood} weapon={kind:?} interval={interval} start={start}");
                             let aim = (pane - goal).as_vec2().normalize();
@@ -1955,6 +1963,11 @@ mod tests {
                                 for c in cs.iter_mut() { c.poll(); }
                                 thread::sleep(Duration::from_millis(20));
                             }
+                            let before = cs[0].latest_snapshot.as_ref().unwrap();
+                            let shooter = before.fighters.iter().find(|f| f.slot == 0).unwrap();
+                            println!("pre-trigger tick {} slot {} at {:?} hp {} ammo {} reload {:?} bolt {:?}",
+                                before.tick, before.local_active_slot, (shooter.x, shooter.y),
+                                shooter.hp, before.local_ammo, shooter.reload, shooter.bolt);
                             for _ in 0..20 {
                                 cs[0].send_input(NetInput {
                                     flags: INPUT_PRESSED | INPUT_HELD | INPUT_POINTER,
