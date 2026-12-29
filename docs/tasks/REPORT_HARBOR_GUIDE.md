@@ -76,3 +76,11 @@ v36 的 `bffde8d5dd27db1121b77dfc82f0923a4ab9f94e`。测试程序使用 `cargo t
 新增 Release review 例程 `movie-airlift-transfer`。同一机位、同一输入，`coast/embark/movie-airlift-transfer.mp4` 为复现版，`coast/memory/movie-airlift-transfer.mp4` 为修复版，分别保留 `movie-airlift-transfer-80.6.png`。独立隐藏桌面，静音 960×540、15 帧，每帧四次 60 Hz 模拟，常规迷雾。选一条第 24 秒经过沉船暗礁附近的航线，按离机和俯冲，32.15 秒落到 (136,93)，打开地图看路线。脚本读取白点路径，逐段发送跑步、移动及必要的开门控制。约 51 秒到北滩码头，等跳板，全程没有给人物直接写位置。邮轮到松岬后从对侧下船，约 86 秒结束。仅 review 构建可读取这段路径用于自动拍摄，普通游戏仍由玩家控制。
 
 首次看连续录像时，在 80.6 秒处出现未探索区域将自己所乘邮轮截断的情况。修复后使用独立透明纹理绘制当前公共船及栏杆，将其中未探索部分按暗色覆盖在不透明迷雾上。贴近船边、处于跳板或已上船时启用。图层不接收场景图像、战利品、乘客或快艇，保持原有探索掩码。未把整艘船算作可见区。新旧 positions.csv 的 SHA256 均为 `90F5F3F9C46AD0EBB16F425C3FF4108B59129CF132864D8E43030A728CB05B06`。可见性、落地记忆、公开甲板、登离船、导航与隐私专项 13/13 退出 0。新增离屏纹理为 576×576，按需分配并复用；未在低端显卡测帧率。
+
+## 西市正西直线与协议 v38
+
+v37 复查所有站点时，西市再次出现不同方向的守卫火力。票亭挡得住西南斜线，正西鱼市外的草地到栈桥仍有直线。种子 501895121166759661 在第 12.16 秒淘汰第 0 席，复跑相同条件第 12.14 秒复现。保留 `coast/v37-landscapes_udp` 和 `coast/west2old`，前者为三项中两项通过，后者单项退出 101。
+
+在鱼市空地 (27,173) 和 (27,174) 垒两格实体保温货箱，没有侵占 x=29 至 34 的两条原有进港通道。原守卫射点和本次新增射点均验证地面、起跳视线与弹道遮挡，沿两条通道实走，未更改守卫、火力或待船时间。协议升至 38，旧端按版本拒绝。以 `LANTERN_QUAYS=14` 和 `LANTERN_QUAY_SEED=501895121166759661` 跑 `landscapes_udp_all_quays`，两端各两名玩家与观战席，守卫站位受地图可通行格变化影响。两人均 100 生命至上岸，LAN 60.23 秒，独服 60.28 秒，断线归还席位、以观战身份再次进入通过，1/1，120.97 秒，退出 0。另一个随机种子仍观察到航行时受击，场地没有保护区。
+
+`landscapes_west_market archipelago_topology landscapes_shore_footpaths airlift_version_rejection_udp unified_play_motion_requires_matching_wire_versions` 5/5、双端 check 及 Release 均退出 0。有效干地起点改为 38,555，后继边 38,539，原隔水改荐 3,414 格不变。在隔离目录重新运行 `python tools/survey_coast.py`，三份地形与两份 JSON 字节全部相同。其中新版群岛 SHA256 为 `78D957907D7DC3302FE0AB5185CC56EDDC19F37B81C4540CDE6B3D96B2A378EC`。对照 `coast/west2old-berths/berth-08.png` 和 `coast/west38-berths/berth-08.png`，同一靠泊镜头，1440×810，Release review。

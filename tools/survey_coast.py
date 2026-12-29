@@ -442,6 +442,10 @@ isles=islands()
 # down the lighthouse road. Leave both the road and central ramp lane open.
 assert (isles[175:177,32]=='K').all()
 isles[175:177,32]='k'
+# Stacked salt chests outside the fish hall break the axial firing lane
+# from the west. Keep the two approaches across the road itself clear.
+assert (isles[173:175,27]=='g').all()
+isles[173:175,27]='k'
 # Dredge a small pocket ahead of each cargo bow and inside the two tightest bends.
 # Keep the western footpath connected around the expanded basin.
 isles[178,87:94]='p'

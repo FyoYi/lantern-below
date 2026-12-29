@@ -850,6 +850,27 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
             }
         }
         b'l' if board.survey().is_some() && (p.x+3*p.y).rem_euclid(5)==0 => dressing::field_crate(p),
+        b'k' if board.survey()==Some(Survey::Archipelago) && p.x == 27 && (173..=174).contains(&p.y) => {
+            // Stacked insulated fish chests, aligned with their real cover cells.
+            r(0.,0.,32.,32.,0x233742);
+            r(1.,1.,30.,29.,0x784530);
+            r(2.,2.,28.,20.,0xf6d3a4);
+            r(3.,4.,26.,17.,0x418484);
+            for y in [5.,10.,15.] {
+                r(4.,y,24.,2.,0x62b1a6);
+            }
+            for x in [5.,24.] {
+                r(x,1.,3.,29.,0x333c43);
+                r(x,2.,1.,20.,0x9bafb1);
+                r(x,23.,3.,3.,0xd5af6d);
+            }
+            r(9.,23.,14.,5.,0xbc7248);
+            r(13.,24.,6.,2.,0x512d29);
+            let x=if p.y==173 {10.} else {13.};
+            r(x,8.,9.,5.,0xffe3bd);
+            r(x+8.,7.,3.,7.,0xf09967);
+            r(x+1.,9.,2.,2.,0x294153);
+        }
         b'k' if board.survey()==Some(Survey::Archipelago) && p.x == 32 && (175..=176).contains(&p.y) => {
             // West Market booth: two high stone cells on the road side of the quay.
             // The eaves stay inside the footprint, clear of the adjacent boarding lane.

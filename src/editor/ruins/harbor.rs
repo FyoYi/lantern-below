@@ -200,7 +200,11 @@ fn landscapes_west_market_booth_keeps_a_clear_approach() {
     let pier = at(chart().gangways[14]);
     // Observed fire positions from seed 13277038499367031353. Verify actual
     // geometry, not an exclusion radius or a change to guard aim.
-    for guard in [vec2(879.863, 5788.254), vec2(908.169, 5764.1455)] {
+    for guard in [
+        vec2(879.863, 5788.254), vec2(908.169, 5764.1455),
+        // The west approach was exposed even with the diagonal booth.
+        vec2(800.5448, 5588.484), vec2(837.5777, 5586.335),
+    ] {
         assert!(!has_line_of_sight(&board, guard, pier, false));
         assert!(!has_line_of_sight(&board, guard, pier, true));
         assert!((0..200).any(|n| {
