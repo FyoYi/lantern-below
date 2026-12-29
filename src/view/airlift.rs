@@ -364,6 +364,11 @@ fn track(route: &Flight, origin: Vec2, unit: f32, slot: usize) {
 // Bake a five-sample-per-tile overhead view once per survey from public art.
 // Nothing in this texture depends on loot, players, glass state or smoke.
 pub(super) struct Overhead(crate::editor::delta::Survey, Texture2D);
+impl Overhead {
+    pub(super) fn chart(&self, survey: crate::editor::delta::Survey) -> Option<Texture2D> {
+        (self.0 == survey).then(|| self.1.clone())
+    }
+}
 fn draw_overhead(b: &Battle, cache: &mut MinimapCache, origin: Vec2, extent: f32, alpha: f32) {
     let Some(survey) = b.board.survey() else {
         return;

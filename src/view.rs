@@ -445,6 +445,7 @@ fn draw_control_zones(b: &Battle, time: f32) {
 }
 
 pub struct FogRenderer {
+    touchdown: Option<(touchdown::Approach, Texture2D)>,
     image: Image,
     texture: Texture2D,
     scene_image: Image,
@@ -465,6 +466,7 @@ impl FogRenderer {
         let scene_texture = Texture2D::from_image(&scene_image);
         scene_texture.set_filter(FilterMode::Nearest);
         Self {
+            touchdown: None,
             image,
             texture,
             scene_image,
@@ -562,6 +564,7 @@ impl WorldVision<'_> {
 pub mod facility;
 mod fleet;
 mod airlift;
+mod touchdown;
 pub fn draw_world(
     game: &Game,
     hero: &HeroArt,
@@ -1157,6 +1160,18 @@ pub fn draw_world(
     deck_rails(false);
     if let Some(fog) = active_fog {
         fog_renderer.draw(fog);
+        let arrival = fog_renderer.touchdown.as_ref().and_then(|(approach, texture)| {
+            let b = game.battle.as_ref()?;
+            let r = b.survival.as_ref()?;
+            (active && r.seed == approach.seed && b.inventory_owner() == Some(approach.slot)
+                && b.board.survey() == Some(approach.survey)
+                && (0.0..3.).contains(&(game.time - approach.time))).then_some((approach, texture))
+        });
+        if let Some((approach, texture)) = arrival {
+            approach.draw(fog, game.time, texture);
+        } else {
+            fog_renderer.touchdown = None;
+        }
         if let Some(b) = &game.battle {
             air::cargo_layer(b, visible, true);
         }
@@ -8921,6 +8936,21 @@ pub fn draw_match(
         camera.target=canvas_center;
         camera.rotation=0.;
         set_camera(camera);
+        fog_renderer.touchdown = if b.inventory_owner() == Some(i) && a.altitude < 8. {
+            b.board.survey().and_then(|survey| {
+                let texture = minimap_cache.overhead.as_ref()?.chart(survey)?;
+                let approach = touchdown::Approach {
+                    survey,
+                    seed: b.survival.as_ref()?.seed,
+                    slot: i,
+                    pos: a.pos(),
+                    time: game.time,
+                };
+                Some((approach, texture))
+            })
+        } else {
+            None
+        };
         airlift::show(game,b,i,a,minimap_cache,language,hud_binds.1,hud_binds.0,camera,base_zoom,canvas_center);
         return;
     }

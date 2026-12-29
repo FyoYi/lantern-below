@@ -34,3 +34,10 @@
 
 * `guide/bank-compare.mp4` 左旧右新。群岛种子 13，两边同在第 1441 步离机、1930 步着地。目标格中心 (317.5,186.5)，旧版落在 (315.5,170.5)，新版准确落在目标。约 29–33 秒可看出引导分歧。航标在这里建议较稳的常规下降，演示特意复现原缺陷的压线俯冲。此版保留原黑雾，落地视觉后续另存。
 * `guide/airlift-inlet/160.png` 为全图及建议。三图另有 `guide/movie-airlift-islands.mp4`、`guide/movie-airlift-frost.mp4`、`guide/movie-airlift-valley.mp4`，分跳和早开对照见同目录末尾为 dive、glide 的视频。自动输入经过 Controls。住宅演示按已知最近目标行走拾取，录像无竞技 Bot。
+
+## 贴墙落地的视野过渡
+
+录像复查时发现，朝墙落地会从全幅俯视突然变成近乎全黑，仅余脚下一小条可见区。试过用彩色格子表示岸线，辨识度低。最终复用飞行阶段已展示的静态地图纹理，在不透明战争迷雾上叠加暗色地形轮廓。范围限落点周围 304 像素，保持 0.55 秒，随后 2.35 秒淡出。看得见的地面仍使用原本视线、烟雾和遮挡规则。没有复制降落前的画面，不能显示墙后角色、战利品、动态门窗或破坏信息，也不写入探索记录。离开对应地图、玩家或对局即清空。
+
+* `cargo test --lib -- airlift_touchdown_memory_cannot_open_fog airlift_course airlift_controlled_paths airlift_version_rejection_udp airlift_private_snapshot airlift_prediction airlift_normal_controls airlift_landing editor::fog:: --nocapture --test-threads=1` 通过 15/15，退出 0。三图检查叠层只落在未探索格、淡出归零、原视野不变。日志 `charttest`。
+* 同一根目录 `chart/compare.mp4` 为贴墙前后对照，`chart/movie-airlift-inlet.mp4` 为连续全程。另存 `chart/movie-airlift-{islands,valley,frost,islands-dive,islands-glide}.mp4` 六段均为本次重新录制。复核海湾 32.7 秒、群岛 18 秒、河谷 19.3 秒和雪原 18.5 秒的实际视频帧。对照片左侧、右侧来自同机位不同版本的独立输入回放。
