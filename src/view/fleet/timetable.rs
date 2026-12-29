@@ -1,6 +1,8 @@
 //! Inspect public services without sending a ping or revealing passengers.
 use super::*;
 mod shore;
+#[cfg(feature="review")]
+pub use shore::review_pier_route;
 use crate::editor::combat::survival::fleet::call;
 pub(in crate::view) use shore::Pinned;
 

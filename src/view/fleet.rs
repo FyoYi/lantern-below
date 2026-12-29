@@ -1,4 +1,5 @@
 mod ocean;
+pub(super) mod memory;
 pub(super) mod timetable;
 use super::*;
 use crate::editor::combat::survival::fleet::{Boat, CLOSE, EXTEND, at, chart};

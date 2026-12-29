@@ -458,6 +458,7 @@ fn draw_control_zones(b: &Battle, time: f32) {
 }
 
 pub struct FogRenderer {
+    public_ship: Option<RenderTarget>,
     touchdown: Option<(touchdown::Approach, Texture2D)>,
     image: Image,
     texture: Texture2D,
@@ -480,6 +481,7 @@ impl FogRenderer {
         scene_texture.set_filter(FilterMode::Nearest);
         Self {
             touchdown: None,
+            public_ship: None,
             image,
             texture,
             scene_image,
@@ -576,6 +578,8 @@ impl WorldVision<'_> {
 
 pub mod facility;
 mod fleet;
+#[cfg(feature="review")]
+pub use fleet::timetable::review_pier_route;
 mod airlift;
 mod pickup;
 mod bore;
@@ -1176,6 +1180,14 @@ pub fn draw_world(
     deck_rails(false);
     if let Some(fog) = active_fog {
         fog_renderer.draw(fog);
+        if let Some(b) = game.battle.as_ref()
+            && let Some(s) = b.survival.as_ref().filter(|s| !s.boats.is_empty())
+            && let Some(eye) = if active { Some(player.pos) } else {
+                watched.and_then(|i| b.fighters[i].as_ref().filter(|f| f.hp > 0.).map(|f| f.pos))
+            }
+        {
+            fleet::memory::draw(&mut fog_renderer.public_ship, fog, &s.boats, eye, game.time);
+        }
         let arrival = fog_renderer.touchdown.as_ref().and_then(|(approach, texture)| {
             let b = game.battle.as_ref()?;
             let r = b.survival.as_ref()?;

@@ -70,3 +70,9 @@ v36 的 `bffde8d5dd27db1121b77dfc82f0923a4ab9f94e`。测试程序使用 `cargo t
 - 38,557 个有干地路径的起点，7 片相连区，按步行代价推荐后 5,118 格改选，其中 3,414 格原来指向隔水码头。16×16 对站点中含同站共 48 对可走。开门后逐条检查 38,541 条后继边，每条 9 个采样点，均不涉水且半径 5 的真实碰撞均通行。表构建在优化测试版测得 6.13 至 15.09 毫秒。
 - `cargo test --lib -- landscapes_shore_footpaths landscapes_every_timetable_window archipelago_topology --test-threads=1 --nocapture` 的独立测试程序 3/3，退出 0。客户端及独服 check、Release 均退出 0。
 - 隐藏桌面 Release review，1440×810，种子 137，开局船位，地图放大 1.7 倍。对照 `coast/timetable-landold` 与 `coast/timetable-landpin` 中 `wrong-bank.png`、`west-bank.png`、`across.png`、`east-bank.png`、`south-bank.png`，步行距离分别约 64、59、43、82、41 格。另看新版 `pin-local-bank.png` 与 `pin-far-bank.png`。静帧固定观察格及标记，非自动寻路录像。
+
+## 从机舱经陆路转乘邮轮
+
+新增 Release review 例程 `movie-airlift-transfer`。同一机位、同一输入，`coast/embark/movie-airlift-transfer.mp4` 为复现版，`coast/memory/movie-airlift-transfer.mp4` 为修复版，分别保留 `movie-airlift-transfer-80.6.png`。独立隐藏桌面，静音 960×540、15 帧，每帧四次 60 Hz 模拟，常规迷雾。选一条第 24 秒经过沉船暗礁附近的航线，按离机和俯冲，32.15 秒落到 (136,93)，打开地图看路线。脚本读取白点路径，逐段发送跑步、移动及必要的开门控制。约 51 秒到北滩码头，等跳板，全程没有给人物直接写位置。邮轮到松岬后从对侧下船，约 86 秒结束。仅 review 构建可读取这段路径用于自动拍摄，普通游戏仍由玩家控制。
+
+首次看连续录像时，在 80.6 秒处出现未探索区域将自己所乘邮轮截断的情况。修复后使用独立透明纹理绘制当前公共船及栏杆，将其中未探索部分按暗色覆盖在不透明迷雾上。贴近船边、处于跳板或已上船时启用。图层不接收场景图像、战利品、乘客或快艇，保持原有探索掩码。未把整艘船算作可见区。新旧 positions.csv 的 SHA256 均为 `90F5F3F9C46AD0EBB16F425C3FF4108B59129CF132864D8E43030A728CB05B06`。可见性、落地记忆、公开甲板、登离船、导航与隐私专项 13/13 退出 0。新增离屏纹理为 576×576，按需分配并复用；未在低端显卡测帧率。

@@ -126,6 +126,20 @@ pub(super) fn route(pos: Vec2, pier: Option<usize>, pin: &mut Pinned) -> Option<
     let index = key(p);
     (paths.0[index].pier != NONE).then_some(Walk { paths, index })
 }
+#[cfg(feature = "review")]
+pub fn review_pier_route(pos: Vec2) -> Vec<Vec2> {
+    let mut pin = Pinned::default();
+    let walk = route(pos, None, &mut pin).unwrap();
+    assert_eq!(walk.stop(), 0);
+    let mut pts = vec![];
+    let mut i = walk.index;
+    while let Some(&d) = AXES.get(walk.paths.0[i].back as usize) {
+        let next = tile(i) - d;
+        pts.push(center(next));
+        i = key(next);
+    }
+    pts
+}
 impl Walk<'_> {
     pub(super) fn stop(&self) -> usize {
         self.paths.0[self.index].pier as usize

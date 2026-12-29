@@ -1,3 +1,5 @@
+#[path="archipelago_review/pier.rs"]
+mod pier;
 use lantern_below::{
     arena::*,
     editor::{
@@ -83,8 +85,9 @@ async fn main() {
     };
     let review_crew = out.contains("airlift-team");
     let inlet = out.contains("airlift-inlet");
+    let transfer=out.contains("airlift-transfer");
     let supply=out.contains("airlift-supply");
-    s.seed = if supply {
+    s.seed = if transfer {pier::seed(&s.board)} else if supply {
         match ruin {Ruin::Archipelago=>161,Ruin::Frost=>12,_=>3}
     } else if inlet {13} else {137};
     let cargo = out.contains("movie-cargo");
@@ -166,7 +169,7 @@ async fn main() {
         let end=Vec2::from_array(route.to);
         let dir=route.axis();
         let release=std::env::var("DROP_TICK").ok().and_then(|s|s.parse().ok()).unwrap_or(540);
-        let release = if supply {
+        let release = if transfer {pier::RELEASE} else if supply {
             match ruin {Ruin::Archipelago=>228,Ruin::Frost=>333,_=>613}
         } else if inlet {
             // Recorded early bank correction, seed 13, navigation replay.
@@ -190,7 +193,7 @@ async fn main() {
             let q=door+u;
             !b.board.blocked(center(q),10.) && !b.board.water(center(q)) && b.board.material(q.x,q.y)!=b'i'
         }).unwrap() };
-        let target=if supply && ruin==Ruin::Archipelago {center(ivec2(311,192))} else if inlet {center(ivec2(317,186))} else {center(door+side)};
+        let target=if transfer {pier::landing()}else if supply && ruin==Ruin::Archipelago {center(ivec2(311,192))} else if inlet {center(ivec2(317,186))} else {center(door+side)};
         writeln!(log,"exit {release} {exit:?}").unwrap();
         let loot=b.drops.iter().min_by_key(|d|d.pos.distance_squared(center(door-side)) as i32).unwrap().pos;
         let glide=out.contains("glide");
@@ -205,7 +208,8 @@ async fn main() {
         let (steps,gun,ammo)=if supply {supply_walk(b,door-side)}else{(vec![],0,0)};
         let mut leg=0;
         if supply {writeln!(log,"gun {gun}, rounds {ammo}, route {steps:?}").unwrap();}
-        for tick in 0..5000 {
+        let mut journey=transfer.then(pier::Journey::new);
+        for tick in 0..if transfer {5700}else{5000} {
             if supply && tick==128 {
                 let pointer=vec2(392.,if ruin==Ruin::Archipelago {188.}else{218.});
                 assert_eq!(atlas::review_supply_pin(g.battle.as_mut().unwrap(),pointer),target);
@@ -217,12 +221,15 @@ async fn main() {
             if let Some(a)=a {
                 control.jump=tick==release || (glide && tick==release+42);
                 control.movement=if race {dir.perp()} else {(target-a.pos()-Vec2::from_array(a.velocity)*0.10).clamp_length_max(52.)/52.};
-                control.run=if supply {ruin==Ruin::Archipelago} else {inlet || if race {!glide} else {a.pos().distance(target)<380.}};
+                control.run=if transfer {true} else if supply {ruin==Ruin::Archipelago} else {inlet || if race {!glide} else {a.pos().distance(target)<380.}};
             } else {
                 let touch=*landed.get_or_insert(tick);
                 if inlet && tick>=touch+90 {break;}
                 if race && tick>=touch+45 {break;}
-                if !race && !inlet {
+                if let Some(j)=journey.as_mut() {
+                    if j.arrived {break;}
+                    control=j.walk(b,pos,tick-touch);
+                } else if !race && !inlet {
                     entered|=pos.distance(center(door-side))<7.;
                     crossed|=pos.distance(center(door+side))<5.;
                     if supply && entered && leg+2<steps.len() && pos.distance(steps[leg])<4. {leg+=1;}
@@ -251,7 +258,7 @@ async fn main() {
             let pos=g.player.pos;
             let air=g.battle.as_ref().unwrap().flight().and_then(|r|r.rider(0));
             writeln!(log,"{tick},{:.2},{:.2},{:.1},{:?},{:?}",pos.x/32.,pos.y/32.,air.map_or(0.,|a|a.altitude),air.map(|a|a.phase),found).unwrap();
-            let full=if supply {(48..=196).contains(&tick)}else{(112..=260).contains(&tick)};
+            let full=if transfer {(60..=210).contains(&tick)||landed.is_some_and(|u|tick-u<105)} else if supply {(48..=196).contains(&tick)}else{(112..=260).contains(&tick)};
             let keep=air.is_some_and(|a|a.altitude<8.)||matches!(tick,60|160|360|540|640|740|820|880|920|960|1000|1080|1160|1200|1440|1600|1800|2200|2500)||landed.is_some_and(|u|tick-u<120&&tick%28==0);
             if out.contains("check-only")||(!movie&&!keep) {continue;}
             let v=MapView{offset:pos-c,rotation:0.,zoom:1.};
@@ -263,6 +270,7 @@ async fn main() {
         }
         writeln!(log,"touch {landed:?}, item {found:?}").unwrap();
         assert!(landed.is_some());
+        if let Some(j)=journey {assert!(j.arrived,"missed ship or shore");}
         if supply {
             let rounds=match g.player.weapon {
                 Some(weapon::WeaponKind::Shotgun)=>g.player.shotgun.rounds,
