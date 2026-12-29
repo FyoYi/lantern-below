@@ -25,7 +25,7 @@ pub(super) fn seed(map: Ruin) -> u64 {
     }
 }
 
-pub(super) fn run(cs: &mut [NetClient], map: Ruin, lan: bool) {
+pub(super) fn run(cs: &mut [NetClient], map: Ruin, lan: bool, handoff: bool) {
     let (release, door, landing, path, loaded) = match map {
         Ruin::Archipelago => (
             228,
@@ -66,9 +66,42 @@ pub(super) fn run(cs: &mut [NetClient], map: Ruin, lan: bool) {
     let mut reached = false;
     let mut last = -1.;
     let mut trigger = -1.;
+    let mut second_jump = false;
+    let second = landing
+        + match map {
+            Ruin::Archipelago => IVec2::X,
+            Ruin::Frost => -IVec2::X,
+            Ruin::Delta => -IVec2::Y,
+            _ => unreachable!(),
+        };
     loop {
         for c in cs.iter_mut() {
             c.poll();
+        }
+        if handoff
+            && let Some(s) = cs[1].latest_snapshot.as_ref()
+            && let Some(a) = s.transport.as_ref().and_then(|r| r.rider(1))
+        {
+            let mut flags = if map == Ruin::Archipelago {
+                INPUT_RUN
+            } else {
+                0
+            };
+            if !second_jump && s.time * 60. >= release as f32 - 2. {
+                flags |= INPUT_JUMP;
+                second_jump = true;
+            }
+            let axis = (center(second) - a.pos() - Vec2::from_array(a.velocity) * 0.12)
+                .clamp_length_max(52.)
+                / 52.;
+            cs[1].send_input(NetInput {
+                move_x: (axis.x * 100.).round() as i8,
+                move_y: (axis.y * 100.).round() as i8,
+                aim_x: 1.,
+                flags,
+                switch_slot: 255,
+                ..Default::default()
+            });
         }
         let s = cs[0].latest_snapshot.as_ref().unwrap();
         let f = s.fighters.iter().find(|f| f.slot == 0).unwrap();
@@ -149,6 +182,10 @@ pub(super) fn run(cs: &mut [NetClient], map: Ruin, lan: bool) {
                         "{map:?} LAN={lan} weapon {gun:?} loaded {loaded}, reserve {} at {}",
                         s.local_reserve_ammo, s.time
                     );
+                    if handoff {
+                        assert!(second_jump);
+                        pass_gun(cs, landing, &path, gun.unwrap(), loaded);
+                    }
                     break;
                 }
                 if s.time - trigger > 0.45 && f.reload.is_none() {
@@ -201,6 +238,129 @@ pub(super) fn run(cs: &mut [NetClient], map: Ruin, lan: bool) {
             move_y: (axis.y * 100.).round() as i8,
             aim_x: 1.,
             flags,
+            switch_slot: 255,
+            ..Default::default()
+        });
+    }
+}
+
+/// A second pilot actually walks in after the owner has loaded the gun.
+/// Duplicate drag/interaction datagrams must neither duplicate nor eat it.
+fn pass_gun(
+    cs: &mut [NetClient],
+    landing: IVec2,
+    path: &[(i32, i32)],
+    gun: crate::weapon::WeaponKind,
+    loaded: u16,
+) {
+    use crate::inventory_action::{InventoryAction, PendingOrigin};
+    let start = Instant::now();
+    let initial = cs[0].latest_snapshot.as_ref().unwrap();
+    let id = initial.match_id;
+    let slot = initial.local_active_slot as usize;
+    let entry = initial.local_loadout[slot].unwrap().to_engine();
+    assert_eq!(entry.ammo, Some(loaded as u8));
+    let first = initial.fighters.iter().find(|f| f.slot == 0).unwrap();
+    let place = vec2(first.x, first.y);
+    let command = |i: usize, action| ClientPacket::InventoryAction {
+        match_id: id,
+        seq: i as u32,
+        action,
+    };
+    let give = command(
+        1,
+        InventoryAction::Drag(PendingOrigin::CombatSlot(slot), [48., 120.]),
+    );
+    let take = command(1, InventoryAction::Interact);
+    let mut way = vec![center(landing)];
+    way.extend(path.iter().map(|&(x, y)| center(ivec2(x, y))));
+    *way.last_mut().unwrap() = place;
+    let mut point = 0;
+    let mut ground = None;
+    let mut previous = -1.;
+    let mut wanted = false;
+    loop {
+        for c in cs.iter_mut() {
+            c.poll();
+        }
+        let a = cs[0].latest_snapshot.as_ref().unwrap();
+        let b = cs[1].latest_snapshot.as_ref().unwrap();
+        let viewer = cs[2].latest_snapshot.as_ref().unwrap();
+        let second = b.fighters.iter().find(|f| f.slot == 1).unwrap();
+        let p = vec2(second.x, second.y);
+        assert!(
+            start.elapsed().as_secs() < 22,
+            "point {point}, at {p:?}, path {way:?} ground {ground:?} want {wanted} ack {} {}",
+            a.inventory_ack,
+            b.inventory_ack
+        );
+        assert!(second.hp > 0.);
+        if previous == b.time {
+            thread::sleep(Duration::from_millis(3));
+            continue;
+        }
+        previous = b.time;
+        if a.inventory_ack < 1 {
+            cs[0].send(&give);
+            cs[0].send(&give);
+            continue;
+        }
+        assert!(a.local_loadout[slot].is_none());
+        if ground.is_none() {
+            let same: Vec<_> = a
+                .drops
+                .iter()
+                .filter(|d| {
+                    vec2(d.x, d.y).distance(place) < 2.
+                        && matches!(d.to_item(),DropItem::Slot(e) if e==entry)
+                })
+                .collect();
+            assert_eq!(same.len(), 1, "drop {entry:?} at {place:?}");
+            ground = Some(same[0].id);
+        }
+        if b.inventory_ack == 1 {
+            assert_eq!(b.local_ammo, loaded);
+            assert_eq!(
+                b.local_loadout[b.local_active_slot as usize]
+                    .unwrap()
+                    .to_engine(),
+                entry
+            );
+            if [a, b, viewer]
+                .iter()
+                .any(|s| s.drops.iter().any(|d| Some(d.id) == ground))
+            {
+                continue;
+            }
+            if viewer.fighters.iter().any(|f| {
+                f.slot == 1
+                    && f.held == Some(SlotItem::Weapon(gun))
+                    && f.held_attachments == entry.attachments
+            }) {
+                println!(
+                    "handoff {gun:?} rounds {loaded} id {ground:?} t {} observed by spectator",
+                    b.time
+                );
+                break;
+            }
+            continue;
+        }
+        let delta = way[point] - p;
+        if point + 1 == way.len() && delta.length() < 19. {
+            assert!(b.drops.iter().any(
+                |d| Some(d.id) == ground && matches!(d.to_item(),DropItem::Slot(e) if e==entry)
+            ));
+            cs[1].send(&take);
+            cs[1].send(&take);
+            wanted = true;
+        } else if delta.length() < 4. {
+            point += 1;
+        }
+        let axis = delta.clamp_length_max(12.) / 12.;
+        cs[1].send_input(NetInput {
+            move_x: (axis.x * 100.).round() as i8,
+            move_y: (axis.y * 100.).round() as i8,
+            aim_x: 1.,
             switch_slot: 255,
             ..Default::default()
         });
