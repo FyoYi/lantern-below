@@ -80,6 +80,10 @@ impl Boat {
     pub fn pier(&self) -> Vec2 {
         at(chart().gangways[2 * self.leg as usize + usize::from(self.back)])
     }
+    pub fn gate(&self) -> Vec2 {
+        let n = Vec2::from_angle(self.angle).perp();
+        self.pos() + n * (self.pier() - self.pos()).dot(n).signum() * 76.
+    }
     pub fn ramp(&self) -> f32 {
         if self.line.is_none() || self.wait <= 0. {
             return 0.;
@@ -93,13 +97,23 @@ impl Boat {
                 self.leg as usize
             }][1]
         };
-        ((self.wait - 0.15).min(dwell - self.wait + 0.1) * 2.).clamp(0., 1.)
+        ((self.wait - 0.15).min(dwell - self.wait) * 2.).clamp(0., 1.)
+    }
+    // The first dry tile is six cells from the centre. The telescoping
+    // section spans water up to its near edge, then rests on the fixed lip.
+    pub fn ramp_tip(&self) -> Option<Vec2> {
+        let t = self.ramp();
+        if t == 0. { return None; }
+        let end = self.pier();
+        if t == 1. { return Some(end); }
+        let lip = end - (end - self.pos()).normalize() * 16.;
+        Some(self.gate().lerp(lip, t))
     }
     pub fn deck(&self) -> Deck {
         Deck::new(
             self.pos(),
             self.angle,
-            (self.ramp() >= 0.98).then(|| self.pier()),
+            self.ramp_tip(),
             self.line.is_some() && !self.ring(),
         )
     }
@@ -516,7 +530,20 @@ fn landscapes_all_crossings() {
         let expected = if v.ring() { 8 } else { 2 };
         for _ in 0..16000 {
             let back = (v.back, v.leg);
+            let last = v.angle;
             v.shuttle(1. / 60.);
+            assert!((last-v.angle).abs() <= 0.01668);
+            if v.ramp() > 0. {
+                assert_eq!(v.speed, 0.);
+                let pier = v.pier() - v.pos();
+                assert!((pier.length()-192.).abs()<0.01 && pier.dot(v.deck().axis()).abs()<0.01,
+                    "berth {} back {} {:?} angle {}", v.leg,v.back,pier,v.angle);
+                assert_eq!(v.deck().walkway(v.pier()),v.ramp()==1.);
+                let tip = v.ramp_tip().unwrap();
+                let axis = pier.normalize();
+                assert!(v.deck().walkway(tip - axis));
+                assert!(!v.deck().walkway(tip + axis));
+            }
             let t = cell(v.pos());
             // Clearance of the entire turning circle, including the pointed bow.
             for y in -6..=6 {
@@ -542,8 +569,24 @@ fn landscapes_all_crossings() {
             if back != (v.back, v.leg) {
                 assert!(v.wait > 6.);
                 // Test after the automatic gangway has fully extended.
+                assert!(v.ramp()<0.04);
                 v.shuttle(0.6);
+                assert_eq!(v.ramp(),1.);
                 let dock = v.pier();
+                let axis = v.deck().axis();
+                // Centre and both passing lanes must admit a full player,
+                // including across the shore seam, in both directions.
+                for lane in [-15., 0., 15.] {
+                    let shore = dock + axis * lane;
+                    let deck = v.gate() + axis * lane - (dock - v.pos()).normalize() * 16.;
+                    for (from,to) in [(shore,deck),(deck,shore)] {
+                        for j in 0..=96 {
+                            let p = from.lerp(to,j as f32/96.);
+                            assert!(!b.blocked(p,RADIUS) && !v.deck().solid(p,RADIUS));
+                            assert!(v.deck().walkway(p) || v.deck().holds(p) || !b.water(p));
+                        }
+                    }
+                }
                 for k in 0..=48 {
                     let q = dock.lerp(v.pos(), k as f32 / 48.);
                     if v.deck().holds(q) {

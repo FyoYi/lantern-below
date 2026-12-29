@@ -148,16 +148,10 @@ fn liner(b: &Boat, t: f32) {
         draw_triangle(a, z, r, paint(c));
         draw_triangle(r, z, s, paint(c));
     };
-    // Gangway grows out of the fixed pier to the nearest point on the deck.
-    let pct = b.ramp();
-    if pct > 0. {
-        let start = b.pier();
-        let dir = (p - start).normalize();
-        let mut reach = 0.;
-        while reach < start.distance(p) && !d.holds(start + dir * reach) {
-            reach += 2.;
-        }
-        let end = start + dir * (reach + 7.) * pct;
+    // Extend from the opening amidships only while stationary.
+    if let Some(end) = b.ramp_tip() {
+        let start = b.gate();
+        let dir = (b.pier() - start).normalize();
         for (w, c) in [(66., 0x142d3d), (62., 0xe7c28a), (56., 0x945b3b)] {
             line(start, end, w, c);
         }
@@ -196,6 +190,23 @@ fn liner(b: &Boat, t: f32) {
             );
         }
     }
+    let threshold = || {
+        if b.ramp() > 0. {
+            let out = (b.gate() - p).normalize();
+            let span = out.perp();
+            let color = if b.ramp() == 1. {0x81e8ac} else {0xffb144};
+            for i in 0..5 {
+                let a=p + out*(61.+i as f32*6.);
+                line(a-span*31.,a+span*31.,6.,0x503928);
+                line(a-span*29.,a+span*29.,5.,0xc18a52);
+            }
+            for s in [-1.,1.] {
+                let a=p+out*68.+span*s*31.;
+                line(a-out*9.,a+out*14.,3.,0x213742);
+                draw_rectangle(a.x-2.,a.y-7.,5.,5.,paint(color));
+            }
+        }
+    };
     if d.cargo {
         panel(-101., -50., 198., 100., 0x49626a);
         for j in -5..=5 {
@@ -229,6 +240,7 @@ fn liner(b: &Boat, t: f32) {
                 panel(-94. + j as f32 * 11., sign * 48. - 2., 6., 4., 0xe9ae3b);
             }
         }
+        threshold();
         for (i, a) in d.covers().iter().enumerate() {
             let (x, y, w, h) = (a.x / 1.22, a.y / 1.4, a.w / 1.22, a.h / 1.4);
             let (side, top) = [
@@ -252,6 +264,7 @@ fn liner(b: &Boat, t: f32) {
         }
         return;
     }
+    threshold();
     for sign in [-1., 1.] {
         for x in [-85., -39., 21., 64.] {
             panel(x, sign * 50. - 2., 19., 4., 0x273e48);
@@ -342,7 +355,7 @@ pub fn rail(b: &Boat) {
             for j in 0..n {
                 let p = a.lerp(z, j as f32 / n as f32);
                 let q = a.lerp(z, (j + 1) as f32 / n as f32);
-                if d.walkway((p + q) * 0.5) {
+                if b.ramp() > 0. && ((p+q)*0.5).distance(b.gate()) < 34. {
                     continue;
                 }
                 draw_rectangle(p.x - 1., p.y - 6., 2., 7., paint(0x153c4b));
@@ -427,6 +440,21 @@ pub fn chart_overlay(b: &Battle, origin: Vec2, unit: f32, large: bool) {
     let screen = |v: Vec2| origin + v * (unit / 32.);
     if large {
         for (leg, (_, _, path)) in chart().routes.iter().enumerate() {
+            // One direction marker per leg. Use triangles even on fonts without arrows.
+            if let Some(w) = path.windows(2).max_by_key(|w| at(w[0]).distance_squared(at(w[1])) as i32) {
+                let a = screen(at(w[0]));
+                let z = screen(at(w[1]));
+                let dir = (z - a).normalize();
+                if z.distance(a)>14. {
+                    for sign in [1., -1.] {
+                        if leg < 8 && sign < 0. { continue; }
+                        let axis = dir*sign;
+                        let mid = (a+z)*0.5 + axis*3.;
+                        draw_triangle(mid+axis*2.,mid-axis*2.+axis.perp()*2.,mid-axis*2.-axis.perp()*2.,
+                            paint(if leg < 8 {0x76eff7} else {0xffbd50}));
+                    }
+                }
+            }
             for pair in path.windows(2) {
                 let p = screen(at(pair[0]));
                 let q = screen(at(pair[1]));
@@ -525,8 +553,10 @@ pub fn prompt(game: &Game, lang: Language, key: &str) {
     let text = if let Some(i) = v.line {
         let action = if v.wait <= 0. {
             lang.text("At sea", "航行中")
-        } else if v.ramp() < 0.98 {
+        } else if v.ramp() < 1. {
             lang.text("Ramp moving", "跳板收放中")
+        } else if v.wait < 2.5 {
+            lang.text("Gangway closing soon", "即将收板，请离开跳板")
         } else if v.deck().holds(pos) {
             lang.text("Walk ashore", "沿跳板步行离船")
         } else {

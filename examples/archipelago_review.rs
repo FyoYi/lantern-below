@@ -44,9 +44,11 @@ async fn main() {
         unreachable!()
     };
     s.seed = 137;
+    let cargo = out.contains("movie-cargo");
+    let ship = if cargo { 4 } else { 0 };
     let crew = if !movie || ruin == Ruin::Frost {
         1
-    } else if out.contains("ferry") {
+    } else if out.contains("ferry") || cargo {
         6
     } else {
         2
@@ -61,7 +63,7 @@ async fn main() {
         let mut frames =
             std::io::BufWriter::new(std::fs::File::create(format!("{out}/frames.rgba")).unwrap());
         let ice = ruin == Ruin::Frost;
-        let ferry = out.contains("ferry");
+        let ferry = out.contains("ferry") || cargo;
         let swim = out.contains("splash");
         let b = g.battle.as_mut().unwrap();
         b.set_human_spawn_choice(SpawnChoice::Point(0));
@@ -81,6 +83,8 @@ async fn main() {
             } else {
                 ivec2(183, 186)
             }
+        } else if cargo {
+            ivec2(173,71)
         } else if ferry {
             ivec2(93, 90)
         } else {
@@ -94,14 +98,14 @@ async fn main() {
             g.player.equip_fresh(weapon::WeaponKind::Carbine);
             let b = g.battle.as_mut().unwrap();
             b.sync_human_loadout(g.player.loadout);
-            let deck = b.survival.as_ref().unwrap().boats[0].deck();
-            for (j, (x, y)) in [
+            let deck = b.survival.as_ref().unwrap().boats[ship].deck();
+            for (j, (x, y)) in (if cargo { [(-98.,-5.), (-58.,-52.), (7.,48.),(99., 14.),(-90.,51.)] } else { [
                 (-92., -14.),
                 (-48., -35.),
                 (6., -34.),
                 (86., 10.),
                 (-78., -5.),
-            ]
+            ] })
             .into_iter()
             .enumerate()
             {
@@ -113,7 +117,7 @@ async fn main() {
         for tick in 0..if swim {
             410
         } else if ferry {
-            1500
+            if cargo { 1920 } else { 1500 }
         } else if ice {
             300
         } else {
@@ -135,7 +139,7 @@ async fn main() {
                     _ => Vec2::ZERO,
                 }
             } else if ferry {
-                let v = &b.survival.as_ref().unwrap().boats[0];
+                let v = &b.survival.as_ref().unwrap().boats[ship];
                 let d = v.deck();
                 let target = if swim {
                     if tick < 108 {
@@ -146,6 +150,19 @@ async fn main() {
                         d.world(vec2(240., 51.))
                     } else {
                         d.world(vec2(60., 51.))
+                    }
+                } else if cargo {
+                    match tick {
+                        0..=32 => center(start),
+                        33..=270 => d.world(vec2(0., -54.)),
+                        271..=580 => d.world(vec2(-42., -53.)),
+                        581..=720 => d.world(vec2(-42., -3.)),
+                        721..=880 => d.world(vec2(-17., 20.)),
+                        881..=995 => d.world(vec2(-37., -1.)),
+                        996..=1140 => d.world(vec2(-45., -52.)),
+                        1141..=1660 => d.world(vec2(0., -54.)),
+                        1661..=1830 => v.pier(),
+                        _ => center(ivec2(170,133)),
                     }
                 } else {
                     match tick {
@@ -184,14 +201,14 @@ async fn main() {
             };
             if ferry {
                 let b = g.battle.as_mut().unwrap();
-                let deck = b.survival.as_ref().unwrap().boats[0].deck();
-                for (i, (x, y)) in [
+                let deck = b.survival.as_ref().unwrap().boats[ship].deck();
+                for (i, (x, y)) in (if cargo { [(-98.,-5.), (-58.,-52.), (7.,48.),(99., 14.),(-90.,51.)] } else { [
                     (-87., -20.),
                     (-47., -34.),
                     (5., -32.),
                     (87., 12.),
                     (-43., 5.),
-                ]
+                ] })
                 .into_iter()
                 .enumerate()
                 {
@@ -230,8 +247,8 @@ async fn main() {
             if swim && tick == 409 {
                 assert!(!g.battle.as_ref().unwrap().aboard(g.player.pos) && g.player.diving);
             }
-            if ferry && !swim && tick>=1230 {let b=g.battle.as_ref().unwrap();assert!(b.aboard(g.player.pos)||!b.board.water(g.player.pos),"stepped off ramp at {tick}");}
-            if ferry && tick == 1499 {
+            if ferry && !swim && tick>=if cargo {1650} else {1230} {let b=g.battle.as_ref().unwrap();assert!(b.aboard(g.player.pos)||!b.board.water(g.player.pos),"stepped off ramp at {tick}");}
+            if ferry && tick == if cargo {1919} else {1499} {
                 let b = g.battle.as_ref().unwrap();
                 assert!(
                     !b.aboard(g.player.pos) && !b.board.water(g.player.pos),
@@ -240,7 +257,7 @@ async fn main() {
                 );
                 assert!(b.fighters[3].as_ref().unwrap().hp < editor::combat::max_hp());
             }
-            if tick % 4 != 0 {
+            if out.contains("check-only") || tick % 4 != 0 {
                 continue;
             }
             let pos = g.player.pos;
@@ -372,7 +389,17 @@ async fn main() {
     }
     let towns: Vec<_> = (1..=10).map(|n| format!("town-{n:02}")).collect();
     shots.extend(towns.iter().map(String::as_str));
+    let stations: Vec<_> = (0..16).step_by(2).chain((1..16).step_by(2))
+        .map(|n|format!("berth-{:02}",n+1)).collect();
+    if out.contains("berths") {
+        shots=stations.iter().map(String::as_str).collect();
+        let b=g.battle.as_mut().unwrap();
+        b.set_human_spawn_choice(SpawnChoice::Point(0));
+        b.request_human_respawn();
+        g.update(1./60.,Default::default());
+    }
     for name in shots {
+        let station=name.strip_prefix("berth-").and_then(|s| s.parse::<usize>().ok()).map(|n|n-1);
         set_camera(&camera);
         clear_background(color_u8!(14, 23, 31, 255));
         if name.starts_with("room") {
@@ -459,6 +486,7 @@ async fn main() {
                 "near" => 1.6,
                 "footprint" => 0.46,
                 "wide" => 0.5,
+                _ if station.is_some() => 0.48,
                 _ if town.is_some() => 0.46,
                 "ferry" => 0.51,
                 "headland" => 0.32,
@@ -476,7 +504,19 @@ async fn main() {
                 g.update(1. / 60., Default::default());
             }
             let b = g.battle.as_mut().unwrap();
-            let pos = if matches!(name, "liner" | "cargo") {
+            let pos = if let Some(n)=station {
+                let id=if n<8 {n/2} else {4+(n-8)/2};
+                let mut shot=None;
+                for _ in 0..=14401 {
+                    let v=&b.survival.as_ref().unwrap().boats[id];
+                    if v.ramp()==1. && if n<8 {v.leg as usize == n} else {usize::from(v.back)==n%2} {
+                        shot=Some(v.gate());
+                        break;
+                    }
+                    b.step_fleet(1./60.);
+                }
+                shot.expect("missed berth")
+            } else if matches!(name, "liner" | "cargo") {
                 b.step_fleet(0.);
                 b.survival.as_ref().unwrap().boats[if name == "liner" { 0 } else { 5 }]
                     .deck()
@@ -493,7 +533,7 @@ async fn main() {
                 center(at)
             };
             assert!(!b.board.blocked(pos, 5.), "blocked review pose {at:?}");
-            if matches!(name,"liner"|"cargo"){assert!(b.aboard(pos));}
+            if station.is_some() || matches!(name,"liner"|"cargo"){assert!(b.aboard(pos));}
             g.player.pos = pos;
             b.fighters[0].as_mut().unwrap().pos = pos;
             b.time = 96.;

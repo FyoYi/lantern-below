@@ -282,8 +282,15 @@ impl Battle {
                 break;
             }
         }
+        let boats = if islands && self.board.cell_kind(ivec2(0,0))==crate::editor::board::CellKind::StoneHigh {
+            fleet::fresh()
+        } else {
+            vec![]
+        };
+        // Pre-round and first-snapshot queries already use the ship poses.
+        fleet::sync_decks(&mut self.board, &boats);
         self.survival = Some(Round {
-            boats:if islands && self.board.cell_kind(ivec2(0,0))==crate::editor::board::CellKind::StoneHigh {fleet::fresh()}else{vec![]}, helm:Vec2::ZERO,
+            boats, helm:Vec2::ZERO,
             air: Default::default(),
             pending: vec![],
             launched: 0,
@@ -564,7 +571,17 @@ mod tests {
                     if !b.wall(p) {
                         assert_ne!(dist[index(p)], u16::MAX, "{r:?} {p:?}");
                     }
-                    if s == Delta && matches!(s.art(x, y), b'r' | b'P') {
+                    if matches!(s.art(x,y),b'r'|b'P'|b'p'|b'x'|b'K') {
+                        assert!(!b.blocked(center(p),RADIUS) && !b.water(center(p)) && !b.ice(p),"{r:?} road {p:?}");
+                        for d in [IVec2::X,IVec2::Y] {
+                            if matches!(s.art(x+d.x,y+d.y),b'r'|b'P'|b'p'|b'x'|b'K') {
+                                let mut q=center(p);
+                                for _ in 0..16 { q=b.move_body(q,d.as_vec2()*2.); }
+                                assert_eq!(q,center(p+d),"{r:?} road {p:?} heading {d:?}");
+                            }
+                        }
+                    }
+                    if matches!(s.art(x, y), b'r' | b'P') {
                         roads += 1;
                         assert!(
                             s.map()
@@ -573,15 +590,6 @@ mod tests {
                                 .all(|&(u, v, w, h)| !(u - 2..u + w + 2).contains(&x)
                                     || !(v - 2..v + h + 2).contains(&y))
                         );
-                        for d in [IVec2::X, IVec2::Y] {
-                            if matches!(s.art(x + d.x, y + d.y), b'r' | b'P') {
-                                let mut q = center(p);
-                                for _ in 0..16 {
-                                    q = b.move_body(q, d.as_vec2() * 2.);
-                                }
-                                assert_eq!(q, center(p + d));
-                            }
-                        }
                     }
                 }
             }
@@ -591,7 +599,10 @@ mod tests {
             let mut worst = 0f32;
             let mut worst_first = 0f32;
             let open = delta::with_open_doors(board);
-            for seed in 0..32 {
+            // A soak adds seeds; it cannot shorten the standard matrix.
+            let extra = std::env::var("LANDSCAPE_EXTRA_SEEDS").map_or(0, |v|v.parse::<u64>().unwrap());
+            let rounds = 32 + extra;
+            for seed in 0..rounds {
                 let Map::Skirmish(mut setup) = solo_on(r) else {
                     unreachable!()
                 };
@@ -687,7 +698,7 @@ mod tests {
                 }
             }
             println!(
-                "{r:?} first decode {load:?}, 32 rounds {:?}, {crates} crates, {roads} main tiles, doors {} windows {} open run {max:.2}s, route first {worst_first:.2}s, focus {worst:.2}s",
+                "{r:?} first decode {load:?}, {rounds} rounds {:?}, {crates} crates, {roads} main tiles, doors {} windows {} open run {max:.2}s, route first {worst_first:.2}s, focus {worst:.2}s",
                 start.elapsed(),
                 b.house_doors().len(),
                 b.house_panes().len()
@@ -721,6 +732,42 @@ mod tests {
             assert!(f.diving);
         }
     }
+    #[test]
+    fn landscapes_gangway_retraction() {
+        // Four independent outcomes when a ship leaves. A player remaining
+        // on the fixed wharf stays dry, one swims, one wades, one aboard sails.
+        for server in [false,true] {
+            for distance in [62.,96.,128.,192.] {
+                let mut g=Box::new(Game::for_map(solo_on(Ruin::Archipelago)));
+                let b=g.battle.as_mut().unwrap();
+                if server { b.enable_server_authoritative(); }
+                b.deploy_survival(21.);
+                for v in b.survival.as_ref().unwrap().boats.iter().filter(|v|v.line.is_some()) {
+                    assert!(b.aboard(v.gate()) && b.aboard(v.pier()));
+                }
+                let v=&mut b.survival.as_mut().unwrap().boats[0];
+                v.wait=0.8;
+                let start=v.pos()+(v.pier()-v.pos()).normalize()*distance;
+                g.player.pos=start;
+                b.fighters[0].as_mut().unwrap().pos=start;
+                for _ in 0..155 {
+                    if server {
+                        g.battle.as_mut().unwrap().set_slot_input(0,BotInput{dive:true,..Default::default()});
+                    }
+                    step(&mut g,Controls{dive:true,..Default::default()});
+                }
+                let b=g.battle.as_ref().unwrap();
+                let f=b.fighters[0].as_ref().unwrap();
+                assert_eq!(b.aboard(f.pos),distance<80.);
+                assert_eq!(b.board.water(f.pos) && !b.aboard(f.pos), matches!(distance,96.|128.));
+                if distance==128. {assert!(!b.board.deep(f.pos));}
+                if distance==96. {assert!(b.board.deep(f.pos));}
+                assert_eq!(f.diving,distance==96.,"server={server} distance={distance} {:?}",f.pos);
+                if distance>=80. { assert!(f.pos.distance(start)<0.1); }
+            }
+        }
+    }
+
     #[test]
     fn landscapes_walk_off_refuse_reboard_and_loot(){
         let mut g=Box::new(Game::for_map(solo_on(Ruin::Archipelago)));

@@ -12,6 +12,8 @@ pub fn swatch(board: &Board, x: i32, y: i32) -> Color {
         b'q'=>0x94ae4c,b'j'=>0x468990,b'h'=>0xb99356,b'e'=>0x94b2bc,b'z'=>0xe4f1ef,b'M'=>0x8f5537,b'X'=>0xf3f5ff,b'Y'|b'N'=>0xd83727,b'T'=>0xa26432,
         b'I'=>0x64b1cd, b'a'=>0x988368, b'S' => 0xc3d9dd,
         b'P' => 0x8ea5ac,
+        b'x' => 0xa2b5b7,
+        b'K' => 0xd0b588,
         b'W' => 0x146388,
         b'~' => 0x75d5ce,
         b'=' => 0xffcc72,
@@ -151,6 +153,35 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
             }
         }
         b'a' => {r(0.,0.,32.,32.,0x98785a);for i in 0..4{r(0.,i as f32*8.,32.,1.,0x554637);}}
+        b'K' => {
+            // Timber deck on the surveyed quay. Paint its seaward edge, not the gateway.
+            r(0.,0.,32.,32.,0x594c3d);
+            for i in 0..4 {
+                let v=i as f32*8.;
+                r(0.,v,31.,7.,if rand(2)==0. {0xaf8b61} else {0xb89974});
+                r(0.,v,31.,1.,0xd4bd8f);
+                r(3.,v+3.,2.,2.,0x63533b);
+                r(27.,v+3.,2.,2.,0x63533b);
+            }
+            for (dx,dy) in [(0,-1),(0,1),(-1,0),(1,0)] {
+                if matches!(board.material(p.x+dx,p.y+dy),b'W'|b'~') {
+                    for i in 0..4 {
+                        let t=i as f32*8.;
+                        let (u,v)=if dx==0 {(t,if dy<0 {0.} else {28.})}
+                            else {(if dx<0 {0.} else {28.},t)};
+                        r(u,v,4.,4.,0xffcf57);
+                    }
+                }
+            }
+        }
+        b'x' => {
+            r(0.,0.,32.,32.,0xa1b5bc);
+            for i in 0..4 {
+                let (u,v)=(rand(22),i as f32*8.);
+                r(u,v,8.,3.,0x879fa9);
+                r(u+1.,v+3.,7.,1.,0xc4d7dc);
+            }
+        }
         b'S' | b'P' => {
             let path = a == b'P';
             r(0., 0., 32., 32., if path { 0x8da2ae } else { 0xb7cfd5 });
@@ -565,6 +596,35 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
                     let u = rand(26);
                     let v = rand(26);
                     r(u, v, 2., 1., 0x5c4f49);
+                }
+            }
+        }
+    }
+    // Chamfer both sides of each turn on passable ground only. The
+    // outline never crosses a wall, a threshold, a field or the shoreline.
+    if !scorched && matches!(a,b'r'|b'p'|b'P'|b'x'|b'g'|b'u'|b'S'|b'.') {
+        let track = |k| matches!(k,b'r'|b'p'|b'P'|b'x');
+        let open = |k| matches!(k,b'g'|b'u'|b'S'|b'.');
+        let color = |k| match k {
+            b'x'=>0xa1b5bc,b'P'=>0x8da2ae,b'r'=>0x8a734f,b'p'=>0x796445,
+            b'S'=>0xb7cfd5,b'g'=>0x506d39,b'u'=>0x294a38,_=>0x3b5b3a,
+        };
+        let at = |dx,dy| {
+            let t=p+ivec2(dx,dy);
+            if board.in_bounds(t) {board.material(t.x,t.y)} else {b'#'}
+        };
+        for dx in [-1,1] {
+            for dy in [-1,1] {
+                let h=at(dx,0);
+                let v=at(0,dy);
+                if (track(a)&&open(h)&&open(v)) || (open(a)&&track(h)&&track(v)) {
+                    let c=color(h);
+                    for j in 0..5 {
+                        let w=10.-2.*j as f32;
+                        let u=if dx<0 {0.} else {32.-w};
+                        let v=if dy<0 {j as f32*2.} else {30.-j as f32*2.};
+                        r(u,v,w,2.,c);
+                    }
                 }
             }
         }

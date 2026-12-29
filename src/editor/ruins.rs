@@ -541,6 +541,11 @@ mod tests {
     }
 
     #[test]
+    fn landscapes_udp_cargo() {
+        exercise_rooms_on(true,false,true,Some(ivec2(173,71)));
+    }
+
+    #[test]
     fn landscapes_udp_riders(){
         for p in [ivec2(93,90),ivec2(79,71),ivec2(181,184)]{
             exercise_rooms_on(true,false,true,Some(p));
@@ -616,7 +621,7 @@ mod tests {
             cs[1].join_room(code.clone(), "B".into(), 1);
             until(&mut cs, |c| c[1].lobby.is_some());
             if islands {
-                let players=if berth.is_some_and(|p|p.x==93){6}else{2};
+                let players=if berth.is_some_and(|p|matches!(p.x,93|173)){6}else{2};
                 for i in 2..players{
                     cs.push(NetClient::connect(&addr).unwrap());
                     cs[i].join_room(code.clone(),format!("crew{i}"),1);
@@ -678,7 +683,64 @@ mod tests {
                         cs[0].send_input(NetInput::default());
                         until(&mut cs,|c|c[0].latest_snapshot.as_ref().unwrap().local_motion.ice[0]<5.);
                     }else{
-                        if p.x==93 {
+                        if p.x==173 {
+                            // C1 leaves eastbound, turns through 180 degrees,
+                            // then berths port-side again. Walk in from the quay.
+                            until(&mut cs, |peers| {
+                                let mut ready=true;
+                                for (i,c) in peers[..players].iter_mut().enumerate() {
+                                    let s=c.latest_snapshot.as_ref().unwrap();
+                                    let Some(f)=s.fighters.iter().find(|f|f.slot as usize==i) else{return false};
+                                    let d=s.boats[4].deck();
+                                    let pos=vec2(f.x,f.y);
+                                    let x=if d.local(pos).y < -65. {0.} else {(i as f32-2.5)*17.};
+                                    let delta=d.world(vec2(x,-56.))-pos;
+                                    let dir=if delta.length()>6. {
+                                        ready=false;
+                                        delta.normalize()*100.
+                                    } else {Vec2::ZERO};
+                                    c.send_input(NetInput{move_x:dir.x as i8,move_y:dir.y as i8,..Default::default()});
+                                }
+                                ready
+                            });
+                            for cutoff in [10.,5.,0.] {
+                                until(&mut cs,|c| c.iter().all(|peer|
+                                    peer.latest_snapshot.as_ref().unwrap().boats[4].wait<=cutoff));
+                            }
+                            for y in [87.,104.,119.,124.] {
+                                until(&mut cs, |c| c.iter().all(|peer| {
+                                    let s=peer.latest_snapshot.as_ref().unwrap();
+                                    let v=&s.boats[4];
+                                    let d=v.deck();
+                                    v.pos().y >= y*32. && v.seats==[None;2] &&
+                                    (0..players as u8).all(|id| s.fighters.iter().any(|f| {
+                                        let pos=vec2(f.x,f.y);
+                                        let goal=vec2((id as f32-2.5)*17.,-56.);
+                                        f.slot==id && !f.diving && d.holds(pos) && d.local(pos).distance(goal)<10.
+                                    }))
+                                }));
+                            }
+                            until(&mut cs, |c|c.iter().all(|peer|{
+                                let v=&peer.latest_snapshot.as_ref().unwrap().boats[4];
+                                v.back && v.speed==0. && v.ramp()==1. && v.deck().axis().x < -0.9999
+                            }));
+                            for end in [vec2(0.,-56.),vec2(0.,-232.)] {
+                                until(&mut cs, |peers| {
+                                    let c=&mut peers[0];
+                                    let s=c.latest_snapshot.as_ref().unwrap();
+                                    let d=s.boats[4].deck();
+                                    let f=s.fighters.iter().find(|f|f.slot==0).unwrap();
+                                    let pos=vec2(f.x,f.y);
+                                    let delta=d.world(end)-pos;
+                                    let done=delta.length()<5.;
+                                    let dir=if done {Vec2::ZERO} else {delta.normalize()*100.};
+                                    if done && end.y < -200. {assert!(!d.holds(pos)&&!d.walkway(pos));}
+                                    c.send_input(NetInput{move_x:dir.x as i8,move_y:dir.y as i8,..Default::default()});
+                                    done
+                                });
+                            }
+                            println!("UDP C1 six unseated riders rounded cape, walked to North Gate");
+                        }else if p.x==93 {
                             until(&mut cs,|peers|{
                                 let mut both=true;
                                 for (i,c) in peers[..players].iter_mut().enumerate(){
@@ -712,7 +774,7 @@ mod tests {
                             }
                             until(&mut cs,|c|c.iter().all(|peer|{
                                 let v=&peer.latest_snapshot.as_ref().unwrap().boats[0];
-                                v.leg==1 && v.ramp()>=0.98
+                                v.leg==1 && v.ramp()==1.
                             }));
                             let mut stage=0;
                             until(&mut cs,|c|{
