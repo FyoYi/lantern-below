@@ -169,7 +169,7 @@ fn terrain(a: u8) -> super::board::CellKind {
     match a {
         b'#' | b'D' => Boundary,
         b'W' => Floor,
-        b'A' | b'Q' => StoneHigh,
+        b'A' | b'Q' | b'Z' => StoneHigh,
         b'B' => WoodHigh,
         b'V' | b'C' | b'F' | b'E' | b'L' => WoodLow,
         b'd' | b't' | b'k' | b'H' | b'J' => StoneHigh,
@@ -191,7 +191,7 @@ fn grid(source:&str) -> (Board,Vec<u8>) {
     (board,art)
 }
 fn build() -> Valley {
-    let (board,art)=grid(include_str!("valley384.txt"));
+    let (board,art)=grid(include_str!("valley_v2.txt"));
     Valley {
         board,
         art,
@@ -515,6 +515,7 @@ fn valley_coast_and_density(){
 pub enum Survey {
     Delta,
     Archipelago,
+    Frost,
 }
 
 #[derive(serde::Deserialize)]
@@ -533,14 +534,22 @@ fn atlas() -> &'static Atlas<'static> {
         .unwrap()
     })
 }
+fn frost() -> &'static Atlas<'static> {
+    static META: std::sync::OnceLock<Atlas<'static>> = std::sync::OnceLock::new();
+    META.get_or_init(||serde_json::from_str(include_str!("frost.json")).unwrap())
+}
 impl Survey {
     pub fn map(self) -> &'static Valley {
         if self == Self::Delta {
             return map();
         }
+        if self==Self::Frost {
+            static SNOW:std::sync::OnceLock<Valley>=std::sync::OnceLock::new();
+            return SNOW.get_or_init(||{let (board,art)=grid(include_str!("frost384.txt"));Valley{board,art,homes:frost().homes.clone()}})
+        }
         static ISLANDS: std::sync::OnceLock<Valley> = std::sync::OnceLock::new();
         ISLANDS.get_or_init(|| {
-            let (board, art) = grid(include_str!("archipelago384.txt"));
+            let (board, art) = grid(include_str!("islands_v2.txt"));
             Valley {
                 board,
                 art,
@@ -552,13 +561,14 @@ impl Survey {
         match self {
             Self::Delta => TOWNS,
             Self::Archipelago => atlas().towns,
+            Self::Frost => frost().towns,
         }
     }
     pub fn points(self, n: usize) -> Vec<IVec2> {
         if self == Self::Delta {
             return points(n);
         }
-        atlas()
+        (if self==Self::Frost { frost() } else { atlas() })
             .spawns
             .iter()
             .take(n.clamp(2, 32))
@@ -571,7 +581,8 @@ impl Survey {
     fn island_sites(self, key: u8) -> &'static [IVec2] {
         static WINDOWS: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
         static DOORS: std::sync::OnceLock<Vec<IVec2>> = std::sync::OnceLock::new();
-        let cache = if key == b'd' { &DOORS } else { &WINDOWS };
+        static SNOW:[std::sync::OnceLock<Vec<IVec2>>;2]=[const {std::sync::OnceLock::new()};2];
+        let cache = if self==Self::Frost { &SNOW[(key==b'd') as usize] }else if key == b'd' { &DOORS } else { &WINDOWS };
         cache.get_or_init(|| {
             self.map()
                 .art
@@ -586,7 +597,7 @@ impl Survey {
 impl Board {
     pub fn survey(&self) -> Option<Survey> {
         (self.side() == N).then(|| {
-            if self.cell_kind(ivec2(4, 3)) == Boundary {
+            if self.cell_kind(ivec2(1,0))==StoneHigh { Survey::Frost } else if self.cell_kind(ivec2(4, 3)) == Boundary {
                 Survey::Archipelago
             } else {
                 Survey::Delta
@@ -595,6 +606,11 @@ impl Board {
     }
     pub fn material(&self, x: i32, y: i32) -> u8 {
         match self.survey() {
+            Some(s) if self.cell_kind(ivec2(0,0))==Boundary => {
+                static OLD:[std::sync::OnceLock<Vec<u8>>;2]=[const {std::sync::OnceLock::new()};2];
+                let island=s==Survey::Archipelago;
+                OLD[island as usize].get_or_init(||(if island{include_str!("archipelago384.txt")}else{include_str!("valley384.txt")}).lines().flat_map(str::bytes).collect())[y as usize*N+x as usize]
+            }
             Some(s) => s.art(x, y),
             None => material(self.side(), x, y),
         }
@@ -606,17 +622,18 @@ impl Board {
     }
     pub fn house_doors(&self) -> &'static [IVec2] {
         match self.survey() {
-            Some(s @ Survey::Archipelago) => s.island_sites(b'd'),
+            Some(s @ (Survey::Archipelago|Survey::Frost)) => s.island_sites(b'd'),
             _ => house_doors(self.side()),
         }
     }
     pub fn house_panes(&self) -> &'static [IVec2] {
         match self.survey() {
-            Some(s @ Survey::Archipelago) => s.island_sites(b'G'),
+            Some(s @ (Survey::Archipelago|Survey::Frost)) => s.island_sites(b'G'),
             _ => house_panes(self.side()),
         }
     }
+    pub fn ice(&self,t:IVec2)->bool { self.survey()==Some(Survey::Frost) && self.in_bounds(t) && self.material(t.x,t.y)==b'I' }
     pub fn snow(&self, t: IVec2) -> bool {
-        self.survey() == Some(Survey::Delta) && t.y < 74
+        self.survey()==Some(Survey::Frost) || self.survey() == Some(Survey::Delta) && t.y < 74
     }
 }

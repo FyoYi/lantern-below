@@ -9,15 +9,17 @@ pub enum Ruin {
     Moon,
     Delta,
     Archipelago,
+    Frost,
 }
 impl Ruin {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Kiln,
         Self::Court,
         Self::Bridge,
         Self::Moon,
         Self::Delta,
         Self::Archipelago,
+        Self::Frost,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -25,6 +27,7 @@ impl Ruin {
             Self::Court => "三灯庭",
             Self::Bridge => "断星桥",
             Self::Moon => "蚀月坞",
+            Self::Frost => "霜镜雪原",
             Self::Archipelago => "苍溟群岛",
             Self::Delta => "雾汀河谷",
         }
@@ -35,6 +38,7 @@ impl Ruin {
             Self::Court => "4-12人 · 三线夺点",
             Self::Bridge => "6-16人 · 长短交锋",
             Self::Moon => "推荐4v4 · 双区转线",
+            Self::Frost => "8–32人 · 冰湖穿越",
             Self::Archipelago => "8–32人 · 群岛水战",
             Self::Delta => "8–32人 · 河谷远征",
         }
@@ -47,6 +51,7 @@ impl Ruin {
             Some(Self::Bridge) => Some(Self::Moon),
             Some(Self::Moon) => Some(Self::Delta),
             Some(Self::Delta) => Some(Self::Archipelago),
+            Some(Self::Archipelago)=>Some(Self::Frost),
             _ => None,
         }
     }
@@ -56,13 +61,14 @@ impl Ruin {
             Self::Court => 26,
             Self::Bridge => 28,
             Self::Moon => 24,
-            Self::Archipelago | Self::Delta => 192,
+            Self::Frost | Self::Archipelago | Self::Delta => 192,
         }
     }
     pub fn identify(b: &Board) -> Option<Self> {
         if let Some(survey) = b.survey() {
             let ruin = match survey {
                 super::delta::Survey::Delta => Self::Delta,
+                super::delta::Survey::Frost => Self::Frost,
                 super::delta::Survey::Archipelago => Self::Archipelago,
             };
             return (b == &survey.map().board).then_some(ruin);
@@ -74,6 +80,7 @@ impl Ruin {
 
     pub fn points(self, n: usize) -> Vec<IVec2> {
         let m = self.mid();
+        if self==Self::Frost{return super::delta::Survey::Frost.points(n)}
         if self == Self::Archipelago {return super::delta::Survey::Archipelago.points(n)}
         if self == Self::Delta {
             return super::delta::points(n);
@@ -177,7 +184,7 @@ impl Ruin {
     }
     pub(super) fn inward(self, p: IVec2) -> IVec2 {
         let m = self.mid();
-        if self == Self::Archipelago || self == Self::Delta || self == Self::Moon || p.x == 2 || p.x == 2 * m - 2 {
+        if self==Self::Frost || self == Self::Archipelago || self == Self::Delta || self == Self::Moon || p.x == 2 || p.x == 2 * m - 2 {
             ivec2((m - p.x).signum(), 0)
         } else {
             ivec2(0, (m - p.y).signum())
@@ -186,6 +193,7 @@ impl Ruin {
     pub fn board(self) -> Board {
         if self == Self::Delta {
             return super::delta::map().board;
+        } else if self==Self::Frost {return super::delta::Survey::Frost.map().board;
         } else if self==Self::Archipelago {return super::delta::Survey::Archipelago.map().board;
         }
         if self == Self::Moon {
@@ -240,7 +248,7 @@ impl Ruin {
         let corner = if self == Self::Kiln { 8 } else { 9 };
         block(m - corner, m - corner, 1, 1, StoneHigh);
         match self {
-            Self::Moon | Self::Delta | Self::Archipelago => unreachable!(),
+            Self::Moon | Self::Delta | Self::Archipelago | Self::Frost => unreachable!(),
             Self::Kiln => {
                 for (x, y) in [(2, 2), (8, 2), (2, 8), (8, 8)] {
                     block(x, y, 3, 1, StoneHigh);
