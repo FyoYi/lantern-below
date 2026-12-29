@@ -9640,7 +9640,13 @@ mod tests {
             assert_eq!(NetSlotEntry::from_engine(entry).to_engine(), entry);
             let drop = NetDrop::from_item(1, 0., 0., 0., 30., DropItem::Slot(entry));
             assert!(matches!(drop.to_item(),DropItem::Slot(e) if e==entry));
-            assert_eq!(skirmish_weapons().contains(&w), w != WeaponKind::Frost);
+            // The ten-weapon expansion reserved Groza and Mk14 alongside Frost.
+            // Assert the independent allow-list, then exercise every weapon on
+            // the wire and in hand, including all supply-only weapons.
+            let special = matches!(w, WeaponKind::Frost | WeaponKind::Groza | WeaponKind::Mk14);
+            assert_eq!(AIRDROP_WEAPONS.contains(&w), special, "{w:?}");
+            assert_eq!(skirmish_weapons().iter().filter(|&&item| item == w).count(),
+                usize::from(!special), "{w:?}");
             let f = battle.fighters[0].as_mut().unwrap();
             f.loadout = Loadout::single_weapon(w);
             let idx = f.loadout.active;

@@ -24,3 +24,9 @@
 
 * `base` 与 `forward` 各 162 张原帧，含裸枪、已装、背包、开火、换弹、左向、拆件。两份 trace.csv 逐字节一致，记录相同步的弹量、配件与进度。最早 before 组沿用默认备弹，只能给三款枪换弹，不作同口径对照。
 * `reload-pairs.png` 同机位裁切对照，每枪上旧下新。`film/arsenal.mp4` 为 AKM、Groza、S686、野牛四段独立连续录制顺接，每段 6 秒、15 帧/秒、无声，Groza 向左。另存 `film/proof.png` 为视频抽帧核查。`udpbaseline`、`matrix`、`expanded`、`drill` 是三轮诊断和枪械专项日志。
+
+## 独服枪械切换目录的旧失败
+
+追加运行 `server_authoritative_weapon_catalog_switch_and_ammo` 时，旧断言认为普通枪池只排除 Frost。这与十枪版已经冻结的 `new_weapons_10_catalog_whitelists_airdrop_and_racks` 冲突。用 git archive 隔离的 ce54ddb6 同一测试二进制选这两项，1/2，退出 101，见 `coast/weapons-ce54`，当前版本修复前同样失败。现在用显式三把名单 Frost、Groza、Mk14，逐把断言是否在空投白名单，并对普通池断言恰有一份或零份。20 把都继续进行线上编号、挂件、切枪、余弹和备弹检查，没有改变普通池、空投或任何枪械参数。
+
+`coast/offerfix38` 同批 10/10 通过，1.81 秒。另跑 `sight_ game::tests::a_pillar shotgun_pellets_spread weapon_art:: attachment game::tests::carbine_reload game::tests::reload_training` 27/27，70.09 秒。单独运行 `play_trace::udp::ballistic_udp loot_cache_loopback grass_loopback` 3/3，68.56 秒，均退出 0。UDP 弹道覆盖本机回环、延迟、丢包和短时断流，只有真人协议席与观战席。
