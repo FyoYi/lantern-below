@@ -2,6 +2,7 @@
 //! actors, indoor loot, laser sights and attack previews are never rendered.
 use super::*;
 pub(super) mod intel;
+pub(super) mod pier;
 pub(super) mod squad;
 use crate::editor::combat::survival::airlift::{ALTITUDE, DURATION, Flight, Jumper, Phase};
 use crate::editor::combat::survival::airlift::{
@@ -557,6 +558,7 @@ pub(super) fn show(
     camera: &mut Camera2D,
     base: Vec2,
     mid: Vec2,
+    pointer: Vec2,
 ) {
     let r = b.flight().unwrap();
     let course = b.marks[slot].map(|mark| Course::plan(r, *a, mark));
@@ -847,6 +849,7 @@ pub(super) fn show(
         atlas::clip(None);
         squad::list(b, slot, lang, bounds);
         intel::list(b,r,a,slot,lang);
+        pier::show(b,slot,pointer,bounds,lang);
         course_panel(
             course.as_ref(),
             a,

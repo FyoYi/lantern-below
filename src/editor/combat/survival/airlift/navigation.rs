@@ -55,6 +55,25 @@ fn reach(j: Jumper, dir: Vec2, dive: bool, early: bool) -> f32 {
 }
 
 impl Course {
+    /// Still-air ETA for the suggested profile. This is deliberately independent
+    /// of other players, authoritative landing corrections and private terrain.
+    #[cfg(feature = "client")]
+    pub(crate) fn touchdown(&self, j: Jumper) -> Option<f32> {
+        if self.strategy == Strategy::Beyond || j.guide.is_some() {
+            return None;
+        }
+        let dive = self.strategy == Strategy::Dive;
+        let sink = rates(false, dive).1;
+        let free = if j.phase == Phase::Canopy {
+            0.
+        } else if self.strategy == Strategy::Glide {
+            (ARM_DELAY - j.elapsed).max(0.)
+        } else {
+            ((j.altitude - AUTO_OPEN) / sink).max(0.)
+        };
+        Some(self.wait + free + (j.altitude - sink * free).max(0.) / rates(true, dive).1)
+    }
+
     pub fn plan(route: &Flight, j: Jumper, pin: Vec2) -> Self {
         let here = j.pos();
         let delta = pin - here;
@@ -131,6 +150,9 @@ mod tests {
                 for &pin in &destinations {
                     let mut j = route.crew[0];
                     let c = Course::plan(&route, j, pin);
+                    assert_eq!(c.target, pin);
+                    assert_eq!(c.range, j.pos().distance(pin));
+                    assert!(c.reach[0] <= c.reach[1] && c.reach[1] <= c.reach[2]);
                     plans[c.strategy as usize] += 1;
                     if c.entry.is_none() {
                         continue;

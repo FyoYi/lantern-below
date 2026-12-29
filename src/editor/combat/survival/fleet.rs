@@ -241,6 +241,20 @@ pub struct Call {
     pub closes: f32,
     pub arrives: f32,
     pub following: f32,
+    window: f32,
+}
+
+impl Call {
+    /// First ramp window still open at the required boarding time.
+    /// Both the four evenly spaced liners and cargo shuttles repeat at 60s.
+    pub fn window_after(&self, ready: f32) -> (f32, f32) {
+        if ready <= self.closes {
+            return (self.opens, self.closes);
+        }
+        let extra = ((ready - self.following - self.window) / 60.).ceil().max(0.);
+        let opens = self.following + extra * 60.;
+        (opens, opens + self.window)
+    }
 }
 
 pub fn call(boats: &[Boat], stop: usize) -> Option<Call> {
@@ -285,6 +299,7 @@ pub fn call(boats: &[Boat], stop: usize) -> Option<Call> {
         to,
         opens,
         closes: departs - CLOSE,
+        window: dwell - EXTEND - CLOSE,
         arrives: departs + c.timetable[leg][1],
         // Adjacent liners start two 30 s legs apart. A cargo round trip takes two legs.
         following: if current.is_some() {

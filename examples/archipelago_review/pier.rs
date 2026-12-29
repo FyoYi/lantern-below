@@ -17,6 +17,7 @@ pub fn seed(b: &Board) -> u64 {
         .unwrap()
 }
 pub struct Journey {
+    target: Vec2,
     steps: Vec<Vec2>,
     leg: usize,
     ship: Option<usize>,
@@ -24,9 +25,10 @@ pub struct Journey {
     pub arrived: bool,
 }
 impl Journey {
-    pub fn new() -> Self {
+    pub fn new(target: Vec2) -> Self {
         Self {
-            steps: review_pier_route(landing()),
+            target,
+            steps: review_pier_route(target),
             leg: 0,
             ship: None,
             phase: 0,
@@ -37,7 +39,7 @@ impl Journey {
         let mut c = game::Controls::default();
         assert!(!b.board.water(p) || b.aboard(p), "entered water at {p:?}");
         if dt == 0 {
-            assert!(p.distance(landing()) < 1.);
+            assert!(p.distance(self.target) < 1.);
         }
         if dt < 105 {
             return c;

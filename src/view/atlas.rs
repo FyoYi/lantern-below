@@ -67,7 +67,7 @@ pub fn active_input(g: &mut Game, open: bool, p: Vec2, i: usize) -> Option<[f32;
         round.debug_routes = !round.debug_routes;
     }
     let site = if open && b.airborne(i) && is_mouse_button_pressed(MouseButton::Right) {
-        airlift::squad::pin_at(b, i, p).or_else(|| airlift::intel::site_at(b,p,bounds(r)))
+        flight_pin(b, i, p, bounds(r))
     } else { None };
     let m = b.marks.get_mut(i)?;
     let mut l = LENS.get();
@@ -309,9 +309,15 @@ fn window_active() -> bool {
 }
 
 
+fn flight_pin(b: &Battle, i: usize, p: Vec2, map: Rect) -> Option<Vec2> {
+    airlift::squad::pin_at(b, i, p)
+        .or_else(|| airlift::intel::site_at(b, p, map))
+        .or_else(|| airlift::pier::pin_at(b, p, map))
+}
+
 #[cfg(feature="review")]
-pub fn review_supply_pin(b:&mut Battle, pointer:Vec2)->Vec2 {
-    let target=airlift::intel::site_at(b,pointer,bounds(FIELD)).unwrap();
+pub fn review_flight_pin(b:&mut Battle, pointer:Vec2)->Vec2 {
+    let target=flight_pin(b,0,pointer,bounds(FIELD)).unwrap();
     b.marks[0]=airlift::intel::toggle(b.marks[0],target);
     target
 }

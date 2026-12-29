@@ -84,3 +84,12 @@ v37 复查所有站点时，西市再次出现不同方向的守卫火力。票�
 在鱼市空地 (27,173) 和 (27,174) 垒两格实体保温货箱，没有侵占 x=29 至 34 的两条原有进港通道。原守卫射点和本次新增射点均验证地面、起跳视线与弹道遮挡，沿两条通道实走，未更改守卫、火力或待船时间。协议升至 38，旧端按版本拒绝。以 `LANTERN_QUAYS=14` 和 `LANTERN_QUAY_SEED=501895121166759661` 跑 `landscapes_udp_all_quays`，两端各两名玩家与观战席，守卫站位受地图可通行格变化影响。两人均 100 生命至上岸，LAN 60.23 秒，独服 60.28 秒，断线归还席位、以观战身份再次进入通过，1/1，120.97 秒，退出 0。另一个随机种子仍观察到航行时受击，场地没有保护区。
 
 `landscapes_west_market archipelago_topology landscapes_shore_footpaths airlift_version_rejection_udp unified_play_motion_requires_matching_wire_versions` 5/5、双端 check 及 Release 均退出 0。有效干地起点改为 38,555，后继边 38,539，原隔水改荐 3,414 格不变。在隔离目录重新运行 `python tools/survey_coast.py`，三份地形与两份 JSON 字节全部相同。其中新版群岛 SHA256 为 `78D957907D7DC3302FE0AB5185CC56EDDC19F37B81C4540CDE6B3D96B2A378EC`。对照 `coast/west2old-berths/berth-08.png` 和 `coast/west38-berths/berth-08.png`，同一靠泊镜头，1440×810，Release review。
+
+## 飞机与港口换乘
+
+复看 `coast/embark/movie-airlift-transfer-1.5.png` 时，空中的战术图已经有小圆点和航线，缺少站名、方向和跳板时间，落地后才知道能不能搭上。现在打开群岛跳伞地图，鼠标指向港口圆点可查 R1–R8 邮轮航段或 C1–C4 双向接驳、目的地、建议离机动作、落地和候船估计、可用跳板的开闭倒计时。右键只在岸内三格再横移一格的干地标记，同一站再按取消。标记后可悬停比较别的港，不会更改已有标记。落地后沿用同一岸的步行导航。物资卡片和队友条目保留原优先级。
+
+取实际飞行状态与各阶段下降率，按推荐方式估时，留 4 秒步行、过板与反应余量。第一班赶不上时，按该站完整停靠时长找后续班次，不能把刚好看到的剩余时间当作下一班全长。只读公开定线船时钟，未引用快艇、乘员、敌人、掉落和动态掩体。估计不担保玩家变向、多人争点、火力封锁或网络抖动时的到达时间。
+
+- `airlift_quay_pins_and_transfer_windows landscapes_every_timetable_window_matches_physical_gangways airlift_course_ airlift_public_site_cards_only_move_the_pin --test-threads=1 --nocapture` 5/5，3.21 秒，退出 0。16 个港口各 256 个种子，俯冲 988、常规 2412、早开 696，全部按所选方案落在标点 1 像素内，最大估时误差 0.117 秒。各进港步行线取 81 点，确认无水无阻挡。每半秒抽样 90 秒，对四档抵岸时间逐项对照船体真实跳板，开板、收板前和收板后三项共 34560 次。第一次仅模拟至第 210 秒，最后一批班次尚未收板，延至 230 秒后所有检查都执行并通过。独服特性专项 65/65，20.32 秒。双端 check 和 Release 退出均为 0。
+- Release 复看 `coast/intermodal/airlift-transfer-pier/{60,160,260,1160,1820}.png`，1440×810。第二轮增加航线编号与几何方向箭头，图 260 悬停 C1 返程时仍保留 R1 落点。连续实拍 `coast/intermodal/movie-airlift-transfer-pier.mp4`，960×540、15 fps、静音、60 Hz 模拟。种子 1，脚本于第 128 帧向实际航图标记处理函数送入港口坐标，第 1328 帧离机，持续方向和冲刺，第 1817 帧落在 (92.5,93.5)，徒步上船，随船到松岬绕过甲板掩体，86 秒时走回陆地。无瞬移、无 OS 鼠标注入。片中主动比建议晚约 1.4 秒离机。已抽查 1.2、2.8、4.5、22.6、30.5、55.6、72、85.7 秒。

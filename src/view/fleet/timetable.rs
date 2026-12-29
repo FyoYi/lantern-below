@@ -6,7 +6,7 @@ pub use shore::review_pier_route;
 use crate::editor::combat::survival::fleet::call;
 pub(in crate::view) use shore::Pinned;
 
-fn nearest(p: Vec2) -> usize {
+pub(in crate::view) fn nearest(p: Vec2) -> usize {
     (0..16)
         .step_by(2)
         .chain(16..24)
@@ -17,7 +17,7 @@ fn nearest(p: Vec2) -> usize {
         })
         .unwrap()
 }
-pub(super) fn name(i: usize, lang: Language) -> &'static str {
+pub(in crate::view) fn name(i: usize, lang: Language) -> &'static str {
     let names = [
         "North Beach",
         "Pine Cape",

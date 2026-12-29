@@ -85,9 +85,10 @@ async fn main() {
     };
     let review_crew = out.contains("airlift-team");
     let inlet = out.contains("airlift-inlet");
+    let direct=out.contains("airlift-transfer-pier");
     let transfer=out.contains("airlift-transfer");
     let supply=out.contains("airlift-supply");
-    s.seed = if transfer {pier::seed(&s.board)} else if supply {
+    s.seed = if direct {1} else if transfer {pier::seed(&s.board)} else if supply {
         match ruin {Ruin::Archipelago=>161,Ruin::Frost=>12,_=>3}
     } else if inlet {13} else {137};
     let cargo = out.contains("movie-cargo");
@@ -169,7 +170,7 @@ async fn main() {
         let end=Vec2::from_array(route.to);
         let dir=route.axis();
         let release=std::env::var("DROP_TICK").ok().and_then(|s|s.parse().ok()).unwrap_or(540);
-        let release = if transfer {pier::RELEASE} else if supply {
+        let release = if direct {1328} else if transfer {pier::RELEASE} else if supply {
             match ruin {Ruin::Archipelago=>228,Ruin::Frost=>333,_=>613}
         } else if inlet {
             // Recorded early bank correction, seed 13, navigation replay.
@@ -193,13 +194,13 @@ async fn main() {
             let q=door+u;
             !b.board.blocked(center(q),10.) && !b.board.water(center(q)) && b.board.material(q.x,q.y)!=b'i'
         }).unwrap() };
-        let target=if transfer {pier::landing()}else if supply && ruin==Ruin::Archipelago {center(ivec2(311,192))} else if inlet {center(ivec2(317,186))} else {center(door+side)};
+        let target=if direct {center(ivec2(92,93))} else if transfer {pier::landing()}else if supply && ruin==Ruin::Archipelago {center(ivec2(311,192))} else if inlet {center(ivec2(317,186))} else {center(door+side)};
         writeln!(log,"exit {release} {exit:?}").unwrap();
         let loot=b.drops.iter().min_by_key(|d|d.pos.distance_squared(center(door-side)) as i32).unwrap().pos;
         let glide=out.contains("glide");
         let race=glide||out.contains("dive");
         let mark=if race {exit+dir.perp()*2900.} else {target};
-        if !supply {b.marks[0]=Some(mark);}
+        if !supply && !direct {b.marks[0]=Some(mark);}
         writeln!(log,"from {start:?} to {end:?} door {door:?} landing {target:?} loot {loot:?}").unwrap();
         let mut landed=None;
         let mut found=None;
@@ -208,11 +209,15 @@ async fn main() {
         let (steps,gun,ammo)=if supply {supply_walk(b,door-side)}else{(vec![],0,0)};
         let mut leg=0;
         if supply {writeln!(log,"gun {gun}, rounds {ammo}, route {steps:?}").unwrap();}
-        let mut journey=transfer.then(pier::Journey::new);
+        let mut journey=transfer.then(||pier::Journey::new(target));
+        let port=atlas::FIELD.point()+survival::fleet::at(survival::fleet::chart().gangways[0])*(atlas::FIELD.w/b.board.size());
         for tick in 0..if transfer {5700}else{5000} {
+            if direct && tick==128 {
+                assert_eq!(atlas::review_flight_pin(g.battle.as_mut().unwrap(),port),target);
+            }
             if supply && tick==128 {
                 let pointer=vec2(392.,if ruin==Ruin::Archipelago {188.}else{218.});
-                assert_eq!(atlas::review_supply_pin(g.battle.as_mut().unwrap(),pointer),target);
+                assert_eq!(atlas::review_flight_pin(g.battle.as_mut().unwrap(),pointer),target);
             }
             let b=g.battle.as_ref().unwrap();
             let a=b.flight().and_then(|r|r.rider(0)).copied();
@@ -258,11 +263,11 @@ async fn main() {
             let pos=g.player.pos;
             let air=g.battle.as_ref().unwrap().flight().and_then(|r|r.rider(0));
             writeln!(log,"{tick},{:.2},{:.2},{:.1},{:?},{:?}",pos.x/32.,pos.y/32.,air.map_or(0.,|a|a.altitude),air.map(|a|a.phase),found).unwrap();
-            let full=if transfer {(60..=210).contains(&tick)||landed.is_some_and(|u|tick-u<105)} else if supply {(48..=196).contains(&tick)}else{(112..=260).contains(&tick)};
-            let keep=air.is_some_and(|a|a.altitude<8.)||matches!(tick,60|160|360|540|640|740|820|880|920|960|1000|1080|1160|1200|1440|1600|1800|2200|2500)||landed.is_some_and(|u|tick-u<120&&tick%28==0);
+            let full=if direct {(60..=320).contains(&tick)||(1080..=1220).contains(&tick)||landed.is_some_and(|u|tick-u<105)}else if transfer {(60..=210).contains(&tick)||landed.is_some_and(|u|tick-u<105)} else if supply {(48..=196).contains(&tick)}else{(112..=260).contains(&tick)};
+            let keep=air.is_some_and(|a|a.altitude<8.)||matches!(tick,60|160|260|360|540|640|740|820|880|920|960|1000|1080|1160|1200|1440|1600|1800|2200|2500)||landed.is_some_and(|u|tick-u<120&&tick%28==0);
             if out.contains("check-only")||(!movie&&!keep) {continue;}
             let v=MapView{offset:pos-c,rotation:0.,zoom:1.};
-            draw_match(&mut camera,z,c,&hero,&gear,&mut fog,&g,&weapons,false,(None,Vec2::ZERO),v,settings.language,(full,&settings.keybinds),&Default::default(),(false,1.),&mut cache,Default::default());
+            draw_match(&mut camera,z,c,&hero,&gear,&mut fog,&g,&weapons,false,(None,if direct && (60..=132).contains(&tick) {port} else if direct && (220..=320).contains(&tick) {atlas::FIELD.point()+survival::fleet::at(survival::fleet::chart().gangways[17])*(atlas::FIELD.w/(384.*TILE))} else {Vec2::ZERO}),v,settings.language,(full,&settings.keybinds),&Default::default(),(false,1.),&mut cache,Default::default());
             set_default_camera();next_frame().await;
             let img=rt.texture.get_texture_data();
             if keep {img.export_png(&format!("{out}/{tick}.png"));}
