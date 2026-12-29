@@ -2471,6 +2471,7 @@ impl Game {
                     WeaponCue::Gun(CarbineSound::MagazineRelease) => {
                         self.carbine_effects.drop_magazine_visuals(
                             f.slot.weapon,
+                            f.loadout.active_attachments(),
                             grip,
                             f.pose(),
                             f.facing.x < 0.,
@@ -3374,10 +3375,17 @@ impl Game {
                 carbine_effects.sounds.push(CarbineSound::BoltClose);
             }
             if carbine_step.magazine_released {
+                let kind = player.weapon.unwrap();
+                let kit = player.loadout.active_attachments();
+                let pose = player.weapon_pose(kind);
+                let grip = carbine::aligned_grip(
+                    player.render_grip_origin(), player.skin, player.facing_left, kind, kit, pose,
+                );
                 carbine_effects.drop_magazine(
-                    player.weapon.unwrap(),
-                    player.render_grip_origin(),
-                    player.weapon_pose(player.weapon.unwrap()),
+                    kind,
+                    kit,
+                    grip,
+                    pose,
                     player.facing_left,
                     GRIP_HEIGHT + player.height,
                 );
@@ -6932,6 +6940,44 @@ mod tests {
         assert!(range.targets[3].pos.x > moving.x);
         assert_eq!(range.total, u64::from(carbine::BASE_DAMAGE));
         assert_eq!(range.targets[0].flash, 0.0);
+    }
+
+    #[test]
+    fn reload_training_layers_follow_socket() {
+        let mut count = 0;
+        for w in WeaponKind::ALL.into_iter().filter(|w| w.magazine_art().is_some() || *w == WeaponKind::S686) {
+            let mut game = Box::new(Game::for_map(Map::Training));
+            let caliber = AmmoCaliber::for_weapon(w).unwrap();
+            game.player.inventory.clear();
+            assert_eq!(game.player.inventory.add_item(InvItemKind::Ammo { caliber, count: 8 }), None);
+            game.player.loadout = Loadout::single_weapon(w);
+            game.player.apply_active_slot(true);
+            game.player.carbine.set_rounds(0);
+            let mut detached = false;
+            let mut inserting = false;
+            for tick in 0..480 {
+                game.update(1. / 60., Controls {
+                    reload: tick == 0,
+                    aim_at: Some(AimTarget::Direction(-Vec2::X)),
+                    ..Default::default()
+                });
+                let gun = &game.player.carbine;
+                detached |= gun.magazine_detached();
+                inserting |= gun.magazine_insertion().is_some();
+                if tick > 0 && gun.reload_progress().is_none() { break; }
+            }
+            let gun = &game.player.carbine;
+            assert!(detached && inserting && gun.reload_progress().is_none(), "{w:?}");
+            let expected = gun.effective_capacity().min(8);
+            assert_eq!(gun.rounds(), expected, "{w:?}");
+            assert_eq!(game.player.inventory.ammo_count(caliber), 8 - expected as u16);
+            assert_eq!(game.carbine_effects.magazines.len(), 1, "{w:?}");
+            let spent = &game.carbine_effects.magazines[0];
+            assert_eq!(spent.magazine_kind, Some(w));
+            assert!(spent.magazine_left, "{w:?}");
+            count += 1;
+        }
+        assert_eq!(count, 13);
     }
 
     #[test]

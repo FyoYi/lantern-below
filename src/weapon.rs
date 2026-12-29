@@ -62,8 +62,23 @@ impl WeaponKind {
             return Some((crate::carbine::MAGAZINE_SOURCE, crate::carbine::GRIP));
         }
         let asset = &FIREARMS[self.asset_index()?];
-        (asset.group == "smgs" && asset.id == "v9")
-            .then(|| (Rect::new(10., 7., 4., 4.), asset.grip()))
+        // Factory pixel coordinates below the receiver. The attachment
+        // baseplate travels with this region, never with the receiver.
+        let (x, y, w, h) = match self {
+            Self::Catalog2 => (10, 7, 4, 4),
+            Self::Akm => (17, 6, 6, 5),
+            Self::M16A4 => (16, 7, 4, 4),
+            Self::Groza => (7, 8, 6, 5),
+            Self::Mini14 => (16, 7, 4, 3),
+            Self::Mk14 => (18, 5, 4, 5),
+            Self::Slr => (16, 6, 4, 4),
+            Self::Mp5 => (16, 6, 6, 5),
+            Self::Pp19Bizon => (13, 6, 12, 4),
+            Self::S12K => (17, 6, 6, 5),
+            Self::Frost => (16, 6, 6, 4),
+            _ => return None,
+        };
+        Some((Rect::new(x as f32, y as f32, w as f32, h as f32), asset.grip()))
     }
 
     pub fn from_gun(gun: crate::gun_settings::Gun) -> Self {

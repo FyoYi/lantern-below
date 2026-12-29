@@ -1940,6 +1940,24 @@ fn draw_held(
     shotgun: Option<&crate::shotgun::Shotgun>,
     crossbow: Option<&crate::crossbow::Crossbow>,
 ) {
+    let origin = if kind.magazine_fed()
+        && let Some(g) = gun
+        && !g.loading_singly
+        && let Some(t) = g.reload_progress()
+    {
+        origin + crate::carbine::reload_offset(kind, left, t)
+    } else {
+        origin
+    };
+    if kind == WeaponKind::S686
+        && let Some(g) = gun
+        && let Some(t) = g.reload_progress()
+    {
+        let missing = g.effective_capacity().saturating_sub(g.rounds());
+        let available = g.reserve.unwrap_or(2).min(2) as u8;
+        weapons.draw_break_action(kit, origin, pose, left, tint, t, missing.min(available));
+        return;
+    }
     if let Some(g) = gun
         && kind.magazine_art().is_some()
         && g.magazine_detached()
@@ -1954,7 +1972,10 @@ fn draw_held(
                 left,
                 travel * (1. - progress),
             );
-            weapons.draw_magazine(kind, center, angle, tint);
+            weapons.draw_magazine(
+                kind, kit.get(crate::attachments::AttachmentSlot::Magazine),
+                left, center, angle, tint,
+            );
         }
     } else {
         weapons.draw_kit(kind, kit, origin, pose, left, tint);
@@ -1974,7 +1995,7 @@ fn draw_held(
             draw_line(stem.x, stem.y, knob.x, knob.y, 2., MUTED);
             draw_circle(knob.x, knob.y, 1.3, IVORY);
         }
-        if kind.magazine_art().is_none()
+        if (kind.magazine_art().is_none() || g.loading_singly)
             && let Some(t) = g.reload_progress()
         {
             draw_reload_motion(origin, pose, left, g.group, t, g.loading_singly);
@@ -3794,6 +3815,20 @@ fn loose_part_shadow(part: &LoosePart, size: f32) {
 
 fn draw_dropped_magazine(weapons: &WeaponSprites, magazine: &LoosePart) {
     let center = magazine.ground - Vec2::Y * magazine.height;
+    if magazine.magazine_kind == Some(WeaponKind::S686) {
+        let axis = Vec2::from_angle(magazine.angle);
+        let a = (magazine.life / 0.6).min(1.);
+        for (from, to, width, color) in [
+            (-2.5, 2.5, 3., INK),
+            (-1., 2.5, 1.6, CORAL),
+            (-2.5, -1., 2., GOLD),
+        ] {
+            let p = center + axis * from;
+            let q = center + axis * to;
+            draw_line(p.x, p.y, q.x, q.y, width, Color { a, ..color });
+        }
+        return;
+    }
     if let Some(kind) = magazine.magazine_kind
         && kind.magazine_art().is_none()
     {
@@ -3810,6 +3845,8 @@ fn draw_dropped_magazine(weapons: &WeaponSprites, magazine: &LoosePart) {
     }
     weapons.draw_magazine(
         magazine.magazine_kind.unwrap(),
+        magazine.magazine_plate,
+        magazine.magazine_left,
         center,
         magazine.angle,
         Color {

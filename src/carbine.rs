@@ -327,7 +327,7 @@ impl Carbine {
     }
 
     pub fn magazine_detached(&self) -> bool {
-        self.reload_progress()
+        !self.loading_singly && self.reload_progress()
             .is_some_and(|progress| (MAGAZINE_RELEASE..MAGAZINE_SEATED).contains(&progress))
     }
 
@@ -431,6 +431,31 @@ pub fn shouldered_pose(mut pose: HeldPose, facing_left: bool, aim_pose: f32) -> 
     pose
 }
 
+/// Move the presentation away from the face only while the action is open.
+/// Both ends are zero so raising, interrupting and resuming fire keep the
+/// original sight line. This offset never enters the ballistic calculation.
+pub fn reload_offset(kind: WeaponKind, left: bool, progress: f32) -> Vec2 {
+    let sign = if left { -1. } else { 1. };
+    let t = (progress / MAGAZINE_RELEASE).min((1. - progress) / 0.21).clamp(0., 1.);
+    let distance = match kind {
+        WeaponKind::S686 => vec2(5.5, 3.5),
+        WeaponKind::Groza => vec2(5., 2.75),
+        WeaponKind::Pistol => vec2(0., 1.5),
+        _ => vec2(3.25, 2.5),
+    };
+    distance * vec2(sign, 1.) * (t * t * (3. - 2. * t))
+}
+
+pub fn break_action(origin: Vec2, pose: HeldPose, left: bool, progress: f32) -> (Vec2, Vec2) {
+    let sign = if left { -1. } else { 1. };
+    let down = pose.direction.perp() * sign;
+    // Source hinge (14,7), grip (10,5.5). Keep the original grip pose.
+    let pin = origin + pose.offset + (pose.direction * 4. + down * 1.5) * WEAPON_SCALE;
+    let t = ((progress - 0.05) / 0.19).min((0.91 - progress) / 0.19).clamp(0., 1.);
+    let angle = sign * 0.93 * t * t * (3. - 2. * t);
+    (pin, pose.direction.rotate(Vec2::from_angle(angle)))
+}
+
 pub fn magazine_pose(
     art: (Rect, Vec2),
     origin: Vec2,
@@ -438,7 +463,7 @@ pub fn magazine_pose(
     facing_left: bool,
     slide: f32,
 ) -> (Vec2, f32) {
-    let pivot = (origin + pose.offset).round();
+    let pivot = origin + pose.offset;
     let aim = pose.direction;
     let side = vec2(-aim.y, aim.x) * if facing_left { -1.0 } else { 1.0 };
     let (region, grip) = art;
@@ -615,6 +640,8 @@ pub struct Smoke {
 
 pub struct LoosePart {
     pub magazine_kind: Option<WeaponKind>,
+    pub magazine_plate: Option<crate::attachments::AttachmentKind>,
+    pub magazine_left: bool,
     pub ground: Vec2,
     pub height: f32,
     pub angle: f32,
@@ -663,6 +690,8 @@ impl CarbineEffects {
         let eject = origin.ejection_side * rand::gen_range(29.0, 42.0) - origin.aim * 12.0;
         self.casings.push(LoosePart {
             magazine_kind: None,
+            magazine_plate: None,
+            magazine_left: false,
             ground: origin.ejection_port + Vec2::Y * height,
             height,
             angle: origin.aim.y.atan2(origin.aim.x),
@@ -703,17 +732,19 @@ impl CarbineEffects {
     pub fn drop_magazine(
         &mut self,
         kind: WeaponKind,
+        kit: crate::attachments::WeaponAttachments,
         origin: Vec2,
         pose: HeldPose,
         facing_left: bool,
         height: f32,
     ) {
         self.sounds.push(CarbineSound::MagazineRelease);
-        self.drop_magazine_visuals(kind, origin, pose, facing_left, height);
+        self.drop_magazine_visuals(kind, kit, origin, pose, facing_left, height);
     }
     pub fn drop_magazine_visuals(
         &mut self,
         kind: WeaponKind,
+        kit: crate::attachments::WeaponAttachments,
         origin: Vec2,
         pose: HeldPose,
         facing_left: bool,
@@ -721,7 +752,11 @@ impl CarbineEffects {
     ) {
         let aim = pose.direction;
         let side = vec2(-aim.y, aim.x) * if facing_left { -1.0 } else { 1.0 };
-        let (center, angle) = if let Some(art) = kind.magazine_art() {
+        let origin = origin + reload_offset(kind, facing_left, MAGAZINE_RELEASE);
+        let (center, angle) = if kind == WeaponKind::S686 {
+            let (pin, axis) = break_action(origin, pose, facing_left, MAGAZINE_RELEASE);
+            (pin - axis.perp() * if facing_left { -4. } else { 4. }, axis.y.atan2(axis.x))
+        } else if let Some(art) = kind.magazine_art() {
             magazine_pose(art, origin, pose, facing_left, 0.0)
         } else {
             let pistol = kind
@@ -737,6 +772,8 @@ impl CarbineEffects {
         let drift = side * 24.0 - aim * 7.0;
         self.magazines.push(LoosePart {
             magazine_kind: Some(kind),
+            magazine_plate: kit.get(crate::attachments::AttachmentSlot::Magazine),
+            magazine_left: facing_left,
             ground: center + Vec2::Y * height,
             height,
             angle,

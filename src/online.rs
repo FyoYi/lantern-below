@@ -1157,16 +1157,16 @@ impl OnlineMatchState {
                             .as_ref()
                             .map_or(HeroSkin::Default, |b| b.skin_of(slot as usize));
                         let height = f.last.lift + GRIP_HEIGHT;
-                        let origin =
-                            (f.render_pos - Vec2::Y * height).round() + skin.grip_offset(left);
                         let pose = if slot == ls {
                             self.game.player.weapon_pose(weapon)
                         } else {
                             crate::weapon::HeldPose { offset: vec2(f.last.pose[0], f.last.pose[1]), direction: vec2(f.last.pose[2], f.last.pose[3]) }
                         };
-                        self.game
-                            .carbine_effects
-                            .drop_magazine_visuals(weapon, origin, pose, left, height);
+                        let kit = f.last.held_attachments;
+                        let anchor = (f.render_pos - Vec2::Y * height).round();
+                        let origin = crate::carbine::aligned_grip(anchor, skin, left, weapon, kit, pose);
+                        self.game.carbine_effects
+                            .drop_magazine_visuals(weapon, kit, origin, pose, left, height);
                     }
                     if slot == ls {
                         match event {

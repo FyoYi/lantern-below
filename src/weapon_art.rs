@@ -83,7 +83,7 @@ struct HeldSprite {
     sprite: Sprite,
     silhouette_outline: Texture2D,
     silhouette_fill: Texture2D,
-    detachable: Option<(Sprite, Texture2D)>,
+    detachable: Option<(Sprite, [Texture2D; 3])>,
 }
 
 pub struct WeaponSprites {
@@ -189,12 +189,12 @@ fn mounts(kind: WeaponKind) -> [(i32, i32); 6] {
         Pistol => [(15, 1), (8, 5), (8, 1), (0, 9), (1, 4), (11, 4)],
         Crossbow => [(18, 4), (14, 8), (6, 3), (6, 8), (0, 4), (15, 6)],
         S686 => [(33, 2), (20, 7), (18, 3), (13, 4), (0, 4), (27, 5)],
-        S12K => [(32, 1), (21, 5), (17, 2), (18, 9), (0, 2), (26, 3)],
-        Akm => [(31, 2), (21, 5), (15, 2), (19, 9), (0, 3), (25, 3)],
+        S12K => [(32, 1), (23, 5), (17, 2), (18, 9), (0, 2), (26, 3)],
+        Akm => [(31, 2), (23, 5), (15, 2), (19, 9), (0, 3), (25, 3)],
         M16A4 => [(31, 3), (21, 6), (13, 4), (16, 9), (0, 3), (25, 4)],
         Groza => [(30, 4), (25, 6), (18, 1), (8, 11), (0, 4), (25, 3)],
-        Pp19Bizon => [(26, 2), (21, 9), (15, 2), (15, 7), (0, 2), (23, 3)],
-        Mp5 => [(25, 2), (21, 5), (15, 2), (19, 9), (0, 2), (22, 3)],
+        Pp19Bizon => [(26, 2), (21, 10), (15, 2), (15, 7), (0, 2), (23, 3)],
+        Mp5 => [(25, 2), (22, 5), (15, 2), (19, 9), (0, 2), (22, 3)],
         Mini14 => [(33, 2), (22, 6), (17, 3), (16, 8), (0, 3), (27, 4)],
         Slr => [(36, 2), (23, 5), (17, 2), (16, 8), (0, 2), (28, 3)],
         Mk14 => [(37, 1), (22, 4), (18, 1), (18, 8), (0, 2), (30, 2)],
@@ -335,9 +335,14 @@ impl WeaponSprites {
             let detachable = kind.magazine_art().map(|(region, grip)| {
                 let (body, magazine) = separate_magazine(image.clone(), region);
                 let body = Texture2D::from_image(&body);
-                let magazine = Texture2D::from_image(&magazine);
+                use crate::attachments::AttachmentKind::{Extended, Quick};
+                let magazine = [None, Some(Extended), Some(Quick)].map(|plate| {
+                    let pixels = magazine_layer(kind, region, &magazine, plate);
+                    let texture = Texture2D::from_image(&pixels);
+                    texture.set_filter(FilterMode::Nearest);
+                    texture
+                });
                 body.set_filter(FilterMode::Nearest);
-                magazine.set_filter(FilterMode::Nearest);
                 (
                     Sprite {
                         texture: body,
@@ -386,6 +391,65 @@ impl WeaponSprites {
             _ => Vec2::splat(WEAPON_SCALE),
         };
         self.fitted(kind, kit).draw(origin, pose, flip, tint, scale);
+    }
+
+    /// Both halves use the same fitted texture. The hinge remains at the
+    /// bottom of the breech even when an optic adds transparent rows.
+    pub(crate) fn draw_break_action(
+        &self,
+        kit: WeaponAttachments,
+        origin: Vec2,
+        pose: HeldPose,
+        left: bool,
+        tint: Color,
+        progress: f32,
+        rounds: u8,
+    ) {
+        let kind = WeaponKind::S686;
+        let sprite = self.fitted(kind, kit);
+        let shift = sprite.grip - art(kind).grip;
+        let split = 14. + shift.x;
+        let hinge_y = 7. + shift.y;
+        let (pin, axis) = crate::carbine::break_action(origin, pose, left, progress);
+        let sign = if left { -1. } else { 1. };
+        let forward = axis * sign;
+        let down = forward.perp();
+        let h = sprite.texture.height();
+        let w = sprite.texture.width();
+        for (x, span, direction) in [(0., split, pose.direction), (split, w - split, axis)] {
+            let dx = if left { split - (x + span) } else { x - split };
+            let corner = pin + vec2(dx, -hinge_y) * WEAPON_SCALE;
+            draw_texture_ex(
+                &sprite.texture,
+                corner.x,
+                corner.y,
+                tint,
+                DrawTextureParams {
+                    source: Some(Rect::new(x, 0., span, h)),
+                    dest_size: Some(vec2(span, h) * WEAPON_SCALE),
+                    pivot: Some(pin),
+                    rotation: (direction * sign).to_angle(),
+                    flip_x: left,
+                    ..Default::default()
+                },
+            );
+        }
+        if !(0.33..0.76).contains(&progress) { return; }
+        for i in 0..rounds.min(2) {
+            let t = ((progress - 0.33 - 0.08 * i as f32) / 0.33).clamp(0., 1.);
+            if t <= 0. || t >= 1. { continue; }
+            let chamber = pin - down * (4.6 - i as f32 * 2.6);
+            let ease = t * t * (3. - 2. * t);
+            let tail = chamber - (axis * 8. + down * 9.) * (1. - ease);
+            let tip = tail + axis * 4.2;
+            for (start, end, width, color) in [
+                (tail - axis, tip, 3., color_u8!(29, 25, 31, 255)),
+                (tail, tip, 1.8, color_u8!(206, 64, 39, 255)),
+                (tail - axis, tail + axis * 0.5, 2.2, color_u8!(248, 192, 81, 255)),
+            ] {
+                draw_line(start.x, start.y, end.x, end.y, width, Color {a: tint.a, ..color});
+            }
+        }
     }
 
     pub fn draw_display(&self, kind: WeaponKind, center: Vec2, direction: Vec2) {
@@ -580,8 +644,22 @@ impl WeaponSprites {
             .draw(origin, pose, flip, tint, Vec2::splat(WEAPON_SCALE));
     }
 
-    pub fn draw_magazine(&self, kind: WeaponKind, center: Vec2, angle: f32, tint: Color) {
-        let texture = &self.held[kind as usize].detachable.as_ref().unwrap().1;
+    pub fn draw_magazine(
+        &self,
+        kind: WeaponKind,
+        plate: Option<crate::attachments::AttachmentKind>,
+        flip: bool,
+        center: Vec2,
+        angle: f32,
+        tint: Color,
+    ) {
+        use crate::attachments::AttachmentKind::{Extended, Quick};
+        let variant = match plate {
+            Some(Extended) => 1,
+            Some(Quick) => 2,
+            _ => 0,
+        };
+        let texture = &self.held[kind as usize].detachable.as_ref().unwrap().1[variant];
         let size = texture.size() * WEAPON_SCALE;
         draw_texture_ex(
             texture,
@@ -591,6 +669,7 @@ impl WeaponSprites {
             DrawTextureParams {
                 dest_size: Some(size),
                 pivot: Some(center),
+                flip_x: flip,
                 rotation: angle,
                 ..Default::default()
             },
@@ -640,6 +719,38 @@ impl Sprite {
     }
 }
 
+// Symmetric padding keeps the same socket pivot for every baseplate.
+const MAG_PAD: i32 = 2;
+
+fn magazine_layer(
+    kind: WeaponKind,
+    region: Rect,
+    source: &Image,
+    plate: Option<crate::attachments::AttachmentKind>,
+) -> Image {
+    let mut layer = Image::gen_image_color(
+        source.width + 2 * MAG_PAD as u16,
+        source.height + 2 * MAG_PAD as u16,
+        BLANK,
+    );
+    let mut blit = |part: &Image, x: i32, y: i32| {
+        for j in 0..part.height as u32 {
+            for i in 0..part.width as u32 {
+                let c = part.get_pixel(i, j);
+                if c.a > 0. {
+                    layer.set_pixel((x + MAG_PAD) as u32 + i, (y + MAG_PAD) as u32 + j, c);
+                }
+            }
+        }
+    };
+    blit(source, 0, 0);
+    if let Some(plate) = plate {
+        let (x, y) = mounts(kind)[AttachmentSlot::Magazine.index()];
+        blit(&mounted_part(kind, plate), x - region.x as i32, y - region.y as i32);
+    }
+    layer
+}
+
 fn separate_magazine(mut body: Image, region: Rect) -> (Image, Image) {
     let magazine = body.sub_image(region);
     for y in region.y as u32..region.bottom() as u32 {
@@ -683,6 +794,68 @@ fn build_silhouette_images(source: &Image) -> (Image, Image) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn magazine_layers_reassemble_for_every_socket_and_direction() {
+        use crate::attachments::AttachmentKind::*;
+        let mut kinds = 0;
+        for kind in WeaponKind::ALL {
+            let Some((region, grip)) = kind.magazine_art() else { continue };
+            kinds += 1;
+            assert_eq!(grip, art(kind).grip, "{kind:?}");
+            let raw = load_weapon_image(kind).sub_image(region);
+            for plate in [None, Some(Quick), Some(Extended)] {
+                let layer = magazine_layer(kind, region, &raw, plate);
+                for fore in [None, Some(VerticalGrip), Some(AngledGrip), Some(LightGrip)] {
+                    let mut kit = WeaponAttachments::new();
+                    for a in [fore, Some(Scope4), Some(Laser), Some(Suppressor)].into_iter().flatten() {
+                        kit.install(a, [true; 6]).unwrap();
+                    }
+                    let (empty, pivot) = compose(kind, kit, true);
+                    if let Some(a) = plate { kit.install(a, [true; 6]).unwrap(); }
+                    let (full, seated) = compose(kind, kit, false);
+                    assert_eq!(pivot, seated);
+                    let start = (vec2(region.x, region.y) + seated - grip).as_ivec2() - IVec2::splat(MAG_PAD);
+                    for y in 0..full.height as i32 {
+                        for x in 0..full.width as i32 {
+                            let p = ivec2(x, y) - start;
+                            let sample = |img: &Image, x: i32, y: i32| {
+                                if (0..img.width as i32).contains(&x) && (0..img.height as i32).contains(&y) {
+                                    img.get_pixel(x as u32, y as u32)
+                                } else { BLANK }
+                            };
+                            let c = sample(&layer, p.x, p.y);
+                            let result = if c.a > 0. { c } else { sample(&empty, x, y) };
+                            assert_eq!(result, sample(&full, x, y), "{kind:?} {plate:?} {fore:?} at {x},{y}");
+                        }
+                    }
+                }
+                for i in 0..72 {
+                    let aim = Vec2::from_angle(i as f32 * std::f32::consts::TAU / 72.);
+                    let left = aim.x < 0.;
+                    let pose = HeldPose { direction: aim, offset: vec2(2.25, -3.6) };
+                    let origin = vec2(111.3, 150.1);
+                    let (center, angle) = crate::carbine::magazine_pose((region, grip), origin, pose, left, 0.);
+                    let local = region.center() - grip;
+                    let aligned = origin + pose.offset + Vec2::from_angle(angle).rotate(
+                        vec2(if left { -local.x } else { local.x }, local.y) * WEAPON_SCALE
+                    );
+                    assert!(aligned.distance(center) < 0.0001, "{kind:?} {i}");
+                    let mut kit = WeaponAttachments::new();
+                    if let Some(a) = plate { kit.install(a, [true; 6]).unwrap(); }
+                    let mut fx = crate::carbine::CarbineEffects::default();
+                    fx.drop_magazine_visuals(kind, kit, origin, pose, left, 10.);
+                    let m = &fx.magazines[0];
+                    assert_eq!(m.magazine_left, left);
+                    assert_eq!(m.magazine_plate, plate);
+                    assert_eq!(m.magazine_kind, Some(kind));
+                    let offset = crate::carbine::reload_offset(kind, left, 0.2);
+                    assert!((m.ground - Vec2::Y * m.height).distance(center + offset) < 0.0001);
+                }
+            }
+        }
+        assert_eq!(kinds, 12);
+    }
 
     #[test]
     fn separated_magazine_leaves_the_receiver_in_the_rifle_sprite() {
