@@ -47,7 +47,7 @@ async fn main() {
     let crew = if !movie || ruin == Ruin::Frost {
         1
     } else if out.contains("ferry") {
-        4
+        6
     } else {
         2
     };
@@ -67,35 +67,63 @@ async fn main() {
         b.request_human_respawn();
         b.prep_timer = 0.001;
         for i in 1..crew {
-            b.set_slot_skin(i, hero::HeroSkin::ALL[i]);
+            b.set_slot_skin(i, hero::HeroSkin::ALL[i % hero::HeroSkin::ALL.len()]);
         }
         g.update(1. / 60., Default::default());
         let start = if ice {
-            ivec2(183, 186)
+            if out.contains("slalom") {
+                ivec2(155, 293)
+            } else if out.contains("ski") {
+                ivec2(169, 305)
+            } else if out.contains("ore") {
+                ivec2(264, 57)
+            } else {
+                ivec2(183, 186)
+            }
         } else if ferry {
-            ivec2(78, 74)
+            ivec2(93, 90)
         } else {
             ivec2(79, 71)
         };
         g.player.pos = center(start);
         g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().pos = g.player.pos;
         g.dev_overlay.disable_player_fog = true;
-        let mut left = false;
+        if ferry {
+            g.player.loadout = grenade::Loadout::single_weapon(weapon::WeaponKind::Carbine);
+            g.player.equip_fresh(weapon::WeaponKind::Carbine);
+            let b = g.battle.as_mut().unwrap();
+            b.sync_human_loadout(g.player.loadout);
+            let deck = b.survival.as_ref().unwrap().boats[0].deck();
+            for (j, (x, y)) in [
+                (-92., -14.),
+                (-48., -35.),
+                (6., -34.),
+                (86., 10.),
+                (-78., -5.),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let f = b.fighters[j + 1].as_mut().unwrap();
+                f.pos = deck.world(vec2(x, y));
+                f.previous = f.pos;
+            }
+        }
         for tick in 0..if ferry {
-            930
+            1500
         } else if ice {
             300
         } else {
             420
         } {
             let b = g.battle.as_ref().unwrap();
-            let ride = b.vessel(0);
-            let leave = if ferry {
-                ride.is_some_and(|v| v.back && v.wait > 0. && v.wait < 6.5 && tick > 300)
-            } else {
-                !ice && tick == 360
-            };
-            let movement = if ice {
+            let leave = !ice && !ferry && tick == 360;
+            let mut aim = None;
+            let movement = if ice && out.contains("slalom") {
+                Vec2::ONE.normalize()
+            } else if ice && (out.contains("ski") || out.contains("ore")) {
+                Vec2::Y
+            } else if ice {
                 match tick {
                     0..=85 => Vec2::X,
                     86..=140 => Vec2::Y,
@@ -104,7 +132,32 @@ async fn main() {
                     _ => Vec2::ZERO,
                 }
             } else if ferry {
-                if left { Vec2::X } else { Vec2::ZERO }
+                let v = &b.survival.as_ref().unwrap().boats[0];
+                let d = v.deck();
+                let target = match tick {
+                    0..=32 => center(start),
+                    33..=275 => d.world(vec2(0., 35.)),
+                    276..=475 => d.world(vec2(-46., 36.)),
+                    476..=685 => d.world(vec2(39., 36.)),
+                    686..=903 => d.world(vec2(38., -35.)),
+                    904..=1240 => d.world(vec2(7., -38.)),
+                    1241..=1360 => v.pier(),
+                    _ => center(ivec2(157, 73)),
+                };
+                let dir = target - g.player.pos;
+                let enemy = b.fighters[3].as_ref().unwrap().pos;
+                aim = Some(game::AimTarget::Direction(if (520..870).contains(&tick) {
+                    (enemy - g.player.pos).normalize_or_zero()
+                } else if dir.length() > 2. {
+                    dir.normalize()
+                } else {
+                    d.axis()
+                }));
+                if dir.length() > 1.4 {
+                    dir.normalize()
+                } else {
+                    Vec2::ZERO
+                }
             } else {
                 match tick {
                     0..=32 => Vec2::ZERO,
@@ -114,16 +167,42 @@ async fn main() {
                     _ => Vec2::ZERO,
                 }
             };
-            if leave {
-                left = true;
+            if ferry {
+                let b = g.battle.as_mut().unwrap();
+                let deck = b.survival.as_ref().unwrap().boats[0].deck();
+                for (i, (x, y)) in [
+                    (-87., -20.),
+                    (-47., -34.),
+                    (5., -32.),
+                    (87., 12.),
+                    (-43., 5.),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let f = b.fighters[i + 1].as_mut().unwrap();
+                    let phase = (tick as f32 * 0.018 + i as f32).sin();
+                    let dest = deck.world(vec2(
+                        x + if i == 2 { phase * 19. } else { phase * 6. },
+                        y + if i == 3 { phase * 19. } else { phase * 3. },
+                    ));
+                    f.pos = b
+                        .board
+                        .move_body(f.pos, (dest - f.pos).clamp_length_max(1.2));
+                    f.facing = (g.player.pos - f.pos).normalize_or_zero();
+                }
             }
             let controls = game::Controls {
                 movement,
-                pick_up: (!ice && tick == 24) || leave,
+                aim_at: aim,
+                attack: ferry && matches!(tick, 540 | 580 | 640 | 780 | 810 | 840),
+                attack_pressed: ferry && matches!(tick, 540 | 580 | 640 | 780 | 810 | 840),
+                jump: ferry && tick == 500,
+                pick_up: (!ice && !ferry && tick == 24) || leave,
                 ..Default::default()
             };
             g.update_step(1. / 60., controls, false, false);
-            if tick == 24 && crew > 1 {
+            if !ferry && tick == 24 && crew > 1 {
                 let b = g.battle.as_mut().unwrap();
                 let p = b.vessel(0).unwrap().pos();
                 for i in 1..crew {
@@ -131,6 +210,15 @@ async fn main() {
                     b.toggle_boat(i).unwrap();
                     assert_eq!(b.vessel(i).unwrap().pos(), p);
                 }
+            }
+            if ferry && tick == 1499 {
+                let b = g.battle.as_ref().unwrap();
+                assert!(
+                    !b.aboard(g.player.pos) && !b.board.water(g.player.pos),
+                    "lost landing {:?}",
+                    g.player.pos
+                );
+                assert!(b.fighters[3].as_ref().unwrap().hp < editor::combat::max_hp());
             }
             if tick % 4 != 0 {
                 continue;
@@ -142,7 +230,7 @@ async fn main() {
                 "{tick},{},{},{},{},{}",
                 pos.x / 32.,
                 pos.y / 32.,
-                b.vessel(0).is_some(),
+                b.aboard(pos),
                 b.board.water(pos),
                 b.board.ice(cell(pos))
             )
@@ -197,6 +285,18 @@ async fn main() {
                     | 864
                     | 888
                     | 916
+                    | 540
+                    | 580
+                    | 640
+                    | 780
+                    | 960
+                    | 1060
+                    | 1176
+                    | 1260
+                    | 1312
+                    | 1376
+                    | 1420
+                    | 1488
             ) {
                 rt.texture
                     .get_texture_data()
@@ -232,6 +332,16 @@ async fn main() {
             "ferry",
             "launch",
             "landing",
+        ]);
+    }
+    if ruin == Ruin::Frost {
+        shots.extend([
+            "logging",
+            "piste",
+            "ore",
+            "creek",
+            "village-center",
+            "ice-camp",
         ]);
     }
     let towns: Vec<_> = (1..=10).map(|n| format!("town-{n:02}")).collect();
@@ -297,12 +407,18 @@ async fn main() {
                     (Ruin::Delta, "interior") => ivec2(164, 171),
                     (Ruin::Delta, "landmark") => ivec2(204, 354),
                     (Ruin::Delta, _) => ivec2(157, 175),
+                    (Ruin::Frost, "logging") => ivec2(62, 62),
+                    (Ruin::Frost, "piste") => ivec2(169, 305),
+                    (Ruin::Frost, "ore") => ivec2(264, 57),
+                    (Ruin::Frost, "creek") => ivec2(181, 185),
+                    (Ruin::Frost, "village-center") => ivec2(189, 196),
+                    (Ruin::Frost, "ice-camp") => ivec2(103, 326),
                     (Ruin::Frost, "interior") => ivec2(51, 39),
                     (Ruin::Frost, "landmark") => ivec2(145, 42),
                     (Ruin::Frost, _) => ivec2(181, 184),
                     (_, "interior") => ivec2(172, 174),
                     (_, "landmark") => ivec2(264, 183),
-                    (_, "ferry") => ivec2(81, 76),
+                    (_, "ferry") => ivec2(93, 90),
                     (_, "launch") => ivec2(82, 71),
                     (_, "landing") => ivec2(78, 74),
                     _ => ivec2(184, 112),
@@ -313,7 +429,9 @@ async fn main() {
                 "footprint" => 0.46,
                 "wide" => 0.5,
                 _ if town.is_some() => 0.46,
-                "ferry" | "launch" => 1.35,
+                "ferry" => 0.51,
+                "launch" => 1.35,
+                "ore" | "logging" | "piste" | "village-center" => 0.61,
                 _ => 1.,
             };
             if name == "village" {
@@ -328,7 +446,7 @@ async fn main() {
             g.player.pos = pos;
             b.fighters[0].as_mut().unwrap().pos = pos;
             b.time = 96.;
-            if name == "ferry" || name == "launch" {
+            if name == "launch" {
                 if b.vessel(0).is_some() {
                     b.toggle_boat(0);
                 }

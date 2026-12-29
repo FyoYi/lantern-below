@@ -174,6 +174,7 @@ struct OnlineMatchState {
     local_pred_pos: Vec2,
     local_pred_height: f32,
     motion: motion::Prediction,
+    deck_elapsed:f32,
     local_hurt_flash: f32,
     local_prev_hp: f32,
     aim_dir: Vec2,
@@ -356,6 +357,7 @@ impl OnlineMatchState {
             local_pred_pos: world_mid,
             local_pred_height: 0.0,
             motion: Default::default(),
+            deck_elapsed:0.,
             local_hurt_flash: 0.0,
             local_prev_hp: max_hp(),
             aim_dir: Vec2::X,
@@ -474,6 +476,16 @@ impl OnlineMatchState {
             self.pending_inventory.pop_front();
             self.resend_at = 0.;
         }
+        if let Some(b)=self.game.battle.as_mut(){
+            // Remove the carrier transform from reconciliation error. Only the
+            // passenger's relative footsteps need prediction and replay.
+            let p=&mut self.game.player;
+            if let Some(old)=b.survival.iter().flat_map(|r|&r.boats).find(|v|v.line.is_some() && v.deck().holds(p.pos))
+                && let Some(new)=snap.boats.iter().find(|v|v.line==old.line){
+                p.pos=new.deck().world(old.deck().local(p.pos));
+            }
+            crate::editor::combat::survival::fleet::sync_decks(&mut b.board,&snap.boats);
+        }
         for f in &snap.fighters {
             let idx = usize::from(f.slot);
             if idx >= MAX_SLOTS {
@@ -487,8 +499,9 @@ impl OnlineMatchState {
                         .as_ref()
                         .is_none_or(|prev| prev.last.hp <= 0.);
                 let riding=snap.boats.iter().any(|v|v.seats.contains(&Some(ls)));
-                let transfer=riding!=self.game.player.on_deck;
-                self.game.player.on_deck=riding;
+                let walking=snap.boats.iter().filter(|b|b.line.is_some()).any(|b|b.deck().holds(pos)||b.deck().walkway(pos));
+                let transfer=(riding||walking)!=self.game.player.on_deck;
+                self.game.player.on_deck=riding||walking;
                 if deployed || transfer || f.hp <= 0. || snap.prep_timer > 0. {
                     self.flights.reset_local();
                     self.predicted = FirePrediction { confirmed: snap.local_shots, ..Default::default() };
@@ -513,7 +526,7 @@ impl OnlineMatchState {
                 self.local_pred_height = self.game.player.height;
             }
             if let Some(existing) = self.fighters[idx].as_mut() {
-                if existing.render_pos.distance(pos) > 56.0 {
+                if existing.render_pos.distance(pos) > 56.0 || self.game.battle.as_ref().is_some_and(|b|b.board.on_cruise(pos)) {
                     existing.render_pos = pos;
                 }
                 existing.target_pos = pos;
@@ -590,6 +603,7 @@ impl OnlineMatchState {
                 .collect();
             b.prep_timer = snap.prep_timer;
             if let Some(round) = &mut b.survival {
+                self.deck_elapsed=0.;
                 round.boats.clone_from(&snap.boats);
                 round.air = snap.air.clone();
                 round.online_alive = Some(snap.alive_count);
@@ -3515,12 +3529,44 @@ impl OnlineController {
         } else {
             Default::default()
         };
+        // Between authoritative packets advance the shared timetable in the
+        // deck frame. Cap extrapolation so a lost connection cannot sail on.
+        if let Some(b)=ms.game.battle.as_mut()
+            && let Some(r)=b.survival.as_mut()
+            && !r.boats.is_empty() && b.prep_timer<=0. && !match_ended {
+            let span=dt.min((0.15-ms.deck_elapsed).max(0.));
+            ms.deck_elapsed+=span;
+            for v in r.boats.iter_mut().filter(|v|v.line.is_some_and(|i|i<20)){
+                let old=v.deck();
+                v.shuttle(span);
+                let new=v.deck();
+                if new==old{continue;}
+                if old.holds(ms.game.player.pos) {
+                    ms.game.player.pos=new.world(old.local(ms.game.player.pos));
+                }
+                for f in ms.fighters.iter_mut().flatten(){
+                    if old.holds(f.target_pos){
+                        f.target_pos=new.world(old.local(f.target_pos));
+                        f.render_pos=new.world(old.local(f.render_pos));
+                    }
+                }
+                for drop in &mut b.drops {
+                    if old.holds(drop.pos) {
+                        let target=new.world(old.local(drop.pos));
+                        drop.origin+=target-drop.pos;
+                        drop.pos=target;
+                    }
+                }
+            }
+            crate::editor::combat::survival::fleet::sync_decks(&mut b.board,&r.boats);
+        }
         let (local_moved, movement_changed) = if is_alive && !ms.init.spectator && !match_ended {
             let seq = self.client.as_ref().map_or(0, |c| c.input_seq.wrapping_add(1));
             let map = ms.game.live_map();
             let mut motion_input=input;
             ms.game.player.on_deck=ms.game.battle.as_ref().is_some_and(|b|b.vessel(ls as usize).is_some());
             if ms.game.player.on_deck{motion_input.movement=Vec2::ZERO;motion_input.jump=false;motion_input.dive=false;}
+            ms.game.player.on_deck|=ms.game.battle.as_ref().is_some_and(|b|b.board.on_cruise(ms.game.player.pos));
             let result = ms.motion.advance(&mut ms.game.player, map, motion_input, seq, dt);
             ms.local_pred_pos = ms.game.player.pos;
             ms.local_pred_height = ms.game.player.height;

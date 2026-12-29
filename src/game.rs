@@ -347,7 +347,7 @@ impl Player {
         } else {
             velocity
         };
-        let velocity = if !airborne && matches!(&map, Map::Skirmish(s) if s.board.deep(before)) {
+        let velocity = if !self.on_deck && !airborne && matches!(&map, Map::Skirmish(s) if s.board.deep(before)) {
             desired / 3.
         } else {
             desired
@@ -2006,7 +2006,7 @@ impl Game {
             p.aim,
             p.facing_left,
         );
-        let in_water = matches!(&map, Map::Skirmish(s) if s.board.water(p.pos));
+        let in_water = !p.on_deck && matches!(&map, Map::Skirmish(s) if s.board.water(p.pos));
         let (speed, running) = p.movement_speed(c.run && !in_water, c.movement);
         p.step_vertical(map, c.jump, c.movement * speed, dt);
         p.move_intent(map, c.movement * speed, dt);
@@ -2058,7 +2058,9 @@ impl Game {
         if let Some(b)=self.battle.as_mut().filter(|b|!b.server_authoritative){
             if let Some(r)=b.survival.as_mut(){r.helm=controls.movement;}
             self.player.on_deck=b.inventory_owner().is_some_and(|i|b.vessel(i).is_some());
-            if self.player.on_deck{
+            let launch=self.player.on_deck;
+            self.player.on_deck|=b.board.on_cruise(self.player.pos);
+            if launch{
                 controls.movement=Vec2::ZERO;controls.jump=false;controls.dive=false;
             }
         }
@@ -3105,7 +3107,7 @@ impl Game {
             player.shotgun.cancel_reload();
             player.crossbow.cancel_reload();
         }
-        let in_shallow = matches!(&map, Map::Skirmish(s) if s.board.shallow(player.pos));
+        let in_shallow = !player.on_deck && matches!(&map, Map::Skirmish(s) if s.board.shallow(player.pos));
         let effective_run = controls.run && !in_shallow;
         player.refresh_kit();
         let (pre_speed, _) = player.movement_speed(effective_run, controls.movement);

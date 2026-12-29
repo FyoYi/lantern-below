@@ -172,8 +172,8 @@ fn terrain(a: u8) -> super::board::CellKind {
         b'A' | b'Q' | b'Z' => StoneHigh,
         b'B' => WoodHigh,
         b'V' | b'C' | b'F' | b'E' | b'L' => WoodLow,
-        b'd' | b't' | b'k' | b'H' | b'J' => StoneHigh,
-        b'G' | b'o' => StoneLow,
+        b'd' | b't' | b'k' | b'H' | b'J' | b'Y' | b'N' => StoneHigh,
+        b'G' | b'o' | b'T' => StoneLow,
         b'c' | b'b' | b'l' => WoodLow,
         _ => Floor,
     }

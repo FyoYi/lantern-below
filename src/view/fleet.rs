@@ -5,11 +5,11 @@ fn paint(n: u32) -> Color {
 }
 pub fn ship(b: &Boat, t: f32) {
     let p = b.pos();
-    let f = Vec2::from_angle(b.angle);
+    let f = Vec2::from_angle(b.angle) * if b.line.is_some() && b.back { -1. } else { 1. };
     let g = vec2(-f.y, f.x);
     let pt = |x: f32, y: f32| (p + f * x + g * y).round();
     let big = b.line.is_some();
-    let (l, w) = if big { (57., 34.) } else { (40., 19.) };
+    let (l, w) = if big { (114., 56.) } else { (40., 19.) };
     let line = |a: Vec2, b: Vec2, s, c| draw_line(a.x, a.y, b.x, b.y, s, c);
     let rect = |x: f32, y: f32, h: f32, v: f32, c| {
         let a = pt(x, y);
@@ -77,18 +77,20 @@ pub fn ship(b: &Boat, t: f32) {
             }
         }
     }
+    if big {
+        return liner(b, t);
+    }
     for (inset, c, dy) in [
         (2., 0x11394a, 5.),
         (0., 0x162734, 0.),
-        (-2., if big { 0x157c89 } else { 0xe44529 }, 0.),
+        (-2., 0xe44529, 0.),
         (-5., 0xffe9b8, 0.),
         (-7., 0x805136, 0.),
     ] {
         for x in (-l as i32..l as i32).step_by(2) {
             let x = x as f32;
             let y = w + inset
-                - ((x - l * if big { 0.66 } else { 0.46 }).max(0.) * if big { 0.60 } else { 0.88 })
-                    .floor()
+                - ((x - l * 0.46).max(0.) * 0.88).floor()
                 - ((-x - l * 0.86).max(0.) * 0.55).floor();
             if y > 0. && x >= -l - inset && x < l + inset {
                 let a = pt(x, -y) + vec2(0., dy);
@@ -99,19 +101,13 @@ pub fn ship(b: &Boat, t: f32) {
     }
     for y in -(w as i32 - 8)..w as i32 - 8 {
         if y % 4 == 0 {
-            rect(
-                -l + 8.,
-                y as f32,
-                l * 1.48,
-                3.,
-                if big { 0xc08752 } else { 0xb97543 },
-            );
+            rect(-l + 8., y as f32, l * 1.48, 3., 0xb97543);
         }
     }
     for s in [-1., 1.] {
         for x in [-0.75, -0.25, 0.25, 0.53] {
             let q = pt(x * l, w * s);
-            draw_circle(q.x, q.y, if big { 4. } else { 2. }, paint(0x152534));
+            draw_circle(q.x, q.y, 2., paint(0x152534));
             draw_circle(q.x, q.y, 1.4, paint(0x658088));
         }
         rect(
@@ -122,42 +118,7 @@ pub fn ship(b: &Boat, t: f32) {
             if s < 0. { 0xf9643f } else { 0x5de8aa },
         );
     }
-    if big {
-        rect(-12., -18., 24., 36., 0x192f3a);
-        rect(-10., -16., 20., 32., 0xf6dec1);
-        for y in [-14., -4., 6.] {
-            rect(5., y, 4., 8., 0x214358);
-            rect(6., y, 1., 7., 0x74c9d1);
-        }
-        rect(-11., -17., 15., 34., 0x9d3826);
-        rect(-10., -16., 12., 31., 0xe56837);
-        for y in [-13., -5., 3., 11.] {
-            rect(-9., y, 10., 1., 0xffb65e);
-        }
-        rect(-8., -6., 8., 12., 0x253344);
-        rect(-6., -4., 4., 8., 0x62717a);
-        rect(37., -15., 9., 30., 0x3d342b);
-        rect(38., -14., 7., 28., 0xa66e44);
-        for y in [-12., -6., 0., 6.] {
-            rect(38., y, 7., 2., 0xe7af68);
-        }
-        rect(-54., -14., 7., 28., 0x203b49);
-        for j in 0..6 {
-            rect(-53., -12. + 4. * j as f32, 5., 2., 0xe5be83);
-        }
-        for side in [-1., 1.] {
-            rect(-38., side * 27. - 2., 73., 4., 0x25495b);
-            rect(-36., side * 27. - 1., 69., 2., 0xffd27c);
-            rect(42., side * 20. - 4., 5., 8., 0x203943);
-        }
-        rect(-44., -8., 6., 16., 0x273646);
-        rect(-43., -6., 3., 12., 0x546a70);
-        for s in [-1., 1.] {
-            let q = pt(-44., s * 23.);
-            draw_circle_lines(q.x, q.y, 4., 2., paint(0xff773e));
-            draw_rectangle(q.x - 1., q.y - 4., 2., 2., WHITE);
-        }
-    } else {
+    {
         for x in [-26., 6.] {
             rect(x, -8., 5., 16., 0x3c3429);
             rect(x, -8., 3., 15., 0xe2a462);
@@ -176,11 +137,188 @@ pub fn ship(b: &Boat, t: f32) {
         rect(26., -8., 2., 16., 0x8be1de);
     }
 }
+fn liner(b: &Boat, t: f32) {
+    use crate::editor::deck::{CABINS, OUTLINE};
+    let d = b.deck();
+    let p = b.pos();
+    let pos = |x: f32, y: f32| d.world(vec2(x, y)).round();
+    let line = |a: Vec2, z: Vec2, w, c| draw_line(a.x, a.y, z.x, z.y, w, paint(c));
+    let panel = |x: f32, y: f32, w: f32, h: f32, c| {
+        let (a, z, r, s) = (pos(x, y), pos(x + w, y), pos(x, y + h), pos(x + w, y + h));
+        draw_triangle(a, z, r, paint(c));
+        draw_triangle(r, z, s, paint(c));
+    };
+    // Gangway grows out of the fixed pier to the nearest point on the deck.
+    let pct = b.ramp();
+    if pct > 0. {
+        let start = b.pier();
+        let dir = (p - start).normalize();
+        let mut reach = 0.;
+        while reach < start.distance(p) && !d.holds(start + dir * reach) {
+            reach += 2.;
+        }
+        let end = start + dir * (reach + 7.) * pct;
+        for (w, c) in [(66., 0x142d3d), (62., 0xe7c28a), (56., 0x945b3b)] {
+            line(start, end, w, c);
+        }
+        for i in 0..(start.distance(end) / 6.) as usize {
+            let q = start + dir * (i as f32 * 6. + 3.);
+            line(q - dir.perp() * 28., q + dir.perp() * 28., 5., 0xc18a52);
+            if i % 3 == 0 {
+                for s in [-30., 30.] {
+                    let a = q + dir.perp() * s;
+                    line(a, a - Vec2::Y * 8., 3., 0x2f4249);
+                }
+            }
+        }
+        for s in [-30., 30.] {
+            let v = dir.perp() * s - Vec2::Y * 8.;
+            line(start + v, end + v, 2., 0xffda83);
+        }
+    }
+    // Curved steel sides built from the same polygon as the walking surface.
+    for (scale, dy, c) in [
+        (1.02, 9., 0x133846),
+        (1., 7., 0x102438),
+        (1., 5., 0xad4633),
+        (1., 2., 0x204455),
+        (1., 0., 0xf9ecd1),
+        (0.958, 0., 0x27424c),
+        (0.926, 0., 0x885339),
+    ] {
+        let point = |(x, y): (f32, f32)| pos(x * scale, y * scale) + vec2(0., dy);
+        for i in 0..OUTLINE.len() {
+            draw_triangle(
+                p,
+                point(OUTLINE[i]),
+                point(OUTLINE[(i + 1) % OUTLINE.len()]),
+                paint(c),
+            );
+        }
+    }
+    for j in -12i32..=12 {
+        let y = j as f32 * 4.;
+        let x = -104. + (y.abs() - 26.).max(0.) * 0.78;
+        let end = 108. - (y.abs() - 12.).max(0.) * 1.12;
+        panel(
+            x,
+            y - 1.,
+            end - x,
+            3.45,
+            [0xc58d55, 0xcc985e, 0xd3a064, 0xbf844b][j.rem_euclid(4) as usize],
+        );
+        for n in 0..3 {
+            let u = x + 13. + (j * 13).rem_euclid(28) as f32 + 48. * n as f32;
+            panel(u, y, 1., 2., 0x955f3c);
+        }
+    }
+    for sign in [-1., 1.] {
+        for x in [-85., -39., 21., 64.] {
+            panel(x, sign * 50. - 2., 19., 4., 0x273e48);
+            panel(x + 1., sign * 50. - 1., 17., 2., 0xffeee0);
+        }
+        // Davits and rescue launches, orange covers and ivory lashings.
+        for x in [-79., 25.] {
+            let y = sign * 48.;
+            panel(x - 2., y - 3., 27., 7., 0x493625);
+            panel(x, y - 4., 22., 8., 0xffe4b7);
+            panel(x + 1., y - 3., 20., 6., 0xd94326);
+            panel(x + 3., y - 2., 16., 2., 0xff9b45);
+            for j in [4., 15.] {
+                panel(x + j, y - 4., 2., 9., 0xe6eee0);
+            }
+        }
+        for x in [-97., -43., 10., 80.] {
+            let q = pos(x, sign * 44.);
+            draw_circle(q.x, q.y, 4., paint(0xfff7db));
+            draw_circle(q.x, q.y, 2., paint(0xa74429));
+            draw_rectangle(q.x - 1., q.y - 4., 2., 8., paint(0xef5730));
+        }
+        panel(-87., sign * 25., 17., 1., 0xf0d191);
+        for j in 0..5 {
+            panel(80. + j as f32 * 4., sign * 14., 2., sign * 8., 0xfde6ae);
+        }
+    }
+    for a in &CABINS[1..] {
+        panel(a.x, a.y, a.w, a.h, 0x382f31);
+        panel(a.x + 1., a.y + 1., a.w - 2., a.h - 4., 0x235566);
+        panel(a.x + 2., a.y + 2., a.w - 4., a.h - 6., 0x83a8a8);
+        for j in 0..4 {
+            panel(a.x + 3., a.y + 3. + j as f32 * 3., 12., 1., 0xb8cebf);
+        }
+        panel(a.x + 4., a.y, 2., a.h - 3., 0x314955);
+        panel(a.x + 12., a.y, 2., a.h - 3., 0x314955);
+    }
+    // Tiered observation saloon, glass bridge and paired red stacks.
+    panel(-35., -15., 58., 30., 0x25323d);
+    panel(-34., -14., 56., 27., 0xe1d5b6);
+    for side in [-1., 1.] {
+        for i in 0..9 {
+            let x = -31. + i as f32 * 5.;
+            panel(x, side * 11. - 2., 4., 4., 0x123849);
+            panel(x, side * 11. - 2., 3., 1., 0x6fd6de);
+        }
+    }
+    panel(-31., -9., 42., 18., 0xf6f4de);
+    panel(10., -13., 10., 25., 0x24485a);
+    for i in 0..4 {
+        panel(12., -11. + 6. * i as f32, 7., 4., 0x6cc5cf);
+    }
+    panel(8., -11., 6., 21., 0xfff8e7);
+    for x in [-25., -10.] {
+        panel(x - 1., -6., 11., 14., 0x843628);
+        panel(x, -7., 9., 11., 0xe15531);
+        panel(x, -4., 9., 3., 0xffdd9d);
+        panel(x - 1., -8., 11., 5., 0x1c303d);
+        panel(x + 1., -7., 7., 2., 0x536877);
+        for j in 0..4 {
+            let u = (t * 1.4 + j as f32 * 0.25).fract();
+            let q = pos(x + 4. - u * b.speed * 0.07, -9.) - Vec2::Y * (u * 23.);
+            draw_rectangle(
+                q.x,
+                q.y,
+                3. + 5. * u,
+                3. + 4. * u,
+                with_alpha(WHITE, (1. - u) * 0.37),
+            );
+        }
+    }
+    let mast = pos(95., 0.);
+    line(mast, mast - Vec2::Y * 18., 2., 0x283d42);
+    draw_rectangle(mast.x, mast.y - 18., 11., 6., paint(0xe73e27));
+    draw_rectangle(mast.x, mast.y - 16., 10., 2., WHITE);
+}
+
 pub fn rail(b: &Boat) {
+    if b.line.is_some() {
+        use crate::editor::deck::OUTLINE;
+        let d = b.deck();
+        for i in 0..OUTLINE.len() {
+            let (x, y) = OUTLINE[i];
+            let (u, v) = OUTLINE[(i + 1) % OUTLINE.len()];
+            let a = d.world(vec2(x, y));
+            let z = d.world(vec2(u, v));
+            let n = (a.distance(z) / 10.).ceil() as usize;
+            for j in 0..n {
+                let p = a.lerp(z, j as f32 / n as f32);
+                let q = a.lerp(z, (j + 1) as f32 / n as f32);
+                if d.walkway((p + q) * 0.5) {
+                    continue;
+                }
+                draw_rectangle(p.x - 1., p.y - 6., 2., 7., paint(0x153c4b));
+                draw_line(p.x, p.y - 6., q.x, q.y - 6., 2., paint(0xfff9df));
+                if q.x < p.x && j % 2 == 1 {
+                    draw_circle(p.x, p.y + 3., 2., paint(0x081826));
+                    draw_circle(p.x, p.y + 3., 1., paint(0x91cdc0));
+                }
+            }
+        }
+        return;
+    }
     let f = Vec2::from_angle(b.angle);
     let g = vec2(-f.y, f.x);
     let (l, w) = if b.line.is_some() {
-        (57., 34.)
+        (114., 56.)
     } else {
         (40., 19.)
     };
@@ -249,7 +387,7 @@ pub fn chart_overlay(b: &Battle, origin: Vec2, unit: f32, large: bool) {
             .filter(|v| v.line.is_some())
         {
             let p = screen(v.pos());
-            let dir = Vec2::from_angle(v.angle);
+            let dir = Vec2::from_angle(v.angle) * if v.back { -1. } else { 1. };
             draw_triangle(
                 p + dir * 2.4,
                 p + dir.perp() * 1.3 - dir,
@@ -258,7 +396,7 @@ pub fn chart_overlay(b: &Battle, origin: Vec2, unit: f32, large: bool) {
             );
         }
     }
-    for &[x, y, _, _, _, _] in &chart().ports {
+    for &[x, y] in &chart().gangways {
         let p = screen(at([x, y]));
         let r = if large { 1.7 } else { 0.72 };
         draw_circle(p.x, p.y, r + 0.5, INK);
@@ -276,28 +414,39 @@ pub fn prompt(game: &Game, lang: Language, key: &str) {
         return;
     };
     let riding = b.vessel(slot);
-    let Some(v) = riding.or_else(|| {
-        b.boarding(game.player.pos, game.player.aim)
-            .map(|i| &r.boats[i])
-    }) else {
+    let pos = game.player.pos;
+    let liner = r.boats.iter().filter(|v| v.line.is_some()).find(|v| {
+        v.deck().holds(pos)
+            || v.deck().walkway(pos)
+            || (v.wait > 0. && pos.distance(v.pier()) < 64.)
+    });
+    let Some(v) = riding
+        .or(liner)
+        .or_else(|| b.boarding(pos, game.player.aim).map(|i| &r.boats[i]))
+    else {
         return;
     };
     let text = if let Some(i) = v.line {
-        let action = if riding.is_some() {
-            lang.text("F Leave", "F 下船")
+        let action = if v.wait <= 0. {
+            lang.text("At sea", "航行中")
+        } else if v.ramp() < 0.98 {
+            lang.text("Ramp moving", "跳板收放中")
+        } else if v.deck().holds(pos) {
+            lang.text("Walk ashore", "沿跳板步行离船")
         } else {
-            lang.text("F Board", "F 登船")
+            lang.text("Walk aboard", "沿跳板步行登船")
+        };
+        let wait = if v.wait > 0. {
+            format!("  {:.0}s", v.wait.ceil())
+        } else {
+            String::new()
         };
         format!(
-            "{}   {:02}  >  {}   {}",
-            action,
+            "{:02}   {}  >  {}{}",
             i + 1,
+            action,
             chart().names[v.next()],
-            if v.wait > 0. {
-                format!("{:.0}s", v.wait.ceil())
-            } else {
-                lang.text("Sailing", "航行中").into()
-            }
+            wait
         )
     } else if riding.is_none() {
         lang.text("F Board launch", "F 登上快艇").into()

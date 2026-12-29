@@ -45,7 +45,7 @@ impl Battle {
         let kind = loadout.active_weapon()?;
         let kit = loadout.active_attachments();
         if loadout.reserved(loadout.active)
-            || self.board.deep(pos)
+            || (!self.aboard(pos) && self.board.deep(pos))
             || !kit.slots.contains(&Some(AttachmentKind::Laser))
             || crate::carbine::bore(kind, kit) == Vec2::ZERO
         {

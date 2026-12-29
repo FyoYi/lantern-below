@@ -609,9 +609,12 @@ pub fn draw_world(
         }
         if let Some(b) = &game.battle {
             survival::circles(b, None);
+            if b.board.survey()==Some(crate::editor::delta::Survey::Frost){
+                valley::ski_cables();
+            }
             if let Some(r)=b.survival.as_ref().filter(|r|!r.boats.is_empty()){
                 fleet::ports(visible);
-                for boat in &r.boats{if visible.contains(boat.pos()) && vision_mask.is_none_or(|v|v.is_world_visible(boat.pos())){fleet::ship(boat,game.time);}}
+                for boat in &r.boats{if visible.overlaps(&Rect::new(boat.pos().x-240.,boat.pos().y-240.,480.,480.)) && (boat.line.is_some() || vision_mask.is_none_or(|v|v.is_world_visible(boat.pos()))){fleet::ship(boat,game.time);}}
             }
             if !b.zones.is_empty() {
                 draw_control_zones(b, game.time);
@@ -1216,7 +1219,7 @@ pub fn draw_world(
     }
     if let Some(b)=game.battle.as_ref(){
         for v in b.survival.iter().flat_map(|r|&r.boats){
-            if visible.contains(v.pos()) && vision_mask.is_none_or(|m|m.is_world_visible(v.pos())) { fleet::rail(v); }
+            if visible.overlaps(&Rect::new(v.pos().x-130.,v.pos().y-130.,260.,260.)) && (v.line.is_some() || vision_mask.is_none_or(|m|m.is_world_visible(v.pos()))) { fleet::rail(v); }
         }
     }
     for t in crowns {

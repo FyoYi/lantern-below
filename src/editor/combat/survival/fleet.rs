@@ -1,6 +1,7 @@
 //! Absolute authority positions. Route data is shared, only visible seats go on the wire.
 use super::*;
 use crate::editor::board::cell;
+use crate::editor::deck::Deck;
 use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 pub struct Chart {
@@ -8,7 +9,7 @@ pub struct Chart {
     pub gangways: Vec<[i32; 2]>,
     // berth, gangway, tender mooring in tile coordinates
     pub ports: Vec<[i32; 6]>,
-    // Opening departure and time between successive departures, in seconds.
+    // Opening departure and one-way sailing time, in seconds.
     pub timetable: Vec<[f32; 2]>,
     pub routes: Vec<(usize, usize, Vec<[i32; 2]>)>,
 }
@@ -28,13 +29,11 @@ pub struct Boat {
     pub speed: f32,
     pub wait: f32,
     pub back: bool,
-    pub seats: [Option<u8>; 4],
-    #[serde(skip)]
-    leg: usize,
+    pub seats: [Option<u8>; 2],
     #[serde(skip)]
     idle: f32,
-    #[serde(skip)]
     sailing: f32,
+    pub opening: bool,
 }
 impl Boat {
     pub fn pos(&self) -> Vec2 {
@@ -45,61 +44,82 @@ impl Boat {
         if self.back { *a } else { *b }
     }
     pub fn seat(&self, i: usize) -> Vec2 {
-        let f = Vec2::from_angle(self.angle);
-        let (x, y) = if self.line.is_some() {
-            [(26., -17.), (26., 17.), (-26., -17.), (-26., 17.)][i]
+        debug_assert!(self.line.is_none());
+        self.pos() + Vec2::from_angle(self.angle) * [15., -18.][i]
+    }
+    pub fn pier(&self) -> Vec2 {
+        at(chart().gangways[2 * self.line.unwrap() as usize + usize::from(self.back)])
+    }
+    pub fn ramp(&self) -> f32 {
+        if self.line.is_none() || self.wait <= 0. {
+            return 0.;
+        }
+        let dwell = if self.opening {
+            self.wait + 1.
         } else {
-            [(15., 0.), (-18., 0.)][i]
+            30. - chart().timetable[self.line.unwrap() as usize][1]
         };
-        self.pos() + f * x + vec2(-f.y, f.x) * y
+        ((self.wait - 0.15).min(dwell - self.wait + 0.1) * 2.).clamp(0., 1.)
+    }
+    pub fn deck(&self) -> Deck {
+        Deck::new(
+            self.pos(),
+            self.angle,
+            (self.ramp() >= 0.98).then(|| self.pier()),
+        )
     }
     fn contains(&self, p: Vec2, border: f32) -> bool {
+        if self.line.is_some() {
+            return self.deck().holds(p);
+        }
         let f = Vec2::from_angle(self.angle);
         let d = p - self.pos();
-        let (x, y) = if self.line.is_some() {
-            (57., 34.)
-        } else {
-            (40., 19.)
-        };
-        d.dot(f).abs() < x + border && d.perp_dot(f).abs() < y + border
+        d.dot(f).abs() < 40. + border && d.perp_dot(f).abs() < 19. + border
     }
-    fn shuttle(&mut self, dt: f32) {
-        let (_, _, path) = &chart().routes[self.line.unwrap() as usize];
-        let goal = at(path[self.leg]);
-        let delta = goal - self.pos();
-        let dir = delta.normalize_or_zero();
-        let turn = dir.to_angle() - self.angle;
-        self.angle += turn.sin().atan2(turn.cos()).clamp(-dt * 3., dt * 3.);
-        // Retain fractional departure time. Rounding at every stop would
-        // gradually erase the stagger between intersecting lines.
-        let dt = if self.wait > 0. {
-            let remaining = dt - self.wait;
-            self.wait = (-remaining).max(0.);
+    // A double-ended liner reverses thrust in port. Its hull never spins under
+    // a gangway. Position comes from distance along the polyline, not frame count.
+    pub(crate) fn shuttle(&mut self, dt: f32) {
+        let id = self.line.unwrap() as usize;
+        let duration = chart().timetable[id][1];
+        if self.wait >= dt {
+            self.wait -= dt;
             self.speed = 0.;
-            if remaining <= 0. {
-                return;
-            }
-            remaining
+            return;
+        }
+        self.opening = false;
+        self.sailing += dt - self.wait;
+        self.wait = 0.;
+        let t = self.sailing.min(duration);
+        let s = if t < 1.5 {
+            t * t / 3.
+        } else if duration - t < 1.5 {
+            duration - 1.5 - (duration - t).powi(2) / 3.
         } else {
-            dt
+            t - 0.75
         };
-        self.sailing += dt;
-        self.speed = (self.speed + dt * 170.).min(270.);
-        if delta.length() <= dt * self.speed {
-            self.xy = goal.to_array();
-            if self.leg == 0 || self.leg + 1 == path.len() {
-                self.back = !self.back;
-                self.speed = 0.;
-                self.wait = chart().timetable[self.line.unwrap() as usize][1] - self.sailing;
-                self.sailing = 0.;
+        let path = &chart().routes[id].2;
+        let length: f32 = path.windows(2).map(|w| at(w[0]).distance(at(w[1]))).sum();
+        let frac = s / (duration - 1.5);
+        let mut x = length * if self.back { 1. - frac } else { frac };
+        self.speed = length / (duration - 1.5) * (t.min(duration - t) / 1.5).min(1.);
+        for (j, w) in path.windows(2).enumerate() {
+            let a = at(w[0]);
+            let b = at(w[1]);
+            let len = a.distance(b);
+            if x <= len || j + 2 == path.len() {
+                self.xy = a.lerp(b, (x / len).clamp(0., 1.)).to_array();
+                let target = (b - a).to_angle();
+                let turn = target - self.angle;
+                self.angle += turn.sin().atan2(turn.cos()).clamp(-dt, dt);
+                break;
             }
-            if self.back {
-                self.leg -= 1
-            } else {
-                self.leg += 1
-            }
-        } else {
-            self.xy = (self.pos() + dir * self.speed * dt).to_array();
+            x -= len;
+        }
+        if self.sailing >= duration {
+            self.wait = 30. - self.sailing;
+            self.sailing = 0.;
+            self.speed = 0.;
+            self.back = !self.back;
         }
     }
     fn steer(&mut self, b: &Board, input: Vec2, dt: f32) {
@@ -143,14 +163,14 @@ pub fn fresh() -> Vec<Boat> {
             line: Some(i as u8),
             home: *a as u8,
             xy: at(path[k]).to_array(),
-            angle: (at(path[leg]) - at(path[k])).to_angle(),
+            angle: ((at(path[leg]) - at(path[k])) * if back { -1. } else { 1. }).to_angle(),
             speed: 0.,
             wait: c.timetable[i][0],
             back,
-            seats: [None; 4],
-            leg,
+            seats: [None; 2],
             idle: 0.,
             sailing: 0.,
+            opening: true,
         });
     }
     for (i, &[x, y, _, _, u, vv]) in c.ports.iter().enumerate() {
@@ -162,23 +182,35 @@ pub fn fresh() -> Vec<Boat> {
             speed: 0.,
             wait: 0.,
             back: false,
-            seats: [None; 4],
-            leg: 0,
+            seats: [None; 2],
             idle: 0.,
             sailing: 0.,
+            opening: true,
         });
     }
     v
 }
+pub fn sync_decks(board: &mut Board, ships: &[Boat]) {
+    board.deck_count = 0;
+    for b in ships
+        .iter()
+        .filter(|v| v.line.is_some_and(|id| id < 20))
+        .take(20)
+    {
+        board.decks[board.deck_count as usize] = b.deck();
+        board.deck_count += 1;
+    }
+}
 impl Battle {
     pub fn aboard(&self, p: Vec2) -> bool {
-        self.survival.iter().flat_map(|r| &r.boats).any(|v| {
-            v.pos().distance_squared(p) < 1600.
-                && v.seats
-                    .iter()
-                    .enumerate()
-                    .any(|(k, s)| s.is_some() && v.seat(k).distance_squared(p) < 16.)
-        })
+        self.board.on_cruise(p)
+            || self.survival.iter().flat_map(|r| &r.boats).any(|v| {
+                v.pos().distance_squared(p) < 1600.
+                    && v.seats
+                        .iter()
+                        .enumerate()
+                        .any(|(k, s)| s.is_some() && v.seat(k).distance_squared(p) < 16.)
+            })
     }
     pub fn vessel(&self, slot: usize) -> Option<&Boat> {
         self.survival
@@ -194,10 +226,11 @@ impl Battle {
             .iter()
             .enumerate()
             .filter(|(_, b)| {
-                let ferry = b.line.is_some();
-                (if ferry { b.wait > 0. } else { b.speed < 65. })
-                    && b.pos().distance(pos) < if ferry { 132. } else { 116. }
-                    && b.seats[..if ferry { 4 } else { 2 }].contains(&None)
+                b.line.is_none()
+                    && !self.board.on_cruise(pos)
+                    && b.speed < 65.
+                    && b.pos().distance(pos) < 116.
+                    && b.seats[..2].contains(&None)
                     && (1..6).all(|i| !self.board.wall(cell(pos.lerp(b.pos(), i as f32 / 6.))))
             })
             .min_by_key(|(_, b)| {
@@ -273,6 +306,12 @@ impl Battle {
         let Some(r) = self.survival.as_mut() else {
             return;
         };
+        let pilots: Vec<_> = r
+            .boats
+            .iter()
+            .filter(|v| v.line.is_none())
+            .flat_map(|v| v.seats.iter().flatten().copied())
+            .collect();
         for b in &mut r.boats {
             for s in &mut b.seats {
                 if s.is_some_and(|i| {
@@ -284,7 +323,58 @@ impl Battle {
                 }
             }
             if b.line.is_some() {
+                let old = b.deck();
                 b.shuttle(dt);
+                let new = b.deck();
+                if old != new {
+                    for (i, slot) in self.fighters.iter_mut().enumerate() {
+                        let Some(f) = slot.as_mut().filter(|f| f.hp > 0.) else {
+                            continue;
+                        };
+                        if pilots.contains(&(i as u8)) {
+                            continue;
+                        }
+                        if old.holds(f.pos) {
+                            let target = new.world(old.local(f.pos));
+                            // Only walking relative to the deck interrupts treatment.
+                            f.previous += target - f.pos;
+                            f.pos = target;
+                            f.diving = false;
+                        } else if new.holds(f.pos) {
+                            // A passing hull parts swimmers instead of picking them up.
+                            let away = (f.pos - new.pos()).normalize_or_zero();
+                            for _ in 0..12 {
+                                if !new.holds(f.pos) {
+                                    break;
+                                }
+                                f.pos += away;
+                            }
+                        }
+                    }
+                    let carry = |p: &mut Vec2| {
+                        if old.holds(*p) {
+                            *p = new.world(old.local(*p));
+                        }
+                    };
+                    for grenade in &mut self.grenades.active {
+                        if grenade.stopped || grenade.height <= 1. {
+                            carry(&mut grenade.pos);
+                        }
+                    }
+                    for fire in &mut self.grenades.fires {
+                        carry(&mut fire.origin);
+                        for patch in &mut fire.patches {
+                            carry(&mut patch.pos);
+                        }
+                    }
+                    for drop in &mut self.drops {
+                        if old.holds(drop.pos) {
+                            let target = new.world(old.local(drop.pos));
+                            drop.origin += target - drop.pos;
+                            drop.pos = target;
+                        }
+                    }
+                }
             } else {
                 if b.seats[0].is_none() {
                     b.seats.swap(0, 1)
@@ -311,6 +401,7 @@ impl Battle {
                 }
             }
         }
+        sync_decks(&mut self.board, &r.boats);
         // Scheduled ferries have priority. Move a launch sideways into open
         // water at a crossing, never lock two pilots in a mutual hard stop.
         for i in 0..r.boats.len() {
@@ -319,14 +410,14 @@ impl Battle {
             if b.line.is_none() {
                 for other in traffic {
                     let d = b.pos() - other.pos();
-                    let separation = if other.line.is_some() { 104. } else { 82. };
+                    let separation = if other.line.is_some() { 169. } else { 82. };
                     if d.length_squared() >= separation * separation {
                         continue;
                     }
                     let axis = Vec2::from_angle(other.angle).perp();
                     let outward = d.try_normalize().unwrap_or(axis);
                     for dir in [outward, axis, -axis, -outward] {
-                        let p = b.pos() + dir * (separation - d.length()).min(320. * dt);
+                        let p = b.pos() + dir * (separation - d.length()).min(700. * dt);
                         if clear(&self.board, p) && p.distance(other.pos()) > d.length() {
                             b.xy = p.to_array();
                             break;
@@ -362,7 +453,7 @@ fn landscapes_all_crossings() {
             *path.last().unwrap()
         });
         let dock = at(*gang);
-        assert!(!b.water(dock) && !b.blocked(dock, RADIUS) && berth.distance(dock) < 132.);
+        assert!(!b.water(dock) && !b.blocked(dock, RADIUS) && berth.distance(dock) < 236.);
         assert!(
             (1..8).all(|k| !b.wall(cell(dock.lerp(berth, k as f32 / 8.)))),
             "dock {i}"
@@ -388,6 +479,19 @@ fn landscapes_all_crossings() {
             let back = v.back;
             v.shuttle(1. / 60.);
             let t = cell(v.pos());
+            // Clearance of the entire turning circle, including the pointed bow.
+            for y in -5..=5 {
+                for x in -5..=5 {
+                    let q = center(t + ivec2(x, y));
+                    if ((q - v.pos()).abs() - Vec2::splat(16.))
+                        .max(Vec2::ZERO)
+                        .length()
+                        < 122.
+                    {
+                        assert!(b.water(q), "sweep {:?} {q:?}", v.line);
+                    }
+                }
+            }
             assert!(
                 (-1..=1).all(|x| (-1..=1).all(|y| b.water(center(t + ivec2(x, y))))),
                 "{:?} {t:?}",
@@ -397,6 +501,21 @@ fn landscapes_all_crossings() {
                 time += 1. / 60.;
             }
             if back != v.back {
+                assert!(v.wait > 6.);
+                // Test after the automatic gangway has fully extended.
+                v.shuttle(0.6);
+                let dock = v.pier();
+                for k in 0..=48 {
+                    let q = dock.lerp(v.pos(), k as f32 / 48.);
+                    if v.deck().holds(q) {
+                        break;
+                    }
+                    assert!(
+                        v.deck().walkway(q) && !b.blocked(q, RADIUS),
+                        "ramp {:?} {q:?}",
+                        v.line
+                    );
+                }
                 stops += 1;
                 longest = longest.max(time);
                 time = 0.;

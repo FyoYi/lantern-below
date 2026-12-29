@@ -5626,6 +5626,7 @@ impl Battle {
                 continue;
             }
             let is_server_human = self.server_authoritative && f.slot.role == Role::Human;
+            let walking_deck=self.board.on_cruise(f.pos);
             let riding=is_server_human && self.survival.as_ref().is_some_and(|r|r.boats.iter().any(|b|b.seats.contains(&Some(i as u8))));
             let level = if let Some(lvl) = f.slot.role.bot_level() {
                 lvl
@@ -6051,7 +6052,7 @@ impl Battle {
                     f.lift=0.;
                     f.vertical_speed=0.;
                 }
-                let in_deep_grounded = !riding && f.lift <= 0. && self.board.deep(f.pos);
+                let in_deep_grounded = !riding && !walking_deck && f.lift <= 0. && self.board.deep(f.pos);
                 let target = if in_deep_grounded {
                     if f.loadout.active != grenade::SLOT_SIDEARM {
                         f.pre_water_slot = Some(f.loadout.active);
@@ -6066,7 +6067,7 @@ impl Battle {
                         f.reset_special();
                     }
                     Some(grenade::SLOT_SIDEARM)
-                } else if riding || !self.board.deep(f.pos) {
+                } else if riding || walking_deck || !self.board.deep(f.pos) {
                     if input.switch_slot.is_some() {
                         f.pre_water_slot = None;
                         input.switch_slot
@@ -6144,7 +6145,7 @@ impl Battle {
             let mut throw = input.throw_grenade;
             if is_server_human {
                 throw = None;
-                if !riding && self.board.deep(f.pos) {
+                if !riding && !walking_deck && self.board.deep(f.pos) {
                     f.grenade_hand.reset();
                 } else if let Some((kind, _)) = f.loadout.active_throwable()
                     && f.switch_cooldown <= 0.
@@ -6286,7 +6287,7 @@ impl Battle {
                         .min_by(f32::total_cmp)
                 };
                 seat.player.skin=self.slot_skins[i];
-                seat.player.on_deck=riding;
+                seat.player.on_deck=riding || walking_deck;
                 seat.step(f, human_map, input, dt, (self.spread_seed, i, self.launches[i] + 1), point_blank, |cue| {
                     let kind = match cue {
                         WeaponCue::Action(SoundCue::Jump | SoundCue::Land) => Some(SoundKind::JumpLand),

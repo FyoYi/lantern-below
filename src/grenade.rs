@@ -1127,7 +1127,7 @@ fn world_to_fire_cell(pos: Vec2) -> IVec2 {
 fn fire_cell_open(pos: Vec2, map: &Map) -> bool {
     if let Map::Skirmish(setup) = map {
         let b = &setup.board;
-        return b.in_bounds(crate::editor::board::cell(pos)) && !b.deep(pos) && !b.blocked(pos, 1.);
+        return b.in_bounds(crate::editor::board::cell(pos)) && (!b.deep(pos) || b.on_cruise(pos)) && !b.blocked(pos, 1.);
     }
     !map.blocked(pos, 1., 2.)
 }

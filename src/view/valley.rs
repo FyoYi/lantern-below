@@ -9,6 +9,7 @@ fn rgb(c: u32) -> Color {
 pub fn swatch(board: &Board, x: i32, y: i32) -> Color {
     rgb(match board.material(x, y) {
         b'D' => 0x112e4a,
+        b'M'=>0x8f5537,b'X'=>0xf3f5ff,b'Y'|b'N'=>0xd83727,b'T'=>0xa26432,
         b'I'=>0x64b1cd, b'a'=>0x988368, b'S' => 0xc3d9dd,
         b'P' => 0x8ea5ac,
         b'W' => 0x146388,
@@ -59,6 +60,31 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
             r(0., 0., 32., 32., 0x112f46);
             for _ in 0..5 {
                 r(rand(20), rand(30), rand(8) + 4., 1., 0x225274);
+            }
+        }
+        b'M' => {
+            // Sleeper track cut into the ridge, walkable between the rock spurs.
+            r(0.,0.,32.,32.,0x63544a);
+            for j in 0..4 {let v=j as f32*8.;r(0.,v,32.,7.,0xad7d51);r(rand(12),v+1.,16.,2.,0xd2a671);}
+            let axis=|y:f32|(242.+y*0.38-4.*(y*0.08).cos()).round();
+            let h=axis(p.y as f32);
+            if p.x as f32==h {
+                for u in [6.,23.]{
+                    for i in 0..16{
+                        let t=i as f32/16.;
+                        let dx=if t<0.5{(h-axis(p.y as f32-1.))*(t-0.5)}else{(axis(p.y as f32+1.)-h)*(t-0.5)};
+                        let a=u+dx*32.;
+                        r(a-2.,t*32.,6.,2.,0x263844);r(a,t*32.,2.,2.,0xb9d6dc);
+                    }
+                }
+            }
+        }
+        b'X' => {
+            r(0.,0.,32.,32.,0xe8f3f9);
+            for i in 0..4{r(3.+i as f32*8.,0.,2.,32.,0xd5e8f2);}
+            for _ in 0..3{r(rand(28),rand(22),2.,rand(8)+2.,0xc1dcea);}
+            if !board.material_is(p-IVec2::X,b'X') || !board.material_is(p+IVec2::X,b'X'){
+                for j in 0..3 {r(10.,3.+j as f32*10.,12.,5.,0x4b9ec8);}
             }
         }
         b'I' => {
@@ -731,6 +757,44 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
             r(8.,-51.,16.,10.,0xffb341);r(13.,-51.,5.,10.,0xfff4a4);
             r(4.,-56.,24.,4.,0x813827);r(9.,-60.,14.,4.,0xdb6640);r(15.,-68.,2.,8.,0x233949);
         }
+        b'T'=>{
+            r(0.,5.,32.,27.,0x493227);
+            for i in 0..3{
+                let v=4.+i as f32*9.;
+                r(0.,v,32.,7.,0x92562e);
+                r(0.,v,32.,2.,0xd3904d);
+                r(2.,v+3.,18.,1.,0x603821);
+                if !board.material_is(p+IVec2::X,b'T'){
+                    draw_circle(x+27.,y+v+3.,4.,rgb(0xf3c891));
+                    draw_circle(x+27.,y+v+3.,2.,rgb(0xb5773e));
+                }
+            }
+            if p.x%2==0{r(8.,3.,4.,26.,0x303e41);r(9.,3.,1.,25.,0x8fa5a7);}
+            r(0.,1.,32.,4.,0xe4f6f9);r(2.,4.,14.,3.,0xc4dce5);
+        }
+        b'N'=>{
+            r(3.,20.,25.,10.,0x94b6c7);
+            r(7.,15.,18.,10.,0xd2432e);
+            r(11.,-10.,4.,33.,0x37465a);
+            r(13.,-10.,18.,12.,0xf34a25);
+            r(13.,-6.,16.,4.,0xffefc1);
+            r(7.,13.,18.,4.,0xfafafa);
+        }
+        b'Y'=>{
+            r(4.,23.,24.,8.,0x456079);
+            r(13.,-29.,7.,55.,0x284258);
+            r(16.,-28.,2.,53.,0x96b8c7);
+            r(-4.,-28.,41.,5.,0x192c48);
+            for j in [-3.,28.]{r(j,-33.,8.,7.,0x687e8e);}
+            r(17.,-25.,3.,12.,0x283741);
+            r(4.,-14.,27.,24.,0x742922);
+            r(5.,-13.,25.,20.,0xed4b30);
+            r(7.,-10.,21.,11.,0x123c52);
+            r(9.,-8.,8.,6.,0x62aec6);
+            r(18.,-10.,2.,13.,0xefeac4);
+            r(5.,3.,25.,2.,0xffdb89);
+            r(3.,-16.,29.,4.,0xe6f6fa);
+        }
         b'k' if board.survey()==Some(Survey::Frost) && p==ivec2(144,41)=>{
             // Aurora station's survey mast has a solid stone equipment base.
             r(1.,6.,30.,26.,0x263748);r(3.,8.,26.,18.,0xa93f32);r(3.,7.,26.,4.,0xf9f5e3);
@@ -742,6 +806,24 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 draw_line(x+15.-w,y+h,x+15.+w,y+h-9.,2.,rgb(0x687888));
             }
             r(14.,-70.,3.,18.,0x293441);r(12.,-72.,7.,6.,0xff5d32);r(15.,-65.,24.,8.,0xd6502e);r(23.,-65.,5.,8.,0xffedc2);
+        }
+        b'o'|b'k' if board.survey()==Some(Survey::Frost) && p.x>225 && p.x<312 && p.y<127=>{
+            // Exposed iron-bearing rock on the two sides of the cutting.
+            let high=board.material(p.x,p.y)==b'k';
+            let v=if high{-4.}else{8.};
+            let seed=(p.x*59+p.y*133).rem_euclid(19);
+            r(0.,v+5.,32.,27.-v,0x27374c);
+            for j in 0..4{
+                let h=v+5.+((seed+j*3)%7) as f32;
+                r(j as f32*8.,h,8.,28.-h,if j%2==0{0x495364}else{0x566579});
+                if (seed+j)%3==0{r(j as f32*8.+1.,h+5.,5.,4.,0xb47141);r(j as f32*8.+3.,h+3.,5.,3.,0xe4a35d);}
+            }
+            r(0.,v+1.,32.,7.,0xc2d6df);r(seed as f32,v-2.,13.,7.,0xf5ffff);
+            if p==ivec2(268,57) || p==ivec2(261,60){
+                r(2.,4.,28.,20.,0x182330);r(4.,7.,24.,14.,0xba6530);
+                for j in 0..4 {r(5.+j as f32*6.,9.,3.,11.,0x523828);}
+                r(0.,0.,32.,6.,0xf3ba53);r(4.,24.,6.,6.,0x151f2a);r(22.,24.,6.,6.,0x151f2a);
+            }
         }
         b'o'|b'k' if board.survey()==Some(Survey::Frost)=>{
             let high=board.material(p.x,p.y)==b'k';
@@ -1005,5 +1087,21 @@ pub fn wake(pos: Vec2, time: f32) {
             2.,
             Color::new(0.8, 1., 1., 1. - t),
         );
+    }
+}
+
+// The six fixed pylons are physical cells. Cables cast no ground collision.
+pub fn ski_cables(){
+    let towers=[(153,256),(145,272),(174,304),(173,336),(170,352),(185,368)];
+    for w in towers.windows(2){
+        let top=|(x,y):(i32,i32)|vec2(x as f32*32.+16.,y as f32*32.-29.);
+        let a=top(w[0]);let z=top(w[1]);
+        for dx in [-14.,14.]{
+            let p=|u:f32|a.lerp(z,u)+vec2(dx,34.*u*(1.-u));
+            for j in 0..10{
+                let q=p(j as f32*0.1);let r=p((j+1)as f32*0.1);
+                draw_line(q.x,q.y,r.x,r.y,1.4,Color::new(0.12,0.18,0.25,0.7));
+            }
+        }
     }
 }

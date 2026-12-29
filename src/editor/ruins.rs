@@ -38,7 +38,7 @@ impl Ruin {
             Self::Court => "4-12人 · 三线夺点",
             Self::Bridge => "6-16人 · 长短交锋",
             Self::Moon => "推荐4v4 · 双区转线",
-            Self::Frost => "8–32人 · 冰湖穿越",
+            Self::Frost => "8–32人 · 峡谷与冻溪",
             Self::Archipelago => "8–32人 · 群岛水战",
             Self::Delta => "8–32人 · 河谷远征",
         }
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn landscapes_udp_riders(){
-        for p in [ivec2(81,76),ivec2(82,71),ivec2(181,184)]{
+        for p in [ivec2(93,90),ivec2(82,71),ivec2(181,184)]{
             exercise_rooms_on(true,false,true,Some(p));
         }
     }
@@ -616,19 +616,25 @@ mod tests {
             cs[1].join_room(code.clone(), "B".into(), 1);
             until(&mut cs, |c| c[1].lobby.is_some());
             if islands {
+                let players=if berth.is_some_and(|p|p.x==93){6}else{2};
+                for i in 2..players{
+                    cs.push(NetClient::connect(&addr).unwrap());
+                    cs[i].join_room(code.clone(),format!("crew{i}"),1);
+                    until(&mut cs,|c|c[i].lobby.is_some());
+                }
                 let frost=berth.is_some_and(|p|p.x==181);
                 if berth.is_some(){
-                    cs[2].join_as(code.clone(),"watch".into(),0,true);
-                    until(&mut cs,|c|c[2].lobby.is_some());
+                    cs[players].join_as(code.clone(),"watch".into(),0,true);
+                    until(&mut cs,|c|c[players].lobby.is_some());
                 }
                 cfg.survival = true;
                 cs[0].host_set_config(cfg);
-                until(&mut cs, |peers| peers[..2].iter().all(|peer| {
+                until(&mut cs, |peers| peers[..players].iter().all(|peer| {
                     peer.valley_v2 && peer.lobby.as_ref().unwrap().config.is_survival()
                 }));
                 for ruin in [Ruin::Archipelago, Ruin::Frost, Ruin::Delta, Ruin::Archipelago] {
                     cs[0].send(&ClientPacket::HostSetCustomMap(ruin.packet()));
-                    until(&mut cs, |peers| peers[..2].iter().all(|peer| {
+                    until(&mut cs, |peers| peers[..players].iter().all(|peer| {
                         peer.lobby.as_ref().unwrap().custom_map.as_ref()
                             .is_some_and(|m| m.cells == ruin.packet().cells)
                     }));
@@ -639,16 +645,16 @@ mod tests {
                 }
                 cfg.team_preset = 1;
                 cs[0].host_set_config(cfg);
-                cs[1].update_player(1, None, true);
-                until(&mut cs, |peers| peers[..2].iter().all(|peer| {
+                for c in &cs[1..players]{c.update_player(1,None,true);}
+                until(&mut cs, |peers| peers[..players].iter().all(|peer| {
                     let lobby = peer.lobby.as_ref().unwrap();
                     lobby.config.team_preset == 1 && if berth.is_some(){lobby.slots.iter().filter(|s|!s.spectator).all(|s|s.ready)}else{lobby.slots.iter().all(|s| s.ready)}
                 }));
                 cs[0].host_start_match();
-                until(&mut cs, |peers| peers[..2].iter().all(|peer| {
+                until(&mut cs, |peers| peers[..players].iter().all(|peer| {
                     peer.pending_match_start.is_some() && peer.latest_snapshot.is_some()
                 }));
-                for (i, peer) in cs[..2].iter().enumerate() {
+                for (i, peer) in cs[..players].iter().enumerate() {
                     let init = peer.pending_match_start.as_ref().unwrap();
                     let board = decode_board_rle(init.board_side, &init.board_rle);
                     if frost {assert_eq!(board.survey(), Some(crate::editor::delta::Survey::Frost));}else{assert_eq!(board.survey(), Some(crate::editor::delta::Survey::Archipelago));}
@@ -660,7 +666,7 @@ mod tests {
                         match_id: init.match_id, seq: 1, point: i as u8, ready: true,
                     });
                 }
-                until(&mut cs, |peers| peers[..2].iter().all(|peer| {
+                until(&mut cs, |peers| peers[..players].iter().all(|peer| {
                     peer.latest_snapshot.as_ref().is_some_and(|s| s.prep_timer == 0. && s.air.flight.is_some())
                 }));
                 assert_eq!(cs[0].latest_snapshot.as_ref().unwrap().guard_positions.len(), 10);
@@ -672,20 +678,84 @@ mod tests {
                         cs[0].send_input(NetInput::default());
                         until(&mut cs,|c|c[0].latest_snapshot.as_ref().unwrap().local_motion.ice[0]<5.);
                     }else{
+                        if p.x==93 {
+                            until(&mut cs,|peers|{
+                                let mut both=true;
+                                for (i,c) in peers[..players].iter_mut().enumerate(){
+                                    let s=c.latest_snapshot.as_ref().unwrap();
+                                    let Some(f)=s.fighters.iter().find(|f|f.slot as usize==i) else{return false;};
+                                    let v=&s.boats[0];
+                                    let pos=vec2(f.x,f.y);
+                                    let dest=v.deck().world(vec2(if v.deck().local(pos).y>51.{0.}else{(i as f32-2.5)*18.},35.));
+                                    let delta=dest-pos;
+                                    if delta.length()>7. {
+                                        both=false;
+                                        let dir=delta.normalize()*100.;
+                                        c.send_input(NetInput{move_x:dir.x as i8, move_y:dir.y as i8,..Default::default()});
+                                    }else{c.send_input(NetInput::default());}
+                                }
+                                both
+                            });
+                            until(&mut cs,|c|c.iter().all(|peer|{
+                                let s=peer.latest_snapshot.as_ref().unwrap();
+                                let v=&s.boats[0];
+                                v.speed>35. && (0..players as u8).all(|id|s.fighters.iter().any(|f|f.slot==id && v.deck().holds(vec2(f.x,f.y))))
+                            }));
+                            // Verify the moving frame at cruise speed, the return
+                            // to zero speed at the second berth and walking off it.
+                            for mark in [112.,138.]{
+                                until(&mut cs,|c|c.iter().all(|peer|{
+                                    let s=peer.latest_snapshot.as_ref().unwrap();
+                                    let v=&s.boats[0];
+                                    v.pos().x>mark*32. && (0..players as u8).all(|id|s.fighters.iter().any(|f|f.slot==id && v.deck().holds(vec2(f.x,f.y))))
+                                }));
+                            }
+                            until(&mut cs,|c|c.iter().all(|peer|{
+                                let v=&peer.latest_snapshot.as_ref().unwrap().boats[0];
+                                v.back && v.ramp()>=0.98
+                            }));
+                            let mut stage=0;
+                            until(&mut cs,|c|{
+                                let peer=&mut c[0];
+                                let s=peer.latest_snapshot.as_ref().unwrap();
+                                let f=s.fighters.iter().find(|f|f.slot==0).unwrap();
+                                let v=&s.boats[0];
+                                let pos=vec2(f.x,f.y);
+                                let target=match stage {
+                                    0=>v.deck().world(vec2(38.,35.)),
+                                    1=>v.deck().world(vec2(38.,-36.)),
+                                    2=>v.deck().world(vec2(7.,-38.)),
+                                    3=>v.pier(),
+                                    _=>center(ivec2(154,73))
+                                };
+                                let delta=target-pos;
+                                if delta.length()<6. {
+                                    stage+=1;
+                                    if stage==5{
+                                        let landed=!v.deck().holds(pos)&&!v.deck().walkway(pos);
+                                        peer.send_input(NetInput::default());
+                                        return landed;
+                                    }
+                                }
+                                let dir=delta.normalize_or_zero()*100.;
+                                peer.send_input(NetInput{move_x:dir.x as i8,move_y:dir.y as i8,..Default::default()});
+                                false
+                            });
+                        }else{
                         for c in &mut cs[..2]{c.send_input(NetInput{flags:INPUT_INTERACT,..Default::default()});}
                         until(&mut cs,|c|c.iter().all(|peer|peer.latest_snapshot.as_ref().is_some_and(|s|s.boats.iter().any(|v|v.seats.contains(&Some(0)) && v.seats.contains(&Some(1))))));
-                        let mut driver=0;
                         if p.x==82{
-                            driver=cs[0].latest_snapshot.as_ref().unwrap().boats.iter().find(|v|v.seats.contains(&Some(0))).unwrap().seats[0].unwrap() as usize;
+                            let driver=cs[0].latest_snapshot.as_ref().unwrap().boats.iter().find(|v|v.seats.contains(&Some(0))).unwrap().seats[0].unwrap() as usize;
                             cs[driver].send_input(NetInput{move_x:100,..Default::default()});
                         }
                         until(&mut cs,|c|c.iter().all(|peer|peer.latest_snapshot.as_ref().unwrap().boats.iter().any(|v|v.seats.contains(&Some(0)) && v.speed>35.)));
+                        }
                         cs[1].leave_room();
-                        until(&mut cs,|c|c[2].latest_snapshot.as_ref().unwrap().boats.iter().all(|v|!v.seats.contains(&Some(1))));
+                        until(&mut cs,|c|c[players].latest_snapshot.as_ref().unwrap().boats.iter().all(|v|!v.seats.contains(&Some(1))));
                         cs[1].join_as(code.clone(),"returning".into(),1,true);
                         until(&mut cs,|c|c[1].pending_match_start.as_ref().is_some_and(|m|m.spectator)
                             && c[1].latest_snapshot.as_ref().is_some_and(|s|s.boats.len()>=20 && s.boats.iter().all(|v|!v.seats.contains(&Some(1)))));
-                        println!("lan {lan} berth {p:?} driver {driver}, two riders + spectator, disconnect cleared, returned as spectator");
+                        println!("lan {lan} berth {p:?} {players} players + spectator, disconnect cleared, returned as spectator");
                     }
                 }
                 tx.send(()).unwrap();

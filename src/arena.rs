@@ -205,7 +205,7 @@ impl Map {
     }
 
     pub fn is_deep_water(self, pos: Vec2) -> bool {
-        matches!(self, Self::Skirmish(s) if s.board.deep(pos))
+        matches!(self, Self::Skirmish(s) if s.board.deep(pos) && !s.board.on_cruise(pos))
     }
 
     pub fn on_low_jumpable(self, pos: Vec2, radius: f32) -> bool {

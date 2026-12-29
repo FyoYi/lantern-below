@@ -169,6 +169,8 @@ impl CellKind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Board {
+    pub(crate) decks:[super::deck::Deck;20],
+    pub(crate) deck_count:u8,
     side: u16,
     broken: [u64; 5],
     pub(crate) observation_windows: bool,
@@ -233,6 +235,7 @@ impl Board {
     pub fn blank_with_side(side: usize) -> Self {
         let clamped = side.clamp(14, SIDE) as u16;
         Self {
+            decks:Default::default(),deck_count:0,
             side: clamped,
             broken: [0; 5],
             observation_windows: false,
@@ -1124,6 +1127,7 @@ impl Board {
         None
     }
     pub fn body_blocked(&self, p: Vec2, radius: f32, height: f32) -> bool {
+        if self.deck_block(p,radius){return true;}
         let a = cell(p - radius);
         let b = cell(p + radius);
         for y in a.y..=b.y {
@@ -1157,6 +1161,7 @@ impl Board {
         }
     }
     pub fn blocked_projectile(&self, p: Vec2, radius: f32, height: f32) -> Option<IVec2> {
+        if height<38. && self.deck_block(p,radius){return Some(cell(p));}
         let a = cell(p - radius);
         let b = cell(p + radius);
         for y in a.y..=b.y {
@@ -1176,6 +1181,7 @@ impl Board {
     }
 
     pub fn blocked_throwable(&self, p: Vec2, radius: f32, height: f32) -> Option<IVec2> {
+        if height<38. && self.deck_block(p,radius){return Some(cell(p));}
         let a = cell(p - radius);
         let b = cell(p + radius);
         for y in a.y..=b.y {

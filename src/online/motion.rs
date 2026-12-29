@@ -205,7 +205,7 @@ impl Prediction {
         p.pos -= std::mem::take(&mut self.sample);
         self.last_movement = input.movement;
         let (speed, running) = p.movement_speed(
-            input.run && !matches!(&map, Map::Skirmish(s) if s.board.water(p.pos)),
+            input.run && (p.on_deck || !matches!(&map, Map::Skirmish(s) if s.board.water(p.pos))),
             input.movement,
         );
         let mut intent = Step {

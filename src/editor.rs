@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod board;
+pub mod deck;
 pub mod ruins;
 pub mod delta;
 pub mod combat;

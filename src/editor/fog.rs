@@ -107,7 +107,7 @@ pub(crate) fn ray_distance_with_smoke(
     smokes: &[SmokeOccluder],
     mut on_tile: impl FnMut(IVec2),
 ) -> f32 {
-    let limit = ray_smoke_distance(eye, dir, smokes);
+    let limit = ray_smoke_distance(eye, dir, smokes).min(board.deck_ray(eye,dir));
     let mut cell = board::cell(eye);
     if board.in_bounds(cell) {
         on_tile(cell);

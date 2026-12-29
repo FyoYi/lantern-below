@@ -1397,7 +1397,7 @@ impl GameAudio {
         let i = match e.kind {
             WalkStep | RunStep => {
                 let t=crate::editor::board::cell(e.pos);
-                let surface=if board.water(e.pos){2}else if board.side()>=255 && board.in_bounds(t) {match board.material(t.x,t.y){
+                let surface=if board.on_cruise(e.pos){3}else if board.water(e.pos){2}else if board.side()>=255 && board.in_bounds(t) {match board.material(t.x,t.y){
                     b'='|b'i'|b'A'|b'B'|b'b'|b'c'|b'd'|b'l'=>3,
                     // Keep stone/cobble on hard boots; route snow (S/P) & sand (s) to soft terrain steps.
                     b'I'|b'r'|b'p'|b'o'|b'k'=>1,
