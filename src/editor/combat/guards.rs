@@ -644,7 +644,7 @@ impl Battle {
             }
             let cap = g.hp as f32;
             let mut brake = false;
-            if target.is_none() && hurt && f.inventory.treatment.using.is_none() {
+            if target.is_none() && hurt && !f.burn.is_burning() && f.inventory.treatment.using.is_none() {
                 for e in f.inventory.items.clone() {
                     if let Item::Med(m, _) = e.kind
                         && f.inventory.start_med_for(e.id, m, f.hp, cap)
@@ -655,7 +655,7 @@ impl Battle {
                 }
             }
             f.inventory
-                .tick_med_for(&mut f.hp, target.is_some() || f.velocity.length() > 1., cap);
+                .tick_med_for(&mut f.hp, target.is_some() || f.velocity.length() > 1. || f.burn.is_burning(), cap);
             if brake || f.inventory.treatment.using.is_some() {
                 continue;
             }
@@ -1396,6 +1396,38 @@ mod tests {
         let g = &b.fighters[FIRST + 1].as_ref().unwrap().patrol;
         assert!(g.last[1].is_some());
         assert!(g.last[0].unwrap().1 < 4.);
+    }
+
+    #[test]
+    fn treatment_guard_fire_interrupts_and_prevents_restart() {
+        let mut game = Game::for_map(survival::solo());
+        let b = game.battle.as_mut().unwrap();
+        b.survival.as_mut().unwrap().posts = vec![Post {
+            name: "Clinic".into(),
+            zone: false,
+            spread: false,
+            members: vec![Member::default()],
+            count: 1,
+            points: vec![[38, 12], [45, 12]],
+            radius: 5,
+            cycle: false,
+        }];
+        b.deploy_survival(21.);
+        let f = b.fighters[FIRST].as_mut().unwrap();
+        assert!(f.alive());
+        f.hp = 33.;
+        f.inventory.clear();
+        f.inventory.add_item(crate::inventory::InvItemKind::Med(crate::inventory::Medicine::Kit, 1));
+        let id = f.inventory.items.last().unwrap().id;
+        assert!(f.inventory.start_med(id, crate::inventory::Medicine::Kit, f.hp));
+        f.burn.remaining = 1.;
+        for _ in 0..3 {
+            b.patrol_inputs(1. / 60.);
+            let f = b.fighters[FIRST].as_mut().unwrap();
+            assert!(f.inventory.treatment.using.is_none());
+            assert!(f.inventory.items.iter().any(|e| e.id == id));
+            f.velocity = Vec2::ZERO;
+        }
     }
 
     #[test]

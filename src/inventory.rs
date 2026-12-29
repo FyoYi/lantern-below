@@ -132,6 +132,10 @@ impl Medicine {
 pub struct Treatment {
     pub using: Option<(u32, Medicine, u16, u16)>,
     pub boost: u16,
+    // Local simulation remainder, kept out of the save and network formats.
+    // Store f32 bits to preserve Treatment's exact value semantics.
+    #[serde(skip)]
+    regen_error: u32,
 }
 
 impl Treatment {
@@ -806,12 +810,20 @@ impl PlayerInventory {
         let t = &mut self.treatment;
         if t.boost > 0 {
             let regen_per_sec = b.drink_rate * t.boost_regen_multiplier();
-            *hp = (*hp + regen_per_sec / 60.0).min(max_hp);
+            // Compensated summation: 60 ticks of 1 HP/s at 70 HP used to
+            // accumulate to 71.00021. Never bank excess healing at the cap.
+            let increment = regen_per_sec / 60.0 - f32::from_bits(t.regen_error);
+            let total = *hp + increment;
+            t.regen_error = if total < max_hp {
+                ((total - *hp) - increment).to_bits()
+            } else { 0 };
+            *hp = total.min(max_hp);
             let drain = (f32::from(Treatment::DRINK_BOOST_GAIN)
                 / (b.drink_duration.max(5.0) * 60.0))
                 .round()
                 .max(1.0) as u16;
             t.boost = t.boost.saturating_sub(drain);
+            if t.boost == 0 { t.regen_error = 0; }
         }
         let Some((id, m, left, total)) = t.using.take() else {
             return;
@@ -930,4 +942,22 @@ fn valley_medical_limits() {
     assert!(inv.treatment.using.is_none());
     inv.treatment.boost = Treatment::BOOST_MAX;
     assert_eq!(Drink.blocked(100., 100., inv.treatment.boost), Some(MedBlock::Boosted));
+}
+
+#[test]
+fn treatment_precision_all_tiers_and_saturation() {
+    let rate = crate::balance::combat_balance().drink_rate;
+    for (boost, multiplier) in [(2000, 0.5), (4000, 1.), (9000, 1.5), (10000, 2.)] {
+        let mut inv = PlayerInventory::new();
+        inv.treatment.boost = boost;
+        let mut hp = 70.;
+        for _ in 0..60 { inv.tick_med_for(&mut hp, false, 100.); }
+        assert_eq!(hp, 70. + multiplier * rate);
+        hp = 100.;
+        inv.tick_med_for(&mut hp, false, 100.);
+        assert_eq!(inv.treatment.regen_error, 0);
+        hp = 0.;
+        inv.tick_med_for(&mut hp, false, 100.);
+        assert_eq!(inv.treatment, Treatment::default());
+    }
 }

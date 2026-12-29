@@ -1166,6 +1166,39 @@ mod tests {
     }
 
     #[test]
+    fn treatment_human_damage_storm_and_fire() {
+        use crate::inventory::{InvItemKind, Medicine};
+        let mut g = game(137, true);
+        let b = g.battle.as_mut().unwrap();
+        b.survival.as_mut().unwrap().posts.clear();
+        b.deploy_survival(21.);
+        b.time = END - 18.;
+        b.survival.as_mut().unwrap().focus = center(ivec2(32, 32));
+        let f = b.fighters[0].as_mut().unwrap();
+        f.pos = center(ivec2(253, 46));
+        f.hp = 65.;
+        f.inventory.add_item(InvItemKind::Med(Medicine::Kit, 1));
+        let id = f.inventory.items.last().unwrap().id;
+        assert!(f.inventory.start_med(id, Medicine::Kit, f.hp));
+        let using = f.inventory.treatment.using;
+        b.score_hit(1, 0, 100, Vec2::X, DamageSource::Bullet);
+        let f = b.fighters[0].as_ref().unwrap();
+        assert!(f.hp < 65.);
+        assert_eq!(f.inventory.treatment.using, using);
+        let hp = f.hp;
+        b.storm_damage(1.);
+        let f = b.fighters[0].as_mut().unwrap();
+        assert!(f.hp < hp && f.hp > 0.);
+        assert_eq!(f.inventory.treatment.using, using);
+        f.pos = f.previous;
+        f.burn.remaining = 1.;
+        step(&mut g, Default::default());
+        let f = g.battle.as_ref().unwrap().fighters[0].as_ref().unwrap();
+        assert!(f.inventory.treatment.using.is_none());
+        assert!(f.inventory.items.iter().any(|e| e.id == id));
+    }
+
+    #[test]
     fn valley_medical_authority() {
         use crate::{inventory::{Medicine::*,InvItemKind},inventory_action::{InventoryAction,PendingOrigin}};
         for online in [false,true] {

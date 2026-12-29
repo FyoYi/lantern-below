@@ -4713,6 +4713,9 @@ impl Battle {
                 && owner < guards::FIRST
                 && let Some(f) = &mut self.fighters[target]
             {
+                // A guard abandons its current treatment to return fire.
+                // Human healing under damage and storm ticks are unchanged.
+                f.inventory.treatment.using = None;
                 f.patrol.provoke(owner);
             }
             if owner != target && !self.same_team(owner, target) {
