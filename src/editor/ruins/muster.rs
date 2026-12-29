@@ -70,6 +70,10 @@ fn exercise(split: bool) {
         let worker = thread::Builder::new()
             .stack_size(32 << 20)
             .spawn(move || {
+                if let Ok(value) = std::env::var("LANTERN_MUSTER_SEED") {
+                    crate::editor::combat::survival::TEST_AIRLIFT_SEED
+                        .set(Some(value.parse().unwrap()));
+                }
                 if lan {
                     authority::serve(
                         socket,
@@ -224,10 +228,26 @@ fn exercise(split: bool) {
                             let f = s.fighters.iter().find(|f| f.slot == i).unwrap();
                             let q = vec2(f.x, f.y);
                             assert!(!b.water(q) && !b.blocked(q, RADIUS) && !f.diving);
+                            assert!(!b.blocked(q, crate::arena::PLAYER_RADIUS), "seat {i} {q:?}");
                             arrived[i as usize].get_or_insert(q);
                         }
                     }
                     arrived.iter().all(Option::is_some)
+                });
+                // First contact alone can miss a correction on the next ground tick.
+                let settled = cs[0].latest_snapshot.as_ref().unwrap().time + 0.25;
+                until(&mut cs, 3, |peers| {
+                    peers.iter().all(|c| {
+                        let s = c.latest_snapshot.as_ref().unwrap();
+                        let f = s.fighters.iter().find(|f| f.slot == s.local_slot).unwrap();
+                        let q = vec2(f.x, f.y);
+                        assert!(
+                            q.distance(arrived[s.local_slot as usize].unwrap()) < 1.,
+                            "{} {q:?}",
+                            s.local_slot
+                        );
+                        s.time >= settled
+                    })
                 });
                 let mut min = f32::INFINITY;
                 for (i, &q) in arrived.iter().enumerate() {

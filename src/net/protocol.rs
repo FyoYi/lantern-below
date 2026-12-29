@@ -28,7 +28,8 @@ pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v36 peers agree on the two solid cells of the West Market booth.
 // v37 survival clients and authority both honour the announced squad roster.
 // v38 adds solid market stalls across the western firing lane.
-pub const PROTOCOL_VERSION: u16 = 38;
+// v39 agrees on player-sized clearance at the exact touchdown point.
+pub const PROTOCOL_VERSION: u16 = 39;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -1436,7 +1437,7 @@ fn unified_play_jump_retries_are_edges_not_held_inputs() {
 #[cfg(test)]
 #[test]
 fn unified_play_motion_requires_matching_wire_versions() {
-    assert_eq!(PROTOCOL_VERSION,38);
+    assert_eq!(PROTOCOL_VERSION,39);
     let old = WirePacket {
         magic: PROTOCOL_MAGIC,
         version: PROTOCOL_VERSION - 1,

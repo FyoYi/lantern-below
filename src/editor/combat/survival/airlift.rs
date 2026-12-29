@@ -1,7 +1,7 @@
 //! Transport flight and player-controlled insertion. Heights are metres,
 //! horizontal positions are world pixels. No client supplies a landing point.
 use super::*;
-use crate::editor::board::cell;
+use crate::{arena::PLAYER_RADIUS, editor::board::cell};
 use serde::{Deserialize, Serialize};
 
 pub const ALTITUDE: f32 = 720.;
@@ -62,7 +62,7 @@ fn safe(b: &Board, t: IVec2) -> bool {
     b.in_bounds(t)
         && t.min_element() >= 4
         && t.max_element() < 380
-        && !b.blocked(p, RADIUS + 1.)
+        && !b.blocked(p, PLAYER_RADIUS)
         && !b.water(p)
         && !b.on_cruise(p)
         && !matches!(b.material(t.x, t.y), b'i' | b'd' | b'G' | b'=')
@@ -234,7 +234,10 @@ impl Jumper {
         self.altitude = (self.altitude - sink * dt).max(0.);
         self.altitude <= 0.
             && safe(b, cell(pos))
-            && !b.blocked(pos, RADIUS)
+            // The ground controller remembers this exact point on its first
+            // frame. A tile centre fitting does not guarantee a human fits
+            // near the edge of that tile, especially under a tree canopy.
+            && !b.blocked(pos, PLAYER_RADIUS)
             && avoid
                 .iter()
                 .all(|q| q.distance_squared(pos) >= (RADIUS * 2. + 2.).powi(2))
@@ -336,6 +339,38 @@ impl Battle {
 mod tests {
     use super::*;
     use crate::game::{Controls, Game};
+    #[test]
+    fn airlift_frost_root_requires_human_clearance() {
+        let board = crate::editor::ruins::Ruin::Frost.board();
+        // Real 16-seat UDP, seed 8729998614641159858, slot 13.
+        let contact = vec2(5611.3384, 976.09875);
+        assert!(safe(&board, cell(contact)));
+        assert!(!board.blocked(contact, RADIUS) && board.blocked(contact, PLAYER_RADIUS));
+        let mut route = Flight::new(&board, 8729998614641159858);
+        route.board(13);
+        let mut pilot = route.crew[0];
+        pilot.phase = Phase::Canopy;
+        pilot.altitude = 0.;
+        pilot.guide = Some(center(cell(contact)).to_array());
+        let dir = (center(cell(contact)) - contact).normalize();
+        pilot.xy = (contact - dir * 178. / 60.).to_array();
+        let input = Stick {
+            jump: false,
+            dive: true,
+            axis: Vec2::ZERO,
+        };
+        assert!(!pilot.advance(1. / 60., Vec2::ZERO, false, input, &board, &[]));
+        assert!(contact.distance(pilot.pos()) < 0.01);
+        for _ in 0..32 {
+            if pilot.advance(1. / 60., Vec2::ZERO, false, input, &board, &[]) {
+                assert!(!board.blocked(pilot.pos(), PLAYER_RADIUS));
+                assert!(contact.distance(pilot.pos()) < 32.);
+                return;
+            }
+        }
+        panic!("touchdown did not clear the obstacle");
+    }
+
     #[test]
     fn airlift_controlled_paths() {
         for ruin in [Ruin::Archipelago, Ruin::Delta, Ruin::Frost] {
