@@ -147,6 +147,12 @@ impl Shotgun {
         }
     }
 
+    pub fn cancel_reload(&mut self) {
+        if self.loading() {
+            self.action = Action::Ready;
+        }
+    }
+
     pub fn start_reload(&mut self) {
         if self.rounds < self.effective_capacity()
             && self.reserve != Some(0)

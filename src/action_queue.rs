@@ -199,21 +199,38 @@ impl Actions {
             && t.using.is_none()
             && count(id) >= n
         {
-            self.notify(lang.text(
-                "Treatment interrupted · stand still",
-                "用药中断，请站稳后重试",
-            ));
+            if game.is_player_burning() {
+                self.notify(lang.text(
+                    "Treatment interrupted by fire",
+                    "着火中断了用药",
+                ));
+            } else {
+                self.notify(lang.text(
+                    "Treatment interrupted · stand still",
+                    "用药中断，请站稳后重试",
+                ));
+            }
         }
         self.previous = t.using.map(|(id, _, _, _)| (id, count(id)));
         let blocked = net.is_some_and(|n| n.inventory_pending || n.acknowledged < self.wait_input);
         if self.requested && !blocked {
             self.requested = false;
             if t.using.is_none() {
-                self.notify(
-                    lang.text("Treatment failed · stand still", "用药未生效，请站稳后重试"),
-                );
+                if game.is_player_burning() {
+                    self.notify(lang.text("Cannot heal while burning", "着火时无法用药"));
+                } else {
+                    self.notify(
+                        lang.text("Treatment failed · stand still", "用药未生效，请站稳后重试"),
+                    );
+                }
             }
         }
+        let med = if med.is_some() && game.is_player_burning() {
+            self.notify(lang.text("Cannot heal while burning", "着火时无法用药"));
+            None
+        } else {
+            med
+        };
         let next = if enabled {
             if t.using.is_some() && (input.attack || input.attack_pressed) {
                 // Firing immediately breaks healing and clears queued actions instead of locking the player out.

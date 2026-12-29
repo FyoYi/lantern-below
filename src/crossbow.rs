@@ -160,6 +160,11 @@ impl Crossbow {
         self.reload_elapsed = phase.map(|p| p * self.settings[Field::ReloadTime].max(0.05));
     }
 
+    pub fn cancel_reload(&mut self) {
+        self.reload_elapsed = None;
+        self.draw_cued = false;
+    }
+
     pub fn begin_reload(&mut self) -> bool {
         let cap = self.effective_capacity();
         if self.rounds >= cap || self.reload_elapsed.is_some() || !self.has_reserve() {

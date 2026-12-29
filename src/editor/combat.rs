@@ -4514,7 +4514,7 @@ impl Battle {
         credited
     }
 
-    fn score_hit(
+    pub(crate) fn score_hit(
         &mut self,
         owner: usize,
         target: usize,
@@ -4538,7 +4538,7 @@ impl Battle {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn score_hit_with_cause(
+    pub(crate) fn score_hit_with_cause(
         &mut self,
         owner: usize,
         target: usize,
@@ -4624,7 +4624,6 @@ impl Battle {
                 }
             }
             if dealt > 0 {
-                f.inventory.treatment.using=None;
                 f.hp = (health - dealt) as f32 / f32::from(HEALTH_UNITS_PER_POINT);
             }
             if let Some(d) = &mut self.facility {
@@ -4692,6 +4691,7 @@ impl Battle {
                         || !matches!(p.special, Some(WeaponKind::Spear | WeaponKind::Dagger)));
                 }
                 f.burn.clear();
+                f.inventory.treatment = Default::default();
                 let left = f.armor.is_intact().then_some(f.armor);
                 f.armor = ArmorState::NONE;
                 left
@@ -6289,7 +6289,7 @@ impl Battle {
                 f.fit_active();
                 let was_airborne = f.lift > 0.;
                 f.jump_cooldown = (f.jump_cooldown - dt).max(0.);
-                if input.jump && !was_airborne && f.jump_cooldown <= 0. {
+                if input.jump && !was_airborne && !f.burn.is_burning() && f.jump_cooldown <= 0. {
                     f.vertical_speed = bal.jump_speed;
                     emit(WeaponCue::Action(SoundCue::Jump));
                     push_sound(
@@ -6392,7 +6392,16 @@ impl Battle {
                 if finite && let Arm::Magazine(g) = &mut f.arm {
                     g.set_reserve(Some(f.inventory.ammo_count(magnum)));
                 }
-                let fired = f.arm.trigger(input, f.facing, f.lift > 0., dt, saber, emit);
+                let mut bot_input = input;
+                if f.burn.is_burning() {
+                    bot_input.reload = false;
+                    match &mut f.arm {
+                        Arm::Magazine(g) => g.cancel_reload(),
+                        Arm::Shells(g) => g.cancel_reload(),
+                        Arm::Blade { .. } => {}
+                    }
+                }
+                let fired = f.arm.trigger(bot_input, f.facing, f.lift > 0., dt, saber, emit);
                 if finite && let Some(left) = f.reserve_ammo() {
                     let spent = f.inventory.ammo_count(magnum).saturating_sub(left);
                     if spent > 0 {

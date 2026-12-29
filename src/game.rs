@@ -247,7 +247,7 @@ impl Player {
             return (false, false);
         }
         let was_airborne = self.height > 0. || self.vault_glide > 0.;
-        let jumped = jump && !was_airborne;
+        let jumped = jump && !was_airborne && !self.burn.is_burning();
         let bal = crate::balance::combat_balance();
         if jumped {
             self.airborne_velocity = None;
@@ -2278,7 +2278,8 @@ impl Game {
                     let Some(f) = slot else { continue };
                     let interrupt = f.previous.distance_squared(f.pos) > max_creep_sq
                         || f.lift() > 0.
-                        || f.diving;
+                        || f.diving
+                        || f.burn.is_burning();
                     f.inventory.tick_med(&mut f.hp,interrupt);
                     if !dedicated && Some(i)==owner && f.hp>0. {
                         self.player.inventory.clone_from(&f.inventory);
@@ -3059,6 +3060,12 @@ impl Game {
         }
         player.invulnerable = (player.invulnerable - dt).max(0.0);
 
+        let burning = player.burn.is_burning();
+        if burning {
+            player.carbine.cancel_reload();
+            player.shotgun.cancel_reload();
+            player.crossbow.cancel_reload();
+        }
         let in_shallow = matches!(&map, Map::Skirmish(s) if s.board.shallow(player.pos));
         let effective_run = controls.run && !in_shallow;
         player.refresh_kit();
@@ -3101,6 +3108,9 @@ impl Game {
         let (speed, running) = player.movement_speed(effective_run, controls.movement);
         let step = player.move_intent(map, controls.movement * speed, dt);
         let mut controls = controls;
+        if burning {
+            controls.reload = false;
+        }
         let deep_grounded =
             player.height <= 0. && matches!(&map, Map::Skirmish(s) if s.board.deep(player.pos));
         player.diving = deep_grounded && controls.dive;
@@ -3268,6 +3278,9 @@ impl Game {
                 controls.attack_pressed,
                 controls.reload,
             );
+            if burning {
+                player.crossbow.cancel_reload();
+            }
             if let Some(cal) = active_cal
                 && let (Some(b), Some(a)) = (cb_before, player.crossbow.reserve)
                 && b > a
@@ -3314,8 +3327,9 @@ impl Game {
             if carbine_step.magazine_seated {
                 carbine_effects.sounds.push(CarbineSound::MagazineSeat);
             }
-            if carbine_step.queued_reload_started
-                || (controls.reload && player.carbine.start_reload())
+            if !burning
+                && (carbine_step.queued_reload_started
+                    || (controls.reload && player.carbine.start_reload()))
             {
                 carbine_effects.sounds.push(CarbineSound::ReloadStart);
             }
@@ -3346,7 +3360,7 @@ impl Game {
                     shotgun::Cue::ShellLoaded => SoundCue::ShotgunShellLoad,
                 });
             }
-            if controls.reload {
+            if !burning && controls.reload {
                 player.shotgun.start_reload();
             }
             if player
@@ -4888,6 +4902,9 @@ impl Game {
         if let Some(InvItemKind::Med(m,_))=self.player.inventory.items.iter().find(|e|e.id==item_id).map(|e|e.kind) {
             let Some(b)=self.battle.as_ref().filter(|b|b.prep_timer<=0.) else{return false};
             let Some(f)=b.inventory_owner().and_then(|i|b.fighters[i].as_ref()) else{return false};
+            if f.burn.is_burning() || self.player.burn.is_burning() {
+                return false;
+            }
             return self.player.inventory.start_med(item_id,m,f.hp);
         }
         let Some(entry) = self.player.inventory.take_item(item_id) else {
@@ -8314,6 +8331,8 @@ fn wood_fire_gradual_spread_fire_ads_interrupt_and_jump_inertia_vault() {
 
     // 3a. Jump inertia: takeoff moving +X, then holding -X + +Y mid-air cannot change direction.
     g.battle.as_mut().unwrap().grenades.fires.clear();
+    g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().burn.clear();
+    g.player.burn.clear();
     g.player.pos = center(ivec2(4, 10));
     g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().pos = g.player.pos;
     g.player.remember_floor(g.live_map());
@@ -8762,4 +8781,172 @@ fn parity_burning_interrupts_ads() {
         );
     }
     assert_eq!(g.player.carbine.aim.pose_progress(), 0.);
+}
+
+#[test]
+fn storm_damage_preserves_med_and_reload_while_burning_blocks_med_reload_jump() {
+    use crate::armor::DamageSource;
+    use crate::editor::{
+        board::{Board, CellKind, MAX_SLOTS, TILE, center},
+        combat::{KillCause, survival},
+    };
+    use crate::inventory::Medicine;
+
+    let mut g = Game::with_tuning(
+        survival::solo(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
+    let b = g.battle.as_mut().unwrap();
+    b.board = Board::blank();
+    b.prep_timer = 0.;
+    let start = center(ivec2(10, 10));
+    g.player.pos = start;
+    g.player.last_clear_pos = start;
+    b.fighters[0].as_mut().unwrap().pos = start;
+    b.fighters[0].as_mut().unwrap().previous = start;
+    b.fighters[0].as_mut().unwrap().hp = 40.;
+    g.player.loadout = Loadout::single_weapon(WeaponKind::Carbine);
+    g.player.apply_active_slot(true);
+    g.player.carbine.set_rounds(10);
+    let _ = g.player.inventory.add_item(InvItemKind::Ammo {
+        caliber: AmmoCaliber::Mm556,
+        count: 60,
+    });
+    let _ = g.player.inventory.add_item(InvItemKind::Med(Medicine::Kit, 2));
+    let med_id = g
+        .player
+        .inventory
+        .items
+        .iter()
+        .find(|e| matches!(e.kind, InvItemKind::Med(Medicine::Kit, _)))
+        .unwrap()
+        .id;
+
+    // 1. Storm damage & bullet damage must NOT interrupt active medicine or active reload.
+    assert!(g.inv_quick_move_container(med_id));
+    assert!(g.player.inventory.treatment.using.is_some());
+    assert!(g.player.carbine.start_reload());
+    assert!(g.player.carbine.reload_progress().is_some());
+    g.battle.as_mut().unwrap().score_hit_with_cause(
+        0,
+        0,
+        500,
+        Vec2::ZERO,
+        DamageSource::Bullet,
+        Some(KillCause::Storm),
+        false,
+    );
+    g.battle.as_mut().unwrap().score_hit(
+        1,
+        0,
+        500,
+        Vec2::X,
+        DamageSource::Bullet,
+    );
+    let dt = 1.0 / 60.0;
+    g.update(dt, Controls::default());
+    assert!(
+        g.player.inventory.treatment.using.is_some(),
+        "non-lethal storm/bullet damage must NOT cancel active medicine"
+    );
+    assert!(
+        g.player.carbine.reload_progress().is_some(),
+        "non-lethal storm/bullet damage must NOT cancel active reload"
+    );
+
+    // 2. Burning immediately cancels active medicine & active reload, and blocks starting med, reload, or jump.
+    g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().burn.remaining = 2.0;
+    g.player.burn.remaining = 2.0;
+    g.update(
+        dt,
+        Controls {
+            jump: true,
+            reload: true,
+            ..Controls::default()
+        },
+    );
+    assert!(
+        g.player.inventory.treatment.using.is_none(),
+        "burning must cancel active medicine"
+    );
+    assert!(
+        g.player.carbine.reload_progress().is_none(),
+        "burning must cancel active reload"
+    );
+    assert_eq!(g.player.height, 0.0, "burning must block jumping");
+    assert!(
+        !g.inv_quick_move_container(med_id),
+        "burning must block starting medicine"
+    );
+
+    // Also verify Shotgun & Crossbow cannot reload while burning.
+    g.player.equip_fresh(WeaponKind::Shotgun);
+    g.player.shotgun.rounds = 1;
+    g.update(
+        dt,
+        Controls {
+            reload: true,
+            jump: true,
+            ..Controls::default()
+        },
+    );
+    assert!(!g.player.shotgun.loading(), "burning must block shotgun reload");
+    assert_eq!(g.player.height, 0.0, "burning must block jump");
+
+    g.player.equip_fresh(WeaponKind::Crossbow);
+    g.player.crossbow.rounds = 0;
+    g.update(
+        dt,
+        Controls {
+            reload: true,
+            attack_pressed: true,
+            ..Controls::default()
+        },
+    );
+    assert!(
+        g.player.crossbow.reload_progress().is_none(),
+        "burning must block crossbow reload and empty-click auto-reload"
+    );
+
+    // 3. Obstacle corner sliding: grazing a crate edge while moving +X slides smoothly around it,
+    //    while hitting dead-center against a solid wall does not jitter or clip through.
+    let mut board = Board::blank();
+    board.set_cell(ivec2(12, 10), CellKind::StoneHigh);
+    for y in 6..=14 {
+        board.set_cell(ivec2(20, y), CellKind::StoneHigh);
+    }
+    let slots = [crate::editor::Slot::empty(ivec2(5, 5)); MAX_SLOTS];
+    let map = Map::Skirmish(crate::editor::Setup {
+        seed: 1,
+        board,
+        slots,
+        fog_of_war: false,
+        config: crate::editor::MatchConfig::default(),
+        rules: crate::editor::MatchRules::legacy(&slots, crate::editor::MatchConfig::default()),
+    });
+    // Crate is tile (12, 10) => x in [384, 416], y in [320, 352].
+    // Start just left of crate, 4px inside its bottom corner (y = 355, radius = 7 => overlaps by 4px).
+    let mut pos = vec2(12.0 * TILE - PLAYER_RADIUS - 0.5, 11.0 * TILE + 3.0);
+    for _ in 0..25 {
+        pos = map.move_body(pos, vec2(2.5, 0.0), PLAYER_RADIUS, 0.0);
+    }
+    assert!(
+        pos.x > 12.0 * TILE + 4.0,
+        "grazing a crate corner must smoothly slide around and clear it, got pos={pos}"
+    );
+    assert!(!map.blocked(pos, PLAYER_RADIUS, 0.0));
+
+    // Dead-center against the continuous vertical wall at x=20: must stop cleanly with zero Y drift.
+    let wall_start = vec2(20.0 * TILE - PLAYER_RADIUS - 1.0, 10.5 * TILE);
+    let mut wall_pos = wall_start;
+    for _ in 0..10 {
+        wall_pos = map.move_body(wall_pos, vec2(2.5, 0.0), PLAYER_RADIUS, 0.0);
+    }
+    assert!(
+        (wall_pos.y - wall_start.y).abs() < 0.01,
+        "dead-center wall collision must not drift vertically: {wall_pos}"
+    );
+    assert!(wall_pos.x < 20.0 * TILE - PLAYER_RADIUS + 0.01);
 }

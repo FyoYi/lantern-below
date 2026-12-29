@@ -4125,6 +4125,11 @@ impl OnlineController {
             // Brief hurt flash only (spawn invuln shield is rendered from `b.human().invuln_timer`!)
             p.invulnerable = ms.local_hurt_flash;
             p.burn.remaining = if lf.flags & F_BURNING != 0 { 0.5 } else { 0.0 };
+            if p.burn.is_burning() {
+                p.carbine.cancel_reload();
+                p.shotgun.cancel_reload();
+                p.crossbow.cancel_reload();
+            }
             p.in_smoke = lf.flags & F_IN_SMOKE != 0;
             p.smoke_blind = if p.in_smoke { (p.smoke_blind + dt * 3.0).min(1.0) } else { (p.smoke_blind - dt * 2.5).max(0.0) };
 

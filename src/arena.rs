@@ -308,17 +308,87 @@ impl Map {
         let steps = ((target - pos).abs().max_element() / 6.).ceil().max(1.) as usize;
         let step = (target - pos) / steps as f32;
         for _ in 0..steps {
-            let horizontal = result + Vec2::X * step.x;
-            if !self.blocked(horizontal, radius, height) {
-                result.x = horizontal.x;
+            let mut moved_x = false;
+            let mut moved_y = false;
+            if step.x.abs() > 1e-6 {
+                let horizontal = result + Vec2::X * step.x;
+                if !self.blocked(horizontal, radius, height) {
+                    result.x = horizontal.x;
+                    moved_x = true;
+                }
             }
-            let vertical = result + Vec2::Y * step.y;
-            if !self.blocked(vertical, radius, height) {
-                result.y = vertical.y;
+            if step.y.abs() > 1e-6 {
+                let vertical = result + Vec2::Y * step.y;
+                if !self.blocked(vertical, radius, height) {
+                    result.y = vertical.y;
+                    moved_y = true;
+                }
+            }
+            // Smooth corner-slip when grazing an obstacle corner or doorframe.
+            if !moved_x && step.x.abs() > 1e-4 && !moved_y {
+                if let Some(slid) = try_corner_slide(
+                    result,
+                    Vec2::X * step.x,
+                    Vec2::Y,
+                    |p| self.blocked(p, radius, height) || self.clamp_to_floor(p, radius) != p,
+                ) {
+                    result = slid;
+                }
+            } else if !moved_y && step.y.abs() > 1e-4 && !moved_x {
+                if let Some(slid) = try_corner_slide(
+                    result,
+                    Vec2::Y * step.y,
+                    Vec2::X,
+                    |p| self.blocked(p, radius, height) || self.clamp_to_floor(p, radius) != p,
+                ) {
+                    result = slid;
+                }
             }
         }
         result
     }
+}
+
+pub(crate) fn try_corner_slide(
+    pos: Vec2,
+    blocked_step: Vec2,
+    perp: Vec2,
+    blocked: impl Fn(Vec2) -> bool,
+) -> Option<Vec2> {
+    const MAX_SLIP: i32 = 13;
+    let mag = blocked_step.length();
+    if mag < 1e-4 {
+        return None;
+    }
+    let probe = |sign: f32| -> Option<f32> {
+        for i in 1..=MAX_SLIP {
+            let d = i as f32;
+            let shifted = pos + perp * (sign * d);
+            if blocked(shifted) {
+                return None;
+            }
+            if !blocked(shifted + blocked_step) {
+                return Some(d);
+            }
+        }
+        None
+    };
+    let (pos_d, neg_d) = (probe(1.0), probe(-1.0));
+    let (sign, dist) = match (pos_d, neg_d) {
+        (Some(p), None) => (1.0, p),
+        (None, Some(n)) => (-1.0, n),
+        (Some(p), Some(n)) if (p - n).abs() >= 1.0 => {
+            if p < n {
+                (1.0, p)
+            } else {
+                (-1.0, n)
+            }
+        }
+        _ => return None,
+    };
+    let nudge = mag.min(dist);
+    let candidate = pos + perp * (sign * nudge);
+    (!blocked(candidate)).then_some(candidate)
 }
 
 #[derive(Clone, Copy)]

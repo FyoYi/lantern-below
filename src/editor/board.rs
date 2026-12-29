@@ -1265,10 +1265,39 @@ impl Board {
 
     pub fn move_body(&self, from: Vec2, delta: Vec2) -> Vec2 {
         let mut pos = from;
-        for d in [vec2(delta.x, 0.), vec2(0., delta.y)] {
-            let p = pos + d;
+        let mut moved_x = false;
+        let mut moved_y = false;
+        if delta.x.abs() > 1e-6 {
+            let p = pos + vec2(delta.x, 0.);
             if !self.body_blocked(p, RADIUS, 0.) {
                 pos = p;
+                moved_x = true;
+            }
+        }
+        if delta.y.abs() > 1e-6 {
+            let p = pos + vec2(0., delta.y);
+            if !self.body_blocked(p, RADIUS, 0.) {
+                pos = p;
+                moved_y = true;
+            }
+        }
+        if !moved_x && delta.x.abs() > 1e-4 && !moved_y {
+            if let Some(slid) = crate::arena::try_corner_slide(
+                pos,
+                vec2(delta.x, 0.),
+                Vec2::Y,
+                |p| self.body_blocked(p, RADIUS, 0.),
+            ) {
+                pos = slid;
+            }
+        } else if !moved_y && delta.y.abs() > 1e-4 && !moved_x {
+            if let Some(slid) = crate::arena::try_corner_slide(
+                pos,
+                vec2(0., delta.y),
+                Vec2::X,
+                |p| self.body_blocked(p, RADIUS, 0.),
+            ) {
+                pos = slid;
             }
         }
         pos
