@@ -3736,6 +3736,7 @@ impl Battle {
     }
 
     pub fn take_nearest_human_interact(&mut self) -> Option<(Vec2, Option<DropItem>, bool)> {
+        if self.local_in_air() {return None;}
         self.pickup_source = None;
         if let Some(result) = self.recover_personal_throw() {
             return Some(result);
@@ -4825,7 +4826,8 @@ impl Battle {
         if let Some(n) = self.survival.as_ref().and_then(|r| r.online_alive) {
             return n as usize;
         }
-        self.fighters.iter().flatten().filter(|f| f.hp > 0. && (!self.rules.battle().elimination || f.slot.role==Role::Human)).count()
+        self.fighters.iter().enumerate().filter(|(i,f)| f.as_ref().is_some_and(|f|
+            (f.hp>0. || self.airborne(*i)) && (!self.rules.battle().elimination || f.slot.role==Role::Human))).count()
     }
 
     pub fn human(&self) -> Option<&Fighter> {
@@ -4928,6 +4930,27 @@ impl Battle {
         dt: f32,
         allow_ai_think: bool,
     ) {
+        if self.flight().is_none() {
+            return self.step_ground(player,dt,allow_ai_think);
+        }
+        // Keep aircraft occupants out of ground targeting, movement, loot
+        // and damage. They remain in the survival count throughout the tick.
+        let mut flying=Vec::new();
+        for i in 0..MAX_SLOTS {
+            if self.airborne(i) && let Some(f)=self.fighters[i].as_mut() {
+                flying.push((i,f.hp,self.human_inputs[i].take()));
+                f.hp=0.;
+            }
+        }
+        self.step_ground(player,dt,allow_ai_think);
+        for (i,hp,input) in flying {
+            if let Some(f)=self.fighters[i].as_mut() { f.hp=hp; }
+            self.human_inputs[i]=input;
+        }
+        self.step_airlift(dt);
+    }
+
+    fn step_ground(&mut self,player:Option<(Vec2,f32,Vec2)>,dt:f32,allow_ai_think:bool) {
         self.paths.clear();
         self.impacts.clear();
         self.destroyed_tiles.clear();

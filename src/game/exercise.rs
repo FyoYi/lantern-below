@@ -30,7 +30,13 @@ impl Game {
             .as_ref()
             .is_some_and(|b| b.rules.battle().elimination)
         {
-            return crate::editor::combat::survival::solo();
+            use crate::editor::{delta::Survey, ruins::Ruin};
+            let ruin=match self.battle.as_ref().and_then(|b| b.board.survey()) {
+                Some(Survey::Archipelago)=>Ruin::Archipelago,
+                Some(Survey::Frost)=>Ruin::Frost,
+                _=>Ruin::Delta,
+            };
+            return crate::editor::combat::survival::solo_on(ruin);
         }
         if self.drill().is_some() {
             Map::Training

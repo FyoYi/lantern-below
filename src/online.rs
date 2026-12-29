@@ -1,4 +1,5 @@
 mod lan_page;
+mod airlift;
 pub(crate) mod flights;
 use crate::{
     arena::{CameraShake, HEIGHT, Map, MapView, WIDTH},
@@ -175,6 +176,7 @@ struct OnlineMatchState {
     local_pred_height: f32,
     motion: motion::Prediction,
     deck_elapsed:f32,
+    flight_prediction:airlift::Prediction,
     local_hurt_flash: f32,
     local_prev_hp: f32,
     aim_dir: Vec2,
@@ -358,6 +360,7 @@ impl OnlineMatchState {
             local_pred_height: 0.0,
             motion: Default::default(),
             deck_elapsed:0.,
+            flight_prediction:Default::default(),
             local_hurt_flash: 0.0,
             local_prev_hp: max_hp(),
             aim_dir: Vec2::X,
@@ -499,7 +502,7 @@ impl OnlineMatchState {
                         .as_ref()
                         .is_none_or(|prev| prev.last.hp <= 0.);
                 let riding=snap.boats.iter().any(|v|v.seats.contains(&Some(ls)));
-                let walking=snap.boats.iter().filter(|b|b.line.is_some()).any(|b|b.deck().holds(pos)||b.deck().walkway(pos));
+                let walking=!snap.transport.as_ref().is_some_and(|r|r.rider(idx).is_some()) && snap.boats.iter().filter(|b|b.line.is_some()).any(|b|b.deck().holds(pos)||b.deck().walkway(pos));
                 let transfer=(riding||walking)!=self.game.player.on_deck;
                 self.game.player.on_deck=riding||walking;
                 if deployed || transfer || f.hp <= 0. || snap.prep_timer > 0. {
@@ -520,7 +523,7 @@ impl OnlineMatchState {
                 let map = self.game.live_map();
                 self.motion.reconcile(
                     &mut self.game.player, map, pos, f.lift, snap.local_motion,
-                    snap.tick, snap.ack_input_seq, deployed || transfer || riding || f.hp <= 0. || snap.prep_timer > 0.,
+                    snap.tick, snap.ack_input_seq, snap.transport.as_ref().is_some_and(|r|r.rider(idx).is_some()) || self.game.battle.as_ref().is_some_and(|b|b.airborne(idx)) || deployed || transfer || riding || f.hp <= 0. || snap.prep_timer > 0.,
                 );
                 self.local_pred_pos = self.game.player.pos;
                 self.local_pred_height = self.game.player.height;
@@ -604,6 +607,8 @@ impl OnlineMatchState {
             b.prep_timer = snap.prep_timer;
             if let Some(round) = &mut b.survival {
                 self.deck_elapsed=0.;
+                round.flight.clone_from(&snap.transport);
+                self.flight_prediction.snapshot(&mut round.flight,ls_idx,&b.board,snap.ack_input_seq);
                 round.boats.clone_from(&snap.boats);
                 round.air = snap.air.clone();
                 round.online_alive = Some(snap.alive_count);
@@ -2820,7 +2825,7 @@ impl OnlineController {
             let meta = if lobby.config.is_training() {
                 lang.text("5 zones · All gear · Targets", "五大分区 · 全武器靶场 · 免费练枪").to_owned()
             } else if lobby.config.is_survival() {
-                lang.text("20 blind drop zones","开局随机划线 · 20 个出生点").to_owned()
+                lang.text("Choose when to jump","同机飞越 · 自选离机时机").to_owned()
             } else {
                 crate::editor::ruins::Ruin::identify(pb).map_or_else(
                     || format!("{}x{} · {} {}", pb.side(), pb.side(), spawns.len(),lang.text("spawns","出生点")),
@@ -3463,6 +3468,7 @@ impl OnlineController {
         let local_fighter = ms.fighters.get(ls_idx).and_then(|f| f.as_ref()).map(|f| f.last);
         let is_prep = snap_opt.as_ref().is_some_and(|s| s.prep_timer > 0.0);
         let match_ended = snap_opt.as_ref().is_some_and(|s| s.match_ended);
+        let flying = !ms.init.spectator && ms.game.battle.as_ref().is_some_and(|b|b.airborne(ls_idx));
         let is_alive = !is_prep && local_fighter.is_some_and(|f| f.hp > 0.0);
         let needs_respawn_ui = !ms.init.spectator
             && !match_ended
@@ -3480,7 +3486,7 @@ impl OnlineController {
         audio.air(&ms.game);
         ms.inventory.online = true;
         ms.inventory.actions.configure(settings.action_queue);
-        if !is_alive || ms.pause_open || match_ended {
+        if flying || !is_alive || ms.pause_open || match_ended {
             ms.inventory.close(&mut ms.game);
         } else if settings.keybinds.is_pressed(BindAction::Inventory)
             || default_alias(settings, BindAction::Inventory, KeyCode::Tab, KeyCode::I)
@@ -3523,7 +3529,7 @@ impl OnlineController {
             && !ms.pause_open
             && !ms.inventory.open
             && !match_ended
-            && !show_map && !ms.atlas.blocked;
+            && (flying || (!show_map && !ms.atlas.blocked));
         let input = if controlling {
             crate::client_app::combat_input(&settings.keybinds, false)
         } else {
@@ -3563,7 +3569,20 @@ impl OnlineController {
             }
             crate::editor::combat::survival::fleet::sync_decks(&mut b.board,&r.boats);
         }
-        let (local_moved, movement_changed) = if is_alive && !ms.init.spectator && !match_ended {
+        if let Some(b)=ms.game.battle.as_mut()
+            && let Some(route)=b.survival.as_mut().and_then(|r|r.flight.as_mut()) {
+            if flying {
+                let seq=self.client.as_ref().map_or(0,|c|c.input_seq.wrapping_add(1));
+                ms.flight_prediction.frame(route,ls_idx,&b.board,seq,dt,
+                    crate::editor::combat::survival::airlift::Stick{axis:input.movement,jump:input.jump,dive:input.run});
+                if let Some(a)=route.rider(ls_idx) {
+                    ms.local_pred_pos=a.pos();
+                    ms.game.player.pos=a.pos();
+                    ms.local_pred_height=0.;
+                }
+            }
+        }
+        let (local_moved, movement_changed) = if !flying && is_alive && !ms.init.spectator && !match_ended {
             let seq = self.client.as_ref().map_or(0, |c| c.input_seq.wrapping_add(1));
             let map = ms.game.live_map();
             let mut motion_input=input;
@@ -3719,7 +3738,18 @@ impl OnlineController {
         } else if ms.pause_open || ms.inventory.open || !is_alive || ms.ping_wheel.open {
             ms.ui_holds_trigger = true;
         }
-        if controlling {
+        if flying && controlling {
+            let flags=if input.jump {INPUT_JUMP} else {0} | if input.run {INPUT_RUN} else {0};
+            if let Some(c)=self.client.as_mut() {
+                submit_input(c,&mut ms.input_accum,dt,input.jump,NetInput{
+                    waypoint,flags,move_x:(input.movement.x*100.).round() as i8,
+                    move_y:(input.movement.y*100.).round() as i8,switch_slot:255,..Default::default()
+                });
+            }
+            ms.predicted.interrupt();
+            ms.ui_holds_trigger=true;
+            ms.inventory.actions.reset();
+        } else if controlling {
             let kb = &settings.keybinds;
             let mv_n = input.movement;
             let run = input.run;

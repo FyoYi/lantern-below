@@ -808,10 +808,10 @@ pub struct GuideState {
 fn guide_notes(lang: Language) -> [(&'static str, &'static str); 5] {
     [
         (
-            lang.text("VALLEY SURVIVAL & LOOT", "雾汀河谷生存与搜刮"),
+            lang.text("SURVIVAL INSERTION & LOOT", "跳伞部署与搜刮"),
             lang.text(
-                "F opens doors or loots; TAB opens chests & auto-upgrades armor/packs.\nRed drop zones hold high-tier gear & guards; watch for Frost airdrops.",
-                "按 F 开关门/拾取，TAB 开箱并自动升级护甲/背包与替换旧装备。\n红区高物资高守卫，中后期安全区内会刷新含「霜降」与3级防具的空投。",
+                "Jump to exit and again to open. Steer with WASD, hold Run to dive.\nF opens doors and picks up loot. TAB opens caches. Watch guarded areas.",
+                "按跳跃键离机，再按开伞。方向键修正，按住奔跑键俯冲，低空自动开伞。\n按 F 开门拾取，TAB 开箱。红区有高级物资与守卫，注意圈内空投。",
             ),
         ),
         (

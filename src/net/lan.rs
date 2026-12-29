@@ -116,6 +116,8 @@ mod browser {
     pub struct Lan {
         #[cfg(test)]
         empty_lobby: bool,
+        #[cfg(test)]
+        ground_fixture: bool,
         nets: Vec<Network>,
         bind: Ipv4Addr,
         port: u16,
@@ -159,6 +161,8 @@ mod browser {
             Self {
                 #[cfg(test)]
                 empty_lobby: false,
+                #[cfg(test)]
+                ground_fixture: false,
                 bind,
                 port,
                 nets,
@@ -261,10 +265,16 @@ mod browser {
                 stop,
                 addresses: self.nets.clone(),
             };
+            #[cfg(test)]
+            let ground_fixture=self.ground_fixture;
             let thread = thread::Builder::new()
                 .name("lan".into())
                 .stack_size(32 << 20)
-                .spawn(move || authority::serve(socket, Some(local)))
+                .spawn(move || {
+                    #[cfg(test)]
+                    crate::editor::combat::survival::TEST_GROUND_START.set(ground_fixture);
+                    authority::serve(socket, Some(local))
+                })
                 .map_err(|_| "无法启动房间线程")?;
             self.host = Some(Host {
                 stop: tx,
@@ -450,6 +460,7 @@ mod browser {
             let port=unused();
             let mut server=local(port);
             server.empty_lobby=true;
+            server.ground_fixture=true;
             let mut p=crate::profile::Profile::legacy();
             p.guards=guards::defaults(&delta::map().board,71);
             for i in 0..20-guards::total(&p.guards){
@@ -508,6 +519,7 @@ mod browser {
             let port_num = port.unwrap_or_else(unused);
             let mut lan = local(port_num);
             lan.empty_lobby = true;
+            lan.ground_fixture=true;
             let config = RoomConfig {
                 survival: true,
                 ..Default::default()
@@ -724,6 +736,7 @@ mod browser {
             let port = external.unwrap_or_else(unused);
             let mut server = local(port);
             server.empty_lobby = true;
+            server.ground_fixture=true;
             let connect = || NetClient::connect(&format!("127.0.0.1:{port}")).unwrap();
             let config = RoomConfig {
                 survival: true,
@@ -1027,9 +1040,17 @@ mod browser {
             println!("rematch cleared plan, inventory, effects and marks");
             use crate::inventory_action::{InventoryAction as Action,PendingOrigin as Origin};
             let new_id=snap(&cs[0]).match_id;
-            let sites=&cs[0].pending_match_start.as_ref().unwrap().spawn_points;
-            let point=sites.iter().position(|&(x,y)|delta::map().homes.iter().any(|&(a,b,w,h)|
-                (a+1..a+w-1).contains(&(x as i32)) && (b+1..b+h-1).contains(&(y as i32)))).unwrap();
+            // Low-tier cottages may legitimately have no medicine. Use a
+            // server-advertised rich house for the inventory round trip.
+            let restart=cs[0].pending_match_start.as_ref().unwrap();
+            let sites=&restart.spawn_points;
+            let rich=restart.survival_geometry.unwrap();
+            let point=sites.iter().position(|&(x,y)|{
+                let p=ivec2(x as i32,y as i32);
+                rich[..2].contains(&center(p).to_array()) &&
+                    delta::map().homes.iter().any(|&(a,b,w,h)|
+                        (a+1..a+w-1).contains(&p.x) && (b+1..b+h-1).contains(&p.y))
+            }).unwrap();
             for (j,c) in cs.iter().enumerate(){
                 c.send(&ClientPacket::Deploy{match_id:new_id,seq:1,point:((point+j)%sites.len()) as u8,ready:true});
             }

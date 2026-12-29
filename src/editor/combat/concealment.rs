@@ -50,7 +50,13 @@ impl Battle {
         if !matches!(self.board.side(), 193 | 255 | 384) || dt <= 0. {
             return;
         }
-        for f in self.fighters.iter_mut().flatten() {
+        let route=self.survival.as_ref().and_then(|r|r.flight.as_ref());
+        for (i,f) in self.fighters.iter_mut().enumerate() {
+            let Some(f)=f else{continue};
+            if route.is_some_and(|r|r.rider(i).is_some()) {
+                f.cover=Cover::default();
+                continue;
+            }
             let t = crate::editor::board::cell(f.pos);
             if !f.alive()
                 || self.scorched.contains(&t)

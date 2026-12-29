@@ -154,9 +154,13 @@ fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>)
 }
 
 pub mod fleet;
+pub mod airlift;
+#[cfg(test)]
+thread_local!{pub(crate) static TEST_GROUND_START:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 mod supply;
 pub use supply::*;
 pub struct Round {
+    pub flight:Option<airlift::Flight>,
     pub boats:Vec<fleet::Boat>,
     pub helm:Vec2,
     pub air: Airspace,
@@ -290,6 +294,7 @@ impl Battle {
         // Pre-round and first-snapshot queries already use the ship poses.
         fleet::sync_decks(&mut self.board, &boats);
         self.survival = Some(Round {
+            flight:None,
             boats, helm:Vec2::ZERO,
             air: Default::default(),
             pending: vec![],
@@ -408,6 +413,10 @@ impl Battle {
         }
     }
     pub(crate) fn forfeit(&mut self, i: usize) {
+        if let Some(r)=self.survival.as_mut() && let Some(f)=r.flight.as_mut(){
+            f.crew.retain(|a| a.slot as usize!=i);
+            if f.crew.is_empty() { r.flight=None; }
+        }
         self.selected_spawn[i] = None;
         self.score_hit_with_cause(
             i,

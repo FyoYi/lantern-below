@@ -46,7 +46,7 @@ async fn main() {
     s.seed = 137;
     let cargo = out.contains("movie-cargo");
     let ship = if cargo { 4 } else { 0 };
-    let crew = if !movie || ruin == Ruin::Frost {
+    let crew = if out.contains("airlift") || !movie || ruin == Ruin::Frost {
         1
     } else if out.contains("ferry") || cargo {
         6
@@ -57,6 +57,80 @@ async fn main() {
         s.slots[i] = s.slots[0];
     }
     let mut g = Game::with_tuning(Map::Skirmish(s), p.tuning, p.targets, p.weapons.clone());
+    if out.contains("airlift") {
+        use std::io::Write;
+        let mut log=std::fs::File::create(format!("{out}/positions.csv")).unwrap();
+        let mut frames=std::io::BufWriter::new(std::fs::File::create(format!("{out}/frames.rgba")).unwrap());
+        settings.language=localization::Language::SimplifiedChinese;
+        let b=g.battle.as_mut().unwrap();
+        b.begin_airlift();
+        let route=b.flight().unwrap();
+        let start=route.plane();
+        let end=Vec2::from_array(route.to);
+        let dir=route.axis();
+        let release=std::env::var("DROP_TICK").ok().and_then(|s|s.parse().ok()).unwrap_or(540);
+        let exit=start.lerp(end,release as f32/1680.);
+        let door=b.board.house_doors().iter().copied().filter(|t|{
+            [IVec2::X,-IVec2::X,IVec2::Y,-IVec2::Y].iter().any(|&u| {
+                let q=*t+u;
+                !b.board.blocked(center(q),10.) && !b.board.water(center(q)) && b.board.material(q.x,q.y)!=b'i'
+            })
+        }).min_by_key(|&t|center(t).distance_squared(exit) as i32).unwrap();
+        let side=[IVec2::X,-IVec2::X,IVec2::Y,-IVec2::Y].into_iter().find(|&u|{
+            let q=door+u;
+            !b.board.blocked(center(q),10.) && !b.board.water(center(q)) && b.board.material(q.x,q.y)!=b'i'
+        }).unwrap();
+        let target=center(door+side);
+        let loot=b.drops.iter().min_by_key(|d|d.pos.distance_squared(center(door-side)) as i32).unwrap().pos;
+        let glide=out.contains("glide");
+        let race=glide||out.contains("dive");
+        let mark=if race {exit+dir.perp()*2900.} else {target};
+        b.marks[0]=Some(mark);
+        writeln!(log,"from {start:?} to {end:?} door {door:?} landing {target:?} loot {loot:?}").unwrap();
+        let mut landed=None;
+        let mut found=None;
+        let mut entered=false;
+        for tick in 0..5000 {
+            let b=g.battle.as_ref().unwrap();
+            let a=b.flight().and_then(|r|r.rider(0)).copied();
+            let pos=g.player.pos;
+            let mut control=game::Controls::default();
+            if let Some(a)=a {
+                control.jump=tick==release || (glide && tick==release+42);
+                control.movement=if race {dir.perp()} else {(target-a.pos()-Vec2::from_array(a.velocity)*0.10).clamp_length_max(52.)/52.};
+                control.run=if race {!glide} else {a.pos().distance(target)<380.};
+            } else {
+                let touch=*landed.get_or_insert(tick);
+                if race && tick>=touch+45 {break;}
+                if !race {
+                    entered|=pos.distance(center(door-side))<7.;
+                    let dest=if entered {loot} else {center(door-side)};
+                    control.movement=(dest-pos).clamp_length_max(10.)/10.;
+                    control.aim_at=Some(game::AimTarget::Direction((dest-pos).normalize_or_zero()));
+                    control.pick_up=tick%15==0 && ((!entered&&b.board.wall(door))||entered);
+                    if g.player.loadout.active_weapon().is_some()||!g.player.inventory.items.is_empty(){found.get_or_insert(tick);}
+                    if found.is_some_and(|u|tick>u+80) || tick>touch+440 {break;}
+                }
+            }
+            g.update_step(1./60.,control,false,true);
+            if tick%4!=0 {continue;}
+            let pos=g.player.pos;
+            let air=g.battle.as_ref().unwrap().flight().and_then(|r|r.rider(0));
+            writeln!(log,"{tick},{:.2},{:.2},{:.1},{:?},{:?}",pos.x/32.,pos.y/32.,air.map_or(0.,|a|a.altitude),air.map(|a|a.phase),found).unwrap();
+            let full=(112..=260).contains(&tick);
+            let keep=matches!(tick,60|160|360|540|640|740|820|880|920|960|1000|1080|1160|1200|1440|1600|1800|2200|2500)||landed.is_some_and(|u|tick-u<120&&tick%28==0);
+            if out.contains("check-only")||(!movie&&!keep) {continue;}
+            let v=MapView{offset:pos-c,rotation:0.,zoom:1.};
+            draw_match(&mut camera,z,c,&hero,&gear,&mut fog,&g,&weapons,false,(None,Vec2::ZERO),v,settings.language,(full,&settings.keybinds),&Default::default(),(false,1.),&mut cache,Default::default());
+            set_default_camera();next_frame().await;
+            let img=rt.texture.get_texture_data();
+            if keep {img.export_png(&format!("{out}/{tick}.png"));}
+            if movie {frames.write_all(&img.bytes).unwrap();}
+        }
+        writeln!(log,"touch {landed:?}, item {found:?}").unwrap();
+        assert!(landed.is_some());
+        return;
+    }
     if movie {
         use std::io::Write;
         let mut log = std::fs::File::create(format!("{out}/positions.csv")).unwrap();

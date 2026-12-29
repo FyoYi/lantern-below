@@ -113,7 +113,14 @@ impl PlaySession {
         profiles: &WeaponProfiles,
         keybinds: &KeyBindings,
     ) -> Box<Self> {
-        let game = Game::with_tuning(map, tuning, targets, profiles.clone());
+        let mut game = Game::with_tuning(map, tuning, targets, profiles.clone());
+        if let Some(b)=game.battle.as_mut() {
+            b.begin_airlift();
+            if b.local_in_air() && let Some(f)=b.human() {
+                game.player.pos=f.pos;
+                game.player.loadout=f.loadout;
+            }
+        }
         let camera = MapView::follow(game.map, game.camera_subject());
         let atk_was_down = keybinds.is_down(BindAction::Attack);
         let ui_holds_trigger = is_mouse_button_down(MouseButton::Left);
@@ -1217,7 +1224,8 @@ pub async fn run_client() {
             stats_dirty = false;
             let _ = stats.save();
         }
-        let can_inventory = session.game.has_live_player()
+        let flying=session.game.battle.as_ref().is_some_and(|b|b.local_in_air());
+        let can_inventory = !flying && session.game.has_live_player()
             && !finished
             && !menu_sys.is_open()
             && !dev_blocking
@@ -1859,7 +1867,9 @@ pub async fn run_client() {
             } else {
                 0
             };
-            let mut input = if show_map || session.map_used {
+            let mut input = if flying {
+                combat_input(&settings.keybinds,false)
+            } else if show_map || session.map_used {
                 Controls::default()
             } else {
                 Controls {
@@ -1876,7 +1886,7 @@ pub async fn run_client() {
                     ..combat_input(&settings.keybinds, inv_open)
                 }
             };
-            if !session.game.has_live_player() || picking_respawn {
+            if flying || !session.game.has_live_player() || picking_respawn {
                 session.inventory_ui.actions.reset();
             } else if !show_map && !session.map_used && !session.ping_wheel.open {
                 let hp = session.game.battle.as_ref().and_then(|b| b.human()).map_or(0., |f| f.hp);

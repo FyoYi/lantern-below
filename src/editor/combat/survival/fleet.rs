@@ -298,6 +298,7 @@ impl Battle {
             .map(|(i, _)| i)
     }
     pub fn toggle_boat(&mut self, slot: usize) -> Option<Vec2> {
+        if self.airborne(slot) {return None;}
         let f = self.fighters[slot].as_ref()?;
         if f.hp <= 0. || self.prep_timer > 0. || f.lift > 0. {
             return None;

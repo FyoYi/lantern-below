@@ -90,6 +90,7 @@ fn survey_title(b: &Battle, lang: Language) -> &'static str {
 }
 
 pub struct MinimapCache {
+    overhead: Option<airlift::Overhead>,
     survey: Option<crate::editor::delta::Survey>,
     side: usize,
     image: Image,
@@ -109,6 +110,7 @@ impl MinimapCache {
             side: 0,
             image,
             texture,
+            overhead:None,
             survey: None,
             last_refresh: -10.0,
             last_ignore_fog: false,
@@ -559,6 +561,7 @@ impl WorldVision<'_> {
 
 pub mod facility;
 mod fleet;
+mod airlift;
 pub fn draw_world(
     game: &Game,
     hero: &HeroArt,
@@ -869,6 +872,7 @@ pub fn draw_world(
             let viewer = if free_cam { None } else if active { local_human } else { watched };
             for (i, f) in b.fighters.iter().enumerate() {
                 if let Some(f) = f
+                    && !b.airborne(i)
                     && (game.drill().is_none()
                         || Rect::new(
                             visible.x - 32.,
@@ -8852,6 +8856,18 @@ pub fn draw_match(
     minimap_cache: &mut MinimapCache,
     result_ui: ResultScreenState,
 ) {
+    if let Some(b)=game.battle.as_ref()
+        && let Some(r)=b.flight()
+        && let Some(i)=b.inventory_owner().filter(|&i|b.airborne(i))
+            .or_else(|| if !spectator_ui.0 && !game.has_live_player() {b.observed().map(|(i,_)|i)}else{None})
+        && let Some(a)=r.rider(i) {
+        camera.zoom=base_zoom;
+        camera.target=canvas_center;
+        camera.rotation=0.;
+        set_camera(camera);
+        airlift::show(game,b,i,a,minimap_cache,language,hud_binds.1,hud_binds.0,camera,base_zoom,canvas_center);
+        return;
+    }
     camera.zoom = base_zoom * world_view.zoom;
     camera.target = canvas_center + world_view.offset;
     camera.rotation = world_view.rotation;

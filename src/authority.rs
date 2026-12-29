@@ -607,6 +607,11 @@ impl Room {
             }
         }
         battle.enable_server_authoritative();
+        #[cfg(test)]
+        let fixed=crate::editor::combat::survival::TEST_GROUND_START.get();
+        #[cfg(not(test))]
+        let fixed=false;
+        if !fixed { battle.begin_airlift(); }
         for h in &self.humans {
             battle.set_slot_skin(h.slot, skin_from_u8(h.skin));
             battle.set_slot_name(h.slot, Some(h.name.clone()));
@@ -773,6 +778,8 @@ pub fn net_input_to_seat(ni: NetInput) -> BotInput {
 }
 
 pub(crate) fn fighter_visible_to_team(battle: &Battle, viewer_slot: usize, target_slot: usize, fog_enabled: bool) -> bool {
+    if (battle.airborne(viewer_slot) || battle.airborne(target_slot)) &&
+        viewer_slot!=target_slot && !battle.same_team(viewer_slot,target_slot) { return false; }
     if battle.hidden_from(viewer_slot, target_slot) { return false; }
     if !fog_enabled || battle.same_team(viewer_slot, target_slot) {
         return true;
@@ -792,7 +799,7 @@ fn visible_point(battle: &Battle, viewer_slot: usize, point: Vec2) -> bool {
         let Some(ally) = slot.as_ref() else {
             continue;
         };
-        if ally.hp <= 0.0 || !battle.same_team(viewer_slot, i) {
+        if ally.hp <= 0.0 || battle.airborne(i) || !battle.same_team(viewer_slot, i) {
             continue;
         }
         if ally.pos.distance_squared(point) > 360.0 * 360.0 {
@@ -1090,7 +1097,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         && (human.spectator || b.fighters[ls].as_ref().is_some_and(|f| !f.alive()));
     let followed = human.observe.1.filter(|_| watching && b.prep_timer <= 0.)
         .and_then(|slot| b.observed_from(usize::from(slot)));
-    let origin = if watching { followed.map(|(_, f)| f.pos) } else { Some(local_pos) };
+    let origin = if b.airborne(ls) {None} else if watching { followed.map(|(_, f)| f.pos) } else { Some(local_pos) };
     let mut markers = std::collections::HashSet::new();
     let drops: Vec<NetDrop> = b
         .drops
@@ -1244,6 +1251,10 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         .collect();
 
     WorldSnapshot {
+        transport:b.flight().cloned().map(|mut f|{
+            f.crew.retain(|a| human.spectator || watching || a.slot as usize==ls || b.same_team(ls,a.slot as usize));
+            f
+        }).filter(|r|!r.crew.is_empty()),
         boats:b.survival.iter().flat_map(|r|&r.boats)
             .filter(|v|v.line.is_some() || human.spectator || !fog_of_war || v.seats.contains(&Some(ls as u8)) || visible_point(b,ls,v.pos()))
             .map(|v|{let mut v=v.clone();for seat in &mut v.seats{if seat.is_some_and(|s|!fighters.iter().any(|f|f.slot==s)){*seat=None;}}v}).collect(),
@@ -1307,7 +1318,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         } else {
             vec![]
         },
-        guard_positions: if host && b.rules.battle().guards && b.prep_timer <= 0. {
+        guard_positions: if host && !b.airborne(ls) && b.rules.battle().guards && b.prep_timer <= 0. {
             b.patrol_positions()
         } else {
             vec![]
@@ -1355,7 +1366,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
             .iter()
             .enumerate()
             .filter(|(i, _)| {
-                !human.spectator && *i != ls && !b.rules.battle().elimination && b.same_team(*i, ls)
+                !human.spectator && *i != ls && b.same_team(*i, ls)
             })
             .filter_map(|(i, m)| m.map(|p| (i as u8, p.to_array())))
             .collect(),
@@ -1503,7 +1514,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         // v23..=v27 share the error envelope. Reject before decoding inventory.
                         if len >= 21 && recv_buf[..4] == crate::net::protocol::PROTOCOL_MAGIC.to_le_bytes()
                             && matches!(u16::from_le_bytes([recv_buf[4],recv_buf[5]]),23|24|25|26|27)
-                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v32".into()))
+                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v33".into()))
                         {
                             reply[4..6].copy_from_slice(&recv_buf[4..6]);
                             let _ = socket.send_to(&reply, src);
@@ -2010,7 +2021,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 && seq > h.inventory_seq
                             {
                                 h.inventory_seq = seq;
-                                rm.battle.0.slot_inventory(h.slot, Some(action));
+                                if !rm.battle.airborne(h.slot) { rm.battle.0.slot_inventory(h.slot, Some(action)); }
                             }
                         }
                         ClientPacket::Input(mut ni) => {
@@ -2066,6 +2077,11 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                         rm.battle.human_inputs[slot] = None;
                                         rm.battle.set_slot_pointer(slot, None);
                                         rm.battle.fighters[slot].as_mut().unwrap().cancel_trigger();
+                                        continue;
+                                    }
+                                    if rm.battle.airborne(slot) {
+                                        let a=net_input_to_seat(ni);
+                                        rm.battle.set_slot_input(slot,BotInput{movement:a.movement,run:a.run,jump:a.jump,..Default::default()});
                                         continue;
                                     }
                                     if ni.flags & INPUT_CYCLE_MODE != 0 {
@@ -2601,6 +2617,45 @@ fn close_lan(socket: &UdpSocket, players: &HashMap<SocketAddr, String>) {
 }
 
 #[test]
+fn airlift_private_snapshot() {
+    use crate::{arena::Map,editor::combat::survival};
+    let Map::Skirmish(mut setup)=survival::solo() else { unreachable!() };
+    setup.slots[1]=setup.slots[0];
+    setup.slots[2]=setup.slots[0];
+    let mut world=Box::new(crate::game::Game::for_map(Map::Skirmish(setup)));
+    let b=world.battle.as_mut().unwrap();
+    b.rules.teams[..3].copy_from_slice(&[0,0,1]);
+    b.begin_airlift();
+    b.marks[1]=Some(vec2(112.,160.));
+    b.marks[2]=Some(vec2(208.,240.));
+    let mut rm=RunningMatch {
+        deploy_seq:[0;MAX_SLOTS],match_id:1,starts:vec![],paths:VecDeque::new(),
+        shot_count:[0;MAX_SLOTS],battle:MatchWorld(world),tick:1,next_event_id:0,
+        event_ring:VecDeque::new(),recent_sounds:vec![],prev_kill_count:0,ended:false,
+        training_racks:Vec::new(),training_wood_cells:Vec::new(),
+        training_replenish_timer:0.0,training_restore_timer:0.0,training_restore_flash:0.0,
+        training_next_drop_id:100_000,training_dummy_slots:Vec::new(),
+        training_sparring_slots:Vec::new(),training_respawn_timers:[0.0;MAX_SLOTS],
+    };
+    let h=HumanMember{
+        valley_v2:true,spectator:false,addr:"127.0.0.1:1".parse().unwrap(),slot:0,
+        name:String::new(),skin:0,team:0,ready:true,last_seen:Instant::now(),ping_ms:0,
+        observe:(0,None),inventory_seq:0,last_input_seq:0,motion:Default::default(),
+        pending_jump:0,input_time:Instant::now(),last_ack_event_id:0
+    };
+    for fog in [true,false] {
+        let s=build_snapshot_for_human(true,fog,&rm,&h);
+        assert_eq!(s.waypoints,vec![(1,[112.,160.])]);
+        assert_eq!(s.transport.unwrap().crew.iter().map(|a|a.slot).collect::<Vec<_>>(),vec![0,1]);
+        assert!(s.guard_positions.is_empty() && s.drops.is_empty());
+        assert!(s.fighters.iter().all(|f|f.slot<2));
+    }
+    rm.battle.forfeit(2);
+    assert!(!rm.battle.airborne(2));
+    assert!(rm.battle.fighters[2].as_ref().unwrap().hp<=0.);
+}
+
+#[test]
 fn valley_private_warning_and_furniture_snapshot() {
     use crate::editor::{board::center,combat::{guards::FIRST,survival}};
     let mut world=Box::new(crate::game::Game::for_map(survival::solo()));
@@ -2661,7 +2716,7 @@ fn air_loopback(rm: &mut RunningMatch, h: &HumanMember) {
         use crate::net::protocol::{WorldAssembly, world_datagrams};
         let frames = world_datagrams(&packet);
         println!(
-            "v32 snapshot {} bytes {} drops {} frames {} wire bytes",
+            "v33 snapshot {} bytes {} drops {} frames {} wire bytes",
             packet.len(),
             snap.drops.len(),
             frames.len(),

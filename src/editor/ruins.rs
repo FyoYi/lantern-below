@@ -552,6 +552,15 @@ mod tests {
         }
     }
     fn exercise_rooms_on(survival: bool, full: bool, islands: bool, berth:Option<IVec2>) {
+        exercise_transport(survival,full,islands,berth,None)
+    }
+    #[test]
+    fn airlift_udp_split() {
+        for map in [Ruin::Delta,Ruin::Archipelago,Ruin::Frost] {
+            exercise_transport(true,false,true,None,Some(map));
+        }
+    }
+    fn exercise_transport(survival:bool,full:bool,islands:bool,berth:Option<IVec2>,insertion:Option<Ruin>) {
         use crate::{
             authority,
             net::{client::NetClient, protocol::*},
@@ -590,6 +599,7 @@ mod tests {
             let worker = thread::Builder::new()
                 .stack_size(32 << 20)
                 .spawn(move || {
+                    crate::editor::combat::survival::TEST_GROUND_START.set(insertion.is_none());
                     crate::editor::combat::survival::TEST_BERTH.set(berth);
                     if lan {
                         authority::serve(
@@ -628,7 +638,7 @@ mod tests {
                     until(&mut cs,|c|c[i].lobby.is_some());
                 }
                 let frost=berth.is_some_and(|p|p.x==181);
-                if berth.is_some(){
+                if berth.is_some() || insertion.is_some(){
                     cs[players].join_as(code.clone(),"watch".into(),0,true);
                     until(&mut cs,|c|c[players].lobby.is_some());
                 }
@@ -648,17 +658,94 @@ mod tests {
                     cs[0].send(&ClientPacket::HostSetCustomMap(Ruin::Frost.packet()));
                     until(&mut cs,|c|c.iter().all(|peer|peer.lobby.as_ref().unwrap().custom_map.as_ref().is_some_and(CustomMap::is_frost)));
                 }
+                if let Some(r)=insertion {
+                    cs[0].send(&ClientPacket::HostSetCustomMap(r.packet()));
+                    until(&mut cs, |peers| peers.iter().all(|peer|peer.lobby.as_ref().unwrap().custom_map.as_ref().is_some_and(|m|m.cells==r.packet().cells)));
+                }
                 cfg.team_preset = 1;
                 cs[0].host_set_config(cfg);
                 for c in &cs[1..players]{c.update_player(1,None,true);}
                 until(&mut cs, |peers| peers[..players].iter().all(|peer| {
                     let lobby = peer.lobby.as_ref().unwrap();
-                    lobby.config.team_preset == 1 && if berth.is_some(){lobby.slots.iter().filter(|s|!s.spectator).all(|s|s.ready)}else{lobby.slots.iter().all(|s| s.ready)}
+                    lobby.config.team_preset == 1 && if berth.is_some() || insertion.is_some(){lobby.slots.iter().filter(|s|!s.spectator).all(|s|s.ready)}else{lobby.slots.iter().all(|s| s.ready)}
                 }));
                 cs[0].host_start_match();
                 until(&mut cs, |peers| peers[..players].iter().all(|peer| {
                     peer.pending_match_start.is_some() && peer.latest_snapshot.is_some()
                 }));
+                if let Some(ruin)=insertion {
+                    use crate::editor::combat::survival::airlift::Phase;
+                    until(&mut cs,|c|c.iter().all(|p|p.latest_snapshot.as_ref().is_some_and(|s|s.transport.is_some())));
+                    let init=cs[0].pending_match_start.as_ref().unwrap();
+                    let board=decode_board_rle(init.board_side,&init.board_rle);
+                    assert_eq!(board.survey(),ruin.board().survey());
+                    let match_id=init.match_id;
+                    let route=cs[0].latest_snapshot.as_ref().unwrap().transport.as_ref().unwrap().clone();
+                    for (i,peer) in cs.iter().enumerate(){
+                        let snap=peer.latest_snapshot.as_ref().unwrap();
+                        let f=snap.transport.as_ref().unwrap();
+                        assert_eq!((f.from,f.to),(route.from,route.to));
+                        assert_eq!(snap.prep_timer,0.);
+                        if i<players {
+                            assert_eq!(f.rider(i).unwrap().phase,Phase::Cabin);
+                            peer.send(&ClientPacket::Deploy{match_id,seq:1,point:3,ready:true});
+                        }else{ assert_eq!(f.crew.len(),players); }
+                    }
+                    until(&mut cs,|c|c[0].latest_snapshot.as_ref().unwrap().transport.as_ref().unwrap().clock>=1.);
+                    cs[0].send_input(NetInput{flags:INPUT_JUMP|INPUT_PRESSED|INPUT_INTERACT,..Default::default()});
+                    until(&mut cs,|c|{
+                        let snap=c[players].latest_snapshot.as_ref().unwrap();
+                        let r=snap.transport.as_ref().unwrap();
+                        r.rider(0).is_some_and(|a|a.phase==Phase::Freefall) && r.rider(1).unwrap().phase==Phase::Cabin
+                    });
+                    let late=cs.len();
+                    cs.push(NetClient::connect(&addr).unwrap());
+                    cs[late].join_as(code.clone(),"late-watch".into(),0,true);
+                    until(&mut cs,|c|c[late].pending_match_start.as_ref().is_some_and(|m|m.spectator)
+                        && c[late].latest_snapshot.as_ref().and_then(|s|s.transport.as_ref())
+                            .is_some_and(|r| r.from==route.from && r.to==route.to && r.clock>=1.
+                            && r.rider(0).is_some_and(|a|a.phase==Phase::Freefall)
+                            && r.rider(1).is_some_and(|a|a.phase==Phase::Cabin)));
+                    for cutoff in [4.,7.] {
+                        until(&mut cs,|c|{
+                            c[0].send_input(NetInput{flags:INPUT_RUN|INPUT_HELD|INPUT_INTERACT,..Default::default()});
+                            let snap=c[players].latest_snapshot.as_ref().unwrap();
+                            let r=snap.transport.as_ref().unwrap();
+                            r.clock>=cutoff
+                        });
+                    }
+                    cs[1].send_input(NetInput{flags:INPUT_JUMP,..Default::default()});
+                    until(&mut cs, |c|{
+                        let snap=c[1].latest_snapshot.as_ref().unwrap();
+                        snap.transport.as_ref().unwrap().rider(1).unwrap().elapsed>0.7
+                    });
+                    cs[1].send_input(NetInput{flags:INPUT_JUMP,..Default::default()});
+                    until(&mut cs, |c| c[1].latest_snapshot.as_ref().unwrap().transport.as_ref().unwrap().rider(1).unwrap().phase==Phase::Canopy);
+                    for time in [11.,16.,21.,26.,31.,36.,41.,46.,51.,56.,61.] {
+                        until(&mut cs,|c|{
+                            c[1].send_input(NetInput{flags:INPUT_RUN,..Default::default()});
+                            let snap=c[players].latest_snapshot.as_ref().unwrap();
+                            snap.transport.as_ref().is_none_or(|r|r.clock>=time)
+                        });
+                        if cs[players].latest_snapshot.as_ref().unwrap().transport.is_none(){break;}
+                    }
+                    until(&mut cs,|c|c.iter().all(|p|p.latest_snapshot.as_ref().unwrap().transport.is_none()));
+                    let s=cs[players].latest_snapshot.as_ref().unwrap();
+                    let positions:Vec<_>=(0..players).map(|i|{
+                        let f=s.fighters.iter().find(|f|f.slot as usize==i).unwrap();
+                        let p=vec2(f.x,f.y);
+                        assert!(f.hp>0.&&!board.water(p)&&!board.blocked(p,5.));
+                        p
+                    }).collect();
+                    assert!(positions[0].distance(positions[1])>400.);
+                    println!("airlift UDP {ruin:?} lan={lan}, {positions:?}");
+                    cs[1].leave_room();
+                    cs[1].join_as(code.clone(),"returning".into(),1,true);
+                    until(&mut cs,|c|c[1].pending_match_start.as_ref().is_some_and(|m|m.spectator));
+                    tx.send(()).unwrap();
+                    worker.join().unwrap();
+                    continue;
+                }
                 for (i, peer) in cs[..players].iter().enumerate() {
                     let init = peer.pending_match_start.as_ref().unwrap();
                     let board = decode_board_rle(init.board_side, &init.board_rle);

@@ -1524,6 +1524,7 @@ impl Game {
         let Some(battle) = game.battle.as_mut().filter(|b| b.server_authoritative) else {
             return;
         };
+        if battle.airborne(slot) {return;}
         let Some(f) = battle.fighters.get_mut(slot).and_then(Option::as_mut) else {
             return;
         };
@@ -1771,6 +1772,8 @@ impl Game {
     }
 
     pub fn refresh_fog(&mut self) {
+        // An aerial pass may reveal terrain, never ground exploration or targets.
+        if self.battle.as_ref().is_some_and(|b|b.local_in_air()) { return; }
         let mut smokes = self.active_grenades().smoke_occluders();
         let blinded = self.observer_smoke_blind_fraction() > 0.0;
         if let Map::Skirmish(setup) = self.map {
@@ -2106,7 +2109,16 @@ impl Game {
         // In a dedicated world every seat is stepped by Battle. The scratch
         // player used for inventory commands must never receive a second tick.
         let dedicated = self.battle.as_ref().is_some_and(|b| b.server_authoritative);
-        let active = !dedicated && self.has_live_player();
+        let flying = !dedicated && self.battle.as_ref().is_some_and(|b|b.local_in_air());
+        if flying && let Some(b)=self.battle.as_mut() && let Some(i)=b.inventory_owner() {
+            let mut stick=b.human_inputs[i].take().unwrap_or_default();
+            stick.movement=controls.movement;
+            stick.jump=controls.jump;
+            stick.run=controls.run;
+            b.human_inputs[i]=Some(stick);
+            controls=Controls::default();
+        }
+        let active = !dedicated && !flying && self.has_live_player();
         let live_map = self.live_map();
         self.player.skin = self.player_skin;
         if let Some(f) = self.battle.as_ref().and_then(|b| b.human()) {
@@ -2267,7 +2279,7 @@ impl Game {
         if let Map::Skirmish(_) = self.map
             && let Some(b) = &mut self.battle
         {
-            if !dedicated && b.human().is_some_and(|f| f.hp > 0.) {
+            if !dedicated && !flying && b.human().is_some_and(|f| f.hp > 0.) {
                 if let Some(f) = b
                     .fighters
                     .iter_mut()
@@ -2307,6 +2319,14 @@ impl Game {
                 dt,
                 allow_ai_think,
             );
+            if flying && let Some(f)=b.human() {
+                self.player.pos=f.pos;
+                self.player.last_clear_pos=f.pos;
+                self.player.on_deck=false;
+                self.player.diving=false;
+                self.player.oxygen=1.;
+                self.player.loadout=f.loadout;
+            }
             b.advance_cover(dt);
             if dt > 0. {
                 let owner = b.inventory_owner();
@@ -4014,6 +4034,7 @@ impl Game {
     }
 
     pub fn pick_up_skirmish_item(&mut self) {
+        if self.battle.as_ref().is_some_and(|b|b.local_in_air()) { return; }
         let Some(b) = &mut self.battle else { return };
         if let Some(pos)=b.inventory_owner().and_then(|slot|b.toggle_boat(slot)) {
             self.player.on_deck=b.inventory_owner().is_some_and(|i|b.vessel(i).is_some());
