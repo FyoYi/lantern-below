@@ -367,8 +367,14 @@ impl NetClient {
                             self.lobby = Some(snap);
                         }
                         ServerPacket::MatchStart(init) => {
-                            if self.in_match || init.match_id <= self.match_id
-                                || self.lobby.as_ref().is_none_or(|l| l.code != init.room_code)
+                            // Leaving a survival seat forfeits it. A subsequent explicit
+                            // spectator join gets a fresh slot in the same running match.
+                            let returning = init.spectator && self.lobby.as_ref().is_some_and(|l|
+                                l.in_match && l.your_slot == init.local_slot &&
+                                l.slots.iter().any(|s|s.slot==l.your_slot && s.spectator));
+                            if self.in_match || init.match_id < self.match_id
+                                || (init.match_id == self.match_id && !returning)
+                                || self.lobby.as_ref().is_none_or(|l| l.code != init.room_code || l.your_slot!=init.local_slot)
                             {
                                 continue;
                             }

@@ -699,6 +699,18 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
             }
         }
         b'l' if board.survey().is_some() && (p.x+3*p.y).rem_euclid(5)==0 => dressing::field_crate(p),
+        b'k' if board.survey()==Some(Survey::Archipelago) && p==ivec2(195,316)=>{
+            // South harbour's striped light stands on an indestructible plinth.
+            r(0.,6.,32.,26.,0x1c3545);r(2.,4.,28.,22.,0x547485);
+            for i in 0..5{
+                let h=i as f32*10.;
+                r(3.+i as f32,4.-h,26.-2.*i as f32,11.,if i%2==0{0xf5e6c5}else{0xbf4a36});
+                r(20.-i as f32,4.-h,9.,10.,if i%2==0{0xc7b99e}else{0x853934});
+            }
+            r(2.,-39.,28.,5.,0x253748);r(6.,-53.,20.,14.,0x33475a);
+            r(8.,-51.,16.,10.,0xffb341);r(13.,-51.,5.,10.,0xfff4a4);
+            r(4.,-56.,24.,4.,0x813827);r(9.,-60.,14.,4.,0xdb6640);r(15.,-68.,2.,8.,0x233949);
+        }
         b'k' if board.survey()==Some(Survey::Frost) && p==ivec2(144,41)=>{
             // Aurora station's survey mast has a solid stone equipment base.
             r(1.,6.,30.,26.,0x263748);r(3.,8.,26.,18.,0xa93f32);r(3.,7.,26.,4.,0xf9f5e3);

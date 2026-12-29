@@ -490,114 +490,267 @@ mod tests {
         g
     }
     #[test]
-    fn landscapes_ice_stops_and_history(){
-        for (ruin,at) in [(Ruin::Frost,ivec2(180,188)),(Ruin::Delta,ivec2(157,175)),(Ruin::Archipelago,ivec2(184,174))]{
-            let mut g=Game::for_map(solo_on(ruin));
-            let player=&mut g.player;player.pos=center(at);
-            let board=ruin.board();assert_eq!(board.ice(at),ruin==Ruin::Frost);
-            for _ in 0..20{player.move_intent(g.map,Vec2::X*132.,SIM_STEP);}
-            let start=player.pos;
-            for _ in 0..60{player.move_intent(g.map,Vec2::ZERO,SIM_STEP);}
-            let coast=start.distance(player.pos);
+    fn landscapes_ice_stops_and_history() {
+        for (ruin, at) in [
+            (Ruin::Frost, ivec2(180, 188)),
+            (Ruin::Delta, ivec2(157, 175)),
+            (Ruin::Archipelago, ivec2(184, 174)),
+        ] {
+            let mut g = Game::for_map(solo_on(ruin));
+            let player = &mut g.player;
+            player.pos = center(at);
+            let board = ruin.board();
+            assert_eq!(board.ice(at), ruin == Ruin::Frost);
+            for _ in 0..20 {
+                player.move_intent(g.map, Vec2::X * 132., SIM_STEP);
+            }
+            let start = player.pos;
+            for _ in 0..60 {
+                player.move_intent(g.map, Vec2::ZERO, SIM_STEP);
+            }
+            let coast = start.distance(player.pos);
             println!("{ruin:?} coast {coast}px");
-            if ruin==Ruin::Frost{assert!((12.0..26.0).contains(&coast));}else{assert_eq!(coast,0.);}
-            assert_eq!(Board::decode(&board.encode()).unwrap().survey(),board.survey());
+            if ruin == Ruin::Frost {
+                assert!((12.0..26.0).contains(&coast));
+            } else {
+                assert_eq!(coast, 0.);
+            }
+            assert_eq!(
+                Board::decode(&board.encode()).unwrap().survey(),
+                board.survey()
+            );
         }
     }
     #[test]
     fn landscapes_geometry_and_supply() {
         use delta::Survey::*;
-        for (r,s) in [(Ruin::Frost,Frost),(Ruin::Delta,Delta),(Ruin::Archipelago,Archipelago)] {
-            let load=std::time::Instant::now();
-            let (board,points)=r.packet().decode().unwrap();
-            let load=load.elapsed();
-            assert_eq!(board.survey(),Some(s));
-            let b=delta::with_open_doors(board);
-            let dist=b.distances(points[0]);
-            for t in points {assert!(!b.blocked(center(t),RADIUS)&& !b.water(center(t))&&!b.ice(t)&&dist[index(t)]!=u16::MAX,"{r:?} {t:?}");}
-            for &(x,y,_) in &s.towns(){assert!((-6..=6).any(|u|(-6..=6).any(|v|dist[index(ivec2(x+u,y+v))]!=u16::MAX)));}
-            for &p in b.house_doors().iter().chain(b.house_panes()){
-                assert!([IVec2::X,IVec2::Y].iter().any(|&d|[p-d,p+d].iter().all(|&q|dist[index(q)]!=u16::MAX)),"{r:?} threshold {p:?}");
+        for (r, s) in [
+            (Ruin::Frost, Frost),
+            (Ruin::Delta, Delta),
+            (Ruin::Archipelago, Archipelago),
+        ] {
+            let load = std::time::Instant::now();
+            let (board, points) = r.packet().decode().unwrap();
+            let load = load.elapsed();
+            assert_eq!(board.survey(), Some(s));
+            let b = delta::with_open_doors(board);
+            let dist = b.distances(points[0]);
+            for t in points {
+                assert!(
+                    !b.blocked(center(t), RADIUS)
+                        && !b.water(center(t))
+                        && !b.ice(t)
+                        && dist[index(t)] != u16::MAX,
+                    "{r:?} {t:?}"
+                );
             }
-            let mut roads=0;
-            for y in 1..383{for x in 1..383{
-                let p=ivec2(x,y);
-                if !b.wall(p){assert_ne!(dist[index(p)],u16::MAX,"{r:?} {p:?}");}
-                if s==Delta && matches!(s.art(x,y),b'r'|b'P'){
-                    roads+=1;
-                    assert!(s.map().homes.iter().all(|&(u,v,w,h)|!(u-2..u+w+2).contains(&x)||!(v-2..v+h+2).contains(&y)));
-                    for d in [IVec2::X,IVec2::Y] {if matches!(s.art(x+d.x,y+d.y),b'r'|b'P'){
-                        let mut q=center(p);for _ in 0..16{q=b.move_body(q,d.as_vec2()*2.);}assert_eq!(q,center(p+d));
-                    }}
-                }
-            }}
-            let start=std::time::Instant::now();let mut crates=0;let mut max=0f32;let mut worst=0f32;let mut worst_first=0f32;let open=delta::with_open_doors(board);
-            for seed in 0..32{
-                let Map::Skirmish(mut setup)=solo_on(r)else{unreachable!()};
-                setup.seed=seed;
-                let mut g=Box::new(Game::for_map(Map::Skirmish(setup)));
-                let b=g.battle.as_mut().unwrap();
-                if seed%2==1{b.enable_server_authoritative();}
-                let round=b.survival.as_ref().unwrap();
-                assert!(!board.water(round.focus)&&!board.ice(cell(round.focus))&&!board.blocked(round.focus,RADIUS));
-                assert!(round.posts.iter().all(|p|p.valid(&board)),"{r:?} seed {seed}");
-                let path=open.distances(cell(round.focus));
-                for &p in &b.spawn_points{
-                    // Follow a cardinal shortest route, including the cost of swimming.
-                    let mut q=p;let mut seconds=0f32;let mut first=0f32;
-                    while q!=cell(round.focus){
-                        let zone=round.zone(seconds);
-                        assert!(center(q).distance(zone.center)<=zone.radius,"{r:?} {seed} {p:?} behind storm at {seconds}s");
-                        if center(q).distance(round.zone(0.).target)>round.zone(0.).next{first=seconds;}
-                        seconds+=TILE/if board.deep(center(q)){44.}else if board.shallow(center(q)){66.}else{132.};
-                        q=[IVec2::X,IVec2::Y,-IVec2::X,-IVec2::Y].into_iter().map(|d|q+d)
-                            .find(|&v|path[index(v)]==path[index(q)]-1).unwrap();
+            for &(x, y, _) in &s.towns() {
+                assert!(
+                    (-6..=6).any(|u| (-6..=6).any(|v| dist[index(ivec2(x + u, y + v))] != u16::MAX))
+                );
+            }
+            for &p in b.house_doors().iter().chain(b.house_panes()) {
+                assert!(
+                    [IVec2::X, IVec2::Y]
+                        .iter()
+                        .any(|&d| [p - d, p + d].iter().all(|&q| dist[index(q)] != u16::MAX)),
+                    "{r:?} threshold {p:?}"
+                );
+            }
+            let mut roads = 0;
+            for y in 1..383 {
+                for x in 1..383 {
+                    let p = ivec2(x, y);
+                    if !b.wall(p) {
+                        assert_ne!(dist[index(p)], u16::MAX, "{r:?} {p:?}");
                     }
-                    worst=worst.max(seconds);worst_first=worst_first.max(first);
-                    assert!(!board.water(center(p))&&!board.ice(p)&&!board.blocked(center(p),RADIUS));
-                    let zone=round.zone(0.);
-                    max=max.max((center(p).distance(zone.target)-zone.next).max(0.)/132.);
-                }
-                for d in &b.drops{let p=cell(d.pos);assert_eq!(s.art(p.x,p.y),b'i');}
-                b.deploy_survival(21.);
-                assert!(b.fighters.iter().flatten().filter(|f|f.hp>0.).all(|f|!board.water(f.pos)&&!board.ice(cell(f.pos))&&!board.blocked(f.pos,RADIUS)),"landing {r:?} {seed}");
-                let mut time=0.;
-                for (i,(wait,moving,_,_)) in STAGES.into_iter().take(4).enumerate(){
-                    b.time=time;b.step_airspace();let round=b.survival.as_ref().unwrap();
-                    let z=round.zone(time);
-                    assert_eq!(round.launched,i+1);assert!(!round.pending.is_empty(),"{r:?} {seed} {i}");
-                    for &(_,p) in &round.pending{assert!(!board.water(p)&&!board.ice(cell(p))&&!board.blocked(p,TILE)&&p.distance(z.target)<=z.next&&p.distance(z.center)<=z.radius);crates+=1;}
-                    b.time+=31.;b.step_airspace();time+=wait+moving;
+                    if s == Delta && matches!(s.art(x, y), b'r' | b'P') {
+                        roads += 1;
+                        assert!(
+                            s.map()
+                                .homes
+                                .iter()
+                                .all(|&(u, v, w, h)| !(u - 2..u + w + 2).contains(&x)
+                                    || !(v - 2..v + h + 2).contains(&y))
+                        );
+                        for d in [IVec2::X, IVec2::Y] {
+                            if matches!(s.art(x + d.x, y + d.y), b'r' | b'P') {
+                                let mut q = center(p);
+                                for _ in 0..16 {
+                                    q = b.move_body(q, d.as_vec2() * 2.);
+                                }
+                                assert_eq!(q, center(p + d));
+                            }
+                        }
+                    }
                 }
             }
-            println!("{r:?} first decode {load:?}, 32 rounds {:?}, {crates} crates, {roads} main tiles, doors {} windows {} open run {max:.2}s, route first {worst_first:.2}s, focus {worst:.2}s",start.elapsed(),b.house_doors().len(),b.house_panes().len());
+            let start = std::time::Instant::now();
+            let mut crates = 0;
+            let mut max = 0f32;
+            let mut worst = 0f32;
+            let mut worst_first = 0f32;
+            let open = delta::with_open_doors(board);
+            for seed in 0..32 {
+                let Map::Skirmish(mut setup) = solo_on(r) else {
+                    unreachable!()
+                };
+                setup.seed = seed;
+                let mut g = Box::new(Game::for_map(Map::Skirmish(setup)));
+                let b = g.battle.as_mut().unwrap();
+                if seed % 2 == 1 {
+                    b.enable_server_authoritative();
+                }
+                let round = b.survival.as_ref().unwrap();
+                assert!(
+                    !board.water(round.focus)
+                        && !board.ice(cell(round.focus))
+                        && !board.blocked(round.focus, RADIUS)
+                );
+                assert!(
+                    round.posts.iter().all(|p| p.valid(&board)),
+                    "{r:?} seed {seed}"
+                );
+                let path = open.distances(cell(round.focus));
+                for &p in &b.spawn_points {
+                    // Follow a cardinal shortest route, including the cost of swimming.
+                    let mut q = p;
+                    let mut seconds = 0f32;
+                    let mut first = 0f32;
+                    while q != cell(round.focus) {
+                        let zone = round.zone(seconds);
+                        assert!(
+                            center(q).distance(zone.center) <= zone.radius,
+                            "{r:?} {seed} {p:?} behind storm at {seconds}s"
+                        );
+                        if center(q).distance(round.zone(0.).target) > round.zone(0.).next {
+                            first = seconds;
+                        }
+                        seconds += TILE
+                            / if board.deep(center(q)) {
+                                44.
+                            } else if board.shallow(center(q)) {
+                                66.
+                            } else {
+                                132.
+                            };
+                        q = [IVec2::X, IVec2::Y, -IVec2::X, -IVec2::Y]
+                            .into_iter()
+                            .map(|d| q + d)
+                            .find(|&v| path[index(v)] == path[index(q)] - 1)
+                            .unwrap();
+                    }
+                    worst = worst.max(seconds);
+                    worst_first = worst_first.max(first);
+                    assert!(
+                        !board.water(center(p)) && !board.ice(p) && !board.blocked(center(p), RADIUS)
+                    );
+                    let zone = round.zone(0.);
+                    max = max.max((center(p).distance(zone.target) - zone.next).max(0.) / 132.);
+                }
+                for d in &b.drops {
+                    let p = cell(d.pos);
+                    assert_eq!(s.art(p.x, p.y), b'i');
+                }
+                b.deploy_survival(21.);
+                assert!(
+                    b.fighters
+                        .iter()
+                        .flatten()
+                        .filter(|f| f.hp > 0.)
+                        .all(|f| !board.water(f.pos)
+                            && !board.ice(cell(f.pos))
+                            && !board.blocked(f.pos, RADIUS)),
+                    "landing {r:?} {seed}"
+                );
+                let mut time = 0.;
+                for (i, (wait, moving, _, _)) in STAGES.into_iter().take(4).enumerate() {
+                    b.time = time;
+                    b.step_airspace();
+                    let round = b.survival.as_ref().unwrap();
+                    let z = round.zone(time);
+                    assert_eq!(round.launched, i + 1);
+                    assert!(!round.pending.is_empty(), "{r:?} {seed} {i}");
+                    for &(_, p) in &round.pending {
+                        assert!(
+                            !board.water(p)
+                                && !board.ice(cell(p))
+                                && !board.blocked(p, TILE)
+                                && p.distance(z.target) <= z.next
+                                && p.distance(z.center) <= z.radius
+                        );
+                        crates += 1;
+                    }
+                    b.time += 31.;
+                    b.step_airspace();
+                    time += wait + moving;
+                }
+            }
+            println!(
+                "{r:?} first decode {load:?}, 32 rounds {:?}, {crates} crates, {roads} main tiles, doors {} windows {} open run {max:.2}s, route first {worst_first:.2}s, focus {worst:.2}s",
+                start.elapsed(),
+                b.house_doors().len(),
+                b.house_panes().len()
+            );
         }
     }
     #[test]
-    fn landscapes_helm_and_passengers(){
-        for server in [false,true] {
-            let Map::Skirmish(mut setup)=solo_on(Ruin::Archipelago)else{unreachable!()};
-            setup.slots[1]=setup.slots[0];setup.seed=137;
-            let mut g=Box::new(Game::for_map(Map::Skirmish(setup)));
-            let b=g.battle.as_mut().unwrap();
-            if server{b.enable_server_authoritative();}
+    fn landscapes_helm_and_passengers() {
+        for server in [false, true] {
+            let Map::Skirmish(mut setup) = solo_on(Ruin::Archipelago) else {
+                unreachable!()
+            };
+            setup.slots[1] = setup.slots[0];
+            setup.seed = 137;
+            let mut g = Box::new(Game::for_map(Map::Skirmish(setup)));
+            let b = g.battle.as_mut().unwrap();
+            if server {
+                b.enable_server_authoritative();
+            }
             b.deploy_survival(21.);
-            for slot in 0..2{
-                b.fighters[slot].as_mut().unwrap().pos=center(ivec2(82,71));
+            for slot in 0..2 {
+                b.fighters[slot].as_mut().unwrap().pos = center(ivec2(82, 71));
                 b.toggle_boat(slot).unwrap();
             }
-            assert_eq!(b.vessel(0).unwrap().seats,[Some(0),Some(1),None,None]);
-            let before=b.vessel(0).unwrap().pos();
-            b.survival.as_mut().unwrap().helm=Vec2::X;
-            if server {b.set_slot_input(0,BotInput{movement:Vec2::X,..Default::default()});}
-            for _ in 0..90{b.step_fleet(SIM_STEP);}
-            assert!(before.distance(b.vessel(0).unwrap().pos())>60.);
-            assert_ne!(b.fighters[0].as_ref().unwrap().pos,b.fighters[1].as_ref().unwrap().pos);
-            b.forfeit(0);b.step_fleet(SIM_STEP);
-            assert!(b.vessel(0).is_none());assert_eq!(b.vessel(1).unwrap().seats[0],Some(1));
-            b.toggle_boat(1).unwrap();assert!(b.vessel(1).is_none());
-            for _ in 0..2300{b.step_fleet(SIM_STEP);}
-            assert_eq!(b.survival.as_ref().unwrap().boats[fleet::chart().routes.len()].pos(),before);
+            assert_eq!(b.vessel(0).unwrap().seats, [Some(0), Some(1), None, None]);
+            let before = b.vessel(0).unwrap().pos();
+            b.survival.as_mut().unwrap().helm = Vec2::X;
+            if server {
+                b.set_slot_input(
+                    0,
+                    BotInput {
+                        movement: Vec2::X,
+                        ..Default::default()
+                    },
+                );
+            }
+            for _ in 0..90 {
+                b.step_fleet(SIM_STEP);
+            }
+            assert!(before.distance(b.vessel(0).unwrap().pos()) > 60.);
+            assert_ne!(
+                b.fighters[0].as_ref().unwrap().pos,
+                b.fighters[1].as_ref().unwrap().pos
+            );
+            let victim = b.fighters[0].as_mut().unwrap();
+            let death = victim.pos;
+            victim.inventory.add_item(crate::inventory::InvItemKind::Med(crate::inventory::Medicine::Bandage, 1));
+            assert!(b.score_hit_with_cause(1, 0, 100, Vec2::X, DamageSource::Bullet, None, false) > 0);
+            b.forfeit(0);
+            assert!(b.drops.iter().any(|d| d.death.is_some() && d.pos == death &&
+                matches!(d.item, DropItem::Med(crate::inventory::Medicine::Bandage, 1))));
+            b.step_fleet(SIM_STEP);
+            assert!(b.vessel(0).is_none());
+            assert_eq!(b.vessel(1).unwrap().seats[0], Some(1));
+            b.toggle_boat(1).unwrap();
+            assert!(b.vessel(1).is_none());
+            for _ in 0..2300 {
+                b.step_fleet(SIM_STEP);
+            }
+            assert_eq!(
+                b.survival.as_ref().unwrap().boats[fleet::chart().routes.len()].pos(),
+                before
+            );
         }
     }
     #[test]
@@ -1268,6 +1421,53 @@ mod tests {
             println!("shotgun server={server} x={x} broken {:?}", b.shattered);
             assert!(b.board.broken_pane(ivec2(28, 46)), "server={server} x={x}");
             assert_eq!(b.shattered.len(), 1);
+        }
+    }
+    #[test]
+    fn landscapes_coastal_and_winter_windows() {
+        for ruin in [Ruin::Archipelago, Ruin::Frost] {
+            let mut g = Box::new(Game::for_map(solo_on(ruin)));
+            let b = g.battle.as_mut().unwrap();
+            let mut count = 0;
+            for &t in b.board.house_panes() {
+                let at = center(t);
+                let axis = if b.board.wall(t + IVec2::X) {
+                    Vec2::Y
+                } else {
+                    Vec2::X
+                };
+                assert!(b.board.body_blocked(at, 5., 18.));
+                assert!(b.shatter(t, 1.) && !b.shatter(t, 2.));
+                assert!(!b.board.glass(t) && !b.board.opaque(t, false));
+                assert!(b.board.blocked(at, 5.) && !b.board.body_blocked(at, 5., 12.));
+                assert!(b.board.body_blocked(at + axis.perp() * 13., 5., 20.));
+                let map = b.map_view();
+                for dir in [axis, -axis] {
+                    let p = &mut g.player;
+                    p.pos = at - dir * TILE;
+                    p.remember_floor(map);
+                    for tick in 0..44 {
+                        p.step_vertical(map, tick == 0, dir * 66., SIM_STEP);
+                        p.move_intent(map, dir * 66., SIM_STEP);
+                        p.remember_floor(map);
+                    }
+                    assert!(
+                        p.height == 0. && (p.pos - at).dot(dir) > 21. && !b.board.blocked(p.pos, 5.),
+                        "{t:?} {dir:?}"
+                    );
+                    count += 1;
+                }
+            }
+            assert_eq!(b.shattered.len(), b.board.house_panes().len());
+            for &door in b.board.house_doors() {
+                assert!(b.board.wall(door));
+                b.board.set_cell(door, CellKind::Floor);
+                assert!(!b.board.blocked(center(door), RADIUS));
+            }
+            b.board.reset_house_state();
+            assert!(b.board.house_doors().iter().all(|&q| b.board.wall(q)));
+            assert!(b.board.house_panes().iter().all(|&q| b.board.glass(q)));
+            println!("{ruin:?} {count} directional vaults");
         }
     }
     #[test]

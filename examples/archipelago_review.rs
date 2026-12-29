@@ -23,35 +23,170 @@ async fn main() {
     let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., 480., 270.));
     let z = camera.zoom;
     let c = camera.target;
-    let rt = render_target(1440, 810);
+    let movie = out.contains("movie");
+    let rt = if movie {
+        render_target(960, 540)
+    } else {
+        render_target(1440, 810)
+    };
     camera.render_target = Some(rt.clone());
-    pixel_text::set_raster_scale(3);
+    pixel_text::set_raster_scale(if movie { 2 } else { 3 });
     let p = profile::Profile::legacy();
-    let Map::Skirmish(mut s) = survival::solo_on(editor::ruins::Ruin::Archipelago) else {
+    use editor::ruins::Ruin;
+    let ruin = if out.contains("valley") {
+        Ruin::Delta
+    } else if out.contains("frost") {
+        Ruin::Frost
+    } else {
+        Ruin::Archipelago
+    };
+    let Map::Skirmish(mut s) = survival::solo_on(ruin) else {
         unreachable!()
     };
     s.seed = 137;
     let mut g = Game::with_tuning(Map::Skirmish(s), p.tuning, p.targets, p.weapons.clone());
+    if movie {
+        use std::io::Write;
+        let mut log = std::fs::File::create(format!("{out}/positions.csv")).unwrap();
+        let mut frames =
+            std::io::BufWriter::new(std::fs::File::create(format!("{out}/frames.rgba")).unwrap());
+        let ice = ruin == Ruin::Frost;
+        let ferry = out.contains("ferry");
+        let b = g.battle.as_mut().unwrap();
+        b.set_human_spawn_choice(SpawnChoice::Point(0));
+        b.request_human_respawn();
+        g.update(1. / 60., Default::default());
+        let start = if ice {
+            ivec2(183, 186)
+        } else if ferry {
+            ivec2(78, 74)
+        } else {
+            ivec2(79, 71)
+        };
+        g.player.pos = center(start);
+        g.battle.as_mut().unwrap().fighters[0].as_mut().unwrap().pos = g.player.pos;
+        g.dev_overlay.disable_player_fog = true;
+        let mut left = false;
+        for tick in 0..if ferry {
+            930
+        } else if ice {
+            300
+        } else {
+            420
+        } {
+            let b = g.battle.as_ref().unwrap();
+            let ride = b.vessel(0);
+            let leave = if ferry {
+                ride.is_some_and(|v| v.back && v.wait > 0. && tick > 300)
+            } else {
+                !ice && tick == 360
+            };
+            let movement = if ice {
+                match tick {
+                    0..=85 => Vec2::X,
+                    86..=140 => Vec2::Y,
+                    141..=175 => Vec2::ZERO,
+                    176..=255 => -Vec2::X,
+                    _ => Vec2::ZERO,
+                }
+            } else if ferry {
+                if left { Vec2::X } else { Vec2::ZERO }
+            } else {
+                match tick {
+                    0..=32 => Vec2::ZERO,
+                    33..=104 => Vec2::X,
+                    105..=159 => Vec2::Y,
+                    160..=320 => -Vec2::X,
+                    _ => Vec2::ZERO,
+                }
+            };
+            if leave {
+                left = true;
+            }
+            let controls = game::Controls {
+                movement,
+                pick_up: (!ice && tick == 24) || leave,
+                ..Default::default()
+            };
+            g.update_step(1. / 60., controls, false, false);
+            if tick % 4 != 0 {
+                continue;
+            }
+            let pos = g.player.pos;
+            let b = g.battle.as_ref().unwrap();
+            writeln!(
+                log,
+                "{tick},{},{},{},{},{}",
+                pos.x / 32.,
+                pos.y / 32.,
+                b.vessel(0).is_some(),
+                b.board.water(pos),
+                b.board.ice(cell(pos))
+            )
+            .unwrap();
+            set_camera(&camera);
+            clear_background(BLACK);
+            let v = MapView {
+                offset: pos - c,
+                rotation: 0.,
+                zoom: 1.,
+            };
+            settings.language = localization::Language::SimplifiedChinese;
+            draw_match(
+                &mut camera,
+                z,
+                c,
+                &hero,
+                &gear,
+                &mut fog,
+                &g,
+                &weapons,
+                false,
+                (None, Vec2::ZERO),
+                v,
+                settings.language,
+                (false, &settings.keybinds),
+                &Default::default(),
+                (false, 1.),
+                &mut cache,
+                Default::default(),
+            );
+
+            set_default_camera();
+            next_frame().await;
+            frames
+                .write_all(&rt.texture.get_texture_data().bytes)
+                .unwrap();
+        }
+        return;
+    }
     let mut menu = MenuSystem::new();
     settings.language = localization::Language::SimplifiedChinese;
     let mut audio = audio::GameAudio::load().await;
-    for name in [
-        "solo-valley",
-        "solo-islands",
-        "room-valley",
-        "room-islands",
-        "room-rules",
-        "deploy",
-        "village",
-        "map",
-        "shore",
-        "north",
-    ] {
+    let mut shots = vec!["village", "near", "wide", "map", "interior", "landmark"];
+    if ruin == Ruin::Archipelago {
+        shots.extend([
+            "solo-valley",
+            "solo-islands",
+            "solo-frost",
+            "room-valley",
+            "room-islands",
+            "room-frost",
+            "ferry",
+            "launch",
+            "landing",
+        ]);
+    }
+    let towns: Vec<_> = (1..=10).map(|n| format!("town-{n:02}")).collect();
+    shots.extend(towns.iter().map(String::as_str));
+    for name in shots {
         set_camera(&camera);
         clear_background(color_u8!(14, 23, 31, 255));
         if name.starts_with("room") {
             online::review(
-                if name == "room-islands" {
+                if name == "room-frost" {
+                    "frost"
+                } else if name == "room-islands" {
                     "islands"
                 } else if name == "room-rules" {
                     "islands-rules"
@@ -65,7 +200,11 @@ async fn main() {
                 settings.language,
             );
         } else if name.starts_with("solo") {
-            menu.islands = name == "solo-islands";
+            menu.landscape = match name {
+                "solo-frost" => 2,
+                "solo-islands" => 1,
+                _ => 0,
+            };
             menu::backdrop::stage(&mut menu, &hero, &weapons, 1., 2.);
             menu.draw_and_update(
                 FrameMenuContext {
@@ -81,10 +220,40 @@ async fn main() {
                 &mut settings,
             );
         } else {
-            let at = match name {
-                "north" => ivec2(186, 60),
-                "shore" => ivec2(286, 177),
-                _ => ivec2(264, 183),
+            let town = name
+                .strip_prefix("town-")
+                .and_then(|s| s.parse::<usize>().ok());
+            let at = if let Some(i) = town {
+                let board = &g.battle.as_ref().unwrap().board;
+                let (x, y, _) = board.survey().unwrap().towns()[i - 1];
+                let target = ivec2(x, y);
+                (-8..=8)
+                    .flat_map(|u| (-8..=8).map(move |v| target + ivec2(u, v)))
+                    .filter(|p| !board.wall(*p) && !board.water(center(*p)))
+                    .min_by_key(|p| (*p - target).length_squared())
+                    .unwrap()
+            } else {
+                match (ruin, name) {
+                    (Ruin::Delta, "interior") => ivec2(163, 172),
+                    (Ruin::Delta, "landmark") => ivec2(204, 354),
+                    (Ruin::Delta, _) => ivec2(157, 175),
+                    (Ruin::Frost, "interior") => ivec2(51, 39),
+                    (Ruin::Frost, "landmark") => ivec2(145, 42),
+                    (Ruin::Frost, _) => ivec2(181, 184),
+                    (_, "interior") => ivec2(172, 174),
+                    (_, "landmark") => ivec2(264, 183),
+                    (_, "ferry") => ivec2(81, 76),
+                    (_, "launch") => ivec2(82, 71),
+                    (_, "landing") => ivec2(78, 74),
+                    _ => ivec2(184, 112),
+                }
+            };
+            let zoom = match name {
+                "near" => 1.6,
+                "wide" => 0.5,
+                _ if town.is_some() => 0.46,
+                "ferry" | "launch" => 1.35,
+                _ => 1.,
             };
             if name == "village" {
                 let b = g.battle.as_mut().unwrap();
@@ -94,14 +263,25 @@ async fn main() {
             }
             let b = g.battle.as_mut().unwrap();
             let pos = center(at);
+            assert!(!b.board.blocked(pos, 5.), "blocked review pose {at:?}");
             g.player.pos = pos;
             b.fighters[0].as_mut().unwrap().pos = pos;
             b.time = 96.;
+            if name == "ferry" || name == "launch" {
+                if b.vessel(0).is_some() {
+                    b.toggle_boat(0);
+                }
+                b.fighters[0].as_mut().unwrap().pos = pos;
+                g.player.pos = b.toggle_boat(0).unwrap();
+            } else if b.vessel(0).is_some() {
+                b.toggle_boat(0);
+                b.fighters[0].as_mut().unwrap().pos = pos;
+            }
             g.dev_overlay.disable_player_fog = true;
             let v = MapView {
                 offset: pos - c,
                 rotation: 0.,
-                zoom: 1.,
+                zoom,
             };
             draw_match(
                 &mut camera,
