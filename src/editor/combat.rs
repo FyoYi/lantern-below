@@ -1353,9 +1353,6 @@ impl Battle {
                 }
             }
         }
-        if rules.play_mode == PlayMode::Survival {
-            rules.team_preset = TeamPreset::Solo;
-        }
         if rules.play_mode != PlayMode::Legacy {
             rules.apply_for_board(&board, &slots);
             config.mode = match rules.play_mode {
@@ -1710,11 +1707,13 @@ impl Battle {
         if self.rules.play_mode == PlayMode::ControlPoint {
             return true;
         }
-        if self.rules.play_mode != PlayMode::TeamDeathmatch {
-            return false;
-        }
+        let seats = match self.rules.play_mode {
+            PlayMode::Survival => guards::FIRST,
+            PlayMode::TeamDeathmatch => MAX_SLOTS,
+            _ => return false,
+        };
         let mut counts = [0u8; MAX_SLOTS];
-        for i in 0..MAX_SLOTS {
+        for i in 0..seats {
             if self.fighters[i].is_some() {
                 let t = usize::from(self.team_of(i)).min(MAX_SLOTS - 1);
                 counts[t] += 1;
@@ -1995,7 +1994,14 @@ impl Battle {
                     .survival
                     .as_ref()
                     .is_some_and(|round| round.players > 1 || self.time >= survival::END),
-                _ => false,
+                // Only the authority has a complete roster. Never infer a
+                // win from the subset of fighters visible through client fog.
+                _ => self.survival.as_ref().is_some_and(|r| r.online_alive.is_none())
+                    && self.winner().is_some_and(|first| {
+                        self.fighters[..guards::FIRST].iter().enumerate().all(|(i, f)| {
+                            !f.as_ref().is_some_and(Fighter::alive) || self.same_team(first, i)
+                        })
+                    }),
             },
             PlayMode::Legacy => {
                 if self.is_deathmatch() {
@@ -2158,12 +2164,22 @@ impl Battle {
     }
 
     pub fn observed(&self) -> Option<(usize, &Fighter)> {
-        self.observed_from(self.observed_slot)
+        let owner = self.inventory_owner().filter(|&i| self.follow_squad_only(i));
+        self.observed_for(self.observed_slot, owner)
     }
 
-    pub(crate) fn observed_from(&self, start: usize) -> Option<(usize, &Fighter)> {
+    pub(crate) fn follow_squad_only(&self, seat: usize) -> bool {
+        self.rules.play_mode == PlayMode::Survival && self.prep_timer <= 0.
+            && self.fighters.get(seat).and_then(Option::as_ref).is_some_and(|f| !f.alive())
+            && self.fighters[..guards::FIRST].iter().enumerate().any(|(i, f)| {
+                self.same_team(seat, i) && f.as_ref().is_some_and(Fighter::alive)
+            })
+    }
+
+    pub(crate) fn observed_for(&self, start: usize, owner: Option<usize>) -> Option<(usize, &Fighter)> {
         (0..self.fighters.len())
             .map(|offset| (start + offset) % self.fighters.len())
+            .filter(|&i| owner.is_none_or(|seat| self.same_team(seat, i)))
             .find_map(|i| {
                 self.fighters[i]
                     .as_ref()

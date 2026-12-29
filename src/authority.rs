@@ -912,11 +912,14 @@ pub(crate) fn snapshot_fighter(i: usize, f: &crate::editor::combat::Fighter) -> 
 fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, human: &HumanMember) -> WorldSnapshot {
     let b = &rm.battle;
     let ls = human.slot;
-    let fog_of_war = fog_of_war
-        && !human.spectator
-        && !(b.rules.battle().elimination
-            && b.fighters[ls].as_ref().is_some_and(|f| f.hp <= 0.)
-            && b.prep_timer <= 0.);
+    let watching = b.rules.battle().elimination
+        && (human.spectator || b.fighters[ls].as_ref().is_some_and(|f| !f.alive()));
+    let restricted = !human.spectator && !rm.ended && b.follow_squad_only(ls);
+    let full_view = human.spectator || (watching && !restricted && b.prep_timer <= 0.);
+    let followed = human.observe.1.filter(|_| watching && b.prep_timer <= 0.)
+        .and_then(|slot| b.observed_for(usize::from(slot), restricted.then_some(ls)));
+    let in_air = b.airborne(ls) || followed.is_some_and(|(i, _)| b.airborne(i));
+    let fog_of_war = fog_of_war && !full_view;
 
     let mut prep_ready_mask = 0u64;
     for i in 0..MAX_SLOTS {
@@ -988,9 +991,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         }
         let is_self = i == ls;
         let is_ally = b.same_team(ls, i);
-        let visible = human.spectator
-            || (b.rules.battle().elimination
-                && b.fighters[ls].as_ref().is_some_and(|v| !v.alive()))
+        let visible = full_view
             || is_self
             || is_ally
             || rm.ended
@@ -1093,11 +1094,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
 
     // The client can select only a living seat, never a world coordinate.
     // Resolve deaths with the same circular order as Battle::observed.
-    let watching = b.rules.battle().elimination
-        && (human.spectator || b.fighters[ls].as_ref().is_some_and(|f| !f.alive()));
-    let followed = human.observe.1.filter(|_| watching && b.prep_timer <= 0.)
-        .and_then(|slot| b.observed_from(usize::from(slot)));
-    let origin = if b.airborne(ls) {None} else if watching { followed.map(|(_, f)| f.pos) } else { Some(local_pos) };
+    let origin = if in_air {None} else if watching { followed.map(|(_, f)| f.pos) } else { Some(local_pos) };
     let mut markers = std::collections::HashSet::new();
     let drops: Vec<NetDrop> = b
         .drops
@@ -1252,7 +1249,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
 
     WorldSnapshot {
         transport:b.flight().cloned().map(|mut f|{
-            f.crew.retain(|a| human.spectator || watching || a.slot as usize==ls || b.same_team(ls,a.slot as usize));
+            f.crew.retain(|a| full_view || a.slot as usize==ls || b.same_team(ls,a.slot as usize));
             f
         }).filter(|r|!r.crew.is_empty()),
         boats:b.survival.iter().flat_map(|r|&r.boats)
@@ -1318,7 +1315,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         } else {
             vec![]
         },
-        guard_positions: if host && !b.airborne(ls) && b.rules.battle().guards && b.prep_timer <= 0. {
+        guard_positions: if host && !in_air && !restricted && b.rules.battle().guards && b.prep_timer <= 0. {
             b.patrol_positions()
         } else {
             vec![]
@@ -2109,6 +2106,8 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 && !rm.ended && rm.match_id == match_id && seq > h.observe.0
                                 && rm.battle.rules.battle().elimination && rm.battle.prep_timer <= 0.
                                 && (h.spectator || rm.battle.fighters[h.slot].as_ref().is_some_and(|f| !f.alive()))
+                                && (h.spectator || !rm.battle.follow_squad_only(h.slot)
+                                    || target.is_none_or(|s| rm.battle.same_team(h.slot, usize::from(s))))
                                 && target.is_none_or(|slot| rm.battle.fighters.get(usize::from(slot))
                                     .and_then(Option::as_ref).is_some_and(|f| f.alive()))
                             {
@@ -2687,6 +2686,21 @@ fn airlift_private_snapshot() {
         assert!(s.guard_positions.is_empty() && s.drops.is_empty());
         assert!(s.fighters.iter().all(|f|f.slot<2));
     }
+    rm.battle.forfeit(0);
+    let mut h = h;
+    h.observe = (1, Some(2));
+    for fog in [true, false] {
+        let s = build_snapshot_for_human(true, fog, &rm, &h);
+        assert_eq!(s.observing, Some(1));
+        assert_eq!(s.waypoints, vec![(1, [112., 160.])]);
+        assert_eq!(s.transport.unwrap().crew.iter().map(|a| a.slot).collect::<Vec<_>>(), vec![1]);
+        assert!(s.guard_positions.is_empty() && s.drops.is_empty());
+        assert!(s.fighters.iter().all(|f| f.slot < 2));
+    }
+    rm.battle.forfeit(1);
+    let s = build_snapshot_for_human(true, true, &rm, &h);
+    assert_eq!(s.observing, Some(2));
+    assert!(s.transport.unwrap().rider(2).is_some());
     rm.battle.forfeit(2);
     assert!(!rm.battle.airborne(2));
     assert!(rm.battle.fighters[2].as_ref().unwrap().hp<=0.);

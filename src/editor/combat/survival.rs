@@ -510,6 +510,42 @@ mod tests {
         g
     }
     #[test]
+    fn airlift_last_squad_survives() {
+        for (preset, count, size) in [
+            (TeamPreset::Solo, 16, 1),
+            (TeamPreset::Duo, 4, 2),
+            (TeamPreset::Squad, 7, 2),
+            (TeamPreset::Squad, 8, 4),
+            (TeamPreset::Squad, 16, 4),
+        ] {
+            let Map::Skirmish(mut setup) = solo() else { unreachable!() };
+            setup.rules.team_preset = preset;
+            let first = setup.slots[0];
+            setup.slots[..count].fill(first);
+            let mut game = Box::new(Game::for_map(Map::Skirmish(setup)));
+            let b = game.battle.as_mut().unwrap();
+            b.enable_server_authoritative();
+            b.begin_airlift();
+            assert_eq!(b.survivors(), count);
+            assert_eq!(b.has_multi_member_teams(), size > 1);
+            for i in 0..count {
+                assert_eq!(b.team_of(i) as usize, i / size);
+                assert!(!b.same_team(i, guards::FIRST));
+            }
+            for i in (size..count).rev() {
+                assert!(!b.is_finished());
+                b.forfeit(i);
+                assert!(!b.airborne(i));
+            }
+            assert_eq!(b.survivors(), size);
+            assert!(b.is_finished());
+            assert_eq!(b.winning_team(), Some(0));
+            b.survival.as_mut().unwrap().online_alive = Some((size + 1) as u8);
+            assert!(!b.is_finished());
+        }
+    }
+
+    #[test]
     fn landscapes_ice_stops_and_history() {
         for (ruin, at) in [
             (Ruin::Frost, ivec2(180, 188)),

@@ -330,6 +330,10 @@ mod lag;
 mod harbor;
 
 #[cfg(all(test, feature = "client"))]
+#[path="ruins/muster.rs"]
+mod muster;
+
+#[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
     use crate::editor::{
