@@ -138,10 +138,10 @@ pub fn ship(b: &Boat, t: f32) {
     }
 }
 fn liner(b: &Boat, t: f32) {
-    use crate::editor::deck::{CABINS, OUTLINE};
+    use crate::editor::deck::CABINS;
     let d = b.deck();
     let p = b.pos();
-    let pos = |x: f32, y: f32| d.world(vec2(x, y)).round();
+    let pos = |x: f32, y: f32| d.world(vec2(x * 1.22, y * 1.40)).round();
     let line = |a: Vec2, z: Vec2, w, c| draw_line(a.x, a.y, z.x, z.y, w, paint(c));
     let panel = |x: f32, y: f32, w: f32, h: f32, c| {
         let (a, z, r, s) = (pos(x, y), pos(x + w, y), pos(x, y + h), pos(x + w, y + h));
@@ -187,30 +187,70 @@ fn liner(b: &Boat, t: f32) {
         (0.926, 0., 0x885339),
     ] {
         let point = |(x, y): (f32, f32)| pos(x * scale, y * scale) + vec2(0., dy);
-        for i in 0..OUTLINE.len() {
+        for i in 0..d.hull().len() {
             draw_triangle(
                 p,
-                point(OUTLINE[i]),
-                point(OUTLINE[(i + 1) % OUTLINE.len()]),
+                point(d.hull()[i]),
+                point(d.hull()[(i + 1) % d.hull().len()]),
                 paint(c),
             );
         }
     }
-    for j in -12i32..=12 {
-        let y = j as f32 * 4.;
-        let x = -104. + (y.abs() - 26.).max(0.) * 0.78;
-        let end = 108. - (y.abs() - 12.).max(0.) * 1.12;
-        panel(
-            x,
-            y - 1.,
-            end - x,
-            3.45,
-            [0xc58d55, 0xcc985e, 0xd3a064, 0xbf844b][j.rem_euclid(4) as usize],
-        );
-        for n in 0..3 {
-            let u = x + 13. + (j * 13).rem_euclid(28) as f32 + 48. * n as f32;
-            panel(u, y, 1., 2., 0x955f3c);
+    if d.cargo {
+        panel(-101., -50., 198., 100., 0x49626a);
+        for j in -5..=5 {
+            panel(-100., j as f32 * 8., 195., 1., 0x304650);
         }
+        for j in -4..=4 {
+            panel(j as f32 * 22., -49., 1., 98., 0x607980);
+        }
+    } else {
+        for j in -12i32..=12 {
+            let y = j as f32 * 4.;
+            let x = -104. + (y.abs() - 26.).max(0.) * 0.78;
+            let end = 108. - (y.abs() - 12.).max(0.) * 1.12;
+            panel(
+                x,
+                y - 1.,
+                end - x,
+                3.45,
+                [0xc58d55, 0xcc985e, 0xd3a064, 0xbf844b][j.rem_euclid(4) as usize],
+            );
+            for n in 0..3 {
+                let u = x + 13. + (j * 13).rem_euclid(28) as f32 + 48. * n as f32;
+                panel(u, y, 1., 2., 0x955f3c);
+            }
+        }
+    }
+    if d.cargo {
+        for sign in [-1., 1.] {
+            panel(-94., sign * 48. - 3., 165., 6., 0x254450);
+            for j in 0..15 {
+                panel(-94. + j as f32 * 11., sign * 48. - 2., 6., 4., 0xe9ae3b);
+            }
+        }
+        for (i, a) in d.covers().iter().enumerate() {
+            let (x, y, w, h) = (a.x / 1.22, a.y / 1.4, a.w / 1.22, a.h / 1.4);
+            let (side, top) = [
+                (0x923721, 0xe26c39),
+                (0x234d68, 0x438aa0),
+                (0x795329, 0xeaa838),
+                (0x285353, 0x56a79b),
+                (0x6b2c29, 0xb54031),
+            ][i];
+            panel(x - 1., y - 1., w + 2., h + 3., 0x162736);
+            panel(x, y, w, h, side);
+            panel(x, y, w, h - 4., top);
+            for j in 0..8 {
+                panel(x + 2. + j as f32 * (w - 3.) / 8., y + 1., 1.4, h - 5., side);
+            }
+            panel(x + 3., y + 2., 7., 4., 0xf6e8c7);
+            panel(x + 4., y + 3., 5., 1., 0x273547);
+            for k in [1., w - 2.] {
+                panel(x + k, y, 1., h, 0xf4bc68);
+            }
+        }
+        return;
     }
     for sign in [-1., 1.] {
         for x in [-85., -39., 21., 64.] {
@@ -239,7 +279,8 @@ fn liner(b: &Boat, t: f32) {
             panel(80. + j as f32 * 4., sign * 14., 2., sign * 8., 0xfde6ae);
         }
     }
-    for a in &CABINS[1..] {
+    for rect in &CABINS[1..] {
+        let a = Rect::new(rect.x / 1.22, rect.y / 1.4, rect.w / 1.22, rect.h / 1.4);
         panel(a.x, a.y, a.w, a.h, 0x382f31);
         panel(a.x + 1., a.y + 1., a.w - 2., a.h - 4., 0x235566);
         panel(a.x + 2., a.y + 2., a.w - 4., a.h - 6., 0x83a8a8);
@@ -291,13 +332,12 @@ fn liner(b: &Boat, t: f32) {
 
 pub fn rail(b: &Boat) {
     if b.line.is_some() {
-        use crate::editor::deck::OUTLINE;
         let d = b.deck();
-        for i in 0..OUTLINE.len() {
-            let (x, y) = OUTLINE[i];
-            let (u, v) = OUTLINE[(i + 1) % OUTLINE.len()];
-            let a = d.world(vec2(x, y));
-            let z = d.world(vec2(u, v));
+        for i in 0..d.hull().len() {
+            let (x, y) = d.hull()[i];
+            let (u, v) = d.hull()[(i + 1) % d.hull().len()];
+            let a = d.world(vec2(x * 1.22, y * 1.40));
+            let z = d.world(vec2(u * 1.22, v * 1.40));
             let n = (a.distance(z) / 10.).ceil() as usize;
             for j in 0..n {
                 let p = a.lerp(z, j as f32 / n as f32);
@@ -336,6 +376,9 @@ pub fn rail(b: &Boat) {
 }
 pub fn ports(visible: Rect) {
     for (i, &[x, y]) in chart().gangways.iter().enumerate() {
+        if i < 16 && i % 2 == 1 {
+            continue;
+        }
         let p = at([x, y]);
         if visible.contains(p) {
             draw_rectangle(p.x - 12., p.y - 12., 24., 24., paint(0x442e28));
@@ -349,12 +392,22 @@ pub fn ports(visible: Rect) {
                 );
             }
             draw_rectangle(p.x - 10., p.y - 23., 3., 30., paint(0x392927));
-            draw_rectangle(p.x - 10., p.y - 23., 17., 10., paint(0xffb543));
+            draw_rectangle(
+                p.x - 10.,
+                p.y - 23.,
+                17.,
+                10.,
+                paint(if i < 16 { 0x1db4d0 } else { 0xffb543 }),
+            );
             draw_rectangle(p.x - 7., p.y - 21., 11., 2., WHITE);
         }
         if visible.contains(p) {
             outlined_label(
-                &format!("{:02}", i / 2 + 1),
+                &if i < 16 {
+                    format!("R{}", (i / 2 + i % 2) % 8 + 1)
+                } else {
+                    format!("C{}", i / 2 - 7)
+                },
                 p.x - 5.,
                 p.y - 10.,
                 0.44,
@@ -373,11 +426,18 @@ pub fn ports(visible: Rect) {
 pub fn chart_overlay(b: &Battle, origin: Vec2, unit: f32, large: bool) {
     let screen = |v: Vec2| origin + v * (unit / 32.);
     if large {
-        for (_, _, path) in &chart().routes {
+        for (leg, (_, _, path)) in chart().routes.iter().enumerate() {
             for pair in path.windows(2) {
                 let p = screen(at(pair[0]));
                 let q = screen(at(pair[1]));
-                draw_line(p.x, p.y, q.x, q.y, 0.62, with_alpha(paint(0xa9ecf4), 0.64));
+                draw_line(
+                    p.x,
+                    p.y,
+                    q.x,
+                    q.y,
+                    0.62,
+                    with_alpha(paint(if leg < 8 { 0x76eff7 } else { 0xffbd50 }), 0.64),
+                );
             }
         }
         for v in b
@@ -396,11 +456,16 @@ pub fn chart_overlay(b: &Battle, origin: Vec2, unit: f32, large: bool) {
             );
         }
     }
-    for &[x, y] in &chart().gangways {
+    for (i, &[x, y]) in chart().gangways.iter().enumerate() {
         let p = screen(at([x, y]));
         let r = if large { 1.7 } else { 0.72 };
         draw_circle(p.x, p.y, r + 0.5, INK);
-        draw_circle(p.x, p.y, r, ACCENT_GOLD);
+        draw_circle(
+            p.x,
+            p.y,
+            r,
+            if i < 16 { paint(0x42e1f1) } else { ACCENT_GOLD },
+        );
     }
 }
 pub fn prompt(game: &Game, lang: Language, key: &str) {
@@ -418,12 +483,43 @@ pub fn prompt(game: &Game, lang: Language, key: &str) {
     let liner = r.boats.iter().filter(|v| v.line.is_some()).find(|v| {
         v.deck().holds(pos)
             || v.deck().walkway(pos)
-            || (v.wait > 0. && pos.distance(v.pier()) < 64.)
+            || (v.wait > 0. && !b.board.water(pos) && pos.distance(v.pier()) < 64.)
     });
     let Some(v) = riding
         .or(liner)
         .or_else(|| b.boarding(pos, game.player.aim).map(|i| &r.boats[i]))
     else {
+        if !b.board.water(pos)
+            && let Some(stop) = chart()
+                .gangways
+                .iter()
+                .position(|&p| at(p).distance(pos) < 64.)
+            && let Some(seconds) = r
+                .boats
+                .iter()
+                .filter_map(|v| v.eta(stop))
+                .min_by(f32::total_cmp)
+        {
+            let (from, to, _) = &chart().routes[stop / 2];
+            let target = if stop < 16 {
+                chart().routes[(stop / 2 + stop % 2) % 8].1
+            } else if stop % 2 == 0 {
+                *to
+            } else {
+                *from
+            };
+            let text = format!(
+                "{}  >  {}   {:.0}s",
+                if stop < 16 {
+                    lang.text("Cruise", "环岛邮轮")
+                } else {
+                    lang.text("Cargo", "接驳货轮")
+                },
+                chart().names[target],
+                seconds.ceil()
+            );
+            center_label(&text, HEIGHT - 62., 0.58, ACCENT_GOLD);
+        }
         return;
     };
     let text = if let Some(i) = v.line {
@@ -442,8 +538,12 @@ pub fn prompt(game: &Game, lang: Language, key: &str) {
             String::new()
         };
         format!(
-            "{:02}   {}  >  {}{}",
-            i + 1,
+            "{}   {}  >  {}{}",
+            if v.ring() {
+                format!("{} R{}", lang.text("Loop", "环线"), v.leg + 1)
+            } else {
+                format!("{} C{}", lang.text("Cargo", "货轮"), i - 7)
+            },
             action,
             chart().names[v.next()],
             wait

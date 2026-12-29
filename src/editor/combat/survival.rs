@@ -695,7 +695,34 @@ mod tests {
         }
     }
     #[test]
-    fn landscapes_walk_off_reboard_and_loot(){
+    fn landscapes_swimmers_outside_ramps_and_hulls(){
+        let mut g=Box::new(Game::for_map(solo_on(Ruin::Archipelago)));
+        let b=g.battle.as_mut().unwrap();
+        b.deploy_survival(21.);
+        b.step_fleet(SIM_STEP);
+        let ship=&b.survival.as_ref().unwrap().boats[0];
+        let d=ship.deck();
+        let mid=ship.pier().lerp(ship.pos(),0.32);
+        let side=(ship.pos()-ship.pier()).normalize().perp();
+        let from=mid+side*33.;
+        assert!(b.board.water(from)&&!d.walkway(from));
+        for h in [0.,12.,27.]{
+            let p=b.map_view().move_body(from,-side*55.,RADIUS,h);
+            assert!(!d.walkway(p));
+        }
+        assert!(!d.walkway(d.part_water(mid)));
+        let f=b.fighters[0].as_mut().unwrap();
+        f.pos=d.world(vec2(150.,0.));
+        f.diving=true;
+        for _ in 0..540 {
+            b.step_fleet(SIM_STEP);
+            let f=b.fighters[0].as_ref().unwrap();
+            assert!(!b.board.on_cruise(f.pos));
+            assert!(f.diving);
+        }
+    }
+    #[test]
+    fn landscapes_walk_off_refuse_reboard_and_loot(){
         let mut g=Box::new(Game::for_map(solo_on(Ruin::Archipelago)));
         let b=g.battle.as_mut().unwrap();
         b.deploy_survival(21.);
@@ -708,10 +735,10 @@ mod tests {
         b.restore_human_drop(start,med);
         let id=b.drops.last().unwrap().id;
         assert!(b.take_ground_drop(id).is_some());
-        for _ in 0..55 {step(&mut g,Controls{movement:-deck.axis(),dive:true,..Default::default()});}
+        for _ in 0..100 {step(&mut g,Controls{movement:-deck.axis(),dive:true,..Default::default()});}
         assert!(g.player.diving && g.player.oxygen<1. && !g.player.on_deck);
-        for _ in 0..70 {step(&mut g,Controls{movement:deck.axis(),dive:true,..Default::default()});}
-        assert!(g.player.on_deck && !g.player.diving);
+        for _ in 0..160 {step(&mut g,Controls{movement:deck.axis(),dive:true,..Default::default()});}
+        assert!(!g.player.on_deck && g.player.diving);
         assert!(g.battle.as_ref().unwrap().vessel(0).is_none());
     }
     #[test]
@@ -767,13 +794,31 @@ mod tests {
             assert!(!b.board.blocked(f.pos,RADIUS));
             assert!(b.toggle_boat(i).is_none());
         }
+        for ship in &b.survival.as_ref().unwrap().boats{
+            if ship.line.is_none(){
+                let [_,_,x,y,u,v]=fleet::chart().ports[ship.home as usize];
+                let pier=center(ivec2(x,y));
+                assert!(b.boarding(pier,Vec2::X).is_some(),"launch {:?}",pier);
+                assert!(b.boarding(center(ivec2(u,v)),Vec2::X).is_none());
+                continue;
+            }
+            let d=ship.deck();
+            for r in d.covers(){
+                let p=d.world(r.center());
+                assert!(b.board.blocked(p,RADIUS));
+                assert!(b.board.blocked_projectile(p,1.,10.).is_some());
+                assert!(b.board.blocked_throwable(p,1.,10.).is_some());
+                assert!(b.board.blocked_throwable(p,1.,50.).is_none());
+                assert!(!crate::editor::fog::has_line_of_sight(&b.board,p-d.axis()*32.,p+d.axis()*32.,false));
+            }
+        }
         assert!(b.board.blocked(deck.pos(),RADIUS));
         assert!(b.board.blocked_projectile(deck.pos(),1.,12.).is_some());
         assert!(!crate::editor::fog::has_line_of_sight(&b.board,deck.world(vec2(0.,35.)),deck.world(vec2(0.,-35.)),false));
         b.fighters[6].as_mut().unwrap().inventory.add_item(crate::inventory::InvItemKind::Med(crate::inventory::Medicine::Bandage, 1));
         b.forfeit(6);
         let mut hull=f32::MAX;
-        for tick in 0..36000 {
+        let count=fleet::fresh().iter().take_while(|b|b.line.is_some()).count();for tick in 0..36000 {
             b.step_fleet(SIM_STEP);
             let ships=&b.survival.as_ref().unwrap().boats;
             let deck=ships[0].deck();
@@ -783,16 +828,16 @@ mod tests {
                 assert!(b.aboard(p));
             }
             assert!(b.drops.iter().any(|d|d.death.is_some()&&d.pos.distance(deck.world(vec2(44.,26.)))<0.75));
-            for (i,a) in ships.iter().enumerate().take(fleet::chart().routes.len()){
+            for (i,a) in ships.iter().enumerate().take(count){
                 for other in &ships[..i] {
                     let d=a.pos().distance(other.pos());
                     hull=hull.min(d);
-                    assert!(d>244.,"tick {tick} {:?} {:?} gap {d}",a.line,other.line);
+                    assert!(d>300.,"tick {tick} {:?} {:?} gap {d}",a.line,other.line);
                 }
             }
         }
         println!("600s nearest liners {hull:.2}px, 6 standing players and death loot");
-        let p=center(ivec2(82,71));
+        let p=center(ivec2(79,71));
         for i in 0..2 {
             b.fighters[i].as_mut().unwrap().pos=p;
             b.toggle_boat(i).unwrap();
@@ -817,7 +862,7 @@ mod tests {
             }
             b.deploy_survival(21.);
             for slot in 0..2 {
-                b.fighters[slot].as_mut().unwrap().pos = center(ivec2(82, 71));
+                b.fighters[slot].as_mut().unwrap().pos = center(ivec2(79, 71));
                 b.toggle_boat(slot).unwrap();
             }
             assert_eq!(b.vessel(0).unwrap().seats, [Some(0), Some(1)]);
@@ -856,7 +901,7 @@ mod tests {
                 b.step_fleet(SIM_STEP);
             }
             assert_eq!(
-                b.survival.as_ref().unwrap().boats[fleet::chart().routes.len()].pos(),
+                b.survival.as_ref().unwrap().boats[fleet::fresh().iter().take_while(|b|b.line.is_some()).count()].pos(),
                 before
             );
         }

@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn landscapes_udp_riders(){
-        for p in [ivec2(93,90),ivec2(82,71),ivec2(181,184)]{
+        for p in [ivec2(93,90),ivec2(79,71),ivec2(181,184)]{
             exercise_rooms_on(true,false,true,Some(p));
         }
     }
@@ -712,7 +712,7 @@ mod tests {
                             }
                             until(&mut cs,|c|c.iter().all(|peer|{
                                 let v=&peer.latest_snapshot.as_ref().unwrap().boats[0];
-                                v.back && v.ramp()>=0.98
+                                v.leg==1 && v.ramp()>=0.98
                             }));
                             let mut stage=0;
                             until(&mut cs,|c|{
@@ -741,10 +741,39 @@ mod tests {
                                 peer.send_input(NetInput{move_x:dir.x as i8,move_y:dir.y as i8,..Default::default()});
                                 false
                             });
+                            // Second player jumps over the seaward rail and swims back
+                            // against the side. Neither dive nor interact may attach them.
+                            let mut jumped=false;
+                            until(&mut cs,|peers|{
+                                let c=&mut peers[1];
+                                let s=c.latest_snapshot.as_ref().unwrap();
+                                let f=s.fighters.iter().find(|f|f.slot==1).unwrap();
+                                let d=s.boats[0].deck();
+                                let dir=d.axis().perp()*100.;
+                                jumped |= f.lift>0.;
+                                let outside=d.local(vec2(f.x,f.y)).y>102.;
+                                c.send_input(NetInput{move_x:dir.x as i8,move_y:dir.y as i8,flags:INPUT_JUMP,..Default::default()});
+                                outside
+                            });
+                            assert!(jumped);
+                            let mut wet=None;
+                            until(&mut cs,|peers|{
+                                let c=&mut peers[1];
+                                let s=c.latest_snapshot.as_ref().unwrap();
+                                let f=s.fighters.iter().find(|f|f.slot==1).unwrap();
+                                let d=s.boats[0].deck();
+                                let p=vec2(f.x,f.y);
+                                assert!(!d.holds(p)&&!d.walkway(p));
+                                let dir=-d.axis().perp()*100.;
+                                let tested=f.diving && d.local(p).y<84. && wet.get_or_insert(Instant::now()).elapsed()>Duration::from_millis(600);
+                                c.send_input(NetInput{move_x:dir.x as i8,move_y:dir.y as i8,flags:INPUT_DIVE|INPUT_INTERACT,..Default::default()});
+                                tested
+                            });
+                            println!("UDP jumped, dove and remained outside the hull");
                         }else{
                         for c in &mut cs[..2]{c.send_input(NetInput{flags:INPUT_INTERACT,..Default::default()});}
                         until(&mut cs,|c|c.iter().all(|peer|peer.latest_snapshot.as_ref().is_some_and(|s|s.boats.iter().any(|v|v.seats.contains(&Some(0)) && v.seats.contains(&Some(1))))));
-                        if p.x==82{
+                        if p.x==79{
                             let driver=cs[0].latest_snapshot.as_ref().unwrap().boats.iter().find(|v|v.seats.contains(&Some(0))).unwrap().seats[0].unwrap() as usize;
                             cs[driver].send_input(NetInput{move_x:100,..Default::default()});
                         }

@@ -9,7 +9,7 @@ fn rgb(c: u32) -> Color {
 pub fn swatch(board: &Board, x: i32, y: i32) -> Color {
     rgb(match board.material(x, y) {
         b'D' => 0x112e4a,
-        b'M'=>0x8f5537,b'X'=>0xf3f5ff,b'Y'|b'N'=>0xd83727,b'T'=>0xa26432,
+        b'q'=>0x94ae4c,b'j'=>0x468990,b'h'=>0xb99356,b'e'=>0x94b2bc,b'z'=>0xe4f1ef,b'M'=>0x8f5537,b'X'=>0xf3f5ff,b'Y'|b'N'=>0xd83727,b'T'=>0xa26432,
         b'I'=>0x64b1cd, b'a'=>0x988368, b'S' => 0xc3d9dd,
         b'P' => 0x8ea5ac,
         b'W' => 0x146388,
@@ -56,6 +56,34 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
     };
     let r = |u: f32, v: f32, w: f32, h: f32, c| draw_rectangle(x + u, y + v, w, h, rgb(c));
     match a {
+        b'q' => {
+            let ripe=(p.x/14+p.y/10)%3==0;
+            r(0.,0.,32.,32.,if ripe{0x878748}else{0x567e57});
+            for row in 0..4 {
+                let y=row as f32*8.;
+                r(0.,y,32.,3.,0x729b79);
+                for col in 0..4{
+                    let x=col as f32*8.+rand(3);
+                    r(x,y+4.,6.,2.,0x345936);
+                    r(x+1.,y+1.,4.,4.,if ripe{0xc39b38}else{0x91ad37});
+                    r(x+2.,y-2.,2.,5.,if ripe{0xffda63}else{0xc9d951});
+                    r(x+4.,y,2.,2.,0xf2e789);
+                }
+            }
+        }
+        b'h'|b'j'=>{
+            r(0.,0.,32.,32.,0xab854a);
+            for _ in 0..14{r(rand(28),rand(30),4.,2.,0xd5b267);}
+            if a==b'j'{
+                for (u,w,c) in [(3.,26.,0x503d2c),(5.,22.,0x315d61),(6.,19.,0x488c8c)]{r(u,0.,w,32.,c);}
+                for _ in 0..6{r(7.+rand(13),rand(30),4.,2.,0x8ecbb0);}
+                if p.y%10==0 {for i in 0..5{r(1.,i as f32*6.,30.,5.,0xc19055);}}
+            }
+        }
+        b'z'|b'e'=>{
+            r(0.,0.,32.,32.,if a==b'z'{0xdcebed}else{0x9abac6});
+            for _ in 0..8{let u=rand(21);let v=rand(25);r(u,v,10.,4.,0xb3ceda);r(u+2.,v,9.,2.,0xeaf7fa);}
+        }
         b'D' => {
             r(0., 0., 32., 32., 0x112f46);
             for _ in 0..5 {
@@ -389,19 +417,7 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
         }
         _ => {
             let sand = matches!(a, b's' | b'r' | b'p');
-            let in_snow = board.survey()==Some(Survey::Frost) || board.survey()==Some(Survey::Delta)
-                && matches!(a, b't' | b'l' | b'o' | b'k' | b'#')
-                && (p.y < 74
-                    || [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                        .into_iter()
-                        .any(|(dx, dy)| {
-                            let (nx, ny) = (p.x + dx, p.y + dy);
-                            nx >= 0
-                                && ny >= 0
-                                && nx < side as i32
-                                && ny < side as i32
-                                && matches!(board.material(nx, ny), b'S' | b'P')
-                        }));
+            let in_snow = board.survey()==Some(Survey::Frost);
             if in_snow {
                 r(0., 0., 32., 32., 0xb7cfd5);
                 for _ in 0..5 {
@@ -721,6 +737,35 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 r(12., top, 8., h, roof);
                 r(12., top, 1., h, 0xe8b175);
             }
+            // District architecture fits the solid wall footprint and never spans a door.
+            if !s && board.snow(p) {
+                if p.y>265 && (115..215).contains(&p.x) {
+                    // Alpine station, red enamel fascia with reflective chevrons.
+                    r(0.,7.,32.,18.,0x882c26);r(0.,8.,32.,4.,0xde5030);
+                    for j in 0..5{let u=j as f32*3.;r(2.+u,11.+u*0.6,4.,4.,0xffecd2);r(26.-u,11.+u*0.6,4.,4.,0xffecd2);}
+                    r(0.,25.,32.,3.,0x3a3441);
+                }else if p.y<130 && p.x>220{
+                    // Mine sheds use riveted steel lintels and black/yellow markings.
+                    r(0.,7.,32.,21.,0x394455);
+                    for j in 0..4{let u=j as f32*8.;r(u,8.,5.,18.,0x5d7584);r(u+1.,9.,2.,2.,0xabc3c9);}
+                    r(0.,19.,32.,6.,0x282633);
+                    for j in 0..3{for k in 0..3{r(2.+10.*j as f32+k as f32*2.,19.+k as f32*2.,5.,2.,0xf3b646);}}
+                }else if p.x<125 && p.y<155{
+                    // Logging cabins have alternating log courses and projecting end grain.
+                    for j in 0..3{let v=9.+j as f32*7.;r(0.,v,32.,6.,0x74412c);r(0.,v,32.,2.,0xbb7541);
+                        for u in [1.,25.]{r(u,v,6.,6.,0xe3a562);r(u+2.,v+2.,2.,2.,0x844d2c);}}
+                }else if p.x%3==0{
+                    // Frosted gable vents on the market street.
+                    r(6.,6.,20.,16.,0x27475c);r(8.,8.,16.,11.,0x7eb6bf);
+                    for u in [11.,18.]{r(u,7.,2.,14.,0x314359);}
+                    r(4.,4.,24.,4.,0xe9f7f8);
+                }
+            }else if !s && board.survey()==Some(Survey::Delta) && p.y<80{
+                // Drying racks and rice sheaves on northern farmhouse walls.
+                r(0.,9.,32.,3.,0x432e21);
+                for u in [4.,14.,24.]{r(u,11.,3.,10.,0xd89931);r(u-2.,17.,7.,7.,0xe8bb4c);
+                    r(u-1.,14.,5.,2.,0x813527);r(u,18.,1.,7.,0xf8e78a);}
+            }
             if lamp_site([n, e, s, w], at(-1, 0), at(1, 0)) && (p.x + p.y) % 3 == 0 {
                 // Warm lantern halo casts atmospheric amber glow onto adjacent walls & floor.
                 let pulse = 0.88 + 0.12 * (b.time * 3.2 + (p.x + p.y) as f32).sin();
@@ -810,7 +855,21 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
         b'o'|b'k' if board.survey()==Some(Survey::Frost) && p.x>225 && p.x<312 && p.y<127=>{
             // Exposed iron-bearing rock on the two sides of the cutting.
             let high=board.material(p.x,p.y)==b'k';
+            let edge=|x,y|!matches!(board.material(p.x+x,p.y+y),b'k'|b'o');
             let v=if high{-4.}else{8.};
+            let hue=(p.x*3+p.y*5+p.x*p.y).rem_euclid(12);
+            if !edge(0,-1)&&!edge(0,1){
+                r(0.,0.,32.,32.,if hue<6{0x49566a}else{0x506079});
+                for j in 0..5{
+                    let x=(hue*7+j*11)%24;let y=(hue*11+j*3)%28;
+                    r(x as f32,y as f32,8.,5.,if (j+hue)%5==1{0xa46841}else{0x384555});
+                    r(x as f32+1.,y as f32,7.,2.,0x768790);
+                }
+                if edge(1,0){r(26.,0.,6.,32.,0x27374c);}
+                if edge(-1,0){r(0.,0.,5.,32.,0x263448);}
+                if hue<4{r(0.,0.,24.,8.,0x93a7bd);r(0.,0.,17.,5.,0xdceaf0);}
+                return true;
+            }
             let seed=(p.x*59+p.y*133).rem_euclid(19);
             r(0.,v+5.,32.,27.-v,0x27374c);
             for j in 0..4{
@@ -819,7 +878,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 if (seed+j)%3==0{r(j as f32*8.+1.,h+5.,5.,4.,0xb47141);r(j as f32*8.+3.,h+3.,5.,3.,0xe4a35d);}
             }
             r(0.,v+1.,32.,7.,0xc2d6df);r(seed as f32,v-2.,13.,7.,0xf5ffff);
-            if p==ivec2(268,57) || p==ivec2(261,60){
+            if p==ivec2(268,57) || p==ivec2(261,60) || edge(1,0)&&hue==1{
                 r(2.,4.,28.,20.,0x182330);r(4.,7.,24.,14.,0xba6530);
                 for j in 0..4 {r(5.+j as f32*6.,9.,3.,11.,0x523828);}
                 r(0.,0.,32.,6.,0xf3ba53);r(4.,24.,6.,6.,0x151f2a);r(22.,24.,6.,6.,0x151f2a);

@@ -308,6 +308,7 @@ impl Map {
         let steps = ((target - pos).abs().max_element() / 6.).ceil().max(1.) as usize;
         let step = (target - pos) / steps as f32;
         for _ in 0..steps {
+            let previous_step=result;
             let mut moved_x = false;
             let mut moved_y = false;
             if step.x.abs() > 1e-6 {
@@ -344,6 +345,8 @@ impl Map {
                     result = slid;
                 }
             }
+            if let Self::Skirmish(s)=self && s.board.deck_count>0 && s.board.water(previous_step)
+                && !s.board.on_cruise(previous_step) && s.board.on_cruise(result) {return previous_step;}
         }
         result
     }

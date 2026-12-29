@@ -803,7 +803,7 @@ impl Board {
         self.material_is(cell(pos), b'W')
     }
     pub fn shallow(&self, pos: Vec2) -> bool {
-        self.material_is(cell(pos), b'~')
+        self.material_is(cell(pos), b'~') || self.survey()==Some(super::delta::Survey::Delta) && self.material_is(cell(pos),b'j')
     }
     pub fn is_tree(&self, t: IVec2) -> bool {
         self.cell_kind(t).is_obstacle() && self.material_is(t, b't')
@@ -1181,7 +1181,7 @@ impl Board {
     }
 
     pub fn blocked_throwable(&self, p: Vec2, radius: f32, height: f32) -> Option<IVec2> {
-        if height<38. && self.deck_block(p,radius){return Some(cell(p));}
+        if height<HIGH_WALL_THROW_CLEAR && self.deck_block(p,radius){return Some(cell(p));}
         let a = cell(p - radius);
         let b = cell(p + radius);
         for y in a.y..=b.y {
@@ -1307,6 +1307,7 @@ impl Board {
                 pos = slid;
             }
         }
+        if self.deck_count>0 && self.water(from) && !self.on_cruise(from) && self.on_cruise(pos){return from;}
         pos
     }
 

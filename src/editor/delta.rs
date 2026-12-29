@@ -529,7 +529,7 @@ fn atlas() -> &'static Atlas<'static> {
     static META: std::sync::OnceLock<Atlas<'static>> = std::sync::OnceLock::new();
     META.get_or_init(|| {
         serde_json::from_str(include_str!(
-            "../../docs/tasks/archipelago/archipelago_meta.json"
+            "harbours.json"
         ))
         .unwrap()
     })
@@ -618,7 +618,7 @@ impl Board {
     pub fn cover(&self, t: IVec2) -> bool {
         matches!(self.side(), 193 | 255 | N)
             && self.in_bounds(t)
-            && matches!(self.material(t.x, t.y), b'f' | b'm')
+            && matches!(self.material(t.x, t.y), b'f' | b'm' | b'q')
     }
     pub fn house_doors(&self) -> &'static [IVec2] {
         match self.survey() {
@@ -633,7 +633,7 @@ impl Board {
         }
     }
     pub fn ice(&self,t:IVec2)->bool { self.survey()==Some(Survey::Frost) && self.in_bounds(t) && self.material(t.x,t.y)==b'I' }
-    pub fn snow(&self, t: IVec2) -> bool {
-        self.survey()==Some(Survey::Frost) || self.survey() == Some(Survey::Delta) && t.y < 74
+    pub fn snow(&self, _t: IVec2) -> bool {
+        self.survey()==Some(Survey::Frost)
     }
 }

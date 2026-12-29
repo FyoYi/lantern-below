@@ -3536,6 +3536,7 @@ impl OnlineController {
             && !r.boats.is_empty() && b.prep_timer<=0. && !match_ended {
             let span=dt.min((0.15-ms.deck_elapsed).max(0.));
             ms.deck_elapsed+=span;
+            let piloting=r.boats.iter().any(|v|v.seats.contains(&Some(ls)));
             for v in r.boats.iter_mut().filter(|v|v.line.is_some_and(|i|i<20)){
                 let old=v.deck();
                 v.shuttle(span);
@@ -3543,6 +3544,8 @@ impl OnlineController {
                 if new==old{continue;}
                 if old.holds(ms.game.player.pos) {
                     ms.game.player.pos=new.world(old.local(ms.game.player.pos));
+                } else if !old.walkway(ms.game.player.pos) && b.board.water(ms.game.player.pos) && !piloting {
+                    ms.game.player.pos=new.part_water(ms.game.player.pos);
                 }
                 for f in ms.fighters.iter_mut().flatten(){
                     if old.holds(f.target_pos){

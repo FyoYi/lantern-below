@@ -5,12 +5,20 @@ use crate::sim_math::*;
 pub struct Deck {
     // Exact transmitted transform; using bits keeps Board comparable.
     pose: [u32; 3],
+    pub cargo: bool,
     ramp: [u32; 2],
 }
 pub const CABINS: [Rect; 3] = [
-    Rect::new(-35., -15., 58., 30.),
-    Rect::new(52., -34., 18., 20.),
-    Rect::new(-76., 15., 18., 19.),
+    Rect::new(-42.7, -21., 70.76, 42.),
+    Rect::new(63.44, -47.6, 21.96, 28.),
+    Rect::new(-92.72, 21., 21.96, 26.6),
+];
+pub const CARGO: [Rect; 5] = [
+    Rect::new(-112., -44., 42., 24.),
+    Rect::new(-85., 10., 44., 26.),
+    Rect::new(-27., -29., 48., 23.),
+    Rect::new(34., 9., 47., 23.),
+    Rect::new(66., -43., 39., 22.),
 ];
 pub const OUTLINE: [(f32, f32); 10] = [
     (-115., -31.),
@@ -24,9 +32,42 @@ pub const OUTLINE: [(f32, f32); 10] = [
     (-96., 57.),
     (-115., 31.),
 ];
+const BARGE: [(f32, f32); 10] = [
+    (-112., -44.),
+    (-103., -57.),
+    (95., -57.),
+    (109., -48.),
+    (113., -34.),
+    (113., 34.),
+    (109., 48.),
+    (95., 57.),
+    (-103., 57.),
+    (-112., 44.),
+];
 impl Deck {
-    pub fn new(p: Vec2, angle: f32, gang: Option<Vec2>) -> Self {
+    pub fn hull(self) -> &'static [(f32, f32); 10] {
+        if self.cargo { &BARGE } else { &OUTLINE }
+    }
+    // Apply to waterborne people only. Covers both the bow and a newly extended ramp.
+    pub fn part_water(self, mut p: Vec2) -> Vec2 {
+        if self.holds(p) {
+            let dir = (p - self.pos()).try_normalize().unwrap_or(self.axis());
+            while self.holds(p) {
+                p += dir * 2.;
+            }
+        }
+        if self.walkway(p) {
+            let a = Vec2::from_array(self.ramp.map(f32::from_bits));
+            let side = (self.pos() - a).normalize().perp();
+            let offset = (p - a).dot(side);
+            p += side * ((if offset < 0. { -32. } else { 32. }) - offset);
+        }
+        p
+    }
+
+    pub fn new(p: Vec2, angle: f32, gang: Option<Vec2>, cargo: bool) -> Self {
         Self {
+            cargo,
             pose: [p.x.to_bits(), p.y.to_bits(), angle.to_bits()],
             ramp: gang.unwrap_or(Vec2::ZERO).to_array().map(f32::to_bits),
         }
@@ -46,12 +87,12 @@ impl Deck {
         self.pos() + self.axis().rotate(p)
     }
     pub fn holds(self, p: Vec2) -> bool {
-        if self.pos().distance_squared(p) > 122. * 122. {
+        if self.pos().distance_squared(p) > 150. * 150. {
             return false;
         }
-        let v = self.local(p);
-        let mut prev = vec2(-115., 31.);
-        for (x, y) in OUTLINE {
+        let v = self.local(p) / vec2(1.22, 1.40);
+        let mut prev = Vec2::from(self.hull()[9]);
+        for &(x, y) in self.hull() {
             let q = vec2(x, y);
             if (q - prev).perp_dot(v - prev) < 0. {
                 return false;
@@ -69,12 +110,15 @@ impl Deck {
         let t = (p - a).dot(v) / v.length_squared();
         (0.0..=1.0).contains(&t) && p.distance_squared(a + t * v) < 31. * 31.
     }
+    pub fn covers(self) -> &'static [Rect] {
+        if self.cargo { &CARGO } else { &CABINS }
+    }
     pub fn solid(self, p: Vec2, r: f32) -> bool {
-        if self.pos().distance_squared(p) > (88. + r).powi(2) {
+        if self.pos().distance_squared(p) > (126. + r).powi(2) {
             return false;
         }
         let q = self.local(p);
-        CABINS.iter().any(|a| {
+        self.covers().iter().any(|a| {
             (q - a.point())
                 .clamp(Vec2::ZERO, a.size())
                 .distance_squared(q - a.point())
@@ -83,13 +127,13 @@ impl Deck {
     }
     fn hit(self, p: Vec2, dir: Vec2) -> Option<f32> {
         let d = self.pos() - p;
-        if d.dot(dir) < -90. || d.perp_dot(dir).abs() > 90. {
+        if d.dot(dir) < -126. || d.perp_dot(dir).abs() > 126. {
             return None;
         }
         let q = self.local(p);
         let f = self.axis();
         let dir = vec2(dir.dot(f), f.perp_dot(dir));
-        CABINS
+        self.covers()
             .iter()
             .filter_map(|&a| Board::ray_rect_hit(q, dir, a))
             .min_by(f32::total_cmp)

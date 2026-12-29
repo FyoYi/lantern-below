@@ -23,6 +23,7 @@ pub fn at([x, y]: [i32; 2]) -> Vec2 {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Boat {
     pub line: Option<u8>,
+    pub leg: u8,
     pub home: u8,
     pub xy: [f32; 2],
     pub angle: f32,
@@ -39,16 +40,45 @@ impl Boat {
     pub fn pos(&self) -> Vec2 {
         Vec2::from_array(self.xy)
     }
+    pub fn ring(&self) -> bool {
+        self.line.is_some() && self.leg < 8
+    }
     pub fn next(&self) -> usize {
-        let (a, b, _) = &chart().routes[self.line.unwrap() as usize];
+        let (a, b, _) = &chart().routes[self.leg as usize];
         if self.back { *a } else { *b }
     }
     pub fn seat(&self, i: usize) -> Vec2 {
         debug_assert!(self.line.is_none());
         self.pos() + Vec2::from_angle(self.angle) * [15., -18.][i]
     }
+    // Time until the next visit at a particular shore, including intermediate stops.
+    pub fn eta(&self, stop: usize) -> Option<f32> {
+        if self.line.is_none() || stop >= chart().gangways.len() {
+            return None;
+        }
+        let leg = stop / 2;
+        if self.ring() {
+            if leg >= 8 {
+                return None;
+            }
+            let next = (leg + stop % 2) % 8;
+            let hops = (next + 7 + 8 - self.leg as usize) % 8;
+            Some(
+                self.wait - self.sailing + 30. * hops as f32 + chart().timetable[(next + 7) % 8][1],
+            )
+        } else if leg == self.leg as usize {
+            let extra = if usize::from(self.back) == stop % 2 {
+                30.
+            } else {
+                0.
+            };
+            Some(self.wait - self.sailing + extra + chart().timetable[leg][1])
+        } else {
+            None
+        }
+    }
     pub fn pier(&self) -> Vec2 {
-        at(chart().gangways[2 * self.line.unwrap() as usize + usize::from(self.back)])
+        at(chart().gangways[2 * self.leg as usize + usize::from(self.back)])
     }
     pub fn ramp(&self) -> f32 {
         if self.line.is_none() || self.wait <= 0. {
@@ -57,7 +87,11 @@ impl Boat {
         let dwell = if self.opening {
             self.wait + 1.
         } else {
-            30. - chart().timetable[self.line.unwrap() as usize][1]
+            30. - chart().timetable[if self.ring() {
+                (self.leg as usize + 7) % 8
+            } else {
+                self.leg as usize
+            }][1]
         };
         ((self.wait - 0.15).min(dwell - self.wait + 0.1) * 2.).clamp(0., 1.)
     }
@@ -66,6 +100,7 @@ impl Boat {
             self.pos(),
             self.angle,
             (self.ramp() >= 0.98).then(|| self.pier()),
+            self.line.is_some() && !self.ring(),
         )
     }
     fn contains(&self, p: Vec2, border: f32) -> bool {
@@ -79,7 +114,7 @@ impl Boat {
     // A double-ended liner reverses thrust in port. Its hull never spins under
     // a gangway. Position comes from distance along the polyline, not frame count.
     pub(crate) fn shuttle(&mut self, dt: f32) {
-        let id = self.line.unwrap() as usize;
+        let id = self.leg as usize;
         let duration = chart().timetable[id][1];
         if self.wait >= dt {
             self.wait -= dt;
@@ -119,7 +154,11 @@ impl Boat {
             self.wait = 30. - self.sailing;
             self.sailing = 0.;
             self.speed = 0.;
-            self.back = !self.back;
+            if self.ring() {
+                self.leg = (self.leg + 1) % 8;
+            } else {
+                self.back = !self.back;
+            }
         }
     }
     fn steer(&mut self, b: &Board, input: Vec2, dt: f32) {
@@ -156,11 +195,15 @@ pub fn fresh() -> Vec<Boat> {
     let c = chart();
     let mut v = vec![];
     for (i, (a, _, path)) in c.routes.iter().enumerate() {
-        let back = i % 2 == 1;
+        if i < 8 && i % 2 == 1 {
+            continue;
+        }
+        let back = false;
         let k = if back { path.len() - 1 } else { 0 };
         let leg = if back { k - 1 } else { 1 };
         v.push(Boat {
             line: Some(i as u8),
+            leg: i as u8,
             home: *a as u8,
             xy: at(path[k]).to_array(),
             angle: ((at(path[leg]) - at(path[k])) * if back { -1. } else { 1. }).to_angle(),
@@ -176,6 +219,7 @@ pub fn fresh() -> Vec<Boat> {
     for (i, &[x, y, _, _, u, vv]) in c.ports.iter().enumerate() {
         v.push(Boat {
             line: None,
+            leg: 0,
             home: i as u8,
             xy: at([u, vv]).to_array(),
             angle: (at([x, y]) - at([u, vv])).to_angle(),
@@ -227,6 +271,7 @@ impl Battle {
             .enumerate()
             .filter(|(_, b)| {
                 b.line.is_none()
+                    && !self.board.water(pos)
                     && !self.board.on_cruise(pos)
                     && b.speed < 65.
                     && b.pos().distance(pos) < 116.
@@ -340,15 +385,8 @@ impl Battle {
                             f.previous += target - f.pos;
                             f.pos = target;
                             f.diving = false;
-                        } else if new.holds(f.pos) {
-                            // A passing hull parts swimmers instead of picking them up.
-                            let away = (f.pos - new.pos()).normalize_or_zero();
-                            for _ in 0..12 {
-                                if !new.holds(f.pos) {
-                                    break;
-                                }
-                                f.pos += away;
-                            }
+                        } else if self.board.water(f.pos) && !old.walkway(f.pos) {
+                            f.pos = new.part_water(f.pos);
                         }
                     }
                     let carry = |p: &mut Vec2| {
@@ -410,7 +448,7 @@ impl Battle {
             if b.line.is_none() {
                 for other in traffic {
                     let d = b.pos() - other.pos();
-                    let separation = if other.line.is_some() { 169. } else { 82. };
+                    let separation = if other.line.is_some() { 198. } else { 82. };
                     if d.length_squared() >= separation * separation {
                         continue;
                     }
@@ -475,18 +513,19 @@ fn landscapes_all_crossings() {
         }
         let mut stops = 0;
         let mut time = 0.;
-        for _ in 0..5000 {
-            let back = v.back;
+        let expected = if v.ring() { 8 } else { 2 };
+        for _ in 0..16000 {
+            let back = (v.back, v.leg);
             v.shuttle(1. / 60.);
             let t = cell(v.pos());
             // Clearance of the entire turning circle, including the pointed bow.
-            for y in -5..=5 {
-                for x in -5..=5 {
+            for y in -6..=6 {
+                for x in -6..=6 {
                     let q = center(t + ivec2(x, y));
                     if ((q - v.pos()).abs() - Vec2::splat(16.))
                         .max(Vec2::ZERO)
                         .length()
-                        < 122.
+                        < 150.
                     {
                         assert!(b.water(q), "sweep {:?} {q:?}", v.line);
                     }
@@ -500,7 +539,7 @@ fn landscapes_all_crossings() {
             if v.wait <= 0. {
                 time += 1. / 60.;
             }
-            if back != v.back {
+            if back != (v.back, v.leg) {
                 assert!(v.wait > 6.);
                 // Test after the automatic gangway has fully extended.
                 v.shuttle(0.6);
@@ -508,6 +547,7 @@ fn landscapes_all_crossings() {
                 for k in 0..=48 {
                     let q = dock.lerp(v.pos(), k as f32 / 48.);
                     if v.deck().holds(q) {
+                        assert!(!v.deck().solid(q, RADIUS));
                         break;
                     }
                     assert!(
@@ -519,15 +559,15 @@ fn landscapes_all_crossings() {
                 stops += 1;
                 longest = longest.max(time);
                 time = 0.;
-                if stops == 2 {
+                if stops == expected {
                     break;
                 }
             }
         }
-        assert_eq!(stops, 2);
+        assert_eq!(stops, expected);
     }
     println!(
-        "20 round trips, max crossing {longest:.2}s, 120 helm bearings, {:?}",
+        "4 circuits and 4 round trips, max crossing {longest:.2}s, 120 helm bearings, {:?}",
         start.elapsed()
     );
 }
