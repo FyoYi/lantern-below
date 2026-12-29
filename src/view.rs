@@ -576,6 +576,7 @@ pub mod facility;
 mod fleet;
 mod airlift;
 mod pickup;
+mod bore;
 mod touchdown;
 pub fn draw_world(
     game: &Game,
@@ -2118,6 +2119,9 @@ pub fn draw_ui(
                         SEMANTIC_OXYGEN
                     };
                     firearm_crosshair(point);
+                    if treatment_using.is_none() && reload.is_none() {
+                        bore::warning(game, world_view, point);
+                    }
                     if let Some((_, med, left, total)) = treatment_using {
                         let frac = (1.0 - left as f32 / total.max(1) as f32).clamp(0.0, 1.0);
                         let rem_s = left as f32 / 60.0;

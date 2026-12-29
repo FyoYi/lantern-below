@@ -794,6 +794,11 @@ impl Player {
         (shot, blocked, tile)
     }
 
+    pub(crate) fn bore_path(&self, muzzle_on_floor: Vec2, direction: Vec2) -> (Vec2, f32) {
+        let distance = (muzzle_on_floor - self.pos).dot(direction).max(0.);
+        (muzzle_on_floor - direction * distance, distance)
+    }
+
     pub(crate) fn launch_round(&self, baseline: Vec2) -> (ShotOrigin, Vec2, Vec2, f32) {
         let player = self;
         let kind = player.weapon.unwrap();
@@ -806,13 +811,8 @@ impl Player {
             .carbine
             .settings
             .muzzle_direction_scaled(baseline, player.carbine.spread_mult);
-        let barrel_distance = (muzzle_on_floor - player.pos).dot(direction).max(0.0);
-        (
-            shot,
-            muzzle_on_floor - direction * barrel_distance,
-            direction,
-            barrel_distance,
-        )
+        let (origin, barrel_distance) = player.bore_path(muzzle_on_floor, direction);
+        (shot, origin, direction, barrel_distance)
     }
 
     pub(crate) fn movement_speed(&self, run: bool, movement: Vec2) -> (f32, bool) {

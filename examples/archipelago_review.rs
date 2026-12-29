@@ -520,7 +520,12 @@ async fn main() {
                 &g,
                 &weapons,
                 false,
-                (None, Vec2::ZERO),
+                (if out.contains("cursor") {
+                    aim.and_then(|a| match a {
+                        game::AimTarget::Direction(dir) => Some(v.screen_at(g.player.render_grip_origin()+dir*97.)),
+                        _ => None,
+                    })
+                } else { None }, Vec2::ZERO),
                 v,
                 settings.language,
                 (false, &settings.keybinds),
