@@ -47,6 +47,15 @@ fn until(peers: &mut [NetClient], limit: u64, mut ok: impl FnMut(&mut [NetClient
 
 #[test]
 fn airlift_squads_udp() {
+    exercise(false);
+}
+
+#[test]
+fn airlift_udp_squad_navigation() {
+    exercise(true);
+}
+
+fn exercise(split: bool) {
     let repeats =
         1 + std::env::var("AIRLIFT_MORE_ROUNDS").map_or(0, |s| s.parse::<usize>().unwrap());
     for lan in [true, false] {
@@ -169,6 +178,10 @@ fn airlift_squads_udp() {
                             && s.guard_positions.is_empty()
                     );
                 }
+                if split {
+                    capture(&mut cs, &init, lan);
+                    break;
+                }
                 until(&mut cs, 8, |p| {
                     let mut ready = true;
                     for c in p {
@@ -249,5 +262,103 @@ fn airlift_squads_udp() {
         }
         tx.send(()).unwrap();
         worker.join().unwrap();
+    }
+}
+
+fn capture(cs: &mut [NetClient], init: &MatchInit, lan: bool) {
+    use crate::editor::combat::survival::airlift::Phase;
+    let mut frames = Vec::new();
+    let mut jump = [false; 16];
+    let mut chute = [false; 16];
+    let mut last = 0;
+    let mut mixed = false;
+    let mut landed = false;
+    let mut pin = None;
+    let route = cs[0]
+        .latest_snapshot
+        .as_ref()
+        .unwrap()
+        .transport
+        .as_ref()
+        .unwrap()
+        .clone();
+    let start = Vec2::from_array(route.from);
+    let end = Vec2::from_array(route.to);
+    let target = |index: usize| {
+        let t = [0.48, 0.13, 0.26, 0.38][index % 4];
+        let side = [-540., -380., 850., 390.][index % 4];
+        (start.lerp(end, t) + route.axis().perp() * side + Vec2::splat((index / 4) as f32 * 64.))
+            .to_array()
+    };
+    until(cs, 40, |clients| {
+        let s = clients[0].latest_snapshot.as_ref().unwrap();
+        if s.tick == last {
+            return false;
+        }
+        last = s.tick;
+        if s.time >= 18. {
+            return true;
+        }
+        if s.time >= 7.5 && pin.is_none() {
+            pin = Some(s.waypoints.iter().find(|q| q.0 == 3).unwrap().1);
+        }
+        let crew = &s.transport.as_ref().unwrap().crew;
+        assert!(crew.iter().all(|a| a.slot < 4));
+        assert!(s.fighters.iter().all(|f| f.slot < 4));
+        mixed |= [Phase::Cabin, Phase::Freefall, Phase::Canopy]
+            .iter()
+            .all(|phase| crew.iter().any(|a| a.phase == *phase));
+        landed |=
+            crew.iter().all(|a| a.slot != 1) && s.fighters.iter().any(|f| f.slot == 1 && f.hp > 0.);
+        frames.push((s.clone(), pin));
+        for (i, c) in clients.iter_mut().enumerate() {
+            let snap = c.latest_snapshot.as_ref().unwrap();
+            if snap.time > 1. {
+                assert_eq!(snap.waypoints.len(), 3);
+                assert!(snap.waypoints.iter().all(|&(j, q)| j as usize / 4 == i / 4
+                    && j as usize != i
+                    && (q == target(j as usize) || (j == 0 && q == target(3)))));
+            }
+            let aim = if i == 0 {
+                pin.unwrap_or_else(|| target(i))
+            } else {
+                target(i)
+            };
+            let mut flags = 0;
+            let mut axis = Vec2::ZERO;
+            if let Some(a) = snap.transport.as_ref().and_then(|r| r.rider(i)) {
+                axis = (Vec2::from_array(aim) - a.pos()).normalize_or_zero();
+                if !jump[i] && snap.time >= [11.5, 2.4, 5.2, 7.1][i % 4] {
+                    flags |= INPUT_JUMP;
+                    jump[i] = true;
+                }
+                if i % 4 == 2 && !chute[i] && a.phase == Phase::Freefall && a.elapsed >= 0.8 {
+                    flags |= INPUT_JUMP;
+                    chute[i] = true;
+                }
+                if i % 4 == 1 {
+                    flags |= INPUT_RUN;
+                }
+            }
+            c.send_input(NetInput {
+                flags,
+                waypoint: Some(aim),
+                move_x: (axis.x * 100.) as i8,
+                move_y: (axis.y * 100.) as i8,
+                ..Default::default()
+            });
+        }
+        false
+    });
+    assert!(mixed && landed && pin == Some(target(3)) && frames.len() > 240);
+    println!(
+        "LAN={lan} split {} snapshots, seed {}, mixed phases, ally landed",
+        frames.len(),
+        init.seed
+    );
+    if let Ok(output) = std::env::var("LANTERN_SQUAD_TRACE") {
+        let path =
+            std::path::Path::new(&output).join(if lan { "lan.bin" } else { "dedicated.bin" });
+        std::fs::write(path, bincode::serialize(&(init, frames)).unwrap()).unwrap();
     }
 }

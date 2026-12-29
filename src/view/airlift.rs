@@ -2,6 +2,7 @@
 //! actors, indoor loot, laser sights and attack previews are never rendered.
 use super::*;
 pub(super) mod intel;
+pub(super) mod squad;
 use crate::editor::combat::survival::airlift::{ALTITUDE, DURATION, Flight, Jumper, Phase};
 use crate::editor::combat::survival::airlift::{
     ARM_DELAY,
@@ -315,7 +316,7 @@ fn pilot(a: &Jumper, p: Vec2, t: f32) {
     boxy(-3., -19., 4., 1., 0xbfc5e1);
     boxy(-3., -15., 6., 2., 0x99edef);
 }
-fn track(route: &Flight, origin: Vec2, unit: f32, slot: usize) {
+fn track(b: &Battle, route: &Flight, origin: Vec2, unit: f32, slot: usize) {
     let start = origin + Vec2::from_array(route.from) * unit;
     let end = origin + Vec2::from_array(route.to) * unit;
     let at = origin + route.plane() * unit;
@@ -344,7 +345,7 @@ fn track(route: &Flight, origin: Vec2, unit: f32, slot: usize) {
         );
     }
     for a in &route.crew {
-        if a.phase == Phase::Cabin {
+        if a.phase == Phase::Cabin || !b.same_team(slot, a.slot as usize) {
             continue;
         }
         let p = origin + a.pos() * unit;
@@ -356,7 +357,7 @@ fn track(route: &Flight, origin: Vec2, unit: f32, slot: usize) {
             if a.slot as usize == slot {
                 ACCENT_GOLD
             } else {
-                col(0x80eddf)
+                crate::editor::ACCENTS[a.slot as usize]
             },
         );
     }
@@ -629,7 +630,7 @@ pub(super) fn show(
             }
         }
     }
-    atlas::marks(b, origin, extent, None);
+    if !map { atlas::marks(b, origin, extent, None); }
     if let Some(point) = a.guide {
         let q = origin + Vec2::from_array(point) * zoom;
         let radius = 5. + 1.5 * (t * 8.).sin();
@@ -712,7 +713,7 @@ pub(super) fn show(
             0.55,
             WHITE,
         );
-    } else {
+    } else if !map {
         draw_rectangle(10., 51., 6., 116., navy);
         draw_rectangle(11., 52. + 114. * (1. - z), 4., 114. * z, ACCENT_GOLD);
         draw_rectangle(9., 145., 9., 1., WHITE);
@@ -756,7 +757,7 @@ pub(super) fn show(
             );
         }
     }
-    for ally in &r.crew {
+    for ally in r.crew.iter().filter(|m| !map && b.same_team(slot, m.slot as usize)) {
         if ally.slot as usize == slot || ally.phase == Phase::Cabin {
             continue;
         }
@@ -770,7 +771,7 @@ pub(super) fn show(
             continue;
         }
         draw_circle(at.x, at.y, 4., col(0x132334));
-        draw_circle(at.x, at.y, 2., col(0x83e3ff));
+        draw_circle(at.x, at.y, 2., crate::editor::ACCENTS[ally.slot as usize]);
         outlined_label(
             &format!("{}  {:.0}m", ally.slot + 1, ally.altitude),
             at.x + 5.,
@@ -832,17 +833,18 @@ pub(super) fn show(
             && let Some(f) = f.as_ref().filter(|f| f.alive())
         {
             let p = bounds.point() + f.pos * unit;
-            draw_rectangle(p.x - 2., p.y - 2., 4., 4., col(0x80eddf));
+            draw_rectangle(p.x - 2., p.y - 2., 4., 4., crate::editor::ACCENTS[i]);
         }
     }
     if map && let Some(hint) = &course {
         course_line(hint, a, bounds.point(), unit);
     }
     if map { intel::pins(b,slot,bounds); }
-    track(r, bounds.point(), unit, slot);
+    track(b, r, bounds.point(), unit, slot);
     atlas::marks_in_clip(b, bounds.point(), bounds.w, Some(field), None);
     if map {
         atlas::clip(None);
+        squad::list(b, slot, lang, bounds);
         intel::list(b,r,a,slot,lang);
         course_panel(
             course.as_ref(),

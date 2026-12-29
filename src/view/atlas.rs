@@ -67,7 +67,7 @@ pub fn active_input(g: &mut Game, open: bool, p: Vec2, i: usize) -> Option<[f32;
         round.debug_routes = !round.debug_routes;
     }
     let site = if open && b.airborne(i) && is_mouse_button_pressed(MouseButton::Right) {
-        airlift::intel::site_at(b,p,bounds(r))
+        airlift::squad::pin_at(b, i, p).or_else(|| airlift::intel::site_at(b,p,bounds(r)))
     } else { None };
     let m = b.marks.get_mut(i)?;
     let mut l = LENS.get();

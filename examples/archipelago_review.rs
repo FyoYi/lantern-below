@@ -81,6 +81,7 @@ async fn main() {
     let Map::Skirmish(mut s) = survival::solo_on(ruin) else {
         unreachable!()
     };
+    let review_crew = out.contains("airlift-team");
     let inlet = out.contains("airlift-inlet");
     let supply=out.contains("airlift-supply");
     s.seed = if supply {
@@ -88,7 +89,7 @@ async fn main() {
     } else if inlet {13} else {137};
     let cargo = out.contains("movie-cargo");
     let ship = if cargo { 4 } else { 0 };
-    let crew = if out.contains("airlift") || !movie || ruin == Ruin::Frost {
+    let crew = if review_crew { 4 } else if out.contains("airlift") || !movie || ruin == Ruin::Frost {
         1
     } else if out.contains("ferry") || cargo {
         6
@@ -99,6 +100,60 @@ async fn main() {
         s.slots[i] = s.slots[0];
     }
     let mut g = Game::with_tuning(Map::Skirmish(s), p.tuning, p.targets, p.weapons.clone());
+    if review_crew {
+        use std::io::Write;
+        use net::protocol::{MatchInit, WorldSnapshot};
+        let source = std::env::var("LANTERN_SQUAD_REPLAY").unwrap();
+        let (init, snapshots): (MatchInit, Vec<(WorldSnapshot, Option<[f32; 2]>)>) =
+            bincode::deserialize(&std::fs::read(source).unwrap()).unwrap();
+        let mut frames = std::io::BufWriter::new(std::fs::File::create(format!("{out}/frames.rgba")).unwrap());
+        settings.language = if out.contains("english") {
+            localization::Language::English
+        } else {
+            localization::Language::SimplifiedChinese
+        };
+        let b = g.battle.as_mut().unwrap();
+        b.begin_airlift();
+        for m in &init.slots {
+            b.rules.teams[m.slot as usize] = m.team;
+            b.set_slot_name(m.slot as usize, Some(m.name.clone()));
+        }
+        let sites = init.survival_geometry.unwrap();
+        b.survival.as_mut().unwrap().rich = [sites[0].into(), sites[1].into()];
+        for frame in 0..267 {
+            let time = frame as f32 / 15.;
+            let (snap, pin) = snapshots.iter().min_by_key(|(s, _)| ((s.time - time).abs() * 10000.) as u32).unwrap();
+            let keep = matches!(frame, 20|72|106|118|133|169|180|195|217|245);
+            if !movie && !keep { continue; }
+            let b = g.battle.as_mut().unwrap();
+            let round = b.survival.as_mut().unwrap();
+            round.flight = snap.transport.clone();
+            round.boats.clone_from(&snap.boats);
+            b.marks.fill(None);
+            b.marks[0] = pin.map(Vec2::from_array);
+            for &(i, p) in &snap.waypoints {
+                b.marks[i as usize] = Some(Vec2::from_array(p));
+            }
+            for f in &snap.fighters {
+                let actor = b.fighters[f.slot as usize].as_mut().unwrap();
+                actor.pos = vec2(f.x, f.y);
+                actor.hp = f.hp;
+            }
+            b.time = snap.time;
+            g.time = snap.time;
+            let pos = b.fighters[0].as_ref().unwrap().pos;
+            g.player.pos = pos;
+            let full = (14..=137).contains(&frame) || (185..=224).contains(&frame);
+            let v = MapView {offset: pos-c, rotation:0., zoom:1.};
+            draw_match(&mut camera,z,c,&hero,&gear,&mut fog,&g,&weapons,false,(None,Vec2::ZERO),v,settings.language,(full,&settings.keybinds),&Default::default(),(false,1.),&mut cache,Default::default());
+            set_default_camera();
+            next_frame().await;
+            let img=rt.texture.get_texture_data();
+            if keep {img.export_png(&format!("{out}/{frame}.png"));}
+            if movie {frames.write_all(&img.bytes).unwrap();}
+        }
+        return;
+    }
     if out.contains("airlift") {
         use std::io::Write;
         let mut log=std::fs::File::create(format!("{out}/positions.csv")).unwrap();

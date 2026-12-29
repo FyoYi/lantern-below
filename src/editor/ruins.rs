@@ -1335,7 +1335,7 @@ mod tests {
                         Some([r.rich[0], r.rich[1], r.focus].map(|p| p.to_array()))
                     );
                     let middle = Vec2::splat(b.board.size() * 0.5);
-                    use crate::{editor::{delta, combat::DropItem}, grenade::SlotItem, weapon::WeaponKind};
+                    use crate::{editor::{delta, combat::DropItem}, grenade::SlotItem};
                     let (k, gun, _) = b
                         .spawn_points
                         .iter()
@@ -1347,7 +1347,13 @@ mod tests {
                         })
                         .filter(|(k, g, distance)| *k != 4 && g.pos.distance(middle) > 950.
                             && *distance < 320.
-                            && matches!(g.item, DropItem::Slot(s) if matches!(s.item, SlotItem::Weapon(w) if w != WeaponKind::Crossbow && crate::ammo::AmmoCaliber::for_weapon(w).is_some()))
+                            // The fixture needs >=30 paired rounds, one projectile
+                            // per trigger and a full cover + pane in a magazine.
+                            && matches!(g.item, DropItem::Slot(s) if matches!(s.item, SlotItem::Weapon(w) if w.magazine_fed() && crate::ammo::AmmoCaliber::for_weapon(w).is_some() && {
+                                let gun=w.asset_index().map_or(profile.tuning.carbine, |i| profile.tuning.catalog[i]);
+                                gun[crate::gun_settings::Field::Pellets] == 1.
+                                    && u32::from(gun.capacity()) > 800u32.div_ceil(w.obstacle_hit_units(800, 1.))
+                            }))
                             && b.board.distances(cell(g.pos))[index(b.spawn_points[*k])] != u16::MAX)
                         .min_by(|a, b| a.2.total_cmp(&b.2))
                         .unwrap();
@@ -1429,7 +1435,13 @@ mod tests {
                             .flat_map(|&d| {
                                 [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].map(|v| (d, d + v))
                             })
-                            .filter(|&(_, p)| from[index(p)] != u16::MAX)
+                            // Opening and closing use the same interaction key as
+                            // nearer loot. Pick the closest clear approach for both.
+                            .filter(|&(d, p)| from[index(p)] != u16::MAX && {
+                                let at = center(d) + (p - d).as_vec2() * 24.;
+                                b.interact_door(at) == Some(d)
+                                    && b.drops.iter().all(|drop| drop.pos.distance(at) > 28.)
+                            })
                             .min_by_key(|&(_, p)| from[index(p)])
                             .unwrap();
                         let dist = b.board.distances(goal);
@@ -1483,11 +1495,11 @@ mod tests {
                                 .find(|f| f.slot == 0)
                                 .unwrap();
                             let v = center(door) - vec2(f.x, f.y);
-                            let done = v.length() <= 25.;
+                            let done = v.length() <= 25. && v.length() > 22.;
                             let axis = if done {
                                 Vec2::ZERO
                             } else {
-                                v.normalize() * 60.
+                                v.normalize() * ((v.length() - 24.) * 9.).clamp(-60., 60.)
                             };
                             c[0].send_input(NetInput {
                                 move_x: axis.x as i8,
@@ -1782,70 +1794,82 @@ mod tests {
                                 done
                             });
                         }
-                        let start_shots=cs[0].latest_snapshot.as_ref().unwrap().local_shots;
-                        let snap = cs[0].latest_snapshot.as_ref().unwrap();
                         let DropItem::Slot(slot) = gun.item else { unreachable!() };
                         let SlotItem::Weapon(kind) = slot.item else { unreachable!() };
-                        let settings = match kind {
-                            WeaponKind::Shotgun => profile.tuning.shotgun,
-                            _ => kind.asset_index().map_or(profile.tuning.carbine, |i| profile.tuning.catalog[i]),
-                        };
-                        let mode = fire_mode_from_u8(snap.local_fire_mode).unwrap();
-                        let interval = settings[mode.interval_field()];
-                        let gap = (interval * SIM_HZ).ceil() as u32;
-                        // Issue the second trigger only when the first shot's
-                        // cooldown permits it. Keep the response budget below
-                        // unchanged and verify release during the whole gap.
-                        if let Some((tick, rounds, shots)) = ready {
-                            until(cs, |c| {
-                                let state = c[0].latest_snapshot.as_ref().unwrap();
-                                assert_eq!((state.local_ammo, state.local_shots), (rounds, shots));
-                                state.tick >= tick
-                            });
-                        }
-                        let start = cs[0].latest_snapshot.as_ref().unwrap().tick;
-                        println!("lane wood={wood} weapon={kind:?} interval={interval} start={start}");
-                        let aim = (pane - goal).as_vec2().normalize();
-                        // Turn and settle before firing. A single close-range shot from one
-                        // tile away can start beyond the sill with a long muzzle.
-                        let target = center(pane) - Vec2::Y * crate::weapon::GRIP_HEIGHT;
-                        for _ in 0..20 {
-                            cs[0].send_input(NetInput {
-                                flags: INPUT_POINTER, aim_x:aim.x, aim_y:aim.y,
-                                throw_tx:target.x, throw_ty:target.y, ..Default::default()
-                            });
-                            for c in cs.iter_mut() { c.poll(); }
-                            thread::sleep(Duration::from_millis(20));
-                        }
-                        for _ in 0..20 {
-                            cs[0].send_input(NetInput {
-                                flags: INPUT_PRESSED | INPUT_HELD | INPUT_POINTER,
-                                throw_tx:target.x, throw_ty:target.y,
-                                aim_x: aim.x,
-                                aim_y: aim.y,
-                                switch_slot: 255,
-                                ..Default::default()
-                            });
-                            thread::sleep(Duration::from_millis(30));
-                            for c in cs.iter_mut() {
-                                c.poll();
+                        let durability = b.board.obstacle_max_hp(pane);
+                        let per_hit = kind.obstacle_hit_units(durability, 1.);
+                        if wood { assert!(per_hit > 0 && durability > 0); }
+                        let triggers = if wood { u32::from(durability).div_ceil(per_hit) } else { 1 };
+                        for hit in 1..=triggers {
+                            let start_shots=cs[0].latest_snapshot.as_ref().unwrap().local_shots;
+                            let snap = cs[0].latest_snapshot.as_ref().unwrap();
+                            let settings = kind.asset_index().map_or(profile.tuning.carbine, |i| profile.tuning.catalog[i]);
+                            let mode = fire_mode_from_u8(snap.local_fire_mode).unwrap();
+                            let interval = settings[mode.interval_field()];
+                            let gap = (interval * SIM_HZ).ceil() as u32;
+                            // Issue each subsequent trigger only when the first shot's
+                            // cooldown permits it. Keep the response budget below
+                            // unchanged and verify release during the whole gap.
+                            if let Some((tick, rounds, shots)) = ready {
+                                until(cs, |c| {
+                                    let state = c[0].latest_snapshot.as_ref().unwrap();
+                                    assert_eq!((state.local_ammo, state.local_shots), (rounds, shots));
+                                    state.tick >= tick
+                                });
                             }
-                            if cs[0].latest_snapshot.as_ref().unwrap().local_shots > start_shots {
-                                break;
+                            let start = cs[0].latest_snapshot.as_ref().unwrap().tick;
+                            println!("lane wood={wood} weapon={kind:?} interval={interval} start={start}");
+                            let aim = (pane - goal).as_vec2().normalize();
+                            // Turn and settle before firing. A single close-range shot from one
+                            // tile away can start beyond the sill with a long muzzle.
+                            let target = center(pane) - Vec2::Y * crate::weapon::GRIP_HEIGHT;
+                            for _ in 0..20 {
+                                cs[0].send_input(NetInput {
+                                    flags: INPUT_POINTER, aim_x:aim.x, aim_y:aim.y,
+                                    throw_tx:target.x, throw_ty:target.y, ..Default::default()
+                                });
+                                for c in cs.iter_mut() { c.poll(); }
+                                thread::sleep(Duration::from_millis(20));
+                            }
+                            for _ in 0..20 {
+                                cs[0].send_input(NetInput {
+                                    flags: INPUT_PRESSED | INPUT_HELD | INPUT_POINTER,
+                                    throw_tx:target.x, throw_ty:target.y,
+                                    aim_x: aim.x,
+                                    aim_y: aim.y,
+                                    switch_slot: 255,
+                                    ..Default::default()
+                                });
+                                thread::sleep(Duration::from_millis(30));
+                                for c in cs.iter_mut() {
+                                    c.poll();
+                                }
+                                if cs[0].latest_snapshot.as_ref().unwrap().local_shots > start_shots {
+                                    break;
+                                }
+                            }
+                            let snap = cs[0].latest_snapshot.as_ref().unwrap().clone();
+                            assert!(snap.local_shots > start_shots);
+                            ready = Some((snap.tick + gap, snap.local_ammo, snap.local_shots));
+                            println!("lane end={} ammo={} shots={}",snap.tick,snap.local_ammo,snap.local_shots);
+                            println!(
+                                "UDP walked to {tile:?}, took {} once, fired {} shots, ammo {}, payload {}",
+                                gun.id,
+                                snap.local_shots,
+                                snap.local_ammo,
+                                encode_packet(&snap).unwrap().len()
+                            );
+                            cs[0].send_input(NetInput { aim_x: aim.x, aim_y: aim.y, switch_slot: 255, ..Default::default() });
+                            assert_eq!(snap.local_shots, start_shots + 1);
+                            if wood {
+                                let hp = u32::from(durability).saturating_sub(per_hit * hit);
+                                println!("hit {hit}/{triggers} at {pane:?}, expected {hp}/{durability}, tiles {:?}", snap.damaged_tiles.iter().map(|d|(d.x,d.y,d.hp)).collect::<Vec<_>>());
+                                until(cs, |c| c.iter().all(|peer| {
+                                    peer.latest_snapshot.as_ref().is_some_and(|s| s.damaged_tiles.iter().any(|d|
+                                        d.x == pane.x as i16 && d.y == pane.y as i16 && u32::from(d.hp) == hp))
+                                }));
                             }
                         }
-                        let snap = cs[0].latest_snapshot.as_ref().unwrap();
-                        assert!(snap.local_shots > start_shots);
-                        ready = Some((snap.tick + gap, snap.local_ammo, snap.local_shots));
-                        println!("lane end={} ammo={} shots={}",snap.tick,snap.local_ammo,snap.local_shots);
-                        println!(
-                            "UDP walked to {tile:?}, took {} once, fired {} shots, ammo {}, payload {}",
-                            gun.id,
-                            snap.local_shots,
-                            snap.local_ammo,
-                            encode_packet(snap).unwrap().len()
-                        );
-                        cs[0].send_input(NetInput { aim_x: aim.x, aim_y: aim.y, switch_slot: 255, ..Default::default() });
                         if wood {
                             let synced=|p:&NetClient|p.latest_snapshot.as_ref().is_some_and(|s|
                                 s.damaged_tiles.iter().any(|d|d.x==pane.x as i16 && d.y==pane.y as i16 && d.hp==0));

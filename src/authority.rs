@@ -928,8 +928,10 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         }
     }
 
+    // A spectator connection has an addressable room slot but no assigned
+    // team. Its default team number must never grant private channel access.
     let mut ally_spawns = Vec::new();
-    if b.prep_timer > 0.0 {
+    if !human.spectator && b.prep_timer > 0.0 {
         for i in 0..MAX_SLOTS {
             if b.fighters[i].is_some()
                 && b.same_team(ls, i)
@@ -1161,7 +1163,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
     let team_pings: Vec<NetTeamPing> = b
         .team_chat_log
         .iter()
-        .filter(|m| b.same_team(m.sender, ls) && b.time - m.time <= 4.0)
+        .filter(|m| !human.spectator && b.same_team(m.sender, ls) && b.time - m.time <= 4.0)
         .map(|m| NetTeamPing {
             sender: m.sender as u8,
             team: m.team,
