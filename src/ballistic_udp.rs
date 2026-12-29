@@ -107,7 +107,9 @@ fn run(mode: u32, zero: Option<WeaponKind>) {
     let worker = thread::Builder::new()
         .stack_size(32 << 20)
         .spawn(move || {
-            crate::editor::combat::TEST_AIRDROP.set(zero == Some(WeaponKind::Frost));
+            crate::editor::combat::TEST_AIRDROP.set(
+                zero.filter(|w| crate::editor::combat::AIRDROP_WEAPONS.contains(w)),
+            );
             if mode == 0 {
                 crate::authority::serve(
                     server,
@@ -285,6 +287,7 @@ fn run(mode: u32, zero: Option<WeaponKind>) {
     let mut frames = [0; 3];
     let mut last = [0; 3];
     let mut auth = 0;
+    let mut terminal_lanes = std::collections::BTreeSet::new();
     let mut observed = std::collections::BTreeSet::new();
     let mut errors = [0f32; 2];
     let mut samples = [0; 2];
@@ -345,11 +348,10 @@ fn run(mode: u32, zero: Option<WeaponKind>) {
                             check(1, vec2(t.x0, t.y0), vec2(t.x1, t.y1));
                         }
                     }
-                    auth += s
-                        .trails
-                        .iter()
-                        .filter(|x| x.owner == 0 && x.tick > last[i] && x.terminal)
-                        .count();
+                    for x in s.trails.iter().filter(|x| x.owner == 0 && x.tick > last[i] && x.terminal) {
+                        assert!(terminal_lanes.insert((x.shot, x.lane)), "duplicate terminal {w:?}");
+                        auth += 1;
+                    }
                 }
                 last[i] = s.tick;
                 probes[i].poll(&mut games[i], s, i == 2);
@@ -420,12 +422,22 @@ fn run(mode: u32, zero: Option<WeaponKind>) {
     assert_eq!(first[0], hz / 2);
     assert!(first.iter().all(|t| *t < hz * 3));
     assert!(s.local_shots > 0 && s.local_shots <= 3);
-    let lanes = if w == WeaponKind::Shotgun {
-        profile.tuning.shotgun[Field::Pellets] as usize
-    } else {
-        1
-    };
+    // The break-action and magazine-fed shotguns are catalog weapons.
+    // Validate their configured pellet count, including each terminal ID.
+    let lanes = match w {
+        WeaponKind::Shotgun => profile.tuning.shotgun[Field::Pellets],
+        WeaponKind::Carbine => profile.tuning.carbine[Field::Pellets],
+        WeaponKind::Crossbow => profile.tuning.crossbow[Field::Pellets],
+        _ => profile.tuning.catalog[w.asset_index().unwrap()][Field::Pellets],
+    } as usize;
+    assert!(lanes > 0);
     assert_eq!(auth, s.local_shots as usize * lanes);
+    for id in 1..=s.local_shots {
+        assert_eq!(terminal_lanes.iter().filter(|(shot, _)| *shot == id).count(), lanes);
+    }
+    if zero.is_some() {
+        assert_eq!(samples[0], lanes, "first predicted volley {w:?}");
+    }
     for i in 0..if mode == 6 { 2 } else { 1 } {
         let s = clients[i].latest_snapshot.as_ref().unwrap();
         let g = &games[i].player;

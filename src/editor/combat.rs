@@ -269,20 +269,20 @@ pub struct MatchConfig {
 // The production weapon picker and network validation keep their normal restrictions.
 #[cfg(test)]
 thread_local! {
-    pub(crate) static TEST_AIRDROP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static TEST_AIRDROP: std::cell::Cell<Option<WeaponKind>> = const { std::cell::Cell::new(None) };
 }
 #[cfg(test)]
 impl Battle {
     pub(crate) fn test_airdrop(&mut self) {
-        if self.prep_timer > 0. || !TEST_AIRDROP.get() {
+        if self.prep_timer > 0. || TEST_AIRDROP.get().is_none() {
             return;
         }
         if let Some(f) = self.fighters[0].as_mut().filter(|f| f.alive()) {
-            let w = AIRDROP_WEAPONS[0];
+            let w = TEST_AIRDROP.take().unwrap();
+            assert!(AIRDROP_WEAPONS.contains(&w));
             f.slot.weapon = w;
             f.loadout = Loadout::single_weapon(w);
             f.arm = Arm::new(w, &self.tuning, &self.profiles);
-            TEST_AIRDROP.set(false);
         }
     }
 }
