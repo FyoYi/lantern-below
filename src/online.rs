@@ -172,6 +172,10 @@ fn survival_selection_retries() {
     assert!(matches!(pending.packet(0.14, 14), Some(ClientPacket::Deploy { match_id: 14, seq: 2, point: 7, ready: true })));
 }
 
+#[cfg(feature = "review")]
+#[path = "online/review.rs"]
+pub mod review;
+
 struct OnlineMatchState {
     init: MatchInit,
     game: Box<Game>,

@@ -17,6 +17,25 @@ pub(super) fn run(peers: &mut [NetClient], stop: usize, lan: bool) {
     let corridor = if cargo { -34. } else { 46. };
     let departure = if cargo { 15. } else { 7. };
     let side = sign * 53.;
+    let capture = std::env::var_os("LANTERN_BROADSIDE_TRACE");
+    let mut streams = [Vec::new(), Vec::new()];
+    let mut poll = |peers: &mut [NetClient]| {
+        for (i, c) in peers.iter_mut().enumerate() {
+            c.poll();
+            if capture.is_none() || i >= streams.len() {
+                continue;
+            }
+            let events = c.take_events();
+            let snap = c.latest_snapshot.as_ref().unwrap();
+            if !events.is_empty()
+                || streams[i]
+                    .last()
+                    .is_none_or(|(s, _): &(WorldSnapshot, Vec<NetEvent>)| s.tick < snap.tick)
+            {
+                streams[i].push((snap.clone(), events));
+            }
+        }
+    };
     let begin = Instant::now();
     let mut tick = 0;
     let mut leg = [0usize; 2];
@@ -27,9 +46,7 @@ pub(super) fn run(peers: &mut [NetClient], stop: usize, lan: bool) {
     let mut last = [Vec2::ZERO; 2];
     let mut samples = 0;
     loop {
-        for c in peers.iter_mut() {
-            c.poll();
-        }
+        poll(peers);
         let s = peers[0].latest_snapshot.as_ref().unwrap();
         assert!(
             begin.elapsed().as_secs() < 42 && s.time < departure + 11.8,
@@ -140,6 +157,25 @@ pub(super) fn run(peers: &mut [NetClient], stop: usize, lan: bool) {
                 switch_slot: 255,
                 ..Default::default()
             });
+        }
+    }
+
+    if let Some(path) = capture.as_ref() {
+        // Continue recording the hit confirmation with triggers released.
+        for peer in &mut peers[..2] {
+            peer.send_input(NetInput::default());
+        }
+        let until = Instant::now() + Duration::from_millis(1200);
+        while Instant::now() < until {
+            poll(peers);
+            thread::sleep(Duration::from_millis(3));
+        }
+        let mode = if lan { "lan" } else { "dedicated" };
+        for (seat, frames) in streams.into_iter().enumerate() {
+            let init = peers[seat].pending_match_start.as_ref().unwrap();
+            let file = std::path::Path::new(path).join(format!("{mode}-{stop}-{seat}.bin"));
+            println!("{file:?} {} snapshots", frames.len());
+            std::fs::write(file, bincode::serialize(&(init, frames)).unwrap()).unwrap();
         }
     }
 }

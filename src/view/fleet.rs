@@ -369,6 +369,21 @@ pub fn chart_overlay(b: &Battle, origin: Vec2, unit: f32, large: bool) {
         );
     }
 }
+// Keep navigation beside the minimap, away from both the passage across
+// the ship and the damage/interaction feedback around the crosshair.
+fn status(title: &str, detail: &str, accent: Color) {
+    let left = 68.;
+    let top = 17.;
+    let size = |text: &str| 0.58 * (103. / width(text, 0.58).max(103.)).min(1.);
+    let a = size(title);
+    let b = size(detail);
+    let w = width(title, a).max(width(detail, b)).ceil() + 10.;
+    draw_rectangle(left, top, w, 23., with_alpha(INK, 0.82));
+    draw_rectangle(left, top, 1.5, 23., accent);
+    label(title, left + 5., top + 2., a, accent);
+    label(detail, left + 5., top + 12., b, TEXT_PRIMARY);
+}
+
 pub fn prompt(game: &Game, lang: Language, key: &str) {
     let Some(b) = game.battle.as_ref() else {
         return;
@@ -379,6 +394,9 @@ pub fn prompt(game: &Game, lang: Language, key: &str) {
     let Some(r) = b.survival.as_ref().filter(|r| !r.boats.is_empty()) else {
         return;
     };
+    if b.airborne(slot) {
+        return;
+    }
     let riding = b.vessel(slot);
     let pos = game.player.pos;
     let liner = r.boats.iter().filter(|v| v.line.is_some()).find(|v| {
@@ -397,72 +415,92 @@ pub fn prompt(game: &Game, lang: Language, key: &str) {
                 .position(|&p| at(p).distance(pos) < 64.)
             && let Some(call) = crate::editor::combat::survival::fleet::call(&r.boats, stop)
         {
-            let text = format!(
-                "{}  >  {}   {:.0}s",
-                if stop < 16 {
-                    lang.text("Cruise", "环岛邮轮")
-                } else {
-                    lang.text("Cargo", "接驳货轮")
-                },
-                timetable::name(call.to, lang),
-                call.opens.ceil()
+            let ring = stop < 16;
+            let name = if ring {
+                lang.text("Loop", "环线邮轮")
+            } else {
+                lang.text("Cargo", "接驳货轮")
+            };
+            let next = timetable::name(call.to, lang);
+            status(
+                &format!("{name} > {next}"),
+                &format!(
+                    "{} {:.0}s",
+                    lang.text("Boards in", "距开放登船"),
+                    call.opens.ceil()
+                ),
+                if ring { paint(0x66e7ee) } else { ACCENT_GOLD },
             );
-            center_label(&text, HEIGHT - 62., 0.58, ACCENT_GOLD);
         }
         return;
     };
-    let text = if let Some(i) = v.line {
-        let service = if v.ring() {
-            format!("{} R{}", lang.text("Loop", "环线"), v.leg + 1)
-        } else {
-            format!("{} C{}", lang.text("Cargo", "货轮"), i - 7)
-        };
-        let next = timetable::name(v.next(), lang);
-        let (stop, side, remaining) = v.arrival().unwrap();
-        if v.wait <= 0. {
-            let exit = timetable::side_name(side, lang);
-            format!(
-                "{service}  >  {next}   {exit}   {:.0}s",
-                (remaining + EXTEND).ceil()
+    let Some(i) = v.line else {
+        let (title, detail) = if riding.is_none() {
+            (
+                lang.text("Launch", "双人快艇"),
+                format!("[{key}] {}", lang.text("Board", "登上快艇")),
             )
         } else {
-            let on = v.deck().holds(pos);
-            let action = if v.ramp() < 1. {
-                lang.text("Ramp moving", "跳板收放中")
-            } else if v.wait - CLOSE < 2.5 {
-                lang.text("Clear gangway", "即将收板，请离开跳板")
-            } else if !on && v.deck().walkway(pos) {
-                lang.text("Two-way gangway", "跳板双向通行")
-            } else if on {
-                lang.text("Walk ashore", "沿跳板步行离船")
+            let role = if v.seats[0] == Some(slot as u8) {
+                lang.text("WASD steer", "WASD 驾驶 松开减速")
             } else {
-                lang.text("Walk aboard", "沿跳板步行登船")
+                lang.text("Passenger", "快艇同乘")
             };
-            let wait = if v.ramp() == 1. {
-                format!("  {} {:.0}s", lang.text("Closes", "收板"), (v.wait - CLOSE).ceil())
-            } else {
-                String::new()
-            };
-            let from = if stop < 16 { stop / 2 } else { stop - 8 };
-            let here = timetable::name(from, lang);
-            format!("{service}   {here} > {next}   {action}{wait}")
-        }
-    } else if riding.is_none() {
-        lang.text("F Board launch", "F 登上快艇").into()
-    } else if v.seats[0] == Some(slot as u8) {
-        lang.text("WASD Steer   F Leave", "WASD 驾驶   松开减速   F 下船")
-            .into()
-    } else {
-        lang.text("Passenger   F Leave", "同乘中   F 下船").into()
+            (role, format!("[{key}] {}", lang.text("Leave", "下船")))
+        };
+        status(title, &detail, ACCENT_GOLD);
+        return;
     };
-    let text = text.replace("F ", &format!("[{key}] "));
-    let w = width(&text, 0.58);
-    draw_rectangle(
-        (WIDTH - w) * 0.5 - 5.,
-        HEIGHT - 64.,
-        w + 10.,
-        14.,
-        with_alpha(INK, 0.87),
+    let (service, color) = if v.ring() {
+        (
+            format!("{} R{}", lang.text("Loop", "环线"), v.leg + 1),
+            paint(0x66e7ee),
+        )
+    } else {
+        (
+            format!("{} C{}", lang.text("Cargo", "货轮"), i - 7),
+            ACCENT_GOLD,
+        )
+    };
+    let next = timetable::name(v.next(), lang);
+    let (stop, side, remaining) = v.arrival().unwrap();
+    if v.wait <= 0. {
+        let exit = timetable::side_name(side, lang);
+        status(
+            &format!("{service} > {next}"),
+            &format!("{exit}  {:.0}s", (remaining + EXTEND).ceil()),
+            color,
+        );
+        return;
+    }
+    let on = v.deck().holds(pos);
+    let open = v.ramp() == 1.;
+    let urgent = open && v.wait - CLOSE < 2.5;
+    let action = if !open {
+        lang.text("Ramp moving", "跳板收放中")
+    } else if urgent {
+        lang.text("Clear gangway", "即将收板，请离开跳板")
+    } else if !on && v.deck().walkway(pos) {
+        lang.text("Two-way gangway", "跳板双向通行")
+    } else if on {
+        lang.text("Walk ashore", "沿跳板步行离船")
+    } else {
+        lang.text("Walk aboard", "沿跳板步行登船")
+    };
+    let from = if stop < 16 { stop / 2 } else { stop - 8 };
+    let here = timetable::name(from, lang);
+    let detail = if open {
+        format!(
+            "{action}  {} {:.0}s",
+            lang.text("Closes", "收板"),
+            (v.wait - CLOSE).ceil()
+        )
+    } else {
+        action.to_string()
+    };
+    status(
+        &format!("{service}  {here} > {next}"),
+        &detail,
+        if urgent { paint(0xff9271) } else { color },
     );
-    center_label(&text, HEIGHT - 62., 0.58, ACCENT_GOLD);
 }

@@ -71,6 +71,12 @@ async fn main() {
     };
     camera.render_target = Some(rt.clone());
     pixel_text::set_raster_scale(if movie { 2 } else { 3 });
+    if let Some(file) = std::env::var_os("LANTERN_BROADSIDE_REPLAY") {
+        assert!(movie);
+        settings.language=localization::Language::SimplifiedChinese;
+        online::review::broadside(std::path::Path::new(&file), &out, &mut camera, &hero, &gear, &weapons, &mut fog, &settings).await;
+        return;
+    }
     let p = profile::Profile::legacy();
     use editor::ruins::Ruin;
     let ruin = if out.contains("valley") {
