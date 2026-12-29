@@ -438,6 +438,10 @@ def shipping(a):
         gangways=[quays[k] for e in links for k in e],timetable=timetable)
 
 isles=islands()
+# West Market's ticket booth shields the quay from the diagonal sightline
+# down the lighthouse road. Leave both the road and central ramp lane open.
+assert (isles[175:177,32]=='K').all()
+isles[175:177,32]='k'
 # Dredge a small pocket ahead of each cargo bow and inside the two tightest bends.
 # Keep the western footpath connected around the expanded basin.
 isles[178,87:94]='p'

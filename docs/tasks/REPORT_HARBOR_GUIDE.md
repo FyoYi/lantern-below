@@ -27,3 +27,13 @@
 * `cargo test --lib -- landscapes_every_timetable landscapes_all_crossings landscapes_geometry_and_supply landscapes_udp_cargo landscapes_udp_riders --test-threads=1 --nocapture` 5/5，退出 0，130.11 秒。包含六席真人输入回环、独立观战、离线返场、快艇与冰面。最终提示文案后 `cargo test --lib -- landscapes_every_timetable landscapes_all_crossings --nocapture --test-threads=1` 2/2，退出 0。最长航程 18.02 秒，最近船岸净距 11.48 像素。双端 check、Release 各退出 0。
 * `crossing/movie-ferry.mp4`、`crossing/movie-cargo.mp4`、`crossing/movie-ferry-splash.mp4` 为最新提示的连续实拍，960×540，15 fps，6 个脚本角色，拍摄者 60 Hz 普通方向输入，关闭拍摄迷雾。复看首轮录像发现离船走到跳板上会提示登船，现已改成跳板双向通行，并单独标明收板秒数。已核对邮轮第 2、16、21、23 秒和货轮第 5、23、28、29 秒。
 * 扩展逐站实测首次发现 R8 西市有风险。随机种子 13277038499367031353 的独服中两人尚未登船就触发胜负判定，原始日志 `quays/14`，退出 101。保留此证据并在后续单独复现和修正。
+
+## 西市候船区复现与修正
+
+`LANTERN_QUAYS=14`、`LANTERN_QUAY_SEED=13277038499367031353`，使用测试专用泊位起点运行 `cargo test --lib -- landscapes_udp_all_quays --nocapture --test-threads=1`。复现日志 `quays/repro`，退出 101。两席在格心 (34.5,174.5) 等候。守卫沿灯站外侧道路从西南方向接近。15.68 秒第一次受击，21.94 秒第一人血量归零，另一人剩 89.68。此时离放板还有 2.54 秒。R8 首次进港最早可以在 24.48 秒登船。
+
+仅将西市 7×3 栈桥陆侧 (32,175)、(32,176) 两个格改成不可破坏的高掩体，绘制有瓦楞顶、条纹遮阳棚、小窗和信号灯的售票亭。南侧可躲，北侧与身后的道路仍可包抄。没有禁战圈或无敌保护。没有改动守卫、时钟、出生机制和射线算法。基础地图共变 2/147456 格。协议 v36 保证旧端不会以原来的通行数据预测。在隔离目录执行 `tools/survey_coast.py`，三个运行地图与 harbours.json、routes.json 五份 SHA-256 均与提交内容吻合。
+
+* 同种子复测日志 `quays/west`，退出 0，120.87 秒。LAN 和独服两局都在 53.98 秒预计停妥，60.24 秒两人均已换舷登岸，未再受到这条射线伤害。验证两个观战视角和重连。零血量、滞留甲板、未赶上船或船位有误都会失败。新测试包含一个默认换舷航段，环境变量可复测其他站或整轮。指定种子只对测试程序的泊位夹具生效。
+* `cargo test --lib -- landscapes_west_market landscapes_every_timetable landscapes_all_crossings landscapes_geometry_and_supply airlift_version_rejection_udp unified_play_motion_requires_matching_wire_versions airlift_landing_and_restart airlift_controlled_paths --nocapture --test-threads=1` 8/8，退出 0，4.43 秒。原射手两个位置的站立和跳跃视野均被挡，弹道被挡，正面两排实走无阻。实测拒绝 v23 至 v35 并响应 v36。三图各 32 局，分别 137 个空投。
+* 同机位 `west-before/berths/berth-08.png` 和 `west-after/berths/berth-08.png`。两端均为 1440×810，0.48 倍观察，搭乘者在登船口，西市 R8 到港。

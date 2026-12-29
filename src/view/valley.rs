@@ -850,6 +850,42 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
             }
         }
         b'l' if board.survey().is_some() && (p.x+3*p.y).rem_euclid(5)==0 => dressing::field_crate(p),
+        b'k' if board.survey()==Some(Survey::Archipelago) && p.x == 32 && (175..=176).contains(&p.y) => {
+            // West Market booth: two high stone cells on the road side of the quay.
+            // The eaves stay inside the footprint, clear of the adjacent boarding lane.
+            r(0.,0.,32.,32.,0x273840);
+            r(2.,0.,28.,30.,0xdbb78a);
+            for y in [4.,13.,22.] {
+                r(2.,y,28.,2.,0xb99163);
+            }
+            if p.y==175 {
+                r(2.,2.,28.,30.,0x317779);
+                r(3.,2.,26.,2.,0x96dbbd);
+                for x in [5.,11.,17.,23.] {
+                    r(x,4.,3.,28.,0x18485a);
+                    r(x,4.,1.,28.,0x73b5a3);
+                }
+                r(12.,8.,9.,12.,0x193849);
+                r(13.,8.,7.,8.,0xd2673d);
+                r(14.,8.,6.,2.,0xffda73);
+            } else {
+                r(2.,0.,28.,5.,0x1b4c54);
+                r(4.,6.,24.,15.,0x573836);
+                r(6.,7.,20.,12.,0x143b51);
+                for x in [7.,17.] {
+                    r(x,8.,8.,6.,0x6baba9);
+                    r(x,8.,3.,4.,0xb7debd);
+                }
+                r(2.,18.,28.,4.,0x995735);
+                r(2.,18.,28.,1.,0xfacc80);
+                for x in [2.,10.,18.,26.] {
+                    r(x,2.,4.,5.,0xf2e2ba);
+                    r(x+1.,7.,3.,1.,0xada07d);
+                    if x < 26. { r(x+4.,2.,4.,6.,0xcf5435); }
+                }
+                r(2.,25.,28.,5.,0x765849);
+            }
+        }
         b'k' if board.survey()==Some(Survey::Archipelago) && p==ivec2(195,316)=>{
             // South harbour's striped light stands on an indestructible plinth.
             r(0.,6.,32.,26.,0x1c3545);r(2.,4.,28.,22.,0x547485);

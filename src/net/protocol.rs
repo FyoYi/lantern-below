@@ -25,7 +25,8 @@ pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // would render different seats and collide with obsolete walls.
 // v35 shares the low-altitude forward-clearance test between prediction
 // and authority. v34 can force a diver back toward the wrong shore.
-pub const PROTOCOL_VERSION: u16 = 35;
+// v36 peers agree on the two solid cells of the West Market booth.
+pub const PROTOCOL_VERSION: u16 = 36;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -1433,7 +1434,7 @@ fn unified_play_jump_retries_are_edges_not_held_inputs() {
 #[cfg(test)]
 #[test]
 fn unified_play_motion_requires_matching_wire_versions() {
-    assert_eq!(PROTOCOL_VERSION,35);
+    assert_eq!(PROTOCOL_VERSION,36);
     let old = WirePacket {
         magic: PROTOCOL_MAGIC,
         version: PROTOCOL_VERSION - 1,

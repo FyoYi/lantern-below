@@ -326,6 +326,10 @@ impl Ruin {
 mod lag;
 
 #[cfg(all(test, feature = "client"))]
+#[path="ruins/harbor.rs"]
+mod harbor;
+
+#[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
     use crate::editor::{
@@ -565,17 +569,29 @@ mod tests {
         }
     }
     fn exercise_transport(survival:bool,full:bool,islands:bool,berth:Option<IVec2>,insertion:Option<Ruin>) {
-        transport_link(survival, full, islands, berth, insertion, false);
+        transport_link(survival, full, islands, berth, insertion, false, None);
     }
 
     #[test]
     fn airlift_udp_delayed_and_reordered() {
         for map in [Ruin::Delta, Ruin::Archipelago, Ruin::Frost] {
-            transport_link(true, false, true, None, Some(map), true);
+            transport_link(true, false, true, None, Some(map), true, None);
         }
     }
 
-    fn transport_link(survival:bool,full:bool,islands:bool,berth:Option<IVec2>,insertion:Option<Ruin>,impaired:bool) {
+    #[test]
+    fn landscapes_udp_all_quays() {
+        use crate::editor::combat::survival::fleet::chart;
+        // The north beach call changes sides. Full sweep covers all ports and both shuttles' directions.
+        let stops = std::env::var("LANTERN_QUAYS").unwrap_or_else(|_| "0".into());
+        for value in stops.split(',') {
+            let stop = value.parse::<usize>().unwrap();
+            let [x,y] = chart().gangways[stop];
+            println!("starting call {stop}, pier {x},{y}");
+            transport_link(true, false, true, Some(ivec2(x,y)), None, false, Some(stop));
+        }
+    }
+    fn transport_link(survival:bool,full:bool,islands:bool,berth:Option<IVec2>,insertion:Option<Ruin>,impaired:bool,transit:Option<usize>) {
         use crate::{
             authority,
             net::{client::NetClient, protocol::*},
@@ -651,7 +667,7 @@ mod tests {
             cs[1].join_room(code.clone(), "B".into(), 1);
             until(&mut cs, |c| c[1].lobby.is_some());
             if islands {
-                let players=if berth.is_some_and(|p|matches!(p.x,93|173)){6}else{2};
+                let players=if transit.is_some(){2}else if berth.is_some_and(|p|matches!(p.x,93|173)){6}else{2};
                 for i in 2..players{
                     cs.push(NetClient::connect(&addr).unwrap());
                     cs[i].join_room(code.clone(),format!("crew{i}"),1);
@@ -812,7 +828,9 @@ mod tests {
                         cs[0].send_input(NetInput::default());
                         until(&mut cs,|c|c[0].latest_snapshot.as_ref().unwrap().local_motion.ice[0]<5.);
                     }else{
-                        if p.x==173 {
+                        if let Some(stop)=transit {
+                            harbor::cross(&mut cs,stop);
+                        } else if p.x==173 {
                             // C1 leaves eastbound, turns through 180 degrees,
                             // then berths port-side again. Walk in from the quay.
                             until(&mut cs, |peers| {
