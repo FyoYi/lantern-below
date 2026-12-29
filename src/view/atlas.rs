@@ -66,9 +66,15 @@ pub fn active_input(g: &mut Game, open: bool, p: Vec2, i: usize) -> Option<[f32;
     {
         round.debug_routes = !round.debug_routes;
     }
+    let site = if open && b.airborne(i) && is_mouse_button_pressed(MouseButton::Right) {
+        airlift::intel::site_at(b,p,bounds(r))
+    } else { None };
     let m = b.marks.get_mut(i)?;
     let mut l = LENS.get();
-    if open && r.contains(p) {
+    if let Some(site) = site {
+        *m = airlift::intel::toggle(*m, site);
+        l.drag = None;
+    } else if open && r.contains(p) {
         let shift = if is_mouse_button_down(MouseButton::Middle)
             || (!is_training && is_mouse_button_down(MouseButton::Left))
         {
@@ -300,4 +306,12 @@ fn window_active() -> bool {
         GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
     }
     pid == std::process::id()
+}
+
+
+#[cfg(feature="review")]
+pub fn review_supply_pin(b:&mut Battle, pointer:Vec2)->Vec2 {
+    let target=airlift::intel::site_at(b,pointer,bounds(FIELD)).unwrap();
+    b.marks[0]=airlift::intel::toggle(b.marks[0],target);
+    target
 }

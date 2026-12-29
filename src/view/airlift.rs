@@ -1,6 +1,7 @@
 //! High-altitude camera draws the public terrain survey only. Ground
 //! actors, indoor loot, laser sights and attack previews are never rendered.
 use super::*;
+pub(super) mod intel;
 use crate::editor::combat::survival::airlift::{ALTITUDE, DURATION, Flight, Jumper, Phase};
 use crate::editor::combat::survival::airlift::{
     ARM_DELAY,
@@ -837,10 +838,12 @@ pub(super) fn show(
     if map && let Some(hint) = &course {
         course_line(hint, a, bounds.point(), unit);
     }
+    if map { intel::pins(b,slot,bounds); }
     track(r, bounds.point(), unit, slot);
     atlas::marks_in_clip(b, bounds.point(), bounds.w, Some(field), None);
     if map {
         atlas::clip(None);
+        intel::list(b,r,a,slot,lang);
         course_panel(
             course.as_ref(),
             a,

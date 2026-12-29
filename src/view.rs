@@ -68,6 +68,23 @@ pub const PING_WHEEL_SECTORS: [TeamSignal; 6] = [
     TeamSignal::LootDrop,
 ];
 
+fn town_name(
+    s: crate::editor::delta::Survey,
+    index: usize,
+    name: &'static str,
+    lang: Language,
+) -> &'static str {
+    use crate::editor::delta::Survey::*;
+    let names = match s {
+        Frost => FROST_NAMES,
+        Archipelago => ISLAND_NAMES,
+        Delta => [
+            "Pine", "Mill", "Port", "Clay", "Fields", "Beacon", "Salt", "Quarry", "Reeds", "South",
+        ],
+    };
+    lang.text(names[index], name)
+}
+
 const ISLAND_NAMES: [&str; 10] = [
     "Tide Light",
     "Driftwood",
@@ -246,13 +263,7 @@ impl MinimapCache {
 
             if show_labels {
                 for (index, (x, y, name)) in survey.towns().into_iter().enumerate() {
-                    let text = lang.text(
-                        if survey==crate::editor::delta::Survey::Frost{FROST_NAMES[index]}else if survey==crate::editor::delta::Survey::Archipelago {ISLAND_NAMES[index]} else {[
-                            "Pine", "Mill", "Port", "Clay", "Fields", "Beacon", "Salt", "Quarry",
-                            "Reeds", "South",
-                        ][index]},
-                        name,
-                    );
+                    let text = town_name(survey,index,name,lang);
                     let at = origin + vec2(x as f32, y as f32) * unit;
                     if extent >= 140. {
                         let tw = width(text, 0.42);

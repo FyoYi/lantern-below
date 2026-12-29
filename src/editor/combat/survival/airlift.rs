@@ -11,6 +11,8 @@ pub const ARM_DELAY: f32 = 0.45;
 const FINAL: f32 = 10.;
 #[cfg(any(feature = "client", test))]
 pub(crate) mod navigation;
+#[cfg(any(feature = "client", test))]
+pub(crate) mod sites;
 
 fn rates(open: bool, dive: bool) -> (f32, f32) {
     match (open, dive) {

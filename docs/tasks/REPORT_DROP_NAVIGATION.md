@@ -41,3 +41,31 @@
 
 * `cargo test --lib -- airlift_touchdown_memory_cannot_open_fog airlift_course airlift_controlled_paths airlift_version_rejection_udp airlift_private_snapshot airlift_prediction airlift_normal_controls airlift_landing editor::fog:: --nocapture --test-threads=1` 通过 15/15，退出 0。三图检查叠层只落在未探索格、淡出归零、原视野不变。日志 `charttest`。
 * 同一根目录 `chart/compare.mp4` 为贴墙前后对照，`chart/movie-airlift-inlet.mp4` 为连续全程。另存 `chart/movie-airlift-{islands,valley,frost,islands-dive,islands-glide}.mp4` 六段均为本次重新录制。复核海湾 32.7 秒、群岛 18 秒、河谷 19.3 秒和雪原 18.5 秒的实际视频帧。对照片左侧、右侧来自同机位不同版本的独立输入回放。
+
+## 空降物资屋和落地实操
+
+普通开局切换到运输机时，原部署页两处公开的高级物资屋不再可见。现在三图在跳伞战术地图上展示 A、B 两个门外落点及独立的飞行建议。右键点字母或右下对应条目，生成普通地图标记，再点同一条取消。普通右键地图标记仍然可用。玩家自己操作离机、转向、开伞和落地。没有更改物资等级、数量、种子、守卫和局内控制，也不会用物资屋坐标自动转向。
+
+* 仅使用已有 MatchInit 公开的两处坐标和静态测绘数据。没有读取屋内实际装备、实时门窗状态、敌人或守卫。高级屋可能已经被搜过。名称指最近的地标，三图战术图和原调试部署面板共用同一份地名，清除了河谷原面板的西北雪岭、东北雪原和北境雪山口残留。
+* 对 180 栋逐屋核对门内地板和门外干地。177 栋可在门外一格落地，3 栋群岛吊脚屋沿固定栈道反查陆岸，最远还需走 4 格。地图放大后用线段连接落点和门。静态安全性只表示地形可落，不代表没有伏击、火焰或后来抵达的其他人。
+* `SITE_EXTRA_SEEDS=130816` 下跑 `airlift_public_sites`，三图各 131072 个种子，退出 0，耗时 19.65 秒。每局两处均有不同落点。以下是起飞时、满方向输入的预估，实际延迟、晚跳、转向和多人占位会影响结果。两处都太远时照常显示距离不足，保留玩家另选路线的自由。日志 `intro-seeds`。
+
+|地图|俯冲|常规|早开|超距|两处均超距的局数|
+|---|---:|---:|---:|---:|---:|
+|群岛|36846|135206|88393|1699|30|
+|雪原|32094|113123|112022|4905|102|
+|河谷|32662|114588|111800|3094|8|
+
+### 三张图各一次从运输机到装填
+
+实拍根目录同上，`expedition/movie-airlift-supply-islands.mp4`、`expedition/movie-airlift-supply-valley.mp4`、`expedition/movie-airlift-supply-frost.mp4`。三段都是单局连续模拟，正式 Release 游戏渲染，关闭声音、保留实际迷雾，960×540，15 fps。对应目录下有 60 Hz 模拟每四步的坐标记录。另存 `site2/airlift-supply-{islands,valley,frost}/160.png` 高清战术图。
+
+|地图|种子/卡片|离机步|着地步|配套枪弹齐备步|最后弹匣|落点格|
+|---|---|---:|---:|---:|---|---|
+|群岛|161 A|228|717|1057|Mini14 20 发|311,192|
+|河谷|3 B|613|1578|1921|MP5 30 发|55,169|
+|雪原|12 B|333|1298|1549|SLR 10 发|247,308|
+
+拍摄脚本在第 128 步走与右键相同的条目命中与标记函数，离机及落地均通过游戏 Controls，没有操作桌面鼠标或注入落点。群岛特意选浮木村栈桥屋，俯冲后正常开伞；另两图走常规下降。脚本知道目标房和库存位置，沿实测室内格走到第一把可达的枪，再拾对应弹药并装填，仅用于可复核拍摄。首次回放取最近物品，河谷和雪原未满足背包里出现物品或枪的检查。保留 `siteproof` 记录，改为精确核对连续生成的枪弹 ID 已拾取、武器已装备、弹匣有弹。三段最终退出均为 0。
+
+复测 `cargo test --lib -- airlift_public_site airlift_course airlift_landing airlift_prediction airlift_private_snapshot airlift_normal_controls airlift_udp_split airlift_udp_delayed_and_reordered --nocapture --test-threads=1`，10/10，退出 0，334.65 秒。包含 12 局真实 UDP 回环和延迟乱序测试，版本 v36。双端 check、Release 全部退出 0。地图标记测试逐个核对条目、地图上的 A/B 以及 6 倍缩放，清空掉落物和守卫后仍选到同样的落点，设置及取消标记前后飞行状态序列化结果完全相同。

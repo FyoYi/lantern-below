@@ -10,6 +10,44 @@ use lantern_below::{
     *,
 };
 use macroquad::prelude::*;
+// Capture fixture only. Pick a reachable, genuinely stocked gun inside the
+// selected building. Walk the floor cells instead of crossing partitions.
+fn supply_walk(b: &editor::combat::Battle, start: IVec2) -> (Vec<Vec2>, u32, u32) {
+    use editor::combat::DropItem;
+    let mut visited = vec![(start, vec![])];
+    let mut cursor = 0;
+    while cursor < visited.len() {
+        let (p, path) = visited[cursor].clone();
+        cursor += 1;
+        for pair in b.drops.windows(2) {
+            let DropItem::Slot(entry) = pair[0].item else {
+                continue;
+            };
+            if cell(pair[0].pos) == p
+                && matches!(entry.item, grenade::SlotItem::Weapon(_))
+                && matches!(pair[1].item, DropItem::Ammo { .. })
+            {
+                assert_eq!(pair[0].pos.distance(pair[1].pos), 32.);
+                let mut points = path;
+                points.extend([pair[0].pos, pair[1].pos]);
+                return (points, pair[0].id, pair[1].id);
+            }
+        }
+        for d in [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y] {
+            let q = p + d;
+            if b.board.material(q.x, q.y) != b'i'
+                || b.board.blocked(center(q), 10.)
+                || visited.iter().any(|(t, _)| *t == q)
+            {
+                continue;
+            }
+            let mut next = path.clone();
+            next.push(center(q));
+            visited.push((q, next));
+        }
+    }
+    panic!("no gun in selected room");
+}
 #[macroquad::main("Archipelago review")]
 async fn main() {
     let out = std::env::args().nth(1).unwrap();
@@ -44,7 +82,10 @@ async fn main() {
         unreachable!()
     };
     let inlet = out.contains("airlift-inlet");
-    s.seed = if inlet {13} else {137};
+    let supply=out.contains("airlift-supply");
+    s.seed = if supply {
+        match ruin {Ruin::Archipelago=>161,Ruin::Frost=>12,_=>3}
+    } else if inlet {13} else {137};
     let cargo = out.contains("movie-cargo");
     let ship = if cargo { 4 } else { 0 };
     let crew = if out.contains("airlift") || !movie || ruin == Ruin::Frost {
@@ -70,7 +111,9 @@ async fn main() {
         let end=Vec2::from_array(route.to);
         let dir=route.axis();
         let release=std::env::var("DROP_TICK").ok().and_then(|s|s.parse().ok()).unwrap_or(540);
-        let release = if inlet {
+        let release = if supply {
+            match ruin {Ruin::Archipelago=>228,Ruin::Frost=>333,_=>613}
+        } else if inlet {
             // Recorded early bank correction, seed 13, navigation replay.
             let mark = center(ivec2(317,186));
             let off = (mark-start).perp_dot(dir);
@@ -78,28 +121,40 @@ async fn main() {
             (((mark-start).dot(dir)-lead)/start.distance(end)*1680.).round() as i32
         } else {release};
         let exit=start.lerp(end,release as f32/1680.);
-        let door=b.board.house_doors().iter().copied().filter(|t|{
+        let door=if supply {
+            match ruin {Ruin::Archipelago=>ivec2(314,191),Ruin::Frost=>ivec2(248,308),_=>ivec2(55,170)}
+        } else { b.board.house_doors().iter().copied().filter(|t|{
             [IVec2::X,-IVec2::X,IVec2::Y,-IVec2::Y].iter().any(|&u| {
                 let q=*t+u;
                 !b.board.blocked(center(q),10.) && !b.board.water(center(q)) && b.board.material(q.x,q.y)!=b'i'
             })
-        }).min_by_key(|&t|center(t).distance_squared(exit) as i32).unwrap();
-        let side=[IVec2::X,-IVec2::X,IVec2::Y,-IVec2::Y].into_iter().find(|&u|{
+        }).min_by_key(|&t|center(t).distance_squared(exit) as i32).unwrap() };
+        let side=if supply {
+            match ruin {Ruin::Archipelago=>IVec2::Y,Ruin::Frost=>-IVec2::X,_=>-IVec2::Y}
+        } else { [IVec2::X,-IVec2::X,IVec2::Y,-IVec2::Y].into_iter().find(|&u|{
             let q=door+u;
             !b.board.blocked(center(q),10.) && !b.board.water(center(q)) && b.board.material(q.x,q.y)!=b'i'
-        }).unwrap();
-        let target=if inlet {center(ivec2(317,186))} else {center(door+side)};
+        }).unwrap() };
+        let target=if supply && ruin==Ruin::Archipelago {center(ivec2(311,192))} else if inlet {center(ivec2(317,186))} else {center(door+side)};
         writeln!(log,"exit {release} {exit:?}").unwrap();
         let loot=b.drops.iter().min_by_key(|d|d.pos.distance_squared(center(door-side)) as i32).unwrap().pos;
         let glide=out.contains("glide");
         let race=glide||out.contains("dive");
         let mark=if race {exit+dir.perp()*2900.} else {target};
-        b.marks[0]=Some(mark);
+        if !supply {b.marks[0]=Some(mark);}
         writeln!(log,"from {start:?} to {end:?} door {door:?} landing {target:?} loot {loot:?}").unwrap();
         let mut landed=None;
         let mut found=None;
         let mut entered=false;
+        let mut crossed=false;
+        let (steps,gun,ammo)=if supply {supply_walk(b,door-side)}else{(vec![],0,0)};
+        let mut leg=0;
+        if supply {writeln!(log,"gun {gun}, rounds {ammo}, route {steps:?}").unwrap();}
         for tick in 0..5000 {
+            if supply && tick==128 {
+                let pointer=vec2(392.,if ruin==Ruin::Archipelago {188.}else{218.});
+                assert_eq!(atlas::review_supply_pin(g.battle.as_mut().unwrap(),pointer),target);
+            }
             let b=g.battle.as_ref().unwrap();
             let a=b.flight().and_then(|r|r.rider(0)).copied();
             let pos=g.player.pos;
@@ -107,19 +162,33 @@ async fn main() {
             if let Some(a)=a {
                 control.jump=tick==release || (glide && tick==release+42);
                 control.movement=if race {dir.perp()} else {(target-a.pos()-Vec2::from_array(a.velocity)*0.10).clamp_length_max(52.)/52.};
-                control.run=inlet || if race {!glide} else {a.pos().distance(target)<380.};
+                control.run=if supply {ruin==Ruin::Archipelago} else {inlet || if race {!glide} else {a.pos().distance(target)<380.}};
             } else {
                 let touch=*landed.get_or_insert(tick);
                 if inlet && tick>=touch+90 {break;}
                 if race && tick>=touch+45 {break;}
                 if !race && !inlet {
                     entered|=pos.distance(center(door-side))<7.;
-                    let dest=if entered {loot} else {center(door-side)};
+                    crossed|=pos.distance(center(door+side))<5.;
+                    if supply && entered && leg+2<steps.len() && pos.distance(steps[leg])<4. {leg+=1;}
+                    let took=|id|!b.drops.iter().any(|d|d.id==id);
+                    if supply && took(gun){leg=steps.len()-1;}
+                    let dest=if supply && entered {steps[leg]} else if entered {loot} else if supply&&!crossed {center(door+side)} else {center(door-side)};
                     control.movement=(dest-pos).clamp_length_max(10.)/10.;
                     control.aim_at=Some(game::AimTarget::Direction((dest-pos).normalize_or_zero()));
                     control.pick_up=tick%15==0 && ((!entered&&b.board.wall(door))||entered);
-                    if g.player.loadout.active_weapon().is_some()||!g.player.inventory.items.is_empty(){found.get_or_insert(tick);}
-                    if found.is_some_and(|u|tick>u+80) || tick>touch+440 {break;}
+                    if supply {
+                        control.pick_up=tick%12==0 && if entered { !took(ammo)&&pos.distance(dest)<4. && leg+2>=steps.len() } else {b.board.wall(door)};
+                        if took(gun)&&took(ammo) {
+                            if found.is_none(){writeln!(log,"picked up {:?} with ammunition at {tick}",g.player.weapon).unwrap();}
+                            found.get_or_insert(tick);
+                            control.reload=tick%24==0;
+                        }
+                        if found.is_some_and(|u|tick>u+260) || tick>touch+1020 {break;}
+                    } else {
+                        if g.player.loadout.active_weapon().is_some()||!g.player.inventory.items.is_empty(){found.get_or_insert(tick);}
+                        if found.is_some_and(|u|tick>u+80) || tick>touch+440 {break;}
+                    }
                 }
             }
             g.update_step(1./60.,control,false,true);
@@ -127,7 +196,7 @@ async fn main() {
             let pos=g.player.pos;
             let air=g.battle.as_ref().unwrap().flight().and_then(|r|r.rider(0));
             writeln!(log,"{tick},{:.2},{:.2},{:.1},{:?},{:?}",pos.x/32.,pos.y/32.,air.map_or(0.,|a|a.altitude),air.map(|a|a.phase),found).unwrap();
-            let full=(112..=260).contains(&tick);
+            let full=if supply {(48..=196).contains(&tick)}else{(112..=260).contains(&tick)};
             let keep=air.is_some_and(|a|a.altitude<8.)||matches!(tick,60|160|360|540|640|740|820|880|920|960|1000|1080|1160|1200|1440|1600|1800|2200|2500)||landed.is_some_and(|u|tick-u<120&&tick%28==0);
             if out.contains("check-only")||(!movie&&!keep) {continue;}
             let v=MapView{offset:pos-c,rotation:0.,zoom:1.};
@@ -139,6 +208,15 @@ async fn main() {
         }
         writeln!(log,"touch {landed:?}, item {found:?}").unwrap();
         assert!(landed.is_some());
+        if supply {
+            let rounds=match g.player.weapon {
+                Some(weapon::WeaponKind::Shotgun)=>g.player.shotgun.rounds,
+                Some(weapon::WeaponKind::Crossbow)=>g.player.crossbow.ammo_in_rail(),
+                _=>g.player.carbine.rounds(),
+            };
+            writeln!(log,"rounds {rounds}").unwrap();
+            assert!(found.is_some() && entered && g.player.weapon.is_some() && rounds>0,"supply run missed the entrance, gun, ammo or reload");
+        }
         return;
     }
     if movie {

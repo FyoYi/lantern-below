@@ -60,44 +60,17 @@ pub(super) fn confirm_double(b: &Battle, p: Vec2) -> bool {
     let _ = b;
     false
 }
-fn sector_name(b: &Battle, tile: IVec2, lang: Language) -> &'static str {
-    if let Some(s @ (crate::editor::delta::Survey::Archipelago|crate::editor::delta::Survey::Frost)) = b.board.survey() {
-        let (i, (_, _, name)) = s
-            .towns()
-            .into_iter()
-            .enumerate()
-            .min_by_key(|(_, (x, y, _))| (tile - ivec2(*x, *y)).length_squared())
-            .unwrap();
-        return lang.text(if s==crate::editor::delta::Survey::Frost{FROST_NAMES[i]}else{ISLAND_NAMES[i]}, name);
-    }
-    let side = b.board.side() as i32;
-    let cx = side / 2;
-    let cy = side / 2;
-    let dx = tile.x - cx;
-    let dy = tile.y - cy;
-    if dx.abs() < side / 8 && dy.abs() < side / 8 {
-        lang.text("Central Crossing", "中心河桥")
-    } else if dy < -(side / 6) {
-        if dx < -(side / 8) {
-            lang.text("NW Snow Ridge", "西北雪岭")
-        } else if dx > side / 8 {
-            lang.text("NE Snowfield", "东北雪原")
-        } else {
-            lang.text("North Snow Pass", "北境雪山口")
-        }
-    } else if dy > side / 6 {
-        if dx < -(side / 8) {
-            lang.text("SW Pine Woods", "西南松林")
-        } else if dx > side / 8 {
-            lang.text("SE Outpost", "东南哨站")
-        } else {
-            lang.text("South Valley", "南谷腹地")
-        }
-    } else if dx < 0 {
-        lang.text("West Riverbank", "西岸村落")
-    } else {
-        lang.text("East Riverbank", "东岸高地")
-    }
+pub(super) fn sector_name(b: &Battle, tile: IVec2, lang: Language) -> &'static str {
+    let Some(survey) = b.board.survey() else {
+        return lang.text("Custom map", "自定义地图");
+    };
+    let (i, (_, _, name)) = survey
+        .towns()
+        .into_iter()
+        .enumerate()
+        .min_by_key(|(_, (x, y, _))| (tile - ivec2(*x, *y)).length_squared())
+        .unwrap();
+    town_name(survey, i, name, lang)
 }
 
 fn project(b: &Battle, k: usize) -> Vec2 {
