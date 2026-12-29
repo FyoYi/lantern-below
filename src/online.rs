@@ -99,6 +99,19 @@ enum TextField {
     RoomCode,
 }
 
+pub(crate) fn ground_drop(d: &crate::net::protocol::NetDrop) -> GroundDrop {
+    GroundDrop {
+        death: d.cache,
+        landing: None,
+        id: d.id,
+        origin: vec2(d.x, d.y),
+        pos: vec2(d.x, d.y),
+        item: d.to_item(),
+        ttl: d.ttl,
+        age: d.age,
+    }
+}
+
 fn snapshot_armor(f: &NetFighter) -> ArmorState {
     ArmorState {
         level: armor_from_u8(f.armor_lv),
@@ -668,16 +681,7 @@ impl OnlineMatchState {
             b.drops = snap
                 .drops
                 .iter()
-                .map(|d| GroundDrop {
-                    death: d.cache,
-                    landing: None,
-                    id: d.id,
-                    origin: vec2(d.x, d.y),
-                    pos: vec2(d.x, d.y),
-                    item: d.to_item(),
-                    ttl: d.ttl,
-                    age: d.age,
-                })
+                .map(ground_drop)
                 .collect();
             for (i, m) in b.marks.iter_mut().enumerate() {
                 if i != ls_idx {

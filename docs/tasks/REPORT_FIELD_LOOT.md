@@ -23,3 +23,15 @@ survival_pickup_ cache_exchange_keeps_identity_and_full_bag cache_pickup_two_hum
 ```
 
 `cargo check --bin lantern-below`、`cargo check --no-default-features --features server --bin lantern-server`、`cargo build --release --bin lantern-below`、`cargo build --release --no-default-features --features server --bin lantern-server` 均退出 0，用时依次 5.03、9.30、60、31.88 秒。录像为单机输入回放，HUD 只根据已收到的状态预测，网络中其他人可抢先拾取。
+
+## 按同一航线复测联机
+
+`cargo test --lib -- airlift_udp_house_pickup --nocapture --test-threads=1` 的测试程序独立运行。日志 `coast/landingnet2`。1/1，306.71 秒，退出 0。测试专用线程固定与影片一样的种子，无地面出生或伪造背包。每种网络各跑三图，房主由机舱飞向目标，第二席保留普通自动离机，第三席观战。每次开门和拾取前从客户端已经收到的快照恢复门、地上物和手持状态，走正式提示选择函数，再发送普通交互键，不指定物品编号。检查目标消失、持枪、备弹、装填及观战手持枪。没有创建图形窗口，不能据此判断公网延迟下客户端读数滞后。
+
+|地图|种子|落地秒|提示的枪、弹编号|完成装填秒|枪内 / 剩余|
+|---|---:|---:|---|---:|---:|
+|苍溟群岛|161|11.95|136 / 137|19.47|20 / 10|
+|霜镜雪原|12|21.62|372 / 373|27.87|10 / 20|
+|雾汀河谷|3|26.28|330 / 331|33.33|30 / 30|
+
+以上两种房间的对应读数一致。六次首个落地快照到预定格中心距离均为 0。

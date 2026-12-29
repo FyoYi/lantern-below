@@ -4,7 +4,13 @@ use crate::editor::{Setup, board::TILE, delta, ruins::Ruin};
 
 #[cfg(test)]
 thread_local!{pub(crate) static TEST_BERTH:std::cell::Cell<Option<IVec2>>=const{std::cell::Cell::new(None)};}
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_AIRLIFT_SEED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
 pub fn seed() -> u64 {
+    #[cfg(test)]
+    if let Some(seed) = TEST_AIRLIFT_SEED.get() { return seed; }
     #[cfg(test)]
     if TEST_BERTH.get().is_some() && let Ok(value)=std::env::var("LANTERN_QUAY_SEED") {
         return value.parse().expect("quay replay seed");

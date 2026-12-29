@@ -334,6 +334,10 @@ mod harbor;
 mod muster;
 
 #[cfg(all(test, feature = "client"))]
+#[path="ruins/expedition.rs"]
+mod expedition;
+
+#[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
     use crate::editor::{
@@ -573,13 +577,13 @@ mod tests {
         }
     }
     fn exercise_transport(survival:bool,full:bool,islands:bool,berth:Option<IVec2>,insertion:Option<Ruin>) {
-        transport_link(survival, full, islands, berth, insertion, false, None);
+        transport_link(survival, full, islands, berth, insertion, false, None, false);
     }
 
     #[test]
     fn airlift_udp_delayed_and_reordered() {
         for map in [Ruin::Delta, Ruin::Archipelago, Ruin::Frost] {
-            transport_link(true, false, true, None, Some(map), true, None);
+            transport_link(true, false, true, None, Some(map), true, None, false);
         }
     }
 
@@ -592,10 +596,16 @@ mod tests {
             let stop = value.parse::<usize>().unwrap();
             let [x,y] = chart().gangways[stop];
             println!("starting call {stop}, pier {x},{y}");
-            transport_link(true, false, true, Some(ivec2(x,y)), None, false, Some(stop));
+            transport_link(true, false, true, Some(ivec2(x,y)), None, false, Some(stop), false);
         }
     }
-    fn transport_link(survival:bool,full:bool,islands:bool,berth:Option<IVec2>,insertion:Option<Ruin>,impaired:bool,transit:Option<usize>) {
+    #[test]
+    fn airlift_udp_house_pickup() {
+        for map in [Ruin::Archipelago, Ruin::Frost, Ruin::Delta] {
+            transport_link(true, false, true, None, Some(map), false, None, true);
+        }
+    }
+    fn transport_link(survival:bool,full:bool,islands:bool,berth:Option<IVec2>,insertion:Option<Ruin>,impaired:bool,transit:Option<usize>,house:bool) {
         use crate::{
             authority,
             net::{client::NetClient, protocol::*},
@@ -641,6 +651,9 @@ mod tests {
                 .spawn(move || {
                     crate::editor::combat::survival::TEST_GROUND_START.set(insertion.is_none());
                     crate::editor::combat::survival::TEST_BERTH.set(berth);
+                    if house {
+                        crate::editor::combat::survival::TEST_AIRLIFT_SEED.set(insertion.map(expedition::seed));
+                    }
                     if lan {
                         authority::serve(
                             socket,
@@ -657,7 +670,7 @@ mod tests {
                 })
                 .unwrap();
             let mut cfg = RoomConfig {
-                fog_of_war: false,
+                fog_of_war: house,
                 ..Default::default()
             };
             let mut profile = crate::profile::Profile::legacy();
@@ -713,6 +726,12 @@ mod tests {
                 until(&mut cs, |peers| peers[..players].iter().all(|peer| {
                     peer.pending_match_start.is_some() && peer.latest_snapshot.is_some()
                 }));
+                if house {
+                    expedition::run(&mut cs, insertion.unwrap(), lan);
+                    tx.send(()).unwrap();
+                    worker.join().unwrap();
+                    continue;
+                }
                 if let Some(ruin)=insertion {
                     use crate::editor::combat::survival::airlift::Phase;
                     until(&mut cs,|c|c.iter().all(|p|p.latest_snapshot.as_ref().is_some_and(|s|s.transport.is_some())));

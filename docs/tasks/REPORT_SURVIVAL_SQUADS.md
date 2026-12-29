@@ -26,3 +26,9 @@
 |雾汀河谷|11.87|11.24|
 
 客户端 `cargo check --bin lantern-below`、`cargo build --release --bin lantern-below` 和独服 `cargo check --no-default-features --features server --bin lantern-server`、`cargo build --release --no-default-features --features server --bin lantern-server` 均退出 0，用时依次为 5.16、45.21、3.56、26.98 秒。
+
+## 连续满房换图
+
+`AIRLIFT_MORE_ROUNDS=15`，执行 `airlift_squads_udp --test-threads=1 --nocapture`，日志 `coast/muster-long`。1/1，退出 0，978.08 秒。每种房间 16 轮，轮内群岛、雪原、河谷各一局，共 96 局 96 个不同种子，实测 1536 人次。首个落地快照的最小间距为群岛 10.30、雪原 10.22、河谷 10.22 世界单位。全程通过每席本队 4 条轨迹、3 枚其他队友的标记、空中不暴露战利品、零开火和首个落地快照安全性检查。每种房间最后一局以 3 队离开、1 队获胜结束。
+
+同一个 v37 测试程序依次执行 `REPORT_SURVIVAL_THREE_LANDSCAPES.md` 的前三组命令，日志 `coast/crew-test0` 至 `crew-test2`。A 18/18，8.22 秒。B 33/33，192.23 秒。C 85/85，201.86 秒。三组退出码均为 0。
