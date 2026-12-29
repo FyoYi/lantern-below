@@ -17,25 +17,7 @@ pub(super) fn run(peers: &mut [NetClient], stop: usize, lan: bool) {
     let corridor = if cargo { -34. } else { 46. };
     let departure = if cargo { 15. } else { 7. };
     let side = sign * 53.;
-    let capture = std::env::var_os("LANTERN_BROADSIDE_TRACE");
-    let mut streams = [Vec::new(), Vec::new()];
-    let mut poll = |peers: &mut [NetClient]| {
-        for (i, c) in peers.iter_mut().enumerate() {
-            c.poll();
-            if capture.is_none() || i >= streams.len() {
-                continue;
-            }
-            let events = c.take_events();
-            let snap = c.latest_snapshot.as_ref().unwrap();
-            if !events.is_empty()
-                || streams[i]
-                    .last()
-                    .is_none_or(|(s, _): &(WorldSnapshot, Vec<NetEvent>)| s.tick < snap.tick)
-            {
-                streams[i].push((snap.clone(), events));
-            }
-        }
-    };
+    let mut capture = Trace::new("LANTERN_BROADSIDE_TRACE");
     let begin = Instant::now();
     let mut tick = 0;
     let mut leg = [0usize; 2];
@@ -46,7 +28,7 @@ pub(super) fn run(peers: &mut [NetClient], stop: usize, lan: bool) {
     let mut last = [Vec2::ZERO; 2];
     let mut samples = 0;
     loop {
-        poll(peers);
+        capture.poll(peers);
         let s = peers[0].latest_snapshot.as_ref().unwrap();
         assert!(
             begin.elapsed().as_secs() < 42 && s.time < departure + 11.8,
@@ -160,20 +142,59 @@ pub(super) fn run(peers: &mut [NetClient], stop: usize, lan: bool) {
         }
     }
 
-    if let Some(path) = capture.as_ref() {
+    if capture.path.is_some() {
         // Continue recording the hit confirmation with triggers released.
         for peer in &mut peers[..2] {
             peer.send_input(NetInput::default());
         }
         let until = Instant::now() + Duration::from_millis(1200);
         while Instant::now() < until {
-            poll(peers);
+            capture.poll(peers);
             thread::sleep(Duration::from_millis(3));
         }
+        capture.save(peers, lan, stop);
+    }
+}
+
+/// Test-only paired recordings. Capture the receiver's filtered world,
+/// including reliable events, before consuming the next input.
+#[derive(Default)]
+pub(super) struct Trace {
+    path: Option<std::ffi::OsString>,
+    streams: [Vec<(WorldSnapshot, Vec<NetEvent>)>; 2],
+}
+impl Trace {
+    pub(super) fn new(variable: &str) -> Self {
+        Self {
+            path: std::env::var_os(variable),
+            ..Self::default()
+        }
+    }
+    pub(super) fn poll(&mut self, peers: &mut [NetClient]) {
+        for (i, c) in peers.iter_mut().enumerate() {
+            c.poll();
+            if self.path.is_none() || i >= self.streams.len() {
+                continue;
+            }
+            let events = c.take_events();
+            let snap = c.latest_snapshot.as_ref().unwrap();
+            if !events.is_empty()
+                || self.streams[i]
+                    .last()
+                    .is_none_or(|(s, _): &(WorldSnapshot, Vec<NetEvent>)| s.tick < snap.tick)
+            {
+                self.streams[i].push((snap.clone(), events));
+            }
+        }
+    }
+    pub(super) fn save(self, peers: &[NetClient], lan: bool, name: impl std::fmt::Display) {
+        let Some(path) = self.path else {
+            return;
+        };
         let mode = if lan { "lan" } else { "dedicated" };
-        for (seat, frames) in streams.into_iter().enumerate() {
+        for (seat, frames) in self.streams.into_iter().enumerate() {
             let init = peers[seat].pending_match_start.as_ref().unwrap();
-            let file = std::path::Path::new(path).join(format!("{mode}-{stop}-{seat}.bin"));
+            let file = std::path::Path::new(&path).join(format!("{mode}-{name}-{seat}.bin"));
             println!("{file:?} {} snapshots", frames.len());
             std::fs::write(file, bincode::serialize(&(init, frames)).unwrap()).unwrap();
         }

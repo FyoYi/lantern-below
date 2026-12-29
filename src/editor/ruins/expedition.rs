@@ -60,6 +60,7 @@ pub(super) fn run(cs: &mut [NetClient], map: Ruin, lan: bool, handoff: bool) {
     b.survival.as_mut().unwrap().flight = None;
     let start = Instant::now();
     let mut jumped = false;
+    let mut capture = super::broadside::Trace::new("LANTERN_HOUSE_TRACE");
     let mut leg = 0;
     let mut before = None;
     let mut gun = None;
@@ -75,9 +76,7 @@ pub(super) fn run(cs: &mut [NetClient], map: Ruin, lan: bool, handoff: bool) {
             _ => unreachable!(),
         };
     loop {
-        for c in cs.iter_mut() {
-            c.poll();
-        }
+        capture.poll(cs);
         if handoff
             && let Some(s) = cs[1].latest_snapshot.as_ref()
             && let Some(a) = s.transport.as_ref().and_then(|r| r.rider(1))
@@ -184,7 +183,7 @@ pub(super) fn run(cs: &mut [NetClient], map: Ruin, lan: bool, handoff: bool) {
                     );
                     if handoff {
                         assert!(second_jump);
-                        pass_gun(cs, landing, &path, gun.unwrap(), loaded);
+                        pass_gun(cs, landing, &path, gun.unwrap(), loaded, &mut capture);
                     }
                     break;
                 }
@@ -242,6 +241,7 @@ pub(super) fn run(cs: &mut [NetClient], map: Ruin, lan: bool, handoff: bool) {
             ..Default::default()
         });
     }
+    capture.save(cs, lan, format!("house-{map:?}-{handoff}"));
 }
 
 /// A second pilot actually walks in after the owner has loaded the gun.
@@ -252,6 +252,7 @@ fn pass_gun(
     path: &[(i32, i32)],
     gun: crate::weapon::WeaponKind,
     loaded: u16,
+    capture: &mut super::broadside::Trace,
 ) {
     use crate::inventory_action::{InventoryAction, PendingOrigin};
     let start = Instant::now();
@@ -280,9 +281,7 @@ fn pass_gun(
     let mut previous = -1.;
     let mut wanted = false;
     loop {
-        for c in cs.iter_mut() {
-            c.poll();
-        }
+        capture.poll(cs);
         let a = cs[0].latest_snapshot.as_ref().unwrap();
         let b = cs[1].latest_snapshot.as_ref().unwrap();
         let viewer = cs[2].latest_snapshot.as_ref().unwrap();

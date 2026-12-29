@@ -59,6 +59,7 @@ pub(super) fn run(cs: &mut [NetClient], stop: usize, lan: bool) {
     println!("jump to {stop} LAN={lan} seed {seed}, release {release}, goals {goals:?}");
     assert_eq!(cs[0].pending_match_start.as_ref().unwrap().seed, seed);
     let start = Instant::now();
+    let mut capture = super::broadside::Trace::new("LANTERN_TRANSFER_TRACE");
     let mut jumped = [false; 2];
     let mut down = [false; 2];
     let mut last = [-1.; 2];
@@ -68,8 +69,8 @@ pub(super) fn run(cs: &mut [NetClient], stop: usize, lan: bool) {
             start.elapsed().as_secs() < 51,
             "{stop} {last:?} {down:?} {held:?}"
         );
+        capture.poll(cs);
         for (i, peer) in cs.iter_mut().enumerate() {
-            peer.poll();
             if i == 2 {
                 continue;
             }
@@ -129,7 +130,8 @@ pub(super) fn run(cs: &mut [NetClient], stop: usize, lan: bool) {
         }
         thread::sleep(Duration::from_millis(4));
     }
-    harbor::cross(cs, stop);
+    harbor::recorded_cross(cs, stop, &mut capture);
+    capture.save(cs, lan, format!("transfer-{stop}"));
 }
 
 #[test]

@@ -11,6 +11,14 @@ use std::{
 };
 
 pub(super) fn cross(peers: &mut [NetClient], stop: usize) {
+    recorded_cross(peers, stop, &mut super::broadside::Trace::default());
+}
+
+pub(super) fn recorded_cross(
+    peers: &mut [NetClient],
+    stop: usize,
+    capture: &mut super::broadside::Trace,
+) {
     let start = Instant::now();
     let c = chart();
     let origin = at(c.gangways[stop]);
@@ -34,9 +42,7 @@ pub(super) fn cross(peers: &mut [NetClient], stop: usize) {
             elapsed < schedule.arrives + 7.,
             "call {stop} elapsed {elapsed} phase {phase:?}, route {schedule:?}, last {last:?}, deck {local:?}, goals {goals:?}"
         );
-        for p in peers.iter_mut() {
-            p.poll();
-        }
+        capture.poll(peers);
         if let Some(s) = peers[0].latest_snapshot.as_ref() {
             for f in s.fighters.iter().filter(|f| f.slot < 2) {
                 let hp = &mut health[f.slot as usize];
@@ -203,7 +209,8 @@ fn landscapes_west_market_booth_keeps_a_clear_approach() {
     for guard in [
         vec2(879.863, 5788.254), vec2(908.169, 5764.1455),
         // The west approach was exposed even with the diagonal booth.
-        vec2(800.5448, 5588.484), vec2(837.5777, 5586.335),
+        vec2(800.5448, 5588.484),
+        vec2(837.5777, 5586.335),
     ] {
         assert!(!has_line_of_sight(&board, guard, pier, false));
         assert!(!has_line_of_sight(&board, guard, pier, true));
