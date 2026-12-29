@@ -40,7 +40,10 @@ pub async fn broadside(
     let zoom = canvas.zoom;
     let center = canvas.target;
     let mut cursor = 0;
-    for frame in 0..=(frames.last().unwrap().0.time * 60.) as usize {
+    // Round up to an encoded frame. Truncating to the prior simulation
+    // tick could omit a final pickup acknowledgement on the receiving seat.
+    let last = (frames.last().unwrap().0.time * 30.).ceil() as usize * 2;
+    for frame in 0..=last {
         let time = frame as f32 / 60.;
         let ms = controller.match_state.as_mut().unwrap();
         while cursor < frames.len() && (cursor == 0 || frames[cursor].0.time <= time + 0.0001) {

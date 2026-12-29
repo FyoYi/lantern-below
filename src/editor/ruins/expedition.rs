@@ -280,6 +280,7 @@ fn pass_gun(
     let mut ground = None;
     let mut previous = -1.;
     let mut wanted = false;
+    let mut confirmed: Option<f32> = None;
     loop {
         capture.poll(cs);
         let a = cs[0].latest_snapshot.as_ref().unwrap();
@@ -336,11 +337,19 @@ fn pass_gun(
                     && f.held == Some(SlotItem::Weapon(gun))
                     && f.held_attachments == entry.attachments
             }) {
-                println!(
-                    "handoff {gun:?} rounds {loaded} id {ground:?} t {} observed by spectator",
-                    b.time
-                );
-                break;
+                if let Some(at) = confirmed {
+                    if b.time >= at + 1. {
+                        println!("handoff {gun:?} rounds {loaded} id {ground:?} t {at} observed by spectator, stable until {}", b.time);
+                        break;
+                    }
+                } else {
+                    confirmed = Some(b.time);
+                    // A retry already in the network must not resurrect the
+                    // dropped copy or repeat the previous pickup a second time.
+                    cs[1].send_input(NetInput::default());
+                    cs[1].send(&take);
+                    cs[0].send(&give);
+                }
             }
             continue;
         }
