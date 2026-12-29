@@ -155,7 +155,7 @@ impl NetClient {
     pub fn review_directory(&mut self){
         self.connected=true;
         self.browser.status=super::directory::Status::Ready;
-        self.rooms=vec![super::directory::Entry{code:"GBVH".into(),host:"River".into(),players:4,spectators:0,capacity:16,bots:0,survival:true,control_point:false,custom:true,map_players:16,state:super::directory::State::Open}];
+        self.rooms=vec![super::directory::Entry{code:"GBVH".into(),host:"River".into(),players:4,spectators:0,capacity:16,bots:0,survival:true,control_point:false,frost:false,custom:true,map_players:16,state:super::directory::State::Open}];
     }
     pub fn request_room_list(&mut self) {
         if self.connected && self.lobby.is_none() && !self.in_match {
@@ -312,7 +312,7 @@ impl NetClient {
                     if bytes.len() >= 6 && bytes[..4] == super::protocol::PROTOCOL_MAGIC.to_le_bytes()
                         && bytes[4..6] != super::protocol::PROTOCOL_VERSION.to_le_bytes()
                     {
-                        self.last_error = Some("联机版本不兼容，请将双方更新至 v27".into());
+                        self.last_error = Some("联机版本不兼容，请将双方更新至 v28".into());
                         self.entering = None;
                         continue;
                     }

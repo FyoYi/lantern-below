@@ -203,6 +203,7 @@ pub struct Player {
     pub(crate) vault_glide: f32,
     pub(crate) pre_water_slot: Option<usize>,
     pub animation: HeroAnimation,
+    pub(crate) ice_velocity:Vec2,
     pub(crate) last_clear_pos: Vec2,
     last_hurt_time: f32,
     // Fraction missing from the last displayed heart in legacy combat.
@@ -294,6 +295,17 @@ impl Player {
             self.vertical_speed -= bal.gravity * dt;
         }
         if map.blocked(self.pos, PLAYER_RADIUS, self.height) {
+            // Once the centre has crossed a shattered window on descent, settle
+            // on the clear far edge. Do not start a second full vault over it.
+            if was_airborne && self.vertical_speed<0. && let Map::Skirmish(s)=&map
+                && s.board.survey().is_some() && s.board.broken_pane(crate::editor::board::cell(self.pos))
+                && let Some(end)=s.board.sill_landing(self.pos,self.last_clear_pos,PLAYER_RADIUS){
+                self.pos=end;
+                self.vertical_speed=0.;
+                self.height=0.;
+                self.air_velocity=Vec2::ZERO;
+                return (false,true);
+            }
             if was_airborne
                 && self.air_velocity.length_squared() > 4.0
                 && map.on_low_jumpable(self.pos, PLAYER_RADIUS)
@@ -330,7 +342,13 @@ impl Player {
         } else {
             desired
         };
+        let ice=!airborne && matches!(&map,Map::Skirmish(s) if s.board.ice(crate::editor::board::cell(before)));
+        let velocity=if ice {
+            self.ice_velocity+=(velocity-self.ice_velocity)*(1.-(-dt*5.4).exp());
+            self.ice_velocity
+        }else{self.ice_velocity=if airborne{Vec2::ZERO}else{velocity};velocity};
         self.pos = map.move_body(before, velocity * dt, PLAYER_RADIUS, self.height);
+        if ice && dt>0.{self.ice_velocity=(self.pos-before)/dt;}
         self.pos - before
     }
 
@@ -394,6 +412,7 @@ impl Player {
             vault_glide: 0.0,
             pre_water_slot: None,
             animation: HeroAnimation::default(),
+            ice_velocity:Vec2::ZERO,
             last_clear_pos: entry,
             last_hurt_time: -100.0,
             heart_debt: 0.0,
@@ -2023,6 +2042,13 @@ impl Game {
         allow_ai_think: bool,
         refresh_fog_now: bool,
     ) {
+        let mut controls=controls;
+        if let Some(b)=self.battle.as_mut().filter(|b|!b.server_authoritative){
+            if let Some(r)=b.survival.as_mut(){r.helm=controls.movement;}
+            if b.inventory_owner().is_some_and(|i|b.vessel(i).is_some()){
+                controls.movement=Vec2::ZERO;controls.jump=false;controls.dive=false;
+            }
+        }
         self.carbine_effects.sounds.clear();
         self.sounds.clear();
         if matches!(self.phase, Phase::Won | Phase::Lost) {
@@ -3974,6 +4000,9 @@ impl Game {
 
     pub fn pick_up_skirmish_item(&mut self) {
         let Some(b) = &mut self.battle else { return };
+        if let Some(pos)=b.inventory_owner().and_then(|slot|b.toggle_boat(slot)) {
+            self.player.pos=pos;self.player.last_clear_pos=pos;self.player.diving=false;return;
+        }
         // The slot already owns this item. Recovery only makes it usable again,
         // even when another slot is selected or the backpack has no room.
         if self.player.loadout.thrown && b.recover_personal_throw().is_some() {

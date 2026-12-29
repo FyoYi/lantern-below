@@ -4717,6 +4717,12 @@ impl Battle {
                             );
                     }
                 }
+                // A final elimination can end simulation before the next fleet tick.
+                if let Some(round)=self.survival.as_mut(){
+                    for seat in round.boats.iter_mut().flat_map(|boat|&mut boat.seats){
+                        if *seat==Some(target as u8){*seat=None;}
+                    }
+                }
                 self.streak[target] = 0;
                 self.stats[target].deaths = self.stats[target].deaths.saturating_add(1);
                 let environment = explicit_cause.filter(|c| c.environmental());
@@ -5034,6 +5040,7 @@ impl Battle {
             }
             PlayMode::Legacy | PlayMode::Survival => {
                 if self.survival.is_some() && self.prep_timer <= 0.0 {
+                    self.step_fleet(dt);
                     self.step_airspace();
                 } else if self.config.mode == MatchMode::LootDeathmatch {
                     self.crate_timer -= dt;
@@ -5672,7 +5679,9 @@ impl Battle {
                     dive: raw.dive,
                     ..BotInput::default()
                 });
-                raw
+                if self.survival.as_ref().is_some_and(|r|r.boats.iter().any(|b|b.seats.contains(&Some(i as u8)))) {
+                    BotInput{movement:Vec2::ZERO,jump:false,dive:false,..raw}
+                }else{raw}
             } else if skip_think {
                 let mut cached = f.last_bot_input;
                 cached.pressed = false;
@@ -9303,8 +9312,8 @@ mod tests {
     #[test]
     fn archipelago_human_presets() {
         use crate::editor::ruins::Ruin;
-        let ruin = Ruin::Archipelago;
-        assert_eq!(Ruin::next(Some(Ruin::Delta)), Some(ruin));
+        assert_eq!(Ruin::next(Some(Ruin::Delta)), Some(Ruin::Archipelago));
+        for ruin in [Ruin::Archipelago,Ruin::Frost]{
         for mode in [PlayMode::TeamDeathmatch, PlayMode::ControlPoint] {
             for n in [2, 8, 16, 32] {
                 let mut slots = test_slots();
@@ -9326,6 +9335,7 @@ mod tests {
                     assert!(b.fighters[..i].iter().flatten().all(|o|o.pos.distance(f.pos)>2.*RADIUS));
                 }
             }
+        }
         }
     }
 

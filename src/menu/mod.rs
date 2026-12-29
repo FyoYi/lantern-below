@@ -265,7 +265,7 @@ pub struct MenuSystem {
     pub profile_name: String,
     pub status: [String; 2],
     pub selection: usize,
-    pub islands: bool,
+    pub landscape: usize,
     mix: [f32; 3],
     hover_mode: Option<usize>,
     pub weapon: usize,
@@ -299,7 +299,7 @@ impl MenuSystem {
             profile_name: String::new(),
             status: ["尚未发现房间".into(), "等待连接".into()],
             selection: 0,
-            islands:false,
+            landscape:0,
             mix: [0.; 3],
             hover_mode: None,
             weapon: crate::weapon::WeaponKind::Carbine as usize,
@@ -963,9 +963,9 @@ impl MenuSystem {
             }
         }
 
-        let islands=self.islands && !self.multi;
+        let islands=if self.multi {0}else{self.landscape};
         let titles = [
-            if islands {tr("Azure Archipelago","苍溟群岛")}else{tr("Mist Valley", "雾汀河谷")},
+            if islands==2 {tr("Frost Lake","霜镜雪原")}else if islands==1 {tr("Azure Archipelago","苍溟群岛")}else{tr("Mist Valley", "雾汀河谷")},
             tr("Custom", "自定义对战"),
             tr("Training", "综合训练基地"),
         ];
@@ -1253,7 +1253,7 @@ impl MenuSystem {
                     }
                 }
             } else if tile(Rect::new(14., 184., 128., 38.), self.selection, 16, false, sfx_queue) {
-                if self.selection==0 && pointer.x<102. {self.islands=!self.islands;}else{self.stack.push(MenuPage::Solo);}
+                if self.selection==0 && pointer.x<102. {self.landscape=(self.landscape+1)%3;}else{self.stack.push(MenuPage::Solo);}
             }
 
             if flat_btn(
@@ -1496,8 +1496,8 @@ fn navigation_editor_settings_restore() {
 fn card(i: usize) -> Rect {
     Rect::new(14., 138. + i as f32 * 27., 128., 25.)
 }
-pub(crate) fn tactical_thumbnail(r: Rect, islands: bool) {
-    thread_local! {static MAPS:[Texture2D;2]=[survey(0),survey(3)];}
+pub(crate) fn tactical_thumbnail(r: Rect, islands: usize) {
+    thread_local! {static MAPS:[Texture2D;3]=[survey(0),survey(3),survey(4)];}
     let h = r.h - 6.;
     let x = r.x + 5. + (34. - h) * 0.5;
     MAPS.with(|maps| {
@@ -1540,6 +1540,7 @@ fn survey_image(i: usize) -> Image {
     let b = match i {
         0 => Ruin::Delta.board(),
         3 => Ruin::Archipelago.board(),
+        4 => Ruin::Frost.board(),
         1 => Ruin::Kiln.board(),
         _ => crate::editor::combat::facility::setup().board,
     };

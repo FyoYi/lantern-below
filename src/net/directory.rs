@@ -34,6 +34,7 @@ pub struct Entry {
     pub bots: u8,
     pub survival: bool,
     pub control_point: bool,
+    pub frost: bool,
     pub custom: bool,
     pub map_players: u8,
     pub state: State,
@@ -299,7 +300,7 @@ mod tests {
                 bots: 2,
                 survival: false,
                 control_point: false,
-                custom: false,
+                frost:false,custom: false,
                 map_players: 8,
                 state: State::Open,
             })

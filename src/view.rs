@@ -80,8 +80,9 @@ const ISLAND_NAMES: [&str; 10] = [
     "Salt Twins",
     "Reef Light",
 ];
+const FROST_NAMES:[&str;10]=["Pine Mill","Aurora","North Mine","Birch Post","Windport","Slope Camp","Sled Stop","Rime Town","Ice Bay","Brook"];
 fn survey_title(b: &Battle, lang: Language) -> &'static str {
-    if b.board.survey() == Some(crate::editor::delta::Survey::Archipelago) {
+    if b.board.survey()==Some(crate::editor::delta::Survey::Frost){lang.text("Frost Lake","霜镜雪原")}else if b.board.survey() == Some(crate::editor::delta::Survey::Archipelago) {
         lang.text("Azure Archipelago", "苍溟群岛")
     } else {
         lang.text("Mist Valley", "雾汀河谷")
@@ -233,6 +234,7 @@ impl MinimapCache {
         );
         if let Some(survey)=b.board.survey() {
             let unit=extent/side as f32;
+            if survey==crate::editor::delta::Survey::Archipelago{fleet::chart_overlay(b,origin,unit,show_labels && extent>=140.);}
             if survey==crate::editor::delta::Survey::Delta {for y in crate::editor::delta::CROSS{
                 let (x,w)=crate::editor::delta::channel(y);
                 let (x,w,y)=(x*3/2+1,w*3/2,y*3/2+1);
@@ -243,7 +245,7 @@ impl MinimapCache {
             if show_labels {
                 for (index, (x, y, name)) in survey.towns().into_iter().enumerate() {
                     let text = lang.text(
-                        if survey==crate::editor::delta::Survey::Archipelago {ISLAND_NAMES[index]} else {[
+                        if survey==crate::editor::delta::Survey::Frost{FROST_NAMES[index]}else if survey==crate::editor::delta::Survey::Archipelago {ISLAND_NAMES[index]} else {[
                             "Pine", "Mill", "Port", "Clay", "Fields", "Beacon", "Salt", "Quarry",
                             "Reeds", "South",
                         ][index]},
@@ -556,6 +558,7 @@ impl WorldVision<'_> {
 }
 
 pub mod facility;
+mod fleet;
 pub fn draw_world(
     game: &Game,
     hero: &HeroArt,
@@ -606,6 +609,10 @@ pub fn draw_world(
         }
         if let Some(b) = &game.battle {
             survival::circles(b, None);
+            if let Some(r)=b.survival.as_ref().filter(|r|!r.boats.is_empty()){
+                fleet::ports(visible);
+                for boat in &r.boats{if visible.contains(boat.pos()) && vision_mask.is_none_or(|v|v.is_world_visible(boat.pos())){fleet::ship(boat,game.time);}}
+            }
             if !b.zones.is_empty() {
                 draw_control_zones(b, game.time);
             }
@@ -776,8 +783,8 @@ pub fn draw_world(
     };
     let feet = player.pos.round();
     let in_water_grounded = game.battle.as_ref().is_some_and(|b| {
-        (b.board.deep(player.pos) && player.height <= 0.25)
-            || (b.board.shallow(player.pos) && player.height < 4.25)
+        (!b.aboard(player.pos) && b.board.deep(player.pos) && player.height <= 0.25)
+            || (!b.aboard(player.pos) && b.board.shallow(player.pos) && player.height < 4.25)
     });
     if active && vision_mask.is_none() && !in_water_grounded {
         shadow(player.pos, 12.0 - player.height * 0.1);
@@ -1391,12 +1398,12 @@ fn draw_player(
     let in_deep = game
         .battle
         .as_ref()
-        .is_some_and(|b| b.board.deep(player.pos) && player.height <= 0.25);
+        .is_some_and(|b| !b.aboard(player.pos) && b.board.deep(player.pos) && player.height <= 0.25);
     let in_shallow = !in_deep
         && game
             .battle
             .as_ref()
-            .is_some_and(|b| b.board.shallow(player.pos));
+            .is_some_and(|b| !b.aboard(player.pos) && b.board.shallow(player.pos));
     let shallow_submerge = if in_shallow {
         (4.5 - player.height).max(0.0)
     } else {
@@ -1714,8 +1721,8 @@ fn draw_rival(
     let wet = game
         .battle
         .as_ref()
-        .is_some_and(|b| b.board.deep(f.pos) && lift <= 0.25);
-    let shallow = !wet && game.battle.as_ref().is_some_and(|b| b.board.shallow(f.pos));
+        .is_some_and(|b| !b.aboard(f.pos) && b.board.deep(f.pos) && lift <= 0.25);
+    let shallow = !wet && game.battle.as_ref().is_some_and(|b| !b.aboard(f.pos) && b.board.shallow(f.pos));
     let shallow_submerge = if shallow {
         (4.5 - lift).max(0.0)
     } else {
@@ -2231,6 +2238,7 @@ pub fn draw_ui(
     }
     if game.has_live_player() && !bag_open && !show_map {
         hud(game, weapons, language, shatter_flash);
+        fleet::prompt(game,language,&keybinds.get(BindAction::Interact).label(language));
     }
     if !paused && !matches!(game.phase, Phase::Won | Phase::Lost) && !show_map && !bag_open {
         if let Some(b) = &game.battle {
@@ -2252,7 +2260,7 @@ pub fn draw_ui(
                 draw_hairline_rect(pill, BORDER_SUBTLE);
                 label(&dtxt, (240. - dw * 0.5).round(), 175., 0.80, ACCENT_GOLD);
             }
-            if b.board.deep(game.player.pos) || game.player.oxygen < 1. {
+            if (!b.aboard(game.player.pos) && b.board.deep(game.player.pos)) || game.player.oxygen < 1. {
                 let o = game.player.oxygen;
                 if game.player.diving {
                     // Subtle underwater aqua edge tint + low-oxygen pulsing red edge vignette.
@@ -4777,6 +4785,7 @@ fn deployment_map(
             (crate::editor::ruins::Ruin::Court, Language::English) => "Lantern Court",
             (crate::editor::ruins::Ruin::Bridge, Language::English) => "Broken Bridge",
             (crate::editor::ruins::Ruin::Moon, Language::English) => "Moon Dock",
+            (crate::editor::ruins::Ruin::Frost, Language::English)=>"Frost Lake",
             (crate::editor::ruins::Ruin::Archipelago, Language::English) => "Azure Archipelago",
             (crate::editor::ruins::Ruin::Delta, Language::English) => "Mist Valley",
             (r, Language::SimplifiedChinese) => r.title(),

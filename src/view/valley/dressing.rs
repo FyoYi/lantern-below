@@ -416,9 +416,11 @@ pub fn details(b: &Board, first: IVec2, last: IVec2) {
         }
         let a = Art(x * 32, y * 32);
         let rug = [SEA, RED, JADE, OAK][i % 4];
+        if (w/2-2..=w/2+1).all(|u|(h/2-1..=h/2+1).all(|v|s.art(x+u,y+v)==b'i')){
         a.at(w * 16 - 42, h * 16 - 23).rug(84, 46, rug);
         a.at(w * 16 + 8, h * 16 + 5).page();
-        a.at(38, 68).plant(SUN);
+        }
+        if s.art(x+1,y+2)==b'i'{a.at(38, 68).plant(SUN);}
         if i % 5 == 0
             && (0..3).all(|u| {
                 (0..3)

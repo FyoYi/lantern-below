@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v26 adds 10 new real-named firearms (incl. airdrop Groza & Mk14) appended after Frost.
-// v27 requires the island atlas token. A v26 decoder cannot reconstruct that board.
-pub const PROTOCOL_VERSION: u16 = 27;
+// v28 separates the revised surveys and carries vessel and ice motion.
+pub const PROTOCOL_VERSION: u16 = 28;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -215,13 +215,15 @@ pub fn kill_cause_from_u8(tag: u8, sub: u8) -> KillCause {
 
 /// RLE-encode `Board` cells into compact `(count, cell_u8)` pairs (typically ~150-350 bytes!).
 // v13 optional atlas extension. A zero run cannot denote a legacy layout.
-const ISLANDS: [(u16,u8);2] = [(0, 255), (3, 253)];
-const ATLAS: [(u16,u8);2] = [(0, 255), (2, 253)];
+const ISLANDS: [(u16,u8);2] = [(0, 255), (5, 253)];
+const FROST: [(u16,u8);2] = [(0,255),(6,253)];
+const ATLAS: [(u16,u8);2] = [(0, 255), (4, 253)];
 pub fn encode_board_rle(board: &Board) -> (u16, Vec<(u16, u8)>) {
     let side = board.side() as u16;
     if let Some(survey) = board.survey() && board == &survey.map().board {
         use crate::editor::delta::Survey;
         let token = match survey {
+            Survey::Frost=>FROST,
             Survey::Delta => ATLAS,
             Survey::Archipelago => ISLANDS,
         };
@@ -253,6 +255,7 @@ pub fn encode_board_rle(board: &Board) -> (u16, Vec<(u16, u8)>) {
 }
 
 pub fn decode_board_rle(side: u16, rle: &[(u16, u8)]) -> Board {
+    if side==384 && rle==FROST{return crate::editor::delta::Survey::Frost.map().board;}
     if side==384 && rle==ISLANDS{return crate::editor::delta::Survey::Archipelago.map().board;}
     if side==384 && rle==ATLAS{return crate::editor::delta::map().board;}
     let mut board = Board::blank_with_side(usize::from(side).clamp(14, 384));
@@ -1053,6 +1056,7 @@ pub fn team_signal_from_u8(v: u8) -> TeamSignal {
 /// Private to the receiving seat. No client motion state is accepted upstream.
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct LocalMotion {
+    pub ice:[f32;2],
     pub switch_left: f32,
     pub vertical_speed: f32,
     pub last_clear: [f32; 2],
@@ -1064,6 +1068,7 @@ pub struct LocalMotion {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorldSnapshot {
+    pub boats:Vec<crate::editor::combat::survival::fleet::Boat>,
     pub air: crate::editor::combat::survival::Airspace,
     pub observing: Option<u8>,
     pub observe_ack: u32,
@@ -1182,9 +1187,10 @@ pub struct CustomMap {
     pub spawns: Vec<(i16, i16)>,
 }
 impl CustomMap {
+    pub fn is_frost(&self)->bool {self.side==384 && self.cells==FROST}
     pub fn is_archipelago(&self)->bool { self.side==384 && self.cells==ISLANDS }
     pub fn decode(&self) -> Option<(Board, Vec<IVec2>)> {
-        if !((14..=80).contains(&self.side)||self.side==384 && (self.cells==ATLAS || self.cells==ISLANDS))
+        if !((14..=80).contains(&self.side)||self.side==384 && (self.cells==FROST || self.cells==ATLAS || self.cells==ISLANDS))
             || !(2..=MAX_SLOTS).contains(&self.spawns.len())
             || self.side!=384 && self.cells.iter().any(|&(n, v)| n == 0 || v > 6)
             || self.side!=384 && self.cells.iter().map(|r| usize::from(r.0)).sum::<usize>()
@@ -1422,7 +1428,7 @@ fn unified_play_jump_retries_are_edges_not_held_inputs() {
 #[cfg(test)]
 #[test]
 fn unified_play_motion_requires_matching_wire_versions() {
-    assert_eq!(PROTOCOL_VERSION,27);
+    assert_eq!(PROTOCOL_VERSION,28);
     let old = WirePacket {
         magic: PROTOCOL_MAGIC,
         version: PROTOCOL_VERSION - 1,

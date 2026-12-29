@@ -220,6 +220,7 @@ impl HumanSeat {
 }
 
 impl Battle {
+    pub fn ice_motion(&self,slot:usize)->[f32;2]{self.seats.get(slot).and_then(Option::as_ref).map_or([0.;2],|seat|seat.player.ice_velocity.to_array())}
     pub fn local_motion(&self, slot: usize) -> Option<(f32, Vec2)> {
         let seat = self.seats.get(slot)?.as_ref()?;
         let f = self.fighters.get(slot)?.as_ref()?;

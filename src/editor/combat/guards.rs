@@ -234,8 +234,8 @@ impl Post {
 fn walkable(b: &Board, t: IVec2) -> bool {
     b.in_bounds(t)
         && (!b.wall(t) || b.material_is(t, b'd'))
-        && !b.deep(center(t))
-        && !(b.survey() == Some(delta::Survey::Archipelago) && b.shallow(center(t)))
+        && !b.ice(t) && !b.water(center(t))
+
 }
 pub fn snap(b: &Board, t: IVec2) -> Option<[u16; 2]> {
     (0i32..=8)
@@ -252,7 +252,7 @@ pub fn defaults(board: &Board, seed: u64) -> Vec<Post> {
         ((rng >> 32) % 11) as i32 - 5
     };
     let mut posts = Vec::new();
-    let islands = board.survey() == Some(delta::Survey::Archipelago);
+    let islands = board.survey() != Some(delta::Survey::Delta);
     for (x, y, _) in board.survey().unwrap_or(delta::Survey::Delta).towns() {
         if let Some(p) = snap(board, ivec2(x + roll(), y + roll())).or_else(|| {
             if islands {

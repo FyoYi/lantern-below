@@ -85,6 +85,7 @@ impl Prediction {
         if lift <= 0. {
             p.air_velocity = Vec2::ZERO;
         }
+        p.ice_velocity=Vec2::from_array(state.ice);
         p.last_clear_pos = if lift > 0. {
             Vec2::from_array(state.last_clear)
         } else {

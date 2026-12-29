@@ -532,15 +532,21 @@ mod tests {
         exercise_rooms(false, false);
     }
     fn exercise_rooms(survival: bool, full: bool) {
-        exercise_rooms_on(survival, full, false);
+        exercise_rooms_on(survival, full, false, None);
     }
 
     #[test]
     fn archipelago_udp_switch() {
-        exercise_rooms_on(true, false, true);
+        exercise_rooms_on(true, false, true, None);
     }
 
-    fn exercise_rooms_on(survival: bool, full: bool, islands: bool) {
+    #[test]
+    fn landscapes_udp_riders(){
+        for p in [ivec2(81,76),ivec2(82,71),ivec2(181,184)]{
+            exercise_rooms_on(true,false,true,Some(p));
+        }
+    }
+    fn exercise_rooms_on(survival: bool, full: bool, islands: bool, berth:Option<IVec2>) {
         use crate::{
             authority,
             net::{client::NetClient, protocol::*},
@@ -579,6 +585,7 @@ mod tests {
             let worker = thread::Builder::new()
                 .stack_size(32 << 20)
                 .spawn(move || {
+                    crate::editor::combat::survival::TEST_BERTH.set(berth);
                     if lan {
                         authority::serve(
                             socket,
@@ -609,24 +616,33 @@ mod tests {
             cs[1].join_room(code.clone(), "B".into(), 1);
             until(&mut cs, |c| c[1].lobby.is_some());
             if islands {
+                let frost=berth.is_some_and(|p|p.x==181);
+                if berth.is_some(){
+                    cs[2].join_as(code.clone(),"watch".into(),0,true);
+                    until(&mut cs,|c|c[2].lobby.is_some());
+                }
                 cfg.survival = true;
                 cs[0].host_set_config(cfg);
                 until(&mut cs, |peers| peers[..2].iter().all(|peer| {
                     peer.valley_v2 && peer.lobby.as_ref().unwrap().config.is_survival()
                 }));
-                for ruin in [Ruin::Archipelago, Ruin::Delta, Ruin::Archipelago] {
+                for ruin in [Ruin::Archipelago, Ruin::Frost, Ruin::Delta, Ruin::Archipelago] {
                     cs[0].send(&ClientPacket::HostSetCustomMap(ruin.packet()));
                     until(&mut cs, |peers| peers[..2].iter().all(|peer| {
                         peer.lobby.as_ref().unwrap().custom_map.as_ref()
                             .is_some_and(|m| m.cells == ruin.packet().cells)
                     }));
                 }
+                if frost {
+                    cs[0].send(&ClientPacket::HostSetCustomMap(Ruin::Frost.packet()));
+                    until(&mut cs,|c|c.iter().all(|peer|peer.lobby.as_ref().unwrap().custom_map.as_ref().is_some_and(CustomMap::is_frost)));
+                }
                 cfg.team_preset = 1;
                 cs[0].host_set_config(cfg);
                 cs[1].update_player(1, None, true);
                 until(&mut cs, |peers| peers[..2].iter().all(|peer| {
                     let lobby = peer.lobby.as_ref().unwrap();
-                    lobby.config.team_preset == 1 && lobby.slots.iter().all(|s| s.ready)
+                    lobby.config.team_preset == 1 && if berth.is_some(){lobby.slots.iter().filter(|s|!s.spectator).all(|s|s.ready)}else{lobby.slots.iter().all(|s| s.ready)}
                 }));
                 cs[0].host_start_match();
                 until(&mut cs, |peers| peers[..2].iter().all(|peer| {
@@ -635,10 +651,10 @@ mod tests {
                 for (i, peer) in cs[..2].iter().enumerate() {
                     let init = peer.pending_match_start.as_ref().unwrap();
                     let board = decode_board_rle(init.board_side, &init.board_rle);
-                    assert_eq!(board.survey(), Some(crate::editor::delta::Survey::Archipelago));
+                    if frost {assert_eq!(board.survey(), Some(crate::editor::delta::Survey::Frost));}else{assert_eq!(board.survey(), Some(crate::editor::delta::Survey::Archipelago));}
                     assert_eq!(init.spawn_points.len(), 20);
                     let snap = peer.latest_snapshot.as_ref().unwrap();
-                    assert_eq!(snap.shut.len(), 179);
+                    if frost{assert_eq!(snap.shut.len(),150);}else{assert_eq!(snap.shut.len(), 179);}
                     assert_eq!(snap.guard_plan.is_some(), i == 0);
                     peer.send(&ClientPacket::Deploy {
                         match_id: init.match_id, seq: 1, point: i as u8, ready: true,
@@ -649,6 +665,29 @@ mod tests {
                 }));
                 assert_eq!(cs[0].latest_snapshot.as_ref().unwrap().guard_positions.len(), 10);
                 assert!(cs[1].latest_snapshot.as_ref().unwrap().guard_positions.is_empty());
+                if let Some(p)=berth{
+                    if frost{
+                        cs[0].send_input(NetInput{move_x:100,..Default::default()});
+                        until(&mut cs,|c|c[0].latest_snapshot.as_ref().unwrap().local_motion.ice[0]>25.);
+                        cs[0].send_input(NetInput::default());
+                        until(&mut cs,|c|c[0].latest_snapshot.as_ref().unwrap().local_motion.ice[0]<5.);
+                    }else{
+                        for c in &mut cs[..2]{c.send_input(NetInput{flags:INPUT_INTERACT,..Default::default()});}
+                        until(&mut cs,|c|c.iter().all(|peer|peer.latest_snapshot.as_ref().is_some_and(|s|s.boats.iter().any(|v|v.seats.contains(&Some(0)) && v.seats.contains(&Some(1))))));
+                        let mut driver=0;
+                        if p.x==82{
+                            driver=cs[0].latest_snapshot.as_ref().unwrap().boats.iter().find(|v|v.seats.contains(&Some(0))).unwrap().seats[0].unwrap() as usize;
+                            cs[driver].send_input(NetInput{move_x:100,..Default::default()});
+                        }
+                        until(&mut cs,|c|c.iter().all(|peer|peer.latest_snapshot.as_ref().unwrap().boats.iter().any(|v|v.seats.contains(&Some(0)) && v.speed>35.)));
+                        cs[1].leave_room();
+                        until(&mut cs,|c|c[2].latest_snapshot.as_ref().unwrap().boats.iter().all(|v|!v.seats.contains(&Some(1))));
+                        cs[1].join_as(code.clone(),"returning".into(),1,true);
+                        until(&mut cs,|c|c[1].pending_match_start.as_ref().is_some_and(|m|m.spectator)
+                            && c[1].latest_snapshot.as_ref().is_some_and(|s|s.boats.len()>=20 && s.boats.iter().all(|v|!v.seats.contains(&Some(1)))));
+                        println!("lan {lan} berth {p:?} driver {driver}, two riders + spectator, disconnect cleared, returned as spectator");
+                    }
+                }
                 tx.send(()).unwrap();
                 worker.join().unwrap();
                 continue;

@@ -61,14 +61,14 @@ pub(super) fn confirm_double(b: &Battle, p: Vec2) -> bool {
     false
 }
 fn sector_name(b: &Battle, tile: IVec2, lang: Language) -> &'static str {
-    if let Some(s @ crate::editor::delta::Survey::Archipelago) = b.board.survey() {
+    if let Some(s @ (crate::editor::delta::Survey::Archipelago|crate::editor::delta::Survey::Frost)) = b.board.survey() {
         let (i, (_, _, name)) = s
             .towns()
             .into_iter()
             .enumerate()
             .min_by_key(|(_, (x, y, _))| (tile - ivec2(*x, *y)).length_squared())
             .unwrap();
-        return lang.text(ISLAND_NAMES[i], name);
+        return lang.text(if s==crate::editor::delta::Survey::Frost{FROST_NAMES[i]}else{ISLAND_NAMES[i]}, name);
     }
     let side = b.board.side() as i32;
     let cx = side / 2;
@@ -193,7 +193,7 @@ pub(super) fn deploy(game: &Game, b: &Battle, p: Vec2, cache: &mut MinimapCache,
     }
     let (ready, total) = b.prep_ready_counts();
     let plan_guards = crate::editor::combat::guards::total(&round.posts);
-    let guards_n = if b.board.survey()==Some(crate::editor::delta::Survey::Archipelago) {crate::editor::delta::Survey::Archipelago.towns().len()}else if plan_guards > 0 {
+    let guards_n = if b.board.survey()!=Some(crate::editor::delta::Survey::Delta) {crate::editor::delta::Survey::Archipelago.towns().len()}else if plan_guards > 0 {
         plan_guards
     } else {
         crate::editor::combat::guards::total(&crate::profile::local())

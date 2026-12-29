@@ -94,7 +94,7 @@ impl Battle {
             );
             // Keep insertion squares free so a newly dropped item at a player's
             // feet cannot tie a pre-existing weapon during quick pickup.
-            floor.retain(|p| !self.spawn_points.contains(p));
+            floor.retain(|p| survey.art(p.x,p.y)==b'i' && !self.spawn_points.contains(p));
             let n = t + usize::from(r.next() % 3 != 0);
             for _ in 0..n {
                 let start = r.next() % floor.len();
@@ -244,7 +244,7 @@ fn open(board: &Board, p: Vec2, z: &Zone, dist: &[u16]) -> bool {
         && p.distance(z.target) <= z.next
         && p.min_element() > TILE
         && p.max_element() < board.size() - TILE
-        && !board.water(p)
+        && !board.ice(cell(p)) && !board.water(p)
         && !board.blocked(p, TILE)
         && dist[index(t)] != u16::MAX
         && !board.survey().unwrap().map()

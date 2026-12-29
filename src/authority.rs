@@ -295,6 +295,7 @@ impl Room {
             survival: self.config.survival,
             control_point: self.config.control_point,
             // In survival the alternate preset is Archipelago. Delta remains the default.
+            frost:self.config.is_survival() && self.custom_map.as_ref().is_some_and(CustomMap::is_frost),
             custom: if self.config.is_survival(){self.custom_map.as_ref().is_some_and(CustomMap::is_archipelago)}else{self.custom_map.is_some()},
             map_players: usize::from(self.config.map_players)
                 .max(players + self.bots.len()).clamp(4, MAX_SLOTS) as u8,
@@ -1243,6 +1244,9 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         .collect();
 
     WorldSnapshot {
+        boats:b.survival.iter().flat_map(|r|&r.boats)
+            .filter(|v|v.line.is_some() || human.spectator || !fog_of_war || v.seats.contains(&Some(ls as u8)) || visible_point(b,ls,v.pos()))
+            .map(|v|{let mut v=v.clone();for seat in &mut v.seats{if seat.is_some_and(|s|!fighters.iter().any(|f|f.slot==s)){*seat=None;}}v}).collect(),
         air: b.survival.as_ref().map(|r|r.air.clone()).unwrap_or_default(),
         match_id: rm.match_id,
         landed: b.drops.iter().filter_map(|d| {
@@ -1289,6 +1293,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         } else {
             let (vertical_speed, clear) = b.local_motion(ls).unwrap_or_default();
             crate::net::protocol::LocalMotion {
+                ice:b.ice_motion(ls),
                 vertical_speed,
                 last_clear: clear.to_array(),
                 switch_left: b.fighters[ls].as_ref().map_or(0., |f| f.switch_left()),
@@ -1495,10 +1500,10 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         continue;
                     }
                     let Some(pkt) = decode_packet::<ClientPacket>(&recv_buf[..len]) else {
-                        // v23..=v26 share the error envelope. Reject before decoding inventory.
+                        // v23..=v27 share the error envelope. Reject before decoding inventory.
                         if len >= 21 && recv_buf[..4] == crate::net::protocol::PROTOCOL_MAGIC.to_le_bytes()
-                            && matches!(u16::from_le_bytes([recv_buf[4],recv_buf[5]]),23|24|25|26)
-                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v27".into()))
+                            && matches!(u16::from_le_bytes([recv_buf[4],recv_buf[5]]),23|24|25|26|27)
+                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v28".into()))
                         {
                             reply[4..6].copy_from_slice(&recv_buf[4..6]);
                             let _ = socket.send_to(&reply, src);
@@ -1913,7 +1918,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 }
                                 let human_count = room.humans.iter().filter(|h| !h.spectator).count();
                                 let guards_present =
-                                    room.custom_map.as_ref().is_some_and(|m|m.is_archipelago()) || crate::editor::combat::guards::total(&room.package.p.guards) > 0;
+                                    room.custom_map.as_ref().is_some_and(|m|m.is_archipelago() || m.is_frost()) || crate::editor::combat::guards::total(&room.package.p.guards) > 0;
                                 let min_ok = if room.config.is_training() {
                                     human_count >= 1
                                 } else if room.config.is_survival() && guards_present {
@@ -2656,7 +2661,7 @@ fn air_loopback(rm: &mut RunningMatch, h: &HumanMember) {
         use crate::net::protocol::{WorldAssembly, world_datagrams};
         let frames = world_datagrams(&packet);
         println!(
-            "v27 snapshot {} bytes {} drops {} frames {} wire bytes",
+            "v28 snapshot {} bytes {} drops {} frames {} wire bytes",
             packet.len(),
             snap.drops.len(),
             frames.len(),

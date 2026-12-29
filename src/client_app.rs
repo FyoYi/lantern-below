@@ -1055,7 +1055,7 @@ pub async fn run_client() {
                         return_to_codex_from_training = false;
                         training_from_editor = false;
                         enter_playing(
-                            editor::combat::survival::solo_on(if menu_sys.islands {editor::ruins::Ruin::Archipelago}else{editor::ruins::Ruin::Delta}),
+                            editor::combat::survival::solo_on(if menu_sys.landscape==2 {editor::ruins::Ruin::Frost}else if menu_sys.landscape==1 {editor::ruins::Ruin::Archipelago}else{editor::ruins::Ruin::Delta}),
                             tuning,
                             targets,
                             &profiles,

@@ -1400,7 +1400,7 @@ impl GameAudio {
                 let surface=if board.water(e.pos){2}else if board.side()>=255 && board.in_bounds(t) {match board.material(t.x,t.y){
                     b'='|b'i'|b'A'|b'B'|b'b'|b'c'|b'd'|b'l'=>3,
                     // Keep stone/cobble on hard boots; route snow (S/P) & sand (s) to soft terrain steps.
-                    b'r'|b'p'|b'o'|b'k'=>1,
+                    b'I'|b'r'|b'p'|b'o'|b'k'=>1,
                     _=>0,
                 }} else {0};
                 let index=&mut self.step_index[e.source.unwrap_or(0).min(31)][surface];

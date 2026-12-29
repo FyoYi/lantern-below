@@ -9,7 +9,7 @@ fn rgb(c: u32) -> Color {
 pub fn swatch(board: &Board, x: i32, y: i32) -> Color {
     rgb(match board.material(x, y) {
         b'D' => 0x112e4a,
-        b'S' => 0xc3d9dd,
+        b'I'=>0x64b1cd, b'a'=>0x988368, b'S' => 0xc3d9dd,
         b'P' => 0x8ea5ac,
         b'W' => 0x146388,
         b'~' => 0x75d5ce,
@@ -61,6 +61,23 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
                 r(rand(20), rand(30), rand(8) + 4., 1., 0x225274);
             }
         }
+        b'I' => {
+            let field=(p.x as f32*0.33+p.y as f32*0.18).sin();
+            r(0.,0.,32.,32.,if field>0.54{0x70b5ca}else if field< -0.45{0x77bbcf}else{0x74b7cb});
+            for d in [IVec2::X,-IVec2::X,IVec2::Y,-IVec2::Y]{
+                if board.ice(p+d){continue}
+                for k in 0..8{let i=k as f32*4.;let h=rand(6)+2.;
+                    for (j,c) in [(h+3.,0x558eaa),(h+1.,0x97d5e2),(h,0xe4f3f4)]{
+                        if d.x==0{r(i,if d.y<0{0.}else{32.-j},4.,j,c)}else{r(if d.x<0{0.}else{32.-j},i,j,4.,c)}
+                    }
+                }
+            }
+            for _ in 0..4 {let u=rand(18);let v=rand(29);r(u,v,rand(9)+4.,1.,0x98d3df);r(u+4.,v+1.,6.,1.,0x66a9c0);}
+            if (p.x*7+p.y*11).rem_euclid(23)==0{
+                for i in 0..8{let x=i as f32*4.;let y=[22.,20.,18.,15.,16.,13.,10.,8.][i];r(x,y,4.,2.,0x498da8);r(x,y-1.,4.,1.,0xd2f5fa);}
+            }
+        }
+        b'a' => {r(0.,0.,32.,32.,0x98785a);for i in 0..4{r(0.,i as f32*8.,32.,1.,0x554637);}}
         b'S' | b'P' => {
             let path = a == b'P';
             r(0., 0., 32., 32., if path { 0x8da2ae } else { 0xb7cfd5 });
@@ -76,7 +93,7 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
                     return false;
                 }
                 let m = board.material(nx, ny);
-                if !matches!(m, b'g' | b'u' | b'm' | b's' | b'r' | b'p') {
+                if board.survey()==Some(Survey::Frost) || !matches!(m, b'g' | b'u' | b'm' | b's' | b'r' | b'p') {
                     return false;
                 }
                 // Obstacles seated on snow terrain never trigger a green grass skirt.
@@ -273,7 +290,17 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
             {
                 let (u, v) = (p.x - x, p.y - y);
                 let theme = index % 5;
-                if theme == 3 && board.survey()==Some(Survey::Delta) {
+                if board.survey()==Some(Survey::Frost) && index%3==1 {
+                    r(0.,0.,32.,32.,0x434e5a);
+                    r(1.,1.,30.,30.,0x667684);
+                    for k in [3.,27.]{for j in [3.,27.]{r(k,j,2.,2.,0x344052);}}
+                    if v==1 || v==h-2{for k in [0.,8.,16.,24.]{r(k,12.,4.,7.,0xf2b344);}}
+                }else if board.survey()==Some(Survey::Archipelago) && index%3!=0 {
+                    for j in [0.,8.,16.,24.]{
+                        r(0.,j,32.,7.,0x92714e);r(0.,j,32.,1.,0xb89b6a);r(2.,j+2.,2.,2.,0x483c37);
+                    }
+                    if u==1 || u==w-2 {r(6.,0.,6.,32.,0x315555);r(7.,0.,1.,32.,0x70b8ac);}
+                }else if theme == 3 && board.survey()==Some(Survey::Delta) {
                     for i in [0., 16.] {
                         for j in [0., 16.] {
                             r(i, j, 16., 16., 0x505d59);
@@ -316,7 +343,7 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
         }
         _ => {
             let sand = matches!(a, b's' | b'r' | b'p');
-            let in_snow = board.survey()==Some(Survey::Delta)
+            let in_snow = board.survey()==Some(Survey::Frost) || board.survey()==Some(Survey::Delta)
                 && matches!(a, b't' | b'l' | b'o' | b'k' | b'#')
                 && (p.y < 74
                     || [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -598,7 +625,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
             let at = |dx, dy| board.material(p.x + dx, p.y + dy);
             let [n, e, s, w] = [(0, -1), (1, 0), (0, 1), (-1, 0)]
                 .map(|(a, b)| matches!(at(a, b), b'H' | b'J' | b'G' | b'd'));
-            let roof = if at(0, 0) == b'H' { 0x476173 } else { 0x984737 };
+            let roof = if board.survey()==Some(Survey::Frost){0xb6d5e1}else if board.survey()==Some(Survey::Archipelago){0x337b81}else if at(0, 0) == b'H' { 0x476173 } else { 0x984737 };
             let south = at(0, -1) == b'i';
             let west = at(1, 0) == b'i';
             let face = if south { 0xb7774b } else { 0x8c6145 };
@@ -618,7 +645,7 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
                 r(u, top, 2., h, 0x302e38);
                 r(u + 2., top, 1., h, 0xb7835c);
             }
-            if !n && board.survey()==Some(Survey::Delta) && p.y < 74 {
+            if !n && board.snow(p) {
                 r(0., top - 2., 32., 7., 0x849eae);
                 r(0., top - 3., 32., 5., 0xe0eae3);
                 for x in [4., 13., 25.] {
@@ -672,6 +699,24 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
             }
         }
         b'l' if board.survey().is_some() && (p.x+3*p.y).rem_euclid(5)==0 => dressing::field_crate(p),
+        b'k' if board.survey()==Some(Survey::Frost) && p==ivec2(144,41)=>{
+            // Aurora station's survey mast has a solid stone equipment base.
+            r(1.,6.,30.,26.,0x263748);r(3.,8.,26.,18.,0xa93f32);r(3.,7.,26.,4.,0xf9f5e3);
+            for i in 0..4{r(6.+i as f32*5.,14.,3.,8.,0x532f31);}
+            for i in 0..6{
+                let h=8.-i as f32*10.;let w=10.-i as f32;
+                r(14.-w,h-10.,3.,11.,0x3a4659);r(14.+w,h-10.,3.,11.,0x3a4659);
+                r(14.-w,h-9.,w*2.+3.,2.,if i%2==0{0xe25930}else{0xf8f3d6});
+                draw_line(x+15.-w,y+h,x+15.+w,y+h-9.,2.,rgb(0x687888));
+            }
+            r(14.,-70.,3.,18.,0x293441);r(12.,-72.,7.,6.,0xff5d32);r(15.,-65.,24.,8.,0xd6502e);r(23.,-65.,5.,8.,0xffedc2);
+        }
+        b'o'|b'k' if board.survey()==Some(Survey::Frost)=>{
+            let high=board.material(p.x,p.y)==b'k';let y=if high{-5.}else{6.};
+            r(1.,y+6.,30.,25.-y,0x334960);r(3.,y+3.,26.,20.-y,0x65859b);
+            r(6.,y,20.,8.,0xf2fafa);r(2.,y+4.,28.,6.,0xd2e7ef);
+            r(7.,y+10.,5.,6.,0xb1d7e4);r(22.,y+9.,4.,10.,0x93b8cb);
+        }
         b'o' if board.survey().is_some() && (p.x+7*p.y).rem_euclid(4)==0 => {
             // Broken courses retain the same low stone collision footprint.
             for (u,v,w) in [(0.,18.,16.),(16.,18.,16.),(1.,8.,10.),(11.,8.,20.),(4.,0.,14.)] {
