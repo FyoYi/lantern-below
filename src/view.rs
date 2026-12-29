@@ -917,6 +917,9 @@ pub fn draw_world(
     if active {
         people.push(player.pos);
     }
+    if active_fog.is_none() && let Some(b) = &game.battle {
+        air::cargo_layer(b, visible, true);
+    }
     actors.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, actor) in actors {
         match actor {
@@ -1093,6 +1096,9 @@ pub fn draw_world(
 
     if let Some(fog) = active_fog {
         fog_renderer.draw(fog);
+        if let Some(b) = &game.battle {
+            air::cargo_layer(b, visible, true);
+        }
         let observer_pos = if active {
             draw_player(game, hero, weapons, ring_color, true);
             Some(player.pos)
@@ -1182,7 +1188,9 @@ pub fn draw_world(
         valley::canopy(t, &people);
     }
     draw_smoke_clouds(game, active_grenades, vision_mask, game.time);
-    if let Some(b)=&game.battle { air::world(b); }
+    if let Some(b) = &game.battle {
+        air::cargo_layer(b, visible, false);
+    }
 
     if game.can_use_target_console() {
         pickup_hint(TARGET_CONSOLE_POS - Vec2::Y * 33.0);
@@ -1197,7 +1205,13 @@ pub fn draw_world(
                 Language::English => format!("{inv_key} LOOT"),
                 Language::SimplifiedChinese => format!("{inv_key} 搜刮"),
             };
-            let hint = if b.nearby_airdrop(player.pos){language.text("F / TAB  AIRDROP","F / TAB 搜刮空投")}else{hint_owned.as_str()};
+            let air_hint = b.nearby_airdrop(player.pos);
+            let pos = if air_hint { pos - Vec2::Y * 8. } else { pos };
+            let hint = if air_hint {
+                language.text("F / TAB  AIRDROP", "F / TAB 搜刮空投")
+            } else {
+                hint_owned.as_str()
+            };
             let w = width(hint, 0.68);
             let pill = Rect::new((pos.x - w * 0.5 - 4.).round(), (pos.y - 29.).round(), (w + 8.).round(), 11.);
             draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 188));
