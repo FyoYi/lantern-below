@@ -1238,6 +1238,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         .collect();
 
     WorldSnapshot {
+        air: b.survival.as_ref().map(|r|r.air.clone()).unwrap_or_default(),
         match_id: rm.match_id,
         landed: b.drops.iter().filter_map(|d| {
             let (owner, dir, height) = d.landing?;
@@ -1489,12 +1490,12 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         continue;
                     }
                     let Some(pkt) = decode_packet::<ClientPacket>(&recv_buf[..len]) else {
-                        // v23 shares the error envelope. Reject before decoding inventory.
+                        // v23 and v24 share the error envelope. Reject before decoding inventory.
                         if len >= 21 && recv_buf[..4] == crate::net::protocol::PROTOCOL_MAGIC.to_le_bytes()
-                            && recv_buf[4..6] == 23u16.to_le_bytes()
-                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v24".into()))
+                            && matches!(u16::from_le_bytes([recv_buf[4],recv_buf[5]]),23|24)
+                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v25".into()))
                         {
-                            reply[4..6].copy_from_slice(&23u16.to_le_bytes());
+                            reply[4..6].copy_from_slice(&recv_buf[4..6]);
                             let _ = socket.send_to(&reply, src);
                         }
                         continue;
@@ -2635,6 +2636,91 @@ fn valley_private_warning_and_furniture_snapshot() {
     assert!(s.damaged_tiles.iter().any(|d|d.x==30 && d.y==51 && d.hp==0));
     assert!(!build_snapshot_for_human(true,true,&rm,&h).guard_positions.is_empty());
     assert!(rm.battle.guard_warnings(1).is_empty());
+    air_loopback(&mut rm,&h);
+}
+
+#[cfg(test)]
+fn air_loopback(rm: &mut RunningMatch, h: &HumanMember) {
+    use crate::editor::combat::survival::DESCENT;
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    let snapshot = |rm: &RunningMatch| {
+        let snap = build_snapshot_for_human(false, true, rm, h);
+        let packet = encode_packet(&ServerPacket::Snapshot(snap.clone())).unwrap();
+        use crate::net::protocol::{WorldAssembly, world_datagrams};
+        let frames = world_datagrams(&packet);
+        println!(
+            "v25 snapshot {} bytes {} drops {} frames {} wire bytes",
+            packet.len(),
+            snap.drops.len(),
+            frames.len(),
+            frames.iter().map(Vec::len).sum::<usize>()
+        );
+        let mut assembly = WorldAssembly::default();
+        let mut buf = [0; 1200];
+        let mut complete = None;
+        for frame in frames {
+            assert!(frame.len() <= buf.len());
+            socket
+                .send_to(&frame, socket.local_addr().unwrap())
+                .unwrap();
+            let n = socket.recv(&mut buf).unwrap();
+            complete = assembly.receive(&buf[..n]);
+        }
+        let Some(ServerPacket::Snapshot(decoded)) = decode_packet(&complete.unwrap()) else {
+            panic!()
+        };
+        assert_eq!(decoded.air, snap.air);
+        assert_eq!(decoded.time, snap.time);
+        assert_eq!(
+            bincode::serialize(&decoded.drops).unwrap(),
+            bincode::serialize(&snap.drops).unwrap()
+        );
+        decoded
+    };
+    rm.battle.step_airspace();
+    let first = snapshot(rm);
+    assert!(first.air.flight.is_some() && first.air.crates.is_empty());
+    for _ in 0..230 {
+        rm.battle.time += 0.1;
+        rm.battle.step_airspace();
+        if !rm.battle.survival.as_ref().unwrap().air.crates.is_empty() {
+            break;
+        }
+    }
+    let airborne = snapshot(rm).air.crates[0].clone();
+    let p = Vec2::from(airborne.point);
+    rm.battle.fighters[0].as_mut().unwrap().pos = p;
+    assert!(airborne.height(rm.battle.time) > 0.9 && !rm.battle.nearby_airdrop(p));
+    assert!(
+        !rm.battle
+            .drops
+            .iter()
+            .any(|d| d.death == Some(airborne.key))
+    );
+    rm.battle.time = airborne.released + DESCENT + 0.01;
+    rm.battle.step_airspace();
+    let landed = snapshot(rm);
+    assert!(landed.air.crates[0].smoke(landed.time) > 0.);
+    let ids: Vec<_> = landed
+        .drops
+        .iter()
+        .filter(|d| d.cache == Some(airborne.key))
+        .map(|d| d.id)
+        .collect();
+    assert_eq!(ids.len(), 6);
+    for (i, id) in ids.into_iter().enumerate() {
+        assert!(rm.battle.take_ground_drop(id).is_some());
+        assert!(rm.battle.take_ground_drop(id).is_none());
+        rm.battle.step_airspace();
+        assert_eq!(rm.battle.nearby_airdrop(p), i < 5);
+    }
+    rm.battle.time += 1.1;
+    let empty = snapshot(rm);
+    assert_eq!(empty.air.crates[0].smoke(empty.time), 0.);
+    assert!(empty.air.crates[0].emptied.is_some());
 }
 
 #[test]

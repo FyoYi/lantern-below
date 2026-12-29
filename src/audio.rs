@@ -36,6 +36,10 @@ impl SoundBank {
 }
 
 pub struct GameAudio {
+    engine:Sound,
+    impact:Sound,
+    last_engine:f32,
+    last_air_time:f32,
     step_index:[[usize;4];32],
     foley_seed:u32,
     spatial: Vec<Sound>,
@@ -184,6 +188,8 @@ impl GameAudio {
             }
         }
         Self {
+            engine:load(&air_wav(false)).await,impact:load(&air_wav(true)).await,
+            last_engine:-1.,last_air_time:-1.,
             step_index:[[0;4];32],
             foley_seed:0x1381bc43,
             spatial,
@@ -1536,5 +1542,50 @@ fn valley_audio_baseline(){
             mix.extend([0.;8820]);
         }
         std::fs::write(format!("{dir}/before.wav"),encode_mono_wav(&mix)).unwrap();
+    }
+}
+
+fn air_wav(impact: bool) -> Vec<u8> {
+    let samples: Vec<_> = (0..22050)
+        .map(|i| {
+            let t = i as f32 / 44100.;
+            let a = std::f32::consts::TAU * t;
+            if impact {
+                ((a * (94. - 75. * t)).sin() * 0.74 + (a * 153.).sin() * 0.21) * (-13. * t).exp()
+            } else {
+                let pulse = 0.64 + 0.26 * (a * 18.).sin();
+                let env = (t * 7.).min(1.).min((0.5 - t) * 7.);
+                env * pulse
+                    * ((a * 56.).sin() * 0.52 + (a * 112.).sin() * 0.26 + (a * 173.).sin() * 0.18)
+            }
+        })
+        .collect();
+    encode_mono_wav(&samples)
+}
+impl GameAudio {
+    pub fn air(&mut self, game: &crate::game::Game) {
+        let Some(b) = &game.battle else { return };
+        let Some(r) = &b.survival else { return };
+        let p = game.camera_subject();
+        let gain = self.effective_gain();
+        if b.time < self.last_air_time {
+            self.last_engine = -1.;
+            self.last_air_time = -1.;
+        }
+        if let Some(f) = &r.air.flight
+            && b.time - f.start < crate::editor::combat::survival::TRANSIT
+            && b.time - self.last_engine >= 0.25
+        {
+            self.last_engine = b.time;
+            let d = p.distance(f.position(b.time)) / 610.;
+            emit(&self.engine, gain * (0.035 + 0.8 / (1. + d * d)));
+        }
+        for c in &r.air.crates {
+            let at = c.released + crate::editor::combat::survival::DESCENT;
+            if c.landed && self.last_air_time < at && b.time - at < 0.5 {
+                emit(&self.impact, gain * atten(c.point.into(), p, 650.));
+            }
+        }
+        self.last_air_time = b.time;
     }
 }

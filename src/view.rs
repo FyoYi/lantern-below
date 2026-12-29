@@ -825,7 +825,7 @@ pub fn draw_world(
             }
             let mut shown = std::collections::HashSet::new();
             for dr in &b.drops {
-                if dr.death.is_some_and(|key| !shown.insert(key)) { continue; }
+                if dr.death.is_some_and(|key| key.0==u64::MAX || !shown.insert(key)) { continue; }
                 if visible.contains(dr.pos)
                     && vision_mask.is_none_or(|v| v.is_world_visible(dr.pos))
                 {
@@ -1182,6 +1182,7 @@ pub fn draw_world(
         valley::canopy(t, &people);
     }
     draw_smoke_clouds(game, active_grenades, vision_mask, game.time);
+    if let Some(b)=&game.battle { air::world(b); }
 
     if game.can_use_target_console() {
         pickup_hint(TARGET_CONSOLE_POS - Vec2::Y * 33.0);
@@ -1196,7 +1197,7 @@ pub fn draw_world(
                 Language::English => format!("{inv_key} LOOT"),
                 Language::SimplifiedChinese => format!("{inv_key} 搜刮"),
             };
-            let hint = hint_owned.as_str();
+            let hint = if b.nearby_airdrop(player.pos){language.text("F / TAB  AIRDROP","F / TAB 搜刮空投")}else{hint_owned.as_str()};
             let w = width(hint, 0.68);
             let pill = Rect::new((pos.x - w * 0.5 - 4.).round(), (pos.y - 29.).round(), (w + 8.).round(), 11.);
             draw_rectangle(pill.x, pill.y, pill.w, pill.h, color_u8!(13, 17, 23, 188));
@@ -2196,6 +2197,7 @@ pub fn draw_ui(
     }
     if !paused && !matches!(game.phase, Phase::Won | Phase::Lost) && !show_map && !bag_open {
         if let Some(b) = &game.battle {
+            air::notice(b,language);
             atlas::marks(b, Vec2::ZERO, 0., Some(world_view));
             if let Some(t) = b.interact_door(game.player.pos) {
                 let dtxt = format!(
@@ -4602,6 +4604,7 @@ fn draw_tactical_map_layer(
         atlas::marks(b, origin, extent, None);
     }
     survival::circles(b, Some((origin, extent)));
+    air::map(b,origin,extent,large_icons);
     let human = setup.human();
     let observer = if ignore_fog {
         None
@@ -5735,6 +5738,7 @@ fn result_team_row_rect(vis_idx: usize) -> Rect {
     Rect::new(26., 65. + vis_idx as f32 * 18.5, 200., 17.0)
 }
 
+mod air;
 pub mod survival;
 const RESPAWN_CONFIRM_BTN: Rect = Rect::new(150.0, 218.0, 180.0, 24.0);
 const DEPLOY_CONFIRM_BTN: Rect = Rect::new(14.0, 232.0, 236.0, 24.0);

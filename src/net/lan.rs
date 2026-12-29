@@ -706,7 +706,7 @@ mod browser {
                 med.to_item()
             );
             println!(
-                "v24 death cache item {id}, duplicate sends, owner inventories {got:?}, spectator marker only, all lists cleared"
+                "v25 death cache item {id}, duplicate sends, owner inventories {got:?}, spectator marker only, all lists cleared"
             );
             for c in cs.iter_mut().rev() {
                 c.leave_room();

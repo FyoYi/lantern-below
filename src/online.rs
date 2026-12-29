@@ -587,6 +587,7 @@ impl OnlineMatchState {
                 .collect();
             b.prep_timer = snap.prep_timer;
             if let Some(round) = &mut b.survival {
+                round.air = snap.air.clone();
                 round.online_alive = Some(snap.alive_count);
                 round.warnings.clone_from(&snap.warnings);
                 round.guard_positions.clone_from(&snap.guard_positions);
@@ -3450,12 +3451,15 @@ impl OnlineController {
                 reloading: lf.flags & F_RELOADING != 0,
             }))
         };
+        audio.air(&ms.game);
         ms.inventory.online = true;
         ms.inventory.actions.configure(settings.action_queue);
         if !is_alive || ms.pause_open || match_ended {
             ms.inventory.close(&mut ms.game);
         } else if settings.keybinds.is_pressed(BindAction::Inventory)
             || default_alias(settings, BindAction::Inventory, KeyCode::Tab, KeyCode::I)
+            || (!ms.inventory.open && settings.keybinds.is_pressed(BindAction::Interact)
+                && ms.game.battle.as_ref().is_some_and(|b|b.nearby_airdrop(ms.game.player.pos)))
         {
             ms.inventory.toggle(&mut ms.game);
         }

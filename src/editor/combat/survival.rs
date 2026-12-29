@@ -44,6 +44,11 @@ impl Roll {
     }
 }
 
+fn reachable(p:IVec2)->bool{
+    static DIST:std::sync::OnceLock<Vec<u16>>=std::sync::OnceLock::new();
+    DIST.get_or_init(||delta::with_open_doors(delta::map().board).distances(ivec2(192,192)))[crate::editor::board::index(p)]!=u16::MAX
+}
+
 fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>) {
     let mut points = Vec::new();
     // Sample each of twenty strata before drawing additional sites.
@@ -69,7 +74,7 @@ fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>)
         } else {
             r.pick(&sites)
         };
-        while board.blocked(center(p), RADIUS)
+        while !reachable(p) || board.blocked(center(p), RADIUS)
             || delta::art(p.x, p.y) == b'W'
             || points.iter().any(|q| (p - *q).length_squared() < 100)
         {
@@ -98,7 +103,12 @@ fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>)
     }
     (rich, points)
 }
+mod supply;
+pub use supply::*;
 pub struct Round {
+    pub air: Airspace,
+    pending: Vec<(f32,Vec2)>,
+    launched: usize,
     pub posts:Vec<guards::Post>,
     pub revision:u32,
     pub editable:bool,
@@ -200,7 +210,7 @@ impl Battle {
                 break;
             }
         }
-        self.survival = Some(Round {
+        self.survival = Some(Round { air:Default::default(),pending:vec![],launched:0,
             posts:crate::profile::current(|p|p.guards.clone()).unwrap_or_else(crate::profile::local), revision:0,editable:true,debug_routes:false,warnings:vec![],guard_positions:vec![],seed,
             online_alive: None,
             rich,
@@ -208,75 +218,7 @@ impl Battle {
             focus,
             pulse: 0.,
         });
-        let mut bonus = Vec::new();
-        for &(x, y, w, h) in &delta::map().homes {
-            let mut floor = (x + 1..x + w - 1)
-                .flat_map(|u| (y + 1..y + h - 1).map(move |v| ivec2(u, v)))
-                .filter(|&p| !self.board.blocked(center(p), RADIUS))
-                .collect::<Vec<_>>();
-            let gun = r.pick(&[
-                WeaponKind::Carbine,
-                WeaponKind::Pistol,
-                WeaponKind::Shotgun,
-                WeaponKind::Rifle,
-                WeaponKind::Crossbow,
-                WeaponKind::Catalog2,
-            ]);
-            let caliber = AmmoCaliber::for_weapon(gun).unwrap();
-            let pool = [
-                DropItem::Backpack(r.pick(&[
-                    BackpackKind::Lv1,
-                    BackpackKind::Lv2,
-                    BackpackKind::Lv3,
-                ])),
-                DropItem::Armor(ArmorState::from_level(r.pick(&[
-                    ArmorLevel::Lv1,
-                    ArmorLevel::Lv2,
-                    ArmorLevel::Lv3,
-                ]))),
-            ];
-            let extra = r.pick(&pool);
-            let mut empty = SlotEntry::weapon(gun);
-            empty.ammo = Some(0);
-            let items = [
-                DropItem::Slot(empty),
-                DropItem::Ammo {
-                    caliber,
-                    count: 31 + (r.next() % 30) as u16,
-                },
-                extra,
-                DropItem::Attachment(r.pick(&AttachmentKind::ALL)),
-                DropItem::Slot(SlotEntry::throwable(
-                    r.pick(&[GrenadeKind::Frag, GrenadeKind::Smoke, GrenadeKind::Incendiary]),
-                    1,
-                )),
-            ];
-            let a = floor.swap_remove(r.next() % floor.len());
-            let j = floor
-                .iter()
-                .position(|&p| (p - a).length_squared() == 1)
-                .unwrap();
-            let c = floor.swap_remove(j);
-            if rich.contains(&center(ivec2(x + w / 2, y + h / 2))) {
-                for item in pool {
-                    bonus.push((center(floor.swap_remove(r.next() % floor.len())), item));
-                }
-            }
-            let med=crate::inventory::Medicine::ALL[((seed as usize).wrapping_add(x as usize*7+y as usize))%3];
-
-            for (n, item) in items.into_iter().enumerate() {
-                let p = match n {
-                    0 => a,
-                    1 => c,
-                    _ => floor.swap_remove(r.next() % floor.len()),
-                };
-                self.push_ground_drop(center(p), item);
-            }
-            bonus.push((center(*floor.last().unwrap()),DropItem::Med(med,if med==crate::inventory::Medicine::Bandage {3}else{1})));
-        }
-        for (p, d) in bonus {
-            self.push_ground_drop(p, d);
-        }
+        self.stock_homes(&mut r,rich);
     }
     pub(super) fn deploy_survival(&mut self, dt: f32) {
         self.prep_timer = (self.prep_timer - dt).max(0.);
@@ -461,7 +403,9 @@ mod tests {
             let mut g=game(137,online);
             let b=g.battle.as_mut().unwrap();
             b.survival.as_mut().unwrap().posts.clear();
-            assert_eq!(b.drops.iter().filter(|d|matches!(d.item,DropItem::Med(..))).count(),56);
+            let meds=b.drops.iter().filter(|d|matches!(d.item,DropItem::Med(..))).count();
+            assert!(meds>56);
+            for m in [Bandage,Kit,Drink]{assert!(b.drops.iter().any(|d|matches!(d.item,DropItem::Med(k,_) if k==m)));}
             for i in 0..=usize::from(online) {
                 b.set_slot_spawn_choice(i,SpawnChoice::Point(i));
                 b.request_slot_respawn(i);
@@ -1209,6 +1153,159 @@ mod tests {
         }
     }
     #[test]
+    fn supply_two_seats_compete() {
+        use crate::{
+            game::VicinityRef,
+            inventory_action::{InventoryAction, PendingOrigin},
+        };
+        let mut g = game(137, true);
+        let b = g.battle.as_mut().unwrap();
+        b.survival.as_mut().unwrap().posts.clear();
+        b.prep_timer = SIM_STEP;
+        step(&mut g, Default::default());
+        let b = g.battle.as_mut().unwrap();
+        b.step_airspace();
+        b.time += 31.;
+        b.step_airspace();
+        let c = b.survival.as_ref().unwrap().air.crates[0].clone();
+        for seat in 0..2 {
+            b.fighters[seat].as_mut().unwrap().pos = c.point.into();
+        }
+        let d = b
+            .drops
+            .iter()
+            .find(|d| d.death == Some(c.key) && matches!(d.item, DropItem::Armor(_)))
+            .unwrap();
+        let action = InventoryAction::Quick(PendingOrigin::Vicinity(VicinityRef::SkirmishDrop(d.id)));
+        for seat in [1, 0, 1] {
+            g.slot_inventory(seat, Some(action));
+        }
+        let b = g.battle.as_ref().unwrap();
+        assert_eq!(
+            b.fighters[1].as_ref().unwrap().armor,
+            ArmorState::from_level(ArmorLevel::Lv3)
+        );
+        assert_eq!(b.fighters[0].as_ref().unwrap().armor, ArmorState::NONE);
+        assert_eq!(b.drops.iter().filter(|d| d.death == Some(c.key)).count(), 5);
+    }
+    #[test]
+    fn supply_stages_and_contents() {
+        use crate::inventory::Medicine;
+        let mut double = false;
+        for seed in 0..16 {
+            let mut g = game(seed, false);
+            let b = g.battle.as_mut().unwrap();
+            let dist = b.board.distances(ivec2(192, 192));
+            let mut t = 0.;
+            for (i, (wait, moving, _, _)) in STAGES.into_iter().enumerate() {
+                b.time = t;
+                b.step_airspace();
+                let r = b.survival.as_ref().unwrap();
+                assert_eq!(r.launched, (i + 1).min(4));
+                let z = r.zone(t);
+                if i < 4 {
+                    let f = r.air.flight.as_ref().unwrap();
+                    assert_eq!(f.start, t);
+                    assert!(r.pending.len() == 1 || i == 2 && r.pending.len() == 2);
+                    double |= r.pending.len() == 2;
+                    for &(when, p) in &r.pending {
+                        assert!(f.position(when).distance(p) < 0.1);
+                        assert!(p.distance(z.target) <= z.next && p.distance(z.center) <= z.radius);
+                        assert!(
+                            !b.board.deep(p)
+                                && !b.board.blocked(p, RADIUS)
+                                && dist[index(cell(p))] < u16::MAX
+                        );
+                        assert!(
+                            !delta::map()
+                                .homes
+                                .iter()
+                                .any(|&(x, y, w, h)| (x..x + w).contains(&cell(p).x)
+                                    && (y..y + h).contains(&cell(p).y))
+                        );
+                    }
+                } else {
+                    assert!(r.pending.is_empty() && r.air.flight.is_none())
+                }
+                b.time = t + 31.;
+                b.step_airspace();
+                t += wait + moving;
+            }
+            for c in &b.survival.as_ref().unwrap().air.crates {
+                let items: Vec<_> = b
+                    .drops
+                    .iter()
+                    .filter(|d| d.death == Some(c.key))
+                    .map(|d| d.item)
+                    .collect();
+                assert_eq!(items.len(), 6);
+                let DropItem::Slot(e) = items[0] else {
+                    panic!()
+                };
+                let SlotItem::Weapon(w) = e.item else {
+                    panic!()
+                };
+                assert!(AIRDROP_WEAPONS.contains(&w) && e.ammo == Some(0));
+                let caliber = AmmoCaliber::for_weapon(w).unwrap();
+                let count = if caliber == AmmoCaliber::Magnum {
+                    20
+                } else {
+                    supply::paired(w, true)
+                };
+                assert_eq!(items[1], DropItem::Ammo { caliber, count });
+                assert_eq!(
+                    items[2],
+                    DropItem::Armor(ArmorState::from_level(ArmorLevel::Lv3))
+                );
+                assert_eq!(items[3], DropItem::Backpack(BackpackKind::Lv3));
+                assert_eq!(items[4], DropItem::Med(Medicine::Kit, 2));
+                assert!(matches!(items[5],DropItem::Attachment(a) if b.profiles.allows(w,a)));
+            }
+            use WeaponKind::*;
+            for (w, count) in [
+                (Carbine, 60),
+                (Catalog2, 60),
+                (Rifle, 20),
+                (Shotgun, 16),
+                (Pistol, 30),
+                (Crossbow, 10),
+            ] {
+                let v = b.airdrop_items(&[w]);
+                assert_eq!(
+                    v[1],
+                    DropItem::Ammo {
+                        caliber: AmmoCaliber::for_weapon(w).unwrap(),
+                        count
+                    }
+                );
+            }
+        }
+        assert!(double);
+        let mut g = game(3, false);
+        let b = g.battle.as_mut().unwrap();
+        let mut pool = AIRDROP_WEAPONS.to_vec();
+        pool.push(WeaponKind::Carbine);
+        let mut seen = Vec::new();
+        for _ in 0..128 {
+            let items = b.airdrop_items(&pool);
+            let DropItem::Slot(e) = items[0] else {
+                panic!()
+            };
+            let SlotItem::Weapon(w) = e.item else {
+                panic!()
+            };
+            seen.push(w);
+            assert_eq!(
+                items[1],
+                DropItem::Ammo {
+                    caliber: AmmoCaliber::for_weapon(w).unwrap(),
+                    count: supply::paired(w, true)
+                }
+            );
+        }
+        assert!(pool.iter().all(|w| seen.contains(w)));
+    }
+    #[test]
     fn survival_geometry() {
         let board = Ruin::Delta.board();
         let dist = delta::with_open_doors(board).distances(ivec2(192, 192));
@@ -1230,31 +1327,83 @@ mod tests {
                     >= 10
             );
         }
+        let mut sums = [0; 3];
+        let mut homes = [0; 3];
         for seed in 0..128 {
             let g = game(seed, false);
             let b = g.battle.as_ref().unwrap();
-            assert_eq!(b.drops.len(), 56 * 6 + 4);
-            for (&(x, y, w, h), group) in delta::map().homes.iter().zip(b.drops.chunks_exact(5)) {
-                for d in group {
+            let mut counted = 0;
+            let mut loose = 0;
+            for &(x, y, w, h) in &delta::map().homes {
+                let inside =
+                    |p: IVec2| (x + 1..x + w - 1).contains(&p.x) && (y + 1..y + h - 1).contains(&p.y);
+                let group: Vec<_> = b.drops.iter().filter(|d| inside(cell(d.pos))).collect();
+                counted += group.len();
+                let area = (x + 1..x + w - 1)
+                    .flat_map(|u| (y + 1..y + h - 1).map(move |v| ivec2(u, v)))
+                    .filter(|&p| reachable(p) && !board.blocked(center(p), RADIUS))
+                    .count();
+                let rich = b
+                    .survival
+                    .as_ref()
+                    .unwrap()
+                    .rich
+                    .contains(&center(ivec2(x + w / 2, y + h / 2)));
+                let tier = supply::tier(area, rich);
+                homes[tier] += 1;
+                sums[tier] += group.len();
+                assert!([2..=4, 6..=13, 13..=19][tier].contains(&group.len()));
+                let mut cells = std::collections::HashSet::new();
+                let mut paired = false;
+                for (i, d) in group.iter().enumerate() {
                     let p = cell(d.pos);
                     assert!(
-                        (x + 1..x + w - 1).contains(&p.x)
-                            && (y + 1..y + h - 1).contains(&p.y)
-                            && dist[index(p)] < u16::MAX
+                        dist[index(p)] < u16::MAX && !board.blocked(d.pos, RADIUS) && cells.insert(p)
                     );
+                    match d.item {
+                        DropItem::Armor(a) => {
+                            assert!(matches!(a.level, ArmorLevel::Lv1 | ArmorLevel::Lv2))
+                        }
+                        DropItem::Backpack(BackpackKind::Lv3) => assert_eq!(tier, 2),
+                        DropItem::Slot(e)
+                            if let SlotItem::Weapon(w) = e.item
+                                && let Some(cal) = AmmoCaliber::for_weapon(w) =>
+                        {
+                            assert_eq!(e.ammo, Some(0));
+                            let next = group[i + 1];
+                            assert_eq!(d.pos.distance(next.pos), TILE);
+                            let expected = match w {
+                                WeaponKind::Carbine | WeaponKind::Catalog2 => 60,
+                                WeaponKind::Shotgun => 16,
+                                WeaponKind::Crossbow => 10,
+                                _ => 30,
+                            };
+                            assert!(
+                                matches!(next.item,DropItem::Ammo{caliber,count} if caliber==cal&&count==expected)
+                            );
+                            paired = true;
+                        }
+                        DropItem::Ammo { caliber, count } => {
+                            assert_ne!(caliber, AmmoCaliber::Magnum);
+                            if !paired {
+                                loose += 1;
+                                assert!(
+                                    match caliber {
+                                        AmmoCaliber::Gauge12 => 8..=20,
+                                        AmmoCaliber::Bolt => 3..=10,
+                                        _ => 20..=70,
+                                    }
+                                    .contains(&count)
+                                );
+                            }
+                            paired = false;
+                        }
+                        _ => {}
+                    }
                 }
-                let DropItem::Slot(slot) = group[0].item else {
-                    panic!()
-                };
-                let SlotItem::Weapon(gun) = slot.item else {
-                    panic!()
-                };
-                assert!(
-                    slot.ammo == Some(0)
-                        && group[0].pos.distance(group[1].pos) <= TILE
-                        && matches!(group[1].item,DropItem::Ammo{caliber,count:30..=60} if Some(caliber)==AmmoCaliber::for_weapon(gun))
-                );
             }
+            assert_eq!(counted, b.drops.len());
+            assert!(loose > 0 && counted > 56 * 9);
             let round = b.survival.as_ref().unwrap();
             assert!(!board.blocked(round.focus, RADIUS));
             let mut old = round.zone(0.);
@@ -1265,8 +1414,12 @@ mod tests {
                 old = z;
             }
         }
-        println!("128 rounds, 7168 homes, 43520 items, nested circles and reachable focus");
+        println!("tier samples {homes:?} items {sums:?}");
+        assert!(homes.iter().all(|&n| n > 0));
+        assert!((680..=1020).contains(&(sums.iter().sum::<usize>() / 128)));
+        println!("128 rounds, 7168 homes, tiered loot, nested circles and reachable focus");
     }
+
     fn step(g: &mut Game, input: Controls) {
         g.update_step(SIM_STEP, input, false, false);
     }
@@ -1335,7 +1488,8 @@ mod tests {
             let mut g = game(137, server);
             let b = g.battle.as_mut().unwrap();
         b.survival.as_mut().unwrap().posts.clear();
-            let (gun,ammo,k)=b.drops.chunks_exact(5).filter(|ds|matches!(ds[0].item,DropItem::Slot(e) if e.item==SlotItem::Weapon(WeaponKind::Carbine))).flat_map(|ds|b.spawn_points.iter().enumerate().map(move |(k,&p)|(ds[0].pos,ds[1].pos,k,center(p).distance(ds[0].pos)))).min_by(|a,b|a.3.total_cmp(&b.3)).map(|(a,b,k,_)|(a,b,k)).unwrap();
+            let initial=b.drops.len();
+            let (gun,ammo,k)=b.drops.windows(2).filter(|ds|matches!(ds[0].item,DropItem::Slot(e) if e.item==SlotItem::Weapon(WeaponKind::Carbine))).flat_map(|ds|b.spawn_points.iter().enumerate().map(move |(k,&p)|(ds[0].pos,ds[1].pos,k,center(p).distance(ds[0].pos)))).min_by(|a,b|a.3.total_cmp(&b.3)).map(|(a,b,k,_)|(a,b,k)).unwrap();
             assert!(b.set_slot_spawn_choice(0, SpawnChoice::Point(k)));
             if server {
                 assert!(b.set_slot_spawn_choice(1, SpawnChoice::Point(k)));
@@ -1399,7 +1553,7 @@ mod tests {
                 f.ammo(),
                 b.drops.len()
             );
-            assert_eq!(b.drops.len(), 338);
+            assert_eq!(b.drops.len(), initial-2);
             assert!(
                 b.launches[0] > 0
                     || !server && g.player.carbine.rounds() < g.player.carbine.settings.capacity()
@@ -1465,6 +1619,7 @@ mod tests {
         let mut g = game(137, false);
         let b = g.battle.as_mut().unwrap();
         b.survival.as_mut().unwrap().posts.clear();
+        let original=b.drops.len();
         let focus = b.survival.as_ref().unwrap().focus;
         let k = b
             .spawn_points
@@ -1494,7 +1649,7 @@ mod tests {
         }
         let b = g.battle.as_ref().unwrap();
         assert!(g.phase == Phase::Won && b.time >= END && b.time < END + 0.1);
-        assert!(b.crates.is_empty() && b.zones.is_empty() && b.drops.len() == 340);
+        assert!(b.crates.is_empty() && b.zones.is_empty() && b.drops.iter().filter(|d|d.death.is_none()).count() == original && b.survival.as_ref().unwrap().air.crates.len()>=4);
         println!(
             "solo survived {} s, all {} floor items persisted",
             b.time,
@@ -1518,7 +1673,8 @@ mod tests {
         step(&mut g, Default::default());
         let b = g.battle.as_mut().unwrap();
         assert_ne!(b.selected_spawn[0], b.selected_spawn[1]);
-        let d = b.drops[0];
+        let initial=b.drops.len();
+        let d = *b.drops.iter().find(|d|matches!(d.item,DropItem::Slot(e) if e.ammo==Some(0))).unwrap();
         for f in b.fighters.iter_mut().flatten() {
             f.pos = d.pos;
         }
@@ -1528,7 +1684,7 @@ mod tests {
             g.slot_inventory(i, Some(action));
         }
         let b = g.battle.as_mut().unwrap();
-        assert_eq!(b.drops.len(), 339);
+        assert_eq!(b.drops.len(), initial-1);
         assert_eq!(
             b.fighters
                 .iter()

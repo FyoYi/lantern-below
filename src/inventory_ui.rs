@@ -133,7 +133,7 @@ impl InventoryUi {
                 }
             }
             if groups.iter().any(Option::is_some) {
-                let nearest = groups[0];
+                let nearest = groups.iter().copied().find(|k|matches!(k,Some((u64::MAX,_)))).unwrap_or(groups[0]);
                 groups.sort_unstable();
                 let mut idx = groups
                     .iter()
@@ -181,7 +181,7 @@ impl InventoryUi {
                 self.cache_tabs = groups
                     .iter()
                     .map(|g| {
-                        if g.is_some() {
+                        if matches!(g,Some((u64::MAX,_))) {language.text("AIR","空投箱").to_owned()} else if g.is_some() {
                             crate_num += 1;
                             if groups.len() > 4 {
                                 format!("{}{}", language.text("C", "箱"), crate_num)

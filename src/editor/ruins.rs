@@ -894,12 +894,12 @@ mod tests {
                         .enumerate()
                         .flat_map(|(k, &p)| {
                             b.drops
-                                .chunks_exact(5)
+                                .windows(2)
                                 .map(move |g| (k, g[0], center(p).distance(g[0].pos)))
                         })
                         .filter(|(k, g, distance)| *k != 4 && g.pos.distance(middle) > 950.
                             && *distance < 320.
-                            && matches!(g.item, DropItem::Slot(s) if matches!(s.item, SlotItem::Weapon(w) if w != WeaponKind::Crossbow))
+                            && matches!(g.item, DropItem::Slot(s) if matches!(s.item, SlotItem::Weapon(w) if w != WeaponKind::Crossbow && crate::ammo::AmmoCaliber::for_weapon(w).is_some()))
                             && b.board.distances(cell(g.pos))[index(b.spawn_points[*k])] != u16::MAX)
                         .min_by(|a, b| a.2.total_cmp(&b.2))
                         .unwrap();
@@ -1243,7 +1243,7 @@ mod tests {
                                 <= 0.
                         });
                         assert_eq!(cs[0].latest_snapshot.as_ref().unwrap().local_ammo, 0);
-                        let ammo = b.drops.chunks_exact(5).find(|g| g[0].id == gun.id).unwrap()[1];
+                        let ammo = b.drops.windows(2).find(|g| g[0].id == gun.id).unwrap()[1];
                         // Pick up at the ammo cell even if the stop packet left us outside its radius.
                         until(cs, |c| {
                             let f = c[0].latest_snapshot.as_ref().unwrap().fighters.iter()

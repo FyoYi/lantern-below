@@ -1226,7 +1226,9 @@ pub async fn run_client() {
         if !can_inventory {
             session.inventory_ui.close(&mut session.game);
         } else {
-            if settings.keybinds.is_pressed(BindAction::Inventory) {
+            if settings.keybinds.is_pressed(BindAction::Inventory) || (!session.inventory_ui.open
+                && settings.keybinds.is_pressed(BindAction::Interact)
+                && session.game.battle.as_ref().is_some_and(|b|b.nearby_airdrop(session.game.player.pos))) {
                 session.inventory_ui.toggle(&mut session.game);
                 game_audio.play_ui_sfx(UiSfx::Click, now_clock);
             }
@@ -1345,6 +1347,7 @@ pub async fn run_client() {
             game_audio.play_ui_sfx(UiSfx::Click, now_clock);
         }
 
+        if !paused {game_audio.air(&session.game);}
         let inv_open = session.inventory_ui.open;
         let (mut show_map,pointer)=session.atlas.update(!paused && !was_menu_open && !inv_open && !finished && !session.game.battle.as_ref().is_some_and(|b|b.is_prep_phase()),
             settings.keybinds.is_pressed(BindAction::Map),

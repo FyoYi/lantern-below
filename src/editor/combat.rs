@@ -274,7 +274,7 @@ impl Battle {
             return;
         }
         if let Some(f) = self.fighters[0].as_mut().filter(|f| f.alive()) {
-            let w = WeaponKind::Frost;
+            let w = AIRDROP_WEAPONS[0];
             f.slot.weapon = w;
             f.loadout = Loadout::single_weapon(w);
             f.arm = Arm::new(w, &self.tuning, &self.profiles);
@@ -3245,17 +3245,7 @@ impl Battle {
     pub(crate) fn roll_airdrop_loot(&mut self, opener_weapon: WeaponKind) -> Vec<DropItem> {
         let mut items = Vec::new();
         if self.survival.is_some() {
-            // Valley survival supply drops guarantee high-value Frost + .300 + Lv3 gear + Molotov.
-            let pick = AIRDROP_WEAPONS[(self.next_u64() as usize) % AIRDROP_WEAPONS.len()];
-            items.push(DropItem::Slot(SlotEntry::weapon(pick)));
-            if let Some(cal) = AmmoCaliber::for_weapon(pick) {
-                let count = AmmoCaliber::reserve(pick).max(10);
-                items.push(DropItem::Ammo { caliber: cal, count });
-            }
-            items.push(DropItem::Armor(ArmorState::from_level(ArmorLevel::Lv3)));
-            items.push(DropItem::Backpack(BackpackKind::Lv3));
-            items.push(DropItem::Slot(SlotEntry::throwable(GrenadeKind::Incendiary, 2)));
-            return items;
+            return self.airdrop_items(AIRDROP_WEAPONS);
         }
         // 1. Sequential armor check (55% chance: Lv2 65%, Lv3 35%).
         if (self.next_u64() % 100) < 55 {
@@ -3267,11 +3257,11 @@ impl Battle {
             items.push(DropItem::Armor(ArmorState::from_level(lv)));
         }
         // TDM uses a separate bonus roll. Preserve opt-outs in custom crate pools.
-        if ((self.config.crate_pool & !(1023u64 << 32)) == default_crate_pool()
-            || self.config.crate_pool & weapon_bit(WeaponKind::Frost) != 0)
-            && self.next_u64() % 100 < 50
-        {
-            let pick = AIRDROP_WEAPONS[(self.next_u64() as usize) % AIRDROP_WEAPONS.len()];
+        let standard = (self.config.crate_pool & !(1023u64 << 32)) == default_crate_pool();
+        let enabled: Vec<_> = AIRDROP_WEAPONS.iter().copied()
+            .filter(|&w| standard || self.config.crate_pool & weapon_bit(w) != 0).collect();
+        if !enabled.is_empty() && self.next_u64() % 100 < 50 {
+            let pick = enabled[self.next_u64() as usize % enabled.len()];
             items.push(DropItem::Slot(SlotEntry::weapon(pick)));
             let count = AmmoCaliber::reserve(pick);
             if count > 0 && let Some(cal) = AmmoCaliber::for_weapon(pick) {
@@ -5040,13 +5030,7 @@ impl Battle {
             }
             PlayMode::Legacy | PlayMode::Survival => {
                 if self.survival.is_some() && self.prep_timer <= 0.0 {
-                    // Timed Valley supply drops in stages 2..4 inside the active safe zone.
-                    if self.crate_timer <= 0.0 && self.time >= 90.0 && self.crates.len() < 3 {
-                        self.spawn_crates(1);
-                        self.crate_timer = 115.0;
-                    } else if self.time >= 90.0 {
-                        self.crate_timer -= dt;
-                    }
+                    self.step_airspace();
                 } else if self.config.mode == MatchMode::LootDeathmatch {
                     self.crate_timer -= dt;
                     if self.crate_timer <= 0.0 {
@@ -6386,7 +6370,7 @@ impl Battle {
                 // Ordinary bots retain virtual reserves. Scarce Magnum comes from actual loot.
                 let guard=self.rules.battle().guards && i>=guards::FIRST;
                 let magnum = if guard {AmmoCaliber::for_weapon(f.slot.weapon).unwrap_or(AmmoCaliber::Magnum)} else {AmmoCaliber::Magnum};
-                let finite = guard || f.slot.weapon == WeaponKind::Frost
+                let finite = guard || AIRDROP_WEAPONS.contains(&f.slot.weapon)
                     && AmmoCaliber::for_weapon(f.slot.weapon) == Some(magnum);
                 if guard && let Arm::Shells(g)=&mut f.arm{g.set_reserve(Some(f.inventory.ammo_count(magnum)));}
                 if finite && let Arm::Magazine(g) = &mut f.arm {

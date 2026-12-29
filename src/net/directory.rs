@@ -1,4 +1,4 @@
-//! Optional directory for v24. Padded requests bound the reply to one
+//! Optional directory for v25. Padded requests bound the reply to one
 //! datagram no larger than the request. No game or session data on this wire.
 use bincode::Options;
 use serde::{Deserialize, Serialize};

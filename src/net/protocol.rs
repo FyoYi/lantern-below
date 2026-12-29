@@ -19,8 +19,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
-// v13 carries tick-stamped ballistic segments and grenade flight identities.
-pub const PROTOCOL_VERSION: u16 = 24;
+// v25 adds survival flights and released cargo. Contents use the existing cache IDs.
+pub const PROTOCOL_VERSION: u16 = 25;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -328,7 +328,7 @@ pub struct RoomConfig {
 }
 
 impl RoomConfig {
-    /// Both flags true encodes Multiplayer Training Camp (`综合训练基地`) while keeping v24 wire compatibility.
+    /// Both flags true encodes Multiplayer Training Camp (`综合训练基地`) while keeping v25 wire compatibility.
     pub const fn is_training(self) -> bool {
         self.survival && self.control_point
     }
@@ -1054,6 +1054,7 @@ pub struct LocalMotion {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorldSnapshot {
+    pub air: crate::editor::combat::survival::Airspace,
     pub observing: Option<u8>,
     pub observe_ack: u32,
     // Target-only bearing in 16 sectors. No hidden entity or distance.
@@ -1410,6 +1411,7 @@ fn unified_play_jump_retries_are_edges_not_held_inputs() {
 #[cfg(test)]
 #[test]
 fn unified_play_motion_requires_matching_wire_versions() {
+    assert_eq!(PROTOCOL_VERSION,25);
     let old = WirePacket {
         magic: PROTOCOL_MAGIC,
         version: PROTOCOL_VERSION - 1,

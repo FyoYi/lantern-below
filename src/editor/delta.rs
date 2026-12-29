@@ -104,7 +104,6 @@ pub fn panes() -> &'static [IVec2] {
         panes
     })
 }
-#[cfg(test)]
 pub fn with_open_doors(mut board: Board) -> Board {
     for &t in doors() {
         assert!(board.wall(t));
