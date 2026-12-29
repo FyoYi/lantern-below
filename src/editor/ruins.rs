@@ -328,6 +328,9 @@ mod lag;
 #[cfg(all(test, feature = "client"))]
 #[path="ruins/harbor.rs"]
 mod harbor;
+#[cfg(all(test, feature = "client"))]
+#[path="ruins/broadside.rs"]
+mod broadside;
 
 #[cfg(all(test, feature = "client"))]
 #[path="ruins/muster.rs"]
@@ -612,7 +615,31 @@ mod tests {
         }
     }
     #[derive(Clone, Copy)]
-    enum Scenario { Regular, House, Handoff, Storm, Transfer(usize) }
+    enum Scenario {
+        Regular,
+        House,
+        Handoff,
+        Storm,
+        Transfer(usize),
+        Broadside,
+    }
+
+    #[test]
+    fn landscapes_udp_moving_cover() {
+        for stop in [0, 16] {
+            let [x, y] = crate::editor::combat::survival::fleet::chart().gangways[stop];
+            transport_link(
+                true,
+                false,
+                true,
+                Some(ivec2(x, y)),
+                None,
+                false,
+                Some(stop),
+                Scenario::Broadside,
+            );
+        }
+    }
 
     #[test]
     fn airlift_udp_house_handoff() {
@@ -682,6 +709,10 @@ mod tests {
                 .spawn(move || {
                     crate::editor::combat::survival::TEST_GROUND_START.set(insertion.is_none());
                     crate::editor::combat::survival::TEST_BERTH.set(berth);
+                    if matches!(scenario,Scenario::Broadside) {
+                        crate::editor::combat::survival::TEST_AIRLIFT_SEED.set(Some(137));
+                        crate::editor::combat::TEST_AIRDROP.set(Some(crate::weapon::WeaponKind::Mk14));
+                    }
                     if let Scenario::Transfer(stop)=scenario {
                         crate::editor::combat::survival::TEST_AIRLIFT_SEED.set(Some(transfer::plan(stop).0));
                     }
@@ -893,6 +924,12 @@ mod tests {
                 }));
                 assert_eq!(cs[0].latest_snapshot.as_ref().unwrap().guard_positions.len(), 10);
                 assert!(cs[1].latest_snapshot.as_ref().unwrap().guard_positions.is_empty());
+                if matches!(scenario,Scenario::Broadside) {
+                    broadside::run(&mut cs,transit.unwrap(),lan);
+                    tx.send(()).unwrap();
+                    worker.join().unwrap();
+                    continue;
+                }
                 if let Some(p)=berth{
                     if frost{
                         cs[0].send_input(NetInput{move_x:100,..Default::default()});
