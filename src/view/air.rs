@@ -312,7 +312,7 @@ pub(super) fn notice(b: &Battle, lang: Language) {
             let w = width(msg, 0.85);
             draw_rectangle(
                 234. - w / 2.,
-                25.,
+                15.,
                 w + 12.,
                 15.,
                 Color::new(0.04, 0.06, 0.1, fade * 0.7),
@@ -320,7 +320,7 @@ pub(super) fn notice(b: &Battle, lang: Language) {
             label(
                 msg,
                 240. - w / 2.,
-                28.,
+                18.,
                 0.85,
                 Color::new(1., 0.84, 0.48, fade),
             );

@@ -2298,7 +2298,7 @@ pub fn draw_ui(
             air::notice(b,language);
             atlas::marks(b, Vec2::ZERO, 0., Some(world_view));
             if game.has_live_player() {
-                pickup::prompt(game, b, language, keybinds, world_view);
+                pickup::prompt(game, b, language, keybinds, world_view, weapons);
             }
             if (!b.aboard(game.player.pos) && b.board.deep(game.player.pos)) || game.player.oxygen < 1. {
                 let o = game.player.oxygen;

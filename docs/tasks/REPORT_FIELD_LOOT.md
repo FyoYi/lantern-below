@@ -35,3 +35,12 @@ survival_pickup_ cache_exchange_keeps_identity_and_full_bag cache_pickup_two_hum
 |雾汀河谷|3|26.28|330 / 331|33.33|30 / 30|
 
 以上两种房间的对应读数一致。六次首个落地快照到预定格中心距离均为 0。
+
+## 满包换枪与配件回收
+
+在北滩码头放两把带配件的枪作局内对照，先把背包装满、按 F 取无法容纳的 5.56 弹，再走 43 像素到 Mini14。旧版第 120 帧显示红色“背包已满 [Tab] Mini 14”，此时错误提示尚余 0.783 秒。实际第 166 帧按 F 成功从装有 17 发的 AKM 换到 Mini14，装填 3 发，反向再换回来，两把枪的配件与装弹量都保留。
+
+地面枪械提示现在用当前装备副本调用实际换枪规则。图标使用地上这把枪的实际挂件，旁边列明枪名、口径、已知余弹、现有对应备弹、配件和即将放下的武器。不可替换的投掷占位单独提示。其他物资在满包提示计时内重新检查能否叠放或直接穿戴。未打开的箱子不显示内部明细。上方运输机和新手提示在首次录制中重叠，已分行。用户按键、拾取顺序、载重、弹量和配件效果不变。
+
+- `survival_pickup_loaded_exchange` 在三图各用单机与独服权威函数执行 17 种枪械往返，102 组。安装所有候选中允许的扩容、消音、红点、垂直握把和枪托，按实际容量装满，再通过掉落包编解码、交互、放回验证一件不丢、弹数不变、配件不串位和投掷占位。此项是进程内权威测试，UDP 实测另记。与 `survival_pickup_ new_weapons_10_catalog_whitelists_airdrop_and_racks server_authoritative_death_kit_owner_transfer_and_empty_batch server_authoritative_magazines_shells_and_bolts_spend_only_their_caliber server_authoritative_repeated_input_one_shot_one_impact_and_kit_effects server_authoritative_weapon_catalog_switch_and_ammo server_authoritative_partial_pickup_and_seat_reuse cache_pickup_two_humans` 共 10/10，退出 0。
+- `coast/exchange-old/exchange/120.png` 与 `coast/exchange-new/exchange/120.png` 同机位，`coast/exchange-new/exchange-english/120.png` 为英文。前后两个 `movie-exchange.mp4` 采用相同脚本，7 秒 960×540、15 fps、无声、Release。第 60、166、302 帧触发交互，第 71 至 153 帧给移动输入。独立测试初始装备、弹药堆和位置均预置，物品转移和后续操作走游戏更新。前后 `audit.txt` 的 SHA256 均为 `37352A06AA298B407E7851A33FF557F998A8550BF273D4C82AD292C958CDCC34`。展示版 `coast/exchange-new/compare.mp4` 为两段原片中心同裁左旧右新。双端 check 11.88 / 4.40 秒，Release 50.42 / 29.72 秒，退出均为 0。

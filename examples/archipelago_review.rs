@@ -93,7 +93,7 @@ async fn main() {
     } else if inlet {13} else {137};
     let cargo = out.contains("movie-cargo");
     let ship = if cargo { 4 } else { 0 };
-    let crew = if review_crew { 4 } else if out.contains("airlift") || !movie || ruin == Ruin::Frost {
+    let crew = if review_crew { 4 } else if out.contains("airlift") || out.contains("exchange") || !movie || ruin == Ruin::Frost {
         1
     } else if out.contains("ferry") || cargo {
         6
@@ -104,6 +104,73 @@ async fn main() {
         s.slots[i] = s.slots[0];
     }
     let mut g = Game::with_tuning(Map::Skirmish(s), p.tuning, p.targets, p.weapons.clone());
+    if out.contains("exchange") {
+        use std::io::Write;
+        use ammo::AmmoCaliber;
+        use attachments::{AttachmentKind as A, WeaponAttachments};
+        use editor::combat::DropItem;
+        use grenade::{Loadout, SlotEntry};
+        use inventory::InvItemKind;
+        use weapon::WeaponKind as W;
+        let mut trace = std::fs::File::create(format!("{out}/audit.txt")).unwrap();
+        let mut frames = std::io::BufWriter::new(std::fs::File::create(format!("{out}/frames.rgba")).unwrap());
+        settings.language=if out.contains("english"){localization::Language::English}else{localization::Language::SimplifiedChinese};
+        let b = g.battle.as_mut().unwrap();
+        b.set_human_spawn_choice(SpawnChoice::Point(0));
+        b.request_human_respawn();
+        b.prep_timer=0.001;
+        g.update(1./60.,Default::default());
+        let b=g.battle.as_mut().unwrap();
+        let start=center(ivec2(92,93));
+        let end=start+vec2(43.,0.);
+        assert!(!b.board.blocked(start,10.)&&!b.board.blocked(end,10.));
+        g.player.pos=start;
+        b.fighters[0].as_mut().unwrap().pos=start;
+        let kit=|w,parts:&[A]| {
+            let mut k=WeaponAttachments::new();
+            for &a in parts {
+                assert!(g.player.profiles.allows(w,a),"{w:?} {a:?}");
+                k.install(a,g.player.profiles.attachment_slots(w)).unwrap();
+            }
+            k
+        };
+        let old=SlotEntry::weapon_with(W::Akm,Some(17),kit(W::Akm,&[A::RedDot,A::MuzzleBrake]));
+        let new=SlotEntry::weapon_with(W::Mini14,Some(3),kit(W::Mini14,&[A::Scope4,A::Suppressor,A::Extended]));
+        g.player.loadout=Loadout::empty();
+        g.player.loadout.slots[0]=Some(old);
+        g.player.loadout.slots[1]=Some(SlotEntry::weapon_with(W::Mp5,Some(12),Default::default()));
+        g.player.apply_active_slot(false);
+        g.player.inventory.add_item(InvItemKind::Ammo{caliber:AmmoCaliber::Mm762,count:9999});
+        assert_eq!(g.player.inventory.remaining_capacity(),0);
+        b.sync_human_loadout(g.player.loadout);
+        b.restore_human_drop(start,DropItem::Ammo{caliber:AmmoCaliber::Mm556,count:30});
+        b.restore_human_drop(end,DropItem::Slot(new));
+        for tick in 0..420 {
+            let mut input=game::Controls::default();
+            if tick>=71 && tick<154 { input.movement=(end-g.player.pos).clamp_length_max(8.)/8.;}
+            input.pick_up=matches!(tick,60|166|302);
+            input.aim_at=Some(game::AimTarget::Direction(Vec2::X));
+            g.update_step(1./60.,input,false,true);
+            if tick%4!=0 {continue;}
+            let pos=g.player.pos;
+            let b=g.battle.as_ref().unwrap();
+            writeln!(trace,"{tick} {pos:?} {} {:?} {}",g.player.inventory.pickup_blocked_until-b.time,g.player.weapon,g.player.carbine.rounds()).unwrap();
+            if tick==256 || tick==396 {
+                let (held,dropped)=if tick==256 {(new,old)}else{(old,new)};
+                assert_eq!(g.player.loadout.active_entry(),Some(held));
+                assert!(b.drops.iter().any(|d|matches!(d.item,DropItem::Slot(e) if e==dropped)));
+            }
+            let keep=matches!(tick,40|64|120|160|240|380);
+            if !movie && !keep {continue;}
+            let v=MapView{offset:pos-c,rotation:0.,zoom:1.};
+            draw_match(&mut camera,z,c,&hero,&gear,&mut fog,&g,&weapons,false,(None,Vec2::ZERO),v,settings.language,(false,&settings.keybinds),&Default::default(),(false,1.),&mut cache,Default::default());
+            set_default_camera();next_frame().await;
+            let img=rt.texture.get_texture_data();
+            if keep {img.export_png(&format!("{out}/{tick}.png"));}
+            if movie {frames.write_all(&img.bytes).unwrap();}
+        }
+        return;
+    }
     if review_crew {
         use std::io::Write;
         use net::protocol::{MatchInit, WorldSnapshot};
