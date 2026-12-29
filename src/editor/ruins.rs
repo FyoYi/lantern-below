@@ -622,6 +622,12 @@ mod tests {
         Storm,
         Transfer(usize),
         Broadside,
+        CrowdedDoor,
+    }
+
+    #[test]
+    fn survival_udp_crowded_threshold() {
+        transport_link(true, false, false, None, None, false, None, Scenario::CrowdedDoor);
     }
 
     #[test]
@@ -664,6 +670,7 @@ mod tests {
     fn transport_link(survival:bool,full:bool,islands:bool,berth:Option<IVec2>,insertion:Option<Ruin>,impaired:bool,transit:Option<usize>,scenario:Scenario) {
         let house=matches!(scenario,Scenario::House|Scenario::Handoff);
         let clock=matches!(scenario,Scenario::Storm);
+        let crowded = matches!(scenario, Scenario::CrowdedDoor);
         use crate::{
             authority,
             net::{client::NetClient, protocol::*},
@@ -709,6 +716,14 @@ mod tests {
                 .spawn(move || {
                     crate::editor::combat::survival::TEST_GROUND_START.set(insertion.is_none());
                     crate::editor::combat::survival::TEST_BERTH.set(berth);
+                    if survival && !islands && !full && insertion.is_none() {
+                        let seeds = ["LANTERN_LANE_SEED", "LANTERN_REMATCH_SEED"].map(|key| {
+                            std::env::var(key).ok().map(|s| s.parse().expect("UDP replay seed"))
+                        });
+                        crate::editor::combat::survival::TEST_LANE_SEEDS.set(if crowded {
+                            [Some(4586390174220567272), Some(15163766535457102522)]
+                        } else { seeds });
+                    }
                     if matches!(scenario,Scenario::Broadside) {
                         crate::editor::combat::survival::TEST_AIRLIFT_SEED.set(Some(137));
                         crate::editor::combat::TEST_AIRDROP.set(Some(crate::weapon::WeaponKind::Mk14));
@@ -1118,7 +1133,7 @@ mod tests {
                     until(&mut cs, |c| c[3].lobby.is_some());
                     full_round(&mut cs, cfg);
                 } else {
-                    survival_rounds(lan, &mut cs, code, cfg, &addr);
+                    survival_rounds(lan, &mut cs, code, cfg, &addr, crowded);
                 }
                 tx.send(()).unwrap();
                 worker.join().unwrap();
@@ -1317,6 +1332,7 @@ mod tests {
                 code: String,
                 mut cfg: RoomConfig,
                 addr: &str,
+                crowded: bool,
             ) {
                 cs[2].join_as(code.clone(), "watch".into(), 0, true);
                 until(cs, |c| c[2].lobby.is_some());
@@ -1422,6 +1438,22 @@ mod tests {
                     );
                     let middle = Vec2::splat(b.board.size() * 0.5);
                     use crate::{editor::{delta, combat::DropItem}, grenade::SlotItem};
+                    // The rematch exercises a clear door. A weapon can spawn
+                    // inside a component where *every* threshold has loot.
+                    // Select the spawn with the same clearance test as the walk;
+                    // also replay that crowded room as an independent fixture.
+                    let door_goal = |from: &[u16]| {
+                        crate::editor::delta::doors().iter().flat_map(|&d| {
+                            [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].map(|v| (d, d + v))
+                        }).filter(|&(d, p)| from[index(p)] != u16::MAX && {
+                            let at = center(d) + (p - d).as_vec2() * 24.;
+                            b.interact_door(at) == Some(d) && if crowded {
+                                b.drops.iter().any(|drop| drop.pos.distance(at) <= 8.)
+                            } else {
+                                b.drops.iter().all(|drop| drop.pos.distance(at) > 28.)
+                            }
+                        }).min_by_key(|&(_, p)| from[index(p)])
+                    };
                     let (k, gun, _) = b
                         .spawn_points
                         .iter()
@@ -1440,7 +1472,11 @@ mod tests {
                                 gun[crate::gun_settings::Field::Pellets] == 1.
                                     && u32::from(gun.capacity()) > 800u32.div_ceil(w.obstacle_hit_units(800, 1.))
                             }))
-                            && b.board.distances(cell(g.pos))[index(b.spawn_points[*k])] != u16::MAX)
+                            && {
+                                let from = b.board.distances(cell(g.pos));
+                                from[index(b.spawn_points[*k])] != u16::MAX
+                                    && (round == 0 || crowded || door_goal(&from).is_some())
+                            })
                         .min_by(|a, b| a.2.total_cmp(&b.2))
                         .unwrap();
                     let second = (0..20)
@@ -1516,20 +1552,16 @@ mod tests {
                         // Walk to the nearest reachable threshold and toggle twice.
                         let start = b.spawn_points[k];
                         let from = b.board.distances(start);
-                        let (door, goal) = crate::editor::delta::doors()
-                            .iter()
-                            .flat_map(|&d| {
-                                [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].map(|v| (d, d + v))
-                            })
-                            // Opening and closing use the same interaction key as
-                            // nearer loot. Pick the closest clear approach for both.
-                            .filter(|&(d, p)| from[index(p)] != u16::MAX && {
-                                let at = center(d) + (p - d).as_vec2() * 24.;
-                                b.interact_door(at) == Some(d)
-                                    && b.drops.iter().all(|drop| drop.pos.distance(at) > 28.)
-                            })
-                            .min_by_key(|&(_, p)| from[index(p)])
-                            .unwrap();
+                        let (door, goal) = door_goal(&from).unwrap();
+                        if crowded {
+                            assert_eq!(start, ivec2(46, 205));
+                            assert_eq!(from.iter().filter(|&&v| v < u16::MAX).count(), 63);
+                            for (d, step) in [(ivec2(44,200), IVec2::Y), (ivec2(47,210), -IVec2::Y)] {
+                                assert!(b.drops.iter().any(|item| item.pos == center(d + step)));
+                                assert_eq!(b.interact_door(center(d + step)), None);
+                                assert_eq!(b.interact_door(center(d) + step.as_vec2() * 24.), Some(d));
+                            }
+                        }
                         let dist = b.board.distances(goal);
                         let mut t = start;
                         while t != goal {
@@ -1615,6 +1647,12 @@ mod tests {
                                             == (seq == 2)
                                     })
                             });
+                            if crowded {
+                                let snap = cs[0].latest_snapshot.as_ref().unwrap();
+                                assert!(snap.local_loadout.iter().all(Option::is_none));
+                                let at = center(goal);
+                                assert!(snap.drops.iter().any(|d| vec2(d.x,d.y).distance(at) < 0.1));
+                            }
                             println!(
                                 "LAN={lan} door {door:?} closed={} verified on all seats",
                                 seq == 2
@@ -1935,6 +1973,8 @@ mod tests {
                                 }
                             }
                             let snap = cs[0].latest_snapshot.as_ref().unwrap().clone();
+                            let fighter=snap.fighters.iter().find(|f| f.slot==0).unwrap();
+                            println!("trigger tick {} slot {} at {:?} hp {} ammo {} reserve {} reload {:?} bolt {:?} target {:?} goal {:?}",snap.tick,snap.local_active_slot,(fighter.x,fighter.y),fighter.hp,snap.local_ammo,snap.local_reserve_ammo,fighter.reload,fighter.bolt,pane,goal);
                             assert!(snap.local_shots > start_shots);
                             ready = Some((snap.tick + gap, snap.local_ammo, snap.local_shots));
                             println!("lane end={} ammo={} shots={}",snap.tick,snap.local_ammo,snap.local_shots);

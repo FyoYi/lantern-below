@@ -6,9 +6,16 @@ use crate::editor::{Setup, board::TILE, delta, ruins::Ruin};
 thread_local!{pub(crate) static TEST_BERTH:std::cell::Cell<Option<IVec2>>=const{std::cell::Cell::new(None)};}
 #[cfg(test)]
 thread_local! {
+    pub(crate) static TEST_LANE_SEEDS: std::cell::Cell<[Option<u64>; 2]> = const { std::cell::Cell::new([None; 2]) };
     pub(crate) static TEST_AIRLIFT_SEED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 pub fn seed() -> u64 {
+    #[cfg(test)]
+    {
+        let [first, rematch] = TEST_LANE_SEEDS.take();
+        TEST_LANE_SEEDS.set([rematch, None]);
+        if let Some(seed) = first { return seed; }
+    }
     #[cfg(test)]
     if let Some(seed) = TEST_AIRLIFT_SEED.get() { return seed; }
     #[cfg(test)]

@@ -44,3 +44,11 @@ survival_pickup_ cache_exchange_keeps_identity_and_full_bag cache_pickup_two_hum
 
 - `survival_pickup_loaded_exchange` 在三图各用单机与独服权威函数执行 17 种枪械往返，102 组。安装所有候选中允许的扩容、消音、红点、垂直握把和枪托，按实际容量装满，再通过掉落包编解码、交互、放回验证一件不丢、弹数不变、配件不串位和投掷占位。此项是进程内权威测试，UDP 实测另记。与 `survival_pickup_ new_weapons_10_catalog_whitelists_airdrop_and_racks server_authoritative_death_kit_owner_transfer_and_empty_batch server_authoritative_magazines_shells_and_bolts_spend_only_their_caliber server_authoritative_repeated_input_one_shot_one_impact_and_kit_effects server_authoritative_weapon_catalog_switch_and_ammo server_authoritative_partial_pickup_and_seat_reuse cache_pickup_two_humans` 共 10/10，退出 0。
 - `coast/exchange-old/exchange/120.png` 与 `coast/exchange-new/exchange/120.png` 同机位，`coast/exchange-new/exchange-english/120.png` 为英文。前后两个 `movie-exchange.mp4` 采用相同脚本，7 秒 960×540、15 fps、无声、Release。第 60、166、302 帧触发交互，第 71 至 153 帧给移动输入。独立测试初始装备、弹药堆和位置均预置，物品转移和后续操作走游戏更新。前后 `audit.txt` 的 SHA256 均为 `37352A06AA298B407E7851A33FF557F998A8550BF273D4C82AD292C958CDCC34`。展示版 `coast/exchange-new/compare.mp4` 为两段原片中心同裁左旧右新。双端 check 11.88 / 4.40 秒，Release 50.42 / 29.72 秒，退出均为 0。
+
+## 门前有物资时的操作（v39）
+
+在随机 LAN 与独服回环第 29 组，独服第二局种子 15163766535457102522 的 5 号测试出生点 (46,205) 落在仅 63 个连通格的房间。两扇门 (44,200)、(47,210) 都在内侧相邻格刷了物资。原测试先按最近武器选再战出生位置，再找 24 像素外且周围 28 像素无物资的开关门位置，因此找不到候选。原日志 lane-random39/29.log。用相同首局种子 4586390174220567272 和再战种子重放，LAN 也同样失败，两个交互点到最近物品均只有 8 像素，见 repro39。
+
+这同时暴露一个实际问题。关门时门的半宽 16 加人物半径 5，人物中心最近只能到 21 像素，原有优先操作门的 18 像素范围在碰撞体内。在内侧正对门时交互会一直选择地上物资，满包时尤其不便。现在生存局贴门外沿 4 像素以内且到门心不超过 25 像素时优先操作门，后退到物资格优先拾取。人在门洞内仍拒绝夹人关门。提示与实际交互共用选择逻辑。其他玩法保留原交互范围，物资位置和数量不动。此变化不增字段、不改报文，客户端与服务端请使用同一交付提交，避免旧 v39 的门口提示和实际选择不同。
+
+保留原 28 像素空场条件及开关门、重复请求、晚加入和再战断言，在选出生点时先检查本轮确有对应通路。另加独立固定回归 `survival_udp_crowded_threshold`，要求原房间、两扇门与两件相邻物资都复现，开关门后角色仍空手、门前物资原位。原种子组合的空门 (362,295) 和拥堵门 (47,210) 均在 LAN、独服与观战端核验，7/7，退出 0，66.76 秒，日志 door39b。仅测试程序支持 `LANTERN_LANE_SEED` 和 `LANTERN_REMATCH_SEED` 分别复现首局与再战。

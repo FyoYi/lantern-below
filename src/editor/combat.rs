@@ -3174,8 +3174,18 @@ impl Battle {
             return None;
         }
         let distance = center(t).distance(pos);
-        // Yield to closer ground/chest loot so doorway caches can be looted reliably.
-        let loot_first = distance > 18.
+        // The old 18 px priority radius was inside a closed door (16 px
+        // half-tile plus 5 px body). At a survival threshold, leave a short
+        // usable strip for opening/closing even with a full bag. Stepping
+        // back to the next tile selects loot again. Inside an open door the
+        // player blocks closing it, so allow a pickup there too.
+        let on_threshold = if self.survival.is_some() {
+            let gap = (center(t) - pos).abs().max_element() - TILE * 0.5 - crate::arena::PLAYER_RADIUS;
+            (0.0..=4.0).contains(&gap) && distance <= 25.
+        } else {
+            distance <= 18.
+        };
+        let loot_first = !on_threshold
             && self.drops.iter().any(|d| {
                 d.landing.is_none()
                     && self.loot_reachable(pos, d.pos)
