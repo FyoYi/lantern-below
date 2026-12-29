@@ -4044,6 +4044,12 @@ impl Battle {
                 free &= d > RADIUS * 2.;
                 if self.same_team(slot, j) { continue; }
                 nearest = nearest.min(d);
+                // Open water can have kilometre-long sightlines beyond the combat camera.
+                if self.board.survey().is_some() {
+                    if d > 18. * TILE { continue; }
+                    // On open maps an enemy behind the nearest corner can rush the spawn.
+                    hidden &= d >= 6. * TILE;
+                }
                 hidden &= d >= 96. && !fog::has_line_of_sight(&self.board, p, f.pos, true);
                 for (door, ok) in doors.iter().zip(&mut clear) {
                     *ok &= !fog::has_line_of_sight(&self.board, *door, f.pos, true);
@@ -4071,7 +4077,13 @@ impl Battle {
             }
             Some(SpawnChoice::Point(idx)) if idx < self.spawn_points.len() => {
                 if let Some(ruin) = self.ruin {
-                    let k = self.ruin_spawn(ruin, slot_idx, idx);
+                    // The first simultaneous atlas deployment already has a unique
+                    // per-team assignment. Do not relocate later slots just because
+                    // an earlier slot has been placed this same tick.
+                    let opening = self.board.survey().is_some() && self.human_initial_deploy_slots[slot_idx]
+                        && self.time <= 1. / 30.
+                        && self.fighters[slot_idx].as_ref().is_some_and(|f|f.slot.tile==self.spawn_points[idx]);
+                    let k = if opening {idx} else {self.ruin_spawn(ruin, slot_idx, idx)};
                     self.selected_spawn[slot_idx] = Some(SpawnChoice::Point(k));
                     let tile = self.spawn_points[k];
                     return self.nearest_open_tile_to(tile, true).unwrap_or(tile);
@@ -5614,6 +5626,7 @@ impl Battle {
                 continue;
             }
             let is_server_human = self.server_authoritative && f.slot.role == Role::Human;
+            let riding=is_server_human && self.survival.as_ref().is_some_and(|r|r.boats.iter().any(|b|b.seats.contains(&Some(i as u8))));
             let level = if let Some(lvl) = f.slot.role.bot_level() {
                 lvl
             } else if is_server_human {
@@ -5679,7 +5692,7 @@ impl Battle {
                     dive: raw.dive,
                     ..BotInput::default()
                 });
-                if self.survival.as_ref().is_some_and(|r|r.boats.iter().any(|b|b.seats.contains(&Some(i as u8)))) {
+                if riding {
                     BotInput{movement:Vec2::ZERO,jump:false,dive:false,..raw}
                 }else{raw}
             } else if skip_think {
@@ -6034,7 +6047,11 @@ impl Battle {
             }
             if is_server_human {
 
-                let in_deep_grounded = f.lift <= 0. && self.board.deep(f.pos);
+                if self.board.deep(f.pos) && self.seats[i].as_ref().is_some_and(|s|s.player.relocated(f.pos)) {
+                    f.lift=0.;
+                    f.vertical_speed=0.;
+                }
+                let in_deep_grounded = !riding && f.lift <= 0. && self.board.deep(f.pos);
                 let target = if in_deep_grounded {
                     if f.loadout.active != grenade::SLOT_SIDEARM {
                         f.pre_water_slot = Some(f.loadout.active);
@@ -6049,7 +6066,7 @@ impl Battle {
                         f.reset_special();
                     }
                     Some(grenade::SLOT_SIDEARM)
-                } else if !self.board.deep(f.pos) {
+                } else if riding || !self.board.deep(f.pos) {
                     if input.switch_slot.is_some() {
                         f.pre_water_slot = None;
                         input.switch_slot
@@ -6127,7 +6144,7 @@ impl Battle {
             let mut throw = input.throw_grenade;
             if is_server_human {
                 throw = None;
-                if self.board.deep(f.pos) {
+                if !riding && self.board.deep(f.pos) {
                     f.grenade_hand.reset();
                 } else if let Some((kind, _)) = f.loadout.active_throwable()
                     && f.switch_cooldown <= 0.
@@ -6269,6 +6286,7 @@ impl Battle {
                         .min_by(f32::total_cmp)
                 };
                 seat.player.skin=self.slot_skins[i];
+                seat.player.on_deck=riding;
                 seat.step(f, human_map, input, dt, (self.spread_seed, i, self.launches[i] + 1), point_blank, |cue| {
                     let kind = match cue {
                         WeaponCue::Action(SoundCue::Jump | SoundCue::Land) => Some(SoundKind::JumpLand),

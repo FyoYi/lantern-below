@@ -62,8 +62,10 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
             }
         }
         b'I' => {
-            let field=(p.x as f32*0.33+p.y as f32*0.18).sin();
-            r(0.,0.,32.,32.,if field>0.54{0x70b5ca}else if field< -0.45{0x77bbcf}else{0x74b7cb});
+            // Broad, interlocking patches of blue ice instead of a diagonal grid.
+            let (u,v)=(p.x as f32,p.y as f32);
+            let field=(u*0.18+(v*0.29).cos()).sin()+(v*0.22-(u*0.31).sin()).cos();
+            r(0.,0.,32.,32.,if field>0.96{0x76bbcc}else if field< -0.85{0x68afc7}else{0x70b5cb});
             for d in [IVec2::X,-IVec2::X,IVec2::Y,-IVec2::Y]{
                 if board.ice(p+d){continue}
                 for k in 0..8{let i=k as f32*4.;let h=rand(6)+2.;
@@ -72,16 +74,34 @@ pub(crate) fn ground_at_scorched(board: &Board, p: IVec2, at: Vec2, scorched: bo
                     }
                 }
             }
-            for _ in 0..4 {let u=rand(18);let v=rand(29);r(u,v,rand(9)+4.,1.,0x98d3df);r(u+4.,v+1.,6.,1.,0x66a9c0);}
-            if (p.x*7+p.y*11).rem_euclid(23)==0{
-                for i in 0..8{let x=i as f32*4.;let y=[22.,20.,18.,15.,16.,13.,10.,8.][i];r(x,y,4.,2.,0x498da8);r(x,y-1.,4.,1.,0xd2f5fa);}
+            let snow=rand(12) as i32;
+            if snow<=2{
+                let y=rand(22);let x=rand(16);
+                for _ in 0..6{r(x+rand(12),y+rand(9),1.+rand(4),1.+rand(2),0xa9d9e2);}
+            }else if snow<=5{
+                let x=rand(23);let y=rand(25);
+                r(x,y,5.,1.,0xa0d7e6);r(x+4.,y+1.,3.,1.,0x99cfdf);
+            }
+            if snow==9 || snow==10 {
+                let flip=rand(2)==0.;
+                let slope=if rand(2)==0.{1.}else{-1.};
+                let mut v=10.+rand(12);
+                for i in 0..14 {
+                    let u=i as f32*2.+2.;
+                    v=(v+slope*(rand(4)-0.75)).clamp(2.,29.);
+                    let (x,y)=if flip{(v,u)}else{(u,v)};
+                    let c=if (3..11).contains(&i){0x539ab5}else{0x66abc2};
+                    r(x,y,2.,2.,c);r(x+1.,y-1.,2.,1.,0xb7e4eb);
+                    if i==6 {for j in 0..5 {r(x+j as f32,y-j as f32*1.4,1.,2.,0x579eb8);}}
+                }
             }
         }
         b'a' => {r(0.,0.,32.,32.,0x98785a);for i in 0..4{r(0.,i as f32*8.,32.,1.,0x554637);}}
         b'S' | b'P' => {
             let path = a == b'P';
             r(0., 0., 32., 32., if path { 0x8da2ae } else { 0xb7cfd5 });
-            for _ in 0..5 {
+            let dust=if board.survey()==Some(Survey::Frost) && !path {1+rand(3) as i32}else{5};
+            for _ in 0..dust {
                 let (u, v) = (rand(20), rand(27));
                 r(u, v + 2., 12., 2., if path { 0x728998 } else { 0x9cbac8 });
                 r(u + 2., v, 9., 2., if path { 0xa7bbc0 } else { 0xdce6df });
@@ -724,10 +744,32 @@ pub fn wall(b: &crate::editor::combat::Battle, p: IVec2) -> bool {
             r(14.,-70.,3.,18.,0x293441);r(12.,-72.,7.,6.,0xff5d32);r(15.,-65.,24.,8.,0xd6502e);r(23.,-65.,5.,8.,0xffedc2);
         }
         b'o'|b'k' if board.survey()==Some(Survey::Frost)=>{
-            let high=board.material(p.x,p.y)==b'k';let y=if high{-5.}else{6.};
-            r(1.,y+6.,30.,25.-y,0x334960);r(3.,y+3.,26.,20.-y,0x65859b);
-            r(6.,y,20.,8.,0xf2fafa);r(2.,y+4.,28.,6.,0xd2e7ef);
-            r(7.,y+10.,5.,6.,0xb1d7e4);r(22.,y+9.,4.,10.,0x93b8cb);
+            let high=board.material(p.x,p.y)==b'k';
+            let seed=(p.x*79+p.y*311+p.x*p.y*19).rem_euclid(113);
+            let y=if high{-5.}else{6.}+(seed%5) as f32;
+            let peak=4.+(seed%15) as f32;
+            let ridge=|dx,dy|matches!(board.material(p.x+dx,p.y+dy),b'o'|b'k');
+            let left=if ridge(-1,0){0.}else{2.};
+            let right=if ridge(1,0){32.}else{30.};
+            let depth=if ridge(0,1){32.}else{30.};
+            let top=if ridge(0,-1){0.}else{y+6.};
+            r(left,top,right-left,depth-top,0x456985);
+            r(left,top,right-left,depth-top-if ridge(0,1){0.}else{6.},0x7297ad);
+            if ridge(0,-1){r(left,0.,right-left,14.,0xb3d2e2);}
+            if ridge(0,1){r(left,17.,right-left,15.,0x9cbed1);}
+            if !ridge(0,1) {r(left,27.,right-left,3.,0x324c63);}
+            if ridge(-1,0){r(0.,y+7.,9.,7.,0xc1dfed);}
+            if ridge(1,0){r(23.,y+7.,9.,7.,0xc1dfed);}
+            r(peak,y,9.,9.,0xe8f7fa);
+            r(peak-3.,y+3.,15.,7.,0xd8ebf1);
+            r(3.,y+6.,26.,6.,0xa4cad9);
+            r(peak-2.,y+5.,12.,7.,0xf6fcff);
+            for j in 0..4 {
+                let x=3.+7.*j as f32;
+                let h=((seed>>j)%8) as f32;
+                r(x,y+9.+h,6.,4.,0x82acbf);
+                r(x,y+6.+h,5.,3.,0xc1dfe7);
+            }
         }
         b'o' if board.survey().is_some() && (p.x+7*p.y).rem_euclid(4)==0 => {
             // Broken courses retain the same low stone collision footprint.

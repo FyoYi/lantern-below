@@ -255,7 +255,7 @@ impl Prediction {
         }
         p.pos = map.move_body(p.pos, -portion, PLAYER_RADIUS, p.height);
         self.correction -= portion;
-        let fraction = if p.height <= 0. && matches!(&map, Map::Skirmish(s) if s.board.deep(p.pos))
+        let fraction = if !p.on_deck && p.height <= 0. && matches!(&map, Map::Skirmish(s) if s.board.deep(p.pos))
         {
             1. / 3.
         } else {

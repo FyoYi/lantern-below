@@ -203,6 +203,8 @@ pub struct Player {
     pub(crate) vault_glide: f32,
     pub(crate) pre_water_slot: Option<usize>,
     pub animation: HeroAnimation,
+    pub(crate) on_deck: bool,
+    previous_air_sample: Option<Vec2>,
     pub(crate) ice_velocity:Vec2,
     pub(crate) last_clear_pos: Vec2,
     last_hurt_time: f32,
@@ -230,6 +232,10 @@ impl Player {
         self.crossbow.aim.interrupt();
     }
 
+    pub(crate) fn relocated(&self,pos:Vec2)->bool {
+        self.previous_air_sample.is_some_and(|p| p.distance_squared(pos) > (2. * crate::editor::board::TILE).powi(2))
+    }
+
     /// Pure locomotion shared by the authority and local input replay. Only the
     /// authoritative caller consumes the returned edges as gameplay events.
     pub(crate) fn step_vertical(
@@ -239,8 +245,12 @@ impl Player {
         takeoff_vel: Vec2,
         dt: f32,
     ) -> (bool, bool) {
-        let in_deep = matches!(&map, Map::Skirmish(s) if s.board.deep(self.pos));
-        if in_deep && self.height <= 0. && self.vault_glide <= 0. {
+        let in_deep = !self.on_deck && matches!(&map, Map::Skirmish(s) if s.board.deep(self.pos));
+        // A relocation can carry an obsolete jump across the map. Ordinary jumps
+        // across a shoreline keep their arc until the character actually lands.
+        let relocated = self.relocated(self.pos);
+        self.previous_air_sample=Some(self.pos);
+        if in_deep && (relocated || (self.height <= 0. && self.vault_glide <= 0.)) {
             self.height = 0.;
             self.vertical_speed = 0.;
             self.air_velocity = Vec2::ZERO;
@@ -412,6 +422,8 @@ impl Player {
             vault_glide: 0.0,
             pre_water_slot: None,
             animation: HeroAnimation::default(),
+            on_deck:false,
+            previous_air_sample:None,
             ice_velocity:Vec2::ZERO,
             last_clear_pos: entry,
             last_hurt_time: -100.0,
@@ -2045,7 +2057,8 @@ impl Game {
         let mut controls=controls;
         if let Some(b)=self.battle.as_mut().filter(|b|!b.server_authoritative){
             if let Some(r)=b.survival.as_mut(){r.helm=controls.movement;}
-            if b.inventory_owner().is_some_and(|i|b.vessel(i).is_some()){
+            self.player.on_deck=b.inventory_owner().is_some_and(|i|b.vessel(i).is_some());
+            if self.player.on_deck{
                 controls.movement=Vec2::ZERO;controls.jump=false;controls.dive=false;
             }
         }
@@ -2103,7 +2116,7 @@ impl Game {
         let swimming = self
             .battle
             .as_ref()
-            .is_some_and(|b| b.board.deep(self.player.pos));
+            .is_some_and(|b| !self.player.on_deck && b.board.deep(self.player.pos));
         let target_slot = if active && swimming {
             self.player
                 .water_slot
@@ -2142,7 +2155,7 @@ impl Game {
             && !self
                 .battle
                 .as_ref()
-                .is_some_and(|b| b.board.deep(self.player.pos))
+                .is_some_and(|b| !self.player.on_deck && b.board.deep(self.player.pos))
             && !self.player.is_switching()
             && let Some((gkind, _)) = self.player.active_throwable()
         {
@@ -2999,7 +3012,7 @@ impl Game {
         let in_deep = self
             .battle
             .as_ref()
-            .is_some_and(|b| b.board.deep(self.player.pos));
+            .is_some_and(|b| !self.player.on_deck && b.board.deep(self.player.pos));
         if in_deep && self.player.height <= 0. {
             if self.player.loadout.active != SLOT_SIDEARM {
                 self.player.pre_water_slot = Some(self.player.loadout.active);
@@ -3138,7 +3151,7 @@ impl Game {
             controls.reload = false;
         }
         let deep_grounded =
-            player.height <= 0. && matches!(&map, Map::Skirmish(s) if s.board.deep(player.pos));
+            !player.on_deck && player.height <= 0. && matches!(&map, Map::Skirmish(s) if s.board.deep(player.pos));
         player.diving = deep_grounded && controls.dive;
         player.oxygen = (player.oxygen + if player.diving { -dt / 12. } else { dt / 5. }).clamp(0., 1.);
         if deep_grounded {
@@ -4001,6 +4014,7 @@ impl Game {
     pub fn pick_up_skirmish_item(&mut self) {
         let Some(b) = &mut self.battle else { return };
         if let Some(pos)=b.inventory_owner().and_then(|slot|b.toggle_boat(slot)) {
+            self.player.on_deck=b.inventory_owner().is_some_and(|i|b.vessel(i).is_some());
             self.player.pos=pos;self.player.last_clear_pos=pos;self.player.diving=false;return;
         }
         // The slot already owns this item. Recovery only makes it usable again,
@@ -4305,11 +4319,11 @@ impl Game {
     pub fn select_combat_slot(&mut self, next_idx: usize) -> bool {
         if next_idx != SLOT_SIDEARM
             && self.player.height <= 0.
-            && self.battle.as_ref().is_some_and(|b| b.board.deep(self.player.pos))
+            && self.battle.as_ref().is_some_and(|b| !self.player.on_deck && b.board.deep(self.player.pos))
         {
             return false;
         }
-        if self.battle.as_ref().is_none_or(|b| !b.board.deep(self.player.pos)) {
+        if self.battle.as_ref().is_none_or(|b| self.player.on_deck || !b.board.deep(self.player.pos)) {
             self.player.pre_water_slot = None;
         }
         let next_idx = next_idx.min(COMBAT_SLOTS - 1);

@@ -44,6 +44,16 @@ async fn main() {
         unreachable!()
     };
     s.seed = 137;
+    let crew = if !movie || ruin == Ruin::Frost {
+        1
+    } else if out.contains("ferry") {
+        4
+    } else {
+        2
+    };
+    for i in 1..crew {
+        s.slots[i] = s.slots[0];
+    }
     let mut g = Game::with_tuning(Map::Skirmish(s), p.tuning, p.targets, p.weapons.clone());
     if movie {
         use std::io::Write;
@@ -55,6 +65,10 @@ async fn main() {
         let b = g.battle.as_mut().unwrap();
         b.set_human_spawn_choice(SpawnChoice::Point(0));
         b.request_human_respawn();
+        b.prep_timer = 0.001;
+        for i in 1..crew {
+            b.set_slot_skin(i, hero::HeroSkin::ALL[i]);
+        }
         g.update(1. / 60., Default::default());
         let start = if ice {
             ivec2(183, 186)
@@ -77,7 +91,7 @@ async fn main() {
             let b = g.battle.as_ref().unwrap();
             let ride = b.vessel(0);
             let leave = if ferry {
-                ride.is_some_and(|v| v.back && v.wait > 0. && tick > 300)
+                ride.is_some_and(|v| v.back && v.wait > 0. && v.wait < 6.5 && tick > 300)
             } else {
                 !ice && tick == 360
             };
@@ -109,6 +123,15 @@ async fn main() {
                 ..Default::default()
             };
             g.update_step(1. / 60., controls, false, false);
+            if tick == 24 && crew > 1 {
+                let b = g.battle.as_mut().unwrap();
+                let p = b.vessel(0).unwrap().pos();
+                for i in 1..crew {
+                    b.fighters[i].as_mut().unwrap().pos = p;
+                    b.toggle_boat(i).unwrap();
+                    assert_eq!(b.vessel(i).unwrap().pos(), p);
+                }
+            }
             if tick % 4 != 0 {
                 continue;
             }
@@ -154,6 +177,31 @@ async fn main() {
 
             set_default_camera();
             next_frame().await;
+            if matches!(
+                tick,
+                28 | 88
+                    | 116
+                    | 128
+                    | 156
+                    | 172
+                    | 184
+                    | 236
+                    | 300
+                    | 364
+                    | 720
+                    | 744
+                    | 768
+                    | 792
+                    | 816
+                    | 840
+                    | 864
+                    | 888
+                    | 916
+            ) {
+                rt.texture
+                    .get_texture_data()
+                    .export_png(&format!("{out}/{tick}.png"));
+            }
             frames
                 .write_all(&rt.texture.get_texture_data().bytes)
                 .unwrap();
@@ -163,7 +211,16 @@ async fn main() {
     let mut menu = MenuSystem::new();
     settings.language = localization::Language::SimplifiedChinese;
     let mut audio = audio::GameAudio::load().await;
-    let mut shots = vec!["village", "near", "wide", "map", "interior", "landmark"];
+    let mut shots = vec![
+        "village",
+        "near",
+        "wide",
+        "map",
+        "interior",
+        "landmark",
+        "footprint",
+        "hall",
+    ];
     if ruin == Ruin::Archipelago {
         shots.extend([
             "solo-valley",
@@ -234,7 +291,10 @@ async fn main() {
                     .unwrap()
             } else {
                 match (ruin, name) {
-                    (Ruin::Delta, "interior") => ivec2(163, 172),
+                    (Ruin::Delta, "footprint" | "hall") => ivec2(164, 171),
+                    (Ruin::Frost, "footprint" | "hall") => ivec2(150, 31),
+                    (_, "footprint" | "hall") => ivec2(173, 162),
+                    (Ruin::Delta, "interior") => ivec2(164, 171),
                     (Ruin::Delta, "landmark") => ivec2(204, 354),
                     (Ruin::Delta, _) => ivec2(157, 175),
                     (Ruin::Frost, "interior") => ivec2(51, 39),
@@ -250,6 +310,7 @@ async fn main() {
             };
             let zoom = match name {
                 "near" => 1.6,
+                "footprint" => 0.46,
                 "wide" => 0.5,
                 _ if town.is_some() => 0.46,
                 "ferry" | "launch" => 1.35,

@@ -1503,7 +1503,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         // v23..=v27 share the error envelope. Reject before decoding inventory.
                         if len >= 21 && recv_buf[..4] == crate::net::protocol::PROTOCOL_MAGIC.to_le_bytes()
                             && matches!(u16::from_le_bytes([recv_buf[4],recv_buf[5]]),23|24|25|26|27)
-                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v28".into()))
+                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v29".into()))
                         {
                             reply[4..6].copy_from_slice(&recv_buf[4..6]);
                             let _ = socket.send_to(&reply, src);
@@ -2661,7 +2661,7 @@ fn air_loopback(rm: &mut RunningMatch, h: &HumanMember) {
         use crate::net::protocol::{WorldAssembly, world_datagrams};
         let frames = world_datagrams(&packet);
         println!(
-            "v28 snapshot {} bytes {} drops {} frames {} wire bytes",
+            "v29 snapshot {} bytes {} drops {} frames {} wire bytes",
             packet.len(),
             snap.drops.len(),
             frames.len(),

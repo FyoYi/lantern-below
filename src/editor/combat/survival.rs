@@ -695,6 +695,81 @@ mod tests {
         }
     }
     #[test]
+    fn landscapes_no_swimming_on_deck() {
+        for server in [false,true] {
+            let mut g=Box::new(Game::for_map(solo_on(Ruin::Archipelago)));
+            let b=g.battle.as_mut().unwrap();
+            if server { b.enable_server_authoritative(); }
+            b.deploy_survival(21.);
+            b.fighters[0].as_mut().unwrap().pos=center(ivec2(81,76));
+            g.player.pos=b.toggle_boat(0).unwrap();
+            for _ in 0..420 {
+                if server {
+                    g.battle.as_mut().unwrap().set_slot_input(0,BotInput{dive:true,jump:true,..Default::default()});
+                }
+                step(&mut g,Controls{dive:true,jump:true,..Default::default()});
+                let b=g.battle.as_ref().unwrap();
+                let f=b.fighters[0].as_ref().unwrap();
+                assert!(!f.diving && f.lift()==0. && f.oxygen==1.);
+                assert_eq!(b.vessel(0).unwrap().seat(0),f.pos);
+                if !server {assert_eq!(g.player.pos,f.pos);}
+            }
+        }
+    }
+    #[test]
+    fn landscapes_deck_and_traffic() {
+        let Map::Skirmish(mut setup)=solo_on(Ruin::Archipelago) else { unreachable!() };
+        for i in 1..4 { setup.slots[i]=setup.slots[0]; }
+        let mut game=Box::new(Game::for_map(Map::Skirmish(setup)));
+        let b=game.battle.as_mut().unwrap();
+        b.deploy_survival(21.);
+        for i in 0..4 {
+            let f=b.fighters[i].as_mut().unwrap();
+            f.pos=center(ivec2(81,76));
+            f.diving=true;
+            b.toggle_boat(i).unwrap();
+            assert!(!b.fighters[i].as_ref().unwrap().diving);
+        }
+        let mut gap=f32::MAX;
+        let mut hull=f32::MAX;
+        for tick in 0..36000 {
+            b.step_fleet(SIM_STEP);
+            let boat=b.vessel(0).unwrap();
+            for i in 0..4 {
+                let p=b.fighters[i].as_ref().unwrap().pos;
+                assert_eq!(p,boat.seat(i));
+                assert!(b.aboard(p) && b.board.water(p));
+                for j in 0..i {assert!(p.distance(boat.seat(j))>33.);}
+            }
+            let ships=&b.survival.as_ref().unwrap().boats;
+            for (i,a) in ships.iter().enumerate().take(fleet::chart().routes.len()){
+                for other in &ships[..i] {
+                    let d=a.pos().distance(other.pos());
+                    if d>120. {continue;}
+                    hull=hull.min(d);
+                    for m in 0..4 {
+                        for n in 0..4 {
+                            let dist=a.seat(m).distance(other.seat(n));
+                            if dist<gap {gap=dist;}
+                            assert!(dist>=28.,"tick {tick} {:?} {:?} gap {dist}",a.line,other.line);
+                        }
+                    }
+                }
+            }
+        }
+        println!("600s nearest ferries {hull:.2}px closest seats {gap:.2}px");
+        for i in 0..4 {b.toggle_boat(i).unwrap();}
+        let p=center(ivec2(82,71));
+        for i in 0..2 {
+            b.fighters[i].as_mut().unwrap().pos=p;
+            b.toggle_boat(i).unwrap();
+        }
+        assert_eq!(b.vessel(0).unwrap().seats,[Some(0),Some(1),None,None]);
+        b.toggle_boat(0).unwrap();
+        b.step_fleet(SIM_STEP);
+        assert_eq!(b.vessel(1).unwrap().seats[0],Some(1));
+    }
+    #[test]
     fn landscapes_helm_and_passengers() {
         for server in [false, true] {
             let Map::Skirmish(mut setup) = solo_on(Ruin::Archipelago) else {

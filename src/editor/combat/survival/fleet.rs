@@ -8,6 +8,8 @@ pub struct Chart {
     pub gangways: Vec<[i32; 2]>,
     // berth, gangway, tender mooring in tile coordinates
     pub ports: Vec<[i32; 6]>,
+    // Opening departure and time between successive departures, in seconds.
+    pub timetable: Vec<[f32; 2]>,
     pub routes: Vec<(usize, usize, Vec<[i32; 2]>)>,
 }
 pub fn chart() -> &'static Chart {
@@ -31,6 +33,8 @@ pub struct Boat {
     leg: usize,
     #[serde(skip)]
     idle: f32,
+    #[serde(skip)]
+    sailing: f32,
 }
 impl Boat {
     pub fn pos(&self) -> Vec2 {
@@ -43,11 +47,21 @@ impl Boat {
     pub fn seat(&self, i: usize) -> Vec2 {
         let f = Vec2::from_angle(self.angle);
         let (x, y) = if self.line.is_some() {
-            [(22., -12.), (22., 12.), (-23., -12.), (-23., 12.)][i]
+            [(26., -17.), (26., 17.), (-26., -17.), (-26., 17.)][i]
         } else {
-            [(9., 0.), (-13., 0.)][i]
+            [(15., 0.), (-18., 0.)][i]
         };
         self.pos() + f * x + vec2(-f.y, f.x) * y
+    }
+    fn contains(&self, p: Vec2, border: f32) -> bool {
+        let f = Vec2::from_angle(self.angle);
+        let d = p - self.pos();
+        let (x, y) = if self.line.is_some() {
+            (57., 34.)
+        } else {
+            (40., 19.)
+        };
+        d.dot(f).abs() < x + border && d.perp_dot(f).abs() < y + border
     }
     fn shuttle(&mut self, dt: f32) {
         let (_, _, path) = &chart().routes[self.line.unwrap() as usize];
@@ -56,18 +70,28 @@ impl Boat {
         let dir = delta.normalize_or_zero();
         let turn = dir.to_angle() - self.angle;
         self.angle += turn.sin().atan2(turn.cos()).clamp(-dt * 3., dt * 3.);
-        if self.wait > 0. {
-            self.wait = (self.wait - dt).max(0.);
+        // Retain fractional departure time. Rounding at every stop would
+        // gradually erase the stagger between intersecting lines.
+        let dt = if self.wait > 0. {
+            let remaining = dt - self.wait;
+            self.wait = (-remaining).max(0.);
             self.speed = 0.;
-            return;
-        }
+            if remaining <= 0. {
+                return;
+            }
+            remaining
+        } else {
+            dt
+        };
+        self.sailing += dt;
         self.speed = (self.speed + dt * 170.).min(270.);
         if delta.length() <= dt * self.speed {
             self.xy = goal.to_array();
             if self.leg == 0 || self.leg + 1 == path.len() {
                 self.back = !self.back;
                 self.speed = 0.;
-                self.wait = 6.;
+                self.wait = chart().timetable[self.line.unwrap() as usize][1] - self.sailing;
+                self.sailing = 0.;
             }
             if self.back {
                 self.leg -= 1
@@ -101,10 +125,10 @@ impl Boat {
 }
 fn clear(b: &Board, p: Vec2) -> bool {
     let t = cell(p);
-    (-1..=1).all(|x| {
-        (-1..=1).all(|y| {
+    (-2..=2).all(|x| {
+        (-2..=2).all(|y| {
             let q = t + ivec2(x, y);
-            b.in_bounds(q) && (b.water(center(q)) || (center(q) - p).abs().max_element() > 46.)
+            b.in_bounds(q) && (b.water(center(q)) || (center(q) - p).abs().max_element() > 58.)
         })
     })
 }
@@ -121,11 +145,12 @@ pub fn fresh() -> Vec<Boat> {
             xy: at(path[k]).to_array(),
             angle: (at(path[leg]) - at(path[k])).to_angle(),
             speed: 0.,
-            wait: 3. + (i % 4) as f32 * 2.,
+            wait: c.timetable[i][0],
             back,
             seats: [None; 4],
             leg,
             idle: 0.,
+            sailing: 0.,
         });
     }
     for (i, &[x, y, _, _, u, vv]) in c.ports.iter().enumerate() {
@@ -140,6 +165,7 @@ pub fn fresh() -> Vec<Boat> {
             seats: [None; 4],
             leg: 0,
             idle: 0.,
+            sailing: 0.,
         });
     }
     v
@@ -195,6 +221,11 @@ impl Battle {
                     let v = center(q);
                     if !self.board.in_bounds(q)
                         || v.distance(p) > 132.
+                        || self
+                            .survival
+                            .iter()
+                            .flat_map(|r| &r.boats)
+                            .any(|hull| hull.contains(v, 7.))
                         || self.board.blocked(v, RADIUS)
                         || self
                             .fighters
@@ -253,7 +284,7 @@ impl Battle {
                 }
             }
             if b.line.is_some() {
-                b.shuttle(dt)
+                b.shuttle(dt);
             } else {
                 if b.seats[0].is_none() {
                     b.seats.swap(0, 1)
@@ -279,6 +310,32 @@ impl Battle {
                     b.steer(&self.board, input, dt);
                 }
             }
+        }
+        // Scheduled ferries have priority. Move a launch sideways into open
+        // water at a crossing, never lock two pilots in a mutual hard stop.
+        for i in 0..r.boats.len() {
+            let (traffic, rest) = r.boats.split_at_mut(i);
+            let b = &mut rest[0];
+            if b.line.is_none() {
+                for other in traffic {
+                    let d = b.pos() - other.pos();
+                    let separation = if other.line.is_some() { 104. } else { 82. };
+                    if d.length_squared() >= separation * separation {
+                        continue;
+                    }
+                    let axis = Vec2::from_angle(other.angle).perp();
+                    let outward = d.try_normalize().unwrap_or(axis);
+                    for dir in [outward, axis, -axis, -outward] {
+                        let p = b.pos() + dir * (separation - d.length()).min(320. * dt);
+                        if clear(&self.board, p) && p.distance(other.pos()) > d.length() {
+                            b.xy = p.to_array();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        for b in &r.boats {
             for (k, s) in b.seats.iter().enumerate() {
                 if let Some(i) = s {
                     let f = self.fighters[*i as usize].as_mut().unwrap();
@@ -297,12 +354,19 @@ impl Battle {
 fn landscapes_all_crossings() {
     let b = Ruin::Archipelago.board();
     let mut boats = fresh();
-    for (i,gang) in chart().gangways.iter().enumerate(){
-        let path=&chart().routes[i/2].2;
-        let berth=at(if i%2==0{path[0]}else{*path.last().unwrap()});
-        let dock=at(*gang);
-        assert!(!b.water(dock)&&!b.blocked(dock,RADIUS)&&berth.distance(dock)<132.);
-        assert!((1..8).all(|k|!b.wall(cell(dock.lerp(berth,k as f32/8.)))),"dock {i}");
+    for (i, gang) in chart().gangways.iter().enumerate() {
+        let path = &chart().routes[i / 2].2;
+        let berth = at(if i % 2 == 0 {
+            path[0]
+        } else {
+            *path.last().unwrap()
+        });
+        let dock = at(*gang);
+        assert!(!b.water(dock) && !b.blocked(dock, RADIUS) && berth.distance(dock) < 132.);
+        assert!(
+            (1..8).all(|k| !b.wall(cell(dock.lerp(berth, k as f32 / 8.)))),
+            "dock {i}"
+        );
     }
     let start = std::time::Instant::now();
     let mut longest = 0f32;

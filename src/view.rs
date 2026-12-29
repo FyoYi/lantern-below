@@ -786,7 +786,7 @@ pub fn draw_world(
         (!b.aboard(player.pos) && b.board.deep(player.pos) && player.height <= 0.25)
             || (!b.aboard(player.pos) && b.board.shallow(player.pos) && player.height < 4.25)
     });
-    if active && vision_mask.is_none() && !in_water_grounded {
+    if active && vision_mask.is_none() && !in_water_grounded && !game.battle.as_ref().is_some_and(|b|b.aboard(player.pos)) {
         shadow(player.pos, 12.0 - player.height * 0.1);
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 3.0, INK);
         draw_ellipse_lines(feet.x, feet.y, AIM_RING.x, AIM_RING.y, 0.0, 1.0, ring_color);
@@ -1214,6 +1214,11 @@ pub fn draw_world(
             }
         }
     }
+    if let Some(b)=game.battle.as_ref(){
+        for v in b.survival.iter().flat_map(|r|&r.boats){
+            if visible.contains(v.pos()) && vision_mask.is_none_or(|m|m.is_world_visible(v.pos())) { fleet::rail(v); }
+        }
+    }
     for t in crowns {
         valley::canopy(game.battle.as_ref().is_some_and(|b|b.board.snow(t)),t, &people);
     }
@@ -1333,7 +1338,7 @@ fn draw_player(
         && !game
             .battle
             .as_ref()
-            .is_some_and(|b| b.board.deep(player.pos))
+            .is_some_and(|b| b.aboard(player.pos) || b.board.deep(player.pos))
     {
         if hidden {
             // Minimal subtle dashed foot ring when concealed in tall grass.
@@ -1694,6 +1699,7 @@ fn draw_rival(
         shadow(f.pos, (11. - lift * 0.1).max(6.));
     }
     let feet = f.pos.round();
+    if !game.battle.as_ref().is_some_and(|b|b.aboard(f.pos)){
     draw_ellipse_lines(
         feet.x,
         feet.y,
@@ -1703,6 +1709,7 @@ fn draw_rival(
         1.0,
         Color { a: 0.72, ..accent },
     );
+    }
     let body_feet = (f.pos - Vec2::Y * lift).round();
     let origin = (f.pos - Vec2::Y * (GRIP_HEIGHT + lift)).round();
     let left = f.facing.x < 0.;
@@ -4161,13 +4168,14 @@ fn update_and_draw_contextual_tips(
     dive_key: &str,
 ) {
     thread_local! {
-        static TIP: std::cell::RefCell<Option<(Language, String, f32)>> = const { std::cell::RefCell::new(None) };
+        static TIP: std::cell::RefCell<Option<(Language, String, f32, bool)>> = const { std::cell::RefCell::new(None) };
     }
     let dt = get_frame_time().clamp(0.0, 0.1);
+    let can_dive=b.board.deep(game.player.pos) && !b.aboard(game.player.pos) && game.player.height<=0.;
     TIP.with(|cell| {
         let mut cur = cell.borrow_mut();
-        if let Some((cached_lang, _, rem)) = cur.as_mut() {
-            if *cached_lang != lang {
+        if let Some((cached_lang, _, rem, dive)) = cur.as_mut() {
+            if *cached_lang != lang || (*dive && !can_dive) {
                 *cur = None;
             } else {
                 *rem -= dt;
@@ -4176,6 +4184,7 @@ fn update_and_draw_contextual_tips(
                 }
             }
         }
+        if b.aboard(game.player.pos) {return;}
         if cur.is_none() {
             let seen = seen_tips_mask();
             let has_med = game.player.inventory.items.iter().any(|e| {
@@ -4196,9 +4205,9 @@ fn update_and_draw_contextual_tips(
                         "按 5/6 回血至70%，按 7 喝饮料回满加速（H 智能用药）",
                     )
                     .to_owned(),
-                    4.0,
+                    4.0, false,
                 ));
-            } else if seen & (1 << 1) == 0 && b.board.deep(game.player.pos) {
+            } else if seen & (1 << 1) == 0 && can_dive {
                 mark_tip_seen(1 << 1);
                 let msg = match lang {
                     Language::English => {
@@ -4208,7 +4217,7 @@ fn update_and_draw_contextual_tips(
                         format!("按住 {dive_key} 潜入水底避弹，注意右下氧气条")
                     }
                 };
-                *cur = Some((lang, msg, 4.0));
+                *cur = Some((lang, msg, 4.0, true));
             } else if seen & (1 << 2) == 0 && in_grass {
                 mark_tip_seen(1 << 2);
                 *cur = Some((
@@ -4218,7 +4227,7 @@ fn update_and_draw_contextual_tips(
                         "草丛静止 2 秒进入隐蔽态",
                     )
                     .to_owned(),
-                    4.0,
+                    4.0, false,
                 ));
             } else if seen & (1 << 3) == 0 && b.time < 8.0 {
                 mark_tip_seen(1 << 3);
@@ -4226,10 +4235,10 @@ fn update_and_draw_contextual_tips(
                     Language::English => format!("Press {map_key} to toggle tactical map"),
                     Language::SimplifiedChinese => format!("按 {map_key} 开关战术全图"),
                 };
-                *cur = Some((lang, msg, 4.0));
+                *cur = Some((lang, msg, 4.0, false));
             }
         }
-        if let Some((_, text, rem)) = cur.as_ref() {
+        if let Some((_, text, rem, _)) = cur.as_ref() {
             let alpha = (*rem / 0.5).min((4.0 - *rem) / 0.25).clamp(0.0, 1.0);
             draw_flat_toast(text, ToastTone::Info, alpha);
         }

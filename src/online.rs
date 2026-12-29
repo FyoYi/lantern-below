@@ -486,7 +486,10 @@ impl OnlineMatchState {
                     && self.fighters[idx]
                         .as_ref()
                         .is_none_or(|prev| prev.last.hp <= 0.);
-                if deployed || snap.boats.iter().any(|v|v.seats.contains(&Some(ls))) || f.hp <= 0. || snap.prep_timer > 0. {
+                let riding=snap.boats.iter().any(|v|v.seats.contains(&Some(ls)));
+                let transfer=riding!=self.game.player.on_deck;
+                self.game.player.on_deck=riding;
+                if deployed || transfer || f.hp <= 0. || snap.prep_timer > 0. {
                     self.flights.reset_local();
                     self.predicted = FirePrediction { confirmed: snap.local_shots, ..Default::default() };
                     self.prev_fire_down = false;
@@ -504,7 +507,7 @@ impl OnlineMatchState {
                 let map = self.game.live_map();
                 self.motion.reconcile(
                     &mut self.game.player, map, pos, f.lift, snap.local_motion,
-                    snap.tick, snap.ack_input_seq, deployed || snap.boats.iter().any(|v|v.seats.contains(&Some(ls))) || f.hp <= 0. || snap.prep_timer > 0.,
+                    snap.tick, snap.ack_input_seq, deployed || transfer || riding || f.hp <= 0. || snap.prep_timer > 0.,
                 );
                 self.local_pred_pos = self.game.player.pos;
                 self.local_pred_height = self.game.player.height;
@@ -3516,7 +3519,8 @@ impl OnlineController {
             let seq = self.client.as_ref().map_or(0, |c| c.input_seq.wrapping_add(1));
             let map = ms.game.live_map();
             let mut motion_input=input;
-            if ms.game.battle.as_ref().is_some_and(|b|b.vessel(ls as usize).is_some()){motion_input.movement=Vec2::ZERO;motion_input.jump=false;motion_input.dive=false;}
+            ms.game.player.on_deck=ms.game.battle.as_ref().is_some_and(|b|b.vessel(ls as usize).is_some());
+            if ms.game.player.on_deck{motion_input.movement=Vec2::ZERO;motion_input.jump=false;motion_input.dive=false;}
             let result = ms.motion.advance(&mut ms.game.player, map, motion_input, seq, dt);
             ms.local_pred_pos = ms.game.player.pos;
             ms.local_pred_height = ms.game.player.height;
@@ -3657,7 +3661,7 @@ impl OnlineController {
             .game
             .battle
             .as_ref()
-            .is_some_and(|b| b.board.deep(ms.local_pred_pos))
+            .is_some_and(|b| !ms.game.player.on_deck && b.board.deep(ms.local_pred_pos))
             && (input.dive || !ms.game.player.weapon.is_some_and(crate::grenade::is_sidearm_weapon));
         let raw_fire =
             !restricted && !show_map && settings.keybinds.get(BindAction::Attack).is_down();

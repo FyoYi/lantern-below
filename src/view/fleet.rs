@@ -9,7 +9,7 @@ pub fn ship(b: &Boat, t: f32) {
     let g = vec2(-f.y, f.x);
     let pt = |x: f32, y: f32| (p + f * x + g * y).round();
     let big = b.line.is_some();
-    let (l, w) = if big { (47., 24.) } else { (28., 13.) };
+    let (l, w) = if big { (57., 34.) } else { (40., 19.) };
     let line = |a: Vec2, b: Vec2, s, c| draw_line(a.x, a.y, b.x, b.y, s, c);
     let rect = |x: f32, y: f32, h: f32, v: f32, c| {
         let a = pt(x, y);
@@ -19,6 +19,39 @@ pub fn ship(b: &Boat, t: f32) {
         draw_triangle(a, b, d, paint(c));
         draw_triangle(d, b, e, paint(c));
     };
+    // Sample actual stern positions, including network interpolation, so the wake
+    // follows a bend even after the bow is pointing in a different direction.
+    thread_local! {
+        static TRAILS:std::cell::RefCell<std::collections::HashMap<(Option<u8>,u8),std::collections::VecDeque<(Vec2,f32)>>> = Default::default();
+    }
+    let stern = pt(-l, 0.);
+    TRAILS.with(|all| {
+        let mut all = all.borrow_mut();
+        let q = all.entry((b.line, b.home)).or_default();
+        if q.front()
+            .is_some_and(|(a, stamp)| t < *stamp || a.distance(stern) > 48.)
+        {
+            q.clear();
+        }
+        q.retain(|(_, stamp)| t - *stamp < 0.72);
+        if b.speed > 45. && q.front().is_none_or(|(a, _)| a.distance(stern) > 5.) {
+            q.push_front((stern, t));
+        }
+        q.truncate(44);
+        for ((a, stamp), (z, _)) in q.iter().zip(q.iter().skip(1)) {
+            let age = t - *stamp;
+            let n = (*a - *z).normalize_or_zero().perp();
+            for side in [-1., 1.] {
+                let v = n * side * (4. + age * 32.);
+                line(
+                    *a + v,
+                    *z + v,
+                    3.,
+                    with_alpha(paint(0xc0fcf7), (0.72 - age) * 0.64),
+                );
+            }
+        }
+    });
     let k = b.speed / 300.;
     if k > 0.01 {
         for side in [-1., 1.] {
@@ -34,7 +67,7 @@ pub fn ship(b: &Boat, t: f32) {
                     1. + (j % 3) as f32,
                     with_alpha(WHITE, k * (1. - u / 24.) * 0.8),
                 );
-                let a = pt(-l - u * 3.1, (u * 2.1).sin() * 4. + side * u * 0.52);
+                let a = pt(-l - u * 1.5, (u * 2.1).sin() * 4. + side * u * 0.52);
                 line(
                     a,
                     a - f * 5.,
@@ -47,16 +80,17 @@ pub fn ship(b: &Boat, t: f32) {
     for (inset, c, dy) in [
         (2., 0x11394a, 5.),
         (0., 0x162734, 0.),
-        (-2., if big { 0x157c89 } else { 0xc65430 }, 0.),
+        (-2., if big { 0x157c89 } else { 0xe44529 }, 0.),
         (-5., 0xffe9b8, 0.),
         (-7., 0x805136, 0.),
     ] {
         for x in (-l as i32..l as i32).step_by(2) {
             let x = x as f32;
             let y = w + inset
-                - ((x - l * 0.50).max(0.) * 0.87).floor()
+                - ((x - l * if big { 0.66 } else { 0.46 }).max(0.) * if big { 0.60 } else { 0.88 })
+                    .floor()
                 - ((-x - l * 0.86).max(0.) * 0.55).floor();
-            if y > 0. && x >= -l - inset {
+            if y > 0. && x >= -l - inset && x < l + inset {
                 let a = pt(x, -y) + vec2(0., dy);
                 let z = pt(x, y) + vec2(0., dy);
                 line(a, z, 2.6, paint(c));
@@ -102,23 +136,64 @@ pub fn ship(b: &Boat, t: f32) {
         }
         rect(-8., -6., 8., 12., 0x253344);
         rect(-6., -4., 4., 8., 0x62717a);
+        rect(37., -15., 9., 30., 0x3d342b);
+        rect(38., -14., 7., 28., 0xa66e44);
+        for y in [-12., -6., 0., 6.] {
+            rect(38., y, 7., 2., 0xe7af68);
+        }
+        rect(-54., -14., 7., 28., 0x203b49);
+        for j in 0..6 {
+            rect(-53., -12. + 4. * j as f32, 5., 2., 0xe5be83);
+        }
+        for side in [-1., 1.] {
+            rect(-38., side * 27. - 2., 73., 4., 0x25495b);
+            rect(-36., side * 27. - 1., 69., 2., 0xffd27c);
+            rect(42., side * 20. - 4., 5., 8., 0x203943);
+        }
         rect(-44., -8., 6., 16., 0x273646);
         rect(-43., -6., 3., 12., 0x546a70);
         for s in [-1., 1.] {
-            let q = pt(-32., s * 18.);
+            let q = pt(-44., s * 23.);
             draw_circle_lines(q.x, q.y, 4., 2., paint(0xff773e));
             draw_rectangle(q.x - 1., q.y - 4., 2., 2., WHITE);
         }
     } else {
-        for x in [-12., 8.] {
+        for x in [-26., 6.] {
             rect(x, -8., 5., 16., 0x3c3429);
             rect(x, -8., 3., 15., 0xe2a462);
+        }
+        rect(-48., -7., 14., 14., 0x142631);
+        rect(-46., -5., 10., 10., 0x4e6574);
+        rect(-45., -4., 3., 8., 0xd4d6be);
+        for side in [-1., 1.] {
+            rect(-33., side * 14. - 1., 47., 3., 0xed4928);
+            rect(-30., side * 14., 18., 1., 0xffcc74);
         }
         rect(-32., -5., 10., 10., 0x17252c);
         rect(-30., -4., 7., 8., 0x536976);
         rect(-29., -3., 2., 6., 0xe7dac3);
-        rect(13., -6., 3., 12., 0x164254);
-        rect(15., -6., 1., 11., 0x8be1de);
+        rect(23., -9., 4., 18., 0x164254);
+        rect(26., -8., 2., 16., 0x8be1de);
+    }
+}
+pub fn rail(b: &Boat) {
+    let f = Vec2::from_angle(b.angle);
+    let g = vec2(-f.y, f.x);
+    let (l, w) = if b.line.is_some() {
+        (57., 34.)
+    } else {
+        (40., 19.)
+    };
+    let side = g.y.signum();
+    let pt = |x: f32| b.pos() + f * x + g * (side * (w - 2.));
+    let a = pt(-l * 0.82);
+    let z = pt(l * 0.45);
+    if g.y.abs() > 0.25 {
+        for j in 0..=5 {
+            let q = a.lerp(z, j as f32 / 5.);
+            draw_rectangle(q.x - 1., q.y - 5., 2., 6., paint(0x173445));
+        }
+        draw_line(a.x, a.y - 5., z.x, z.y - 5., 2., paint(0xffedbf));
     }
 }
 pub fn ports(visible: Rect) {
@@ -190,7 +265,7 @@ pub fn chart_overlay(b: &Battle, origin: Vec2, unit: f32, large: bool) {
         draw_circle(p.x, p.y, r, ACCENT_GOLD);
     }
 }
-pub fn prompt(game: &Game, lang: Language, key:&str) {
+pub fn prompt(game: &Game, lang: Language, key: &str) {
     let Some(b) = game.battle.as_ref() else {
         return;
     };
@@ -232,7 +307,7 @@ pub fn prompt(game: &Game, lang: Language, key:&str) {
     } else {
         lang.text("Passenger   F Leave", "同乘中   F 下船").into()
     };
-    let text=text.replace("F ",&format!("[{key}] "));
+    let text = text.replace("F ", &format!("[{key}] "));
     let w = width(&text, 0.58);
     draw_rectangle(
         (WIDTH - w) * 0.5 - 5.,

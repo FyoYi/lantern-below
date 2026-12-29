@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 pub const PROTOCOL_MAGIC: u32 = 0x4C42_4D50; // "LBMP"
 // v26 adds 10 new real-named firearms (incl. airdrop Groza & Mk14) appended after Frost.
 // v28 separates the revised surveys and carries vessel and ice motion.
-pub const PROTOCOL_VERSION: u16 = 28;
+// The deck anchors and physical atlas changed together. A v28 client
+// would render different seats and collide with obsolete walls.
+pub const PROTOCOL_VERSION: u16 = 29;
 pub const SIM_HZ: f32 = 60.;
 pub const SIM_STEP: f32 = 1. / SIM_HZ;
 pub const SNAPSHOT_EVERY_TICKS: u32 = 2;
@@ -1428,7 +1430,7 @@ fn unified_play_jump_retries_are_edges_not_held_inputs() {
 #[cfg(test)]
 #[test]
 fn unified_play_motion_requires_matching_wire_versions() {
-    assert_eq!(PROTOCOL_VERSION,28);
+    assert_eq!(PROTOCOL_VERSION,29);
     let old = WirePacket {
         magic: PROTOCOL_MAGIC,
         version: PROTOCOL_VERSION - 1,
