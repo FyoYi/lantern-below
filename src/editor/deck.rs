@@ -8,45 +8,68 @@ pub struct Deck {
     pub cargo: bool,
     ramp: [u32; 2],
 }
-pub const CABINS: [Rect; 3] = [
+pub const CABINS: [Rect; 6] = [
     Rect::new(-42.7, -21., 70.76, 42.),
     Rect::new(63.44, -47.6, 21.96, 28.),
     Rect::new(-92.72, 21., 21.96, 26.6),
+    Rect::new(110., -31., 44., 62.),
+    Rect::new(-160., -43., 46., 28.),
+    Rect::new(-160., 15., 46., 28.),
 ];
-pub const CARGO: [Rect; 5] = [
+pub const CARGO: [Rect; 7] = [
     Rect::new(-112., -44., 42., 24.),
     Rect::new(-85., 10., 44., 26.),
     Rect::new(-27., -29., 48., 23.),
     Rect::new(34., 9., 47., 23.),
     Rect::new(66., -43., 39., 22.),
+    Rect::new(-172., -32., 42., 64.),
+    Rect::new(128., -22., 24., 44.),
 ];
-pub const OUTLINE: [(f32, f32); 10] = [
-    (-115., -31.),
-    (-96., -57.),
-    (72., -57.),
-    (101., -41.),
-    (119., -16.),
-    (119., 16.),
-    (101., 41.),
-    (72., 57.),
-    (-96., 57.),
-    (-115., 31.),
+// World pixels. Bow is +X. Both convex rings have flat amidships
+// sections at ±80 where the same gangway meets either broadside.
+pub const HULL_RADIUS: f32 = 235.;
+const COVER_RADIUS: f32 = 176.;
+const OUTLINE: [(f32, f32); 18] = [
+    (-213., -36.),
+    (-199., -60.),
+    (-175., -73.),
+    (-136., -80.),
+    (90., -80.),
+    (139., -70.),
+    (176., -54.),
+    (209., -30.),
+    (234., -5.),
+    (234., 5.),
+    (209., 30.),
+    (176., 54.),
+    (139., 70.),
+    (90., 80.),
+    (-136., 80.),
+    (-175., 73.),
+    (-199., 60.),
+    (-213., 36.),
 ];
-const BARGE: [(f32, f32); 10] = [
-    (-112., -44.),
-    (-103., -57.),
-    (95., -57.),
-    (109., -48.),
-    (113., -34.),
-    (113., 34.),
-    (109., 48.),
-    (95., 57.),
-    (-103., 57.),
-    (-112., 44.),
+const FREIGHT: [(f32, f32); 16] = [
+    (-198., -49.),
+    (-185., -69.),
+    (-155., -80.),
+    (101., -80.),
+    (153., -69.),
+    (188., -50.),
+    (215., -23.),
+    (226., -6.),
+    (226., 6.),
+    (215., 23.),
+    (188., 50.),
+    (153., 69.),
+    (101., 80.),
+    (-155., 80.),
+    (-185., 69.),
+    (-198., 49.),
 ];
 impl Deck {
-    pub fn hull(self) -> &'static [(f32, f32); 10] {
-        if self.cargo { &BARGE } else { &OUTLINE }
+    pub fn hull(self) -> &'static [(f32, f32)] {
+        if self.cargo { &FREIGHT } else { &OUTLINE }
     }
     // Apply to waterborne people only. Covers both the bow and a newly extended ramp.
     pub fn part_water(self, mut p: Vec2) -> Vec2 {
@@ -87,11 +110,11 @@ impl Deck {
         self.pos() + self.axis().rotate(p)
     }
     pub fn holds(self, p: Vec2) -> bool {
-        if self.pos().distance_squared(p) > 150. * 150. {
+        if self.pos().distance_squared(p) > HULL_RADIUS * HULL_RADIUS {
             return false;
         }
-        let v = self.local(p) / vec2(1.22, 1.40);
-        let mut prev = Vec2::from(self.hull()[9]);
+        let v = self.local(p);
+        let mut prev = Vec2::from(*self.hull().last().unwrap());
         for &(x, y) in self.hull() {
             let q = vec2(x, y);
             if (q - prev).perp_dot(v - prev) < 0. {
@@ -114,7 +137,7 @@ impl Deck {
         if self.cargo { &CARGO } else { &CABINS }
     }
     pub fn solid(self, p: Vec2, r: f32) -> bool {
-        if self.pos().distance_squared(p) > (126. + r).powi(2) {
+        if self.pos().distance_squared(p) > (COVER_RADIUS + r).powi(2) {
             return false;
         }
         let q = self.local(p);
@@ -127,7 +150,7 @@ impl Deck {
     }
     fn hit(self, p: Vec2, dir: Vec2) -> Option<f32> {
         let d = self.pos() - p;
-        if d.dot(dir) < -126. || d.perp_dot(dir).abs() > 126. {
+        if d.dot(dir) < -COVER_RADIUS || d.perp_dot(dir).abs() > COVER_RADIUS {
             return None;
         }
         let q = self.local(p);
@@ -154,5 +177,53 @@ impl Board {
             .iter()
             .filter_map(|d| d.hit(p, dir))
             .fold(f32::INFINITY, f32::min)
+    }
+}
+
+// Sample the real radius, with narrow skirting spaces at the bow excluded.
+// Both side gates must reach fore and aft along *each* broadside without
+// crossing a deckhouse. The wall and shot tests use these same transforms.
+#[test]
+fn landscapes_promenades() {
+    use crate::editor::board::RADIUS;
+    for cargo in [false, true] {
+        for k in 0..16 {
+            let d = Deck::new(
+                vec2(5200., 3600.),
+                k as f32 * std::f32::consts::PI / 8.,
+                None,
+                cargo,
+            );
+            let open = |x, y| {
+                let p = d.world(vec2(x, y));
+                d.holds(p) && !d.solid(p, RADIUS)
+            };
+            for side in [-1., 1.] {
+                for x in -161..=155 {
+                    assert!(open(x as f32, side * 55.), "blocked {cargo} {k} {side} {x}");
+                }
+                for y in 55..=76 {
+                    assert!(open(0., side * y as f32));
+                }
+            }
+            for x in if cargo {
+                [-121., -34., 115.]
+            } else {
+                [-103., 44., 97.]
+            } {
+                for y in -55..=55 {
+                    assert!(open(x, y as f32), "blocked crossing at {x},{y}");
+                }
+            }
+            for r in d.covers() {
+                let p = d.world(r.center());
+                for v in [d.axis(), d.axis().perp()] {
+                    let origin = p - v * 75.;
+                    let t = d.hit(origin, v).unwrap();
+                    assert!(t >= 0. && t < 75.);
+                    assert!(d.solid(origin + v * (t + 0.1), 0.01));
+                }
+            }
+        }
     }
 }

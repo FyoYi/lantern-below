@@ -433,7 +433,7 @@ pub(super) fn show(
         if let Some(s) = &b.survival {
             for boat in &s.boats {
                 if boat.pos().distance(p) < 1200. {
-                    fleet::ship(boat, b.time);
+                    fleet::ship(boat, b.time, None);
                 }
             }
         }
@@ -658,7 +658,10 @@ pub(super) fn show(
     cache.draw_terrain(game, b, bounds.point(), bounds.w, true, map, lang);
     let unit = bounds.w / b.board.size();
     for (i, f) in b.fighters.iter().enumerate() {
-        if !b.airborne(i) && b.same_team(i, slot) && let Some(f) = f.as_ref().filter(|f|f.alive()) {
+        if !b.airborne(i)
+            && b.same_team(i, slot)
+            && let Some(f) = f.as_ref().filter(|f| f.alive())
+        {
             let p = bounds.point() + f.pos * unit;
             draw_rectangle(p.x - 2., p.y - 2., 4., 4., col(0x80eddf));
         }

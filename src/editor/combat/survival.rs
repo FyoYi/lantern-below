@@ -732,7 +732,9 @@ mod tests {
         }
         assert!(!d.walkway(d.part_water(mid)));
         let f=b.fighters[0].as_mut().unwrap();
-        f.pos=d.world(vec2(150.,0.));
+        // Begin in deep water just beyond the enlarged stem.
+        f.pos=d.world(vec2(crate::editor::deck::HULL_RADIUS+4.,0.));
+        assert!(!d.holds(f.pos) && b.board.deep(f.pos));
         f.diving=true;
         for _ in 0..540 {
             b.step_fleet(SIM_STEP);
@@ -784,7 +786,8 @@ mod tests {
         b.deploy_survival(21.);
         b.step_fleet(SIM_STEP);
         let deck=b.survival.as_ref().unwrap().boats[0].deck();
-        let start=deck.world(vec2(-87.,0.));
+        // Keep the original 53.3 px run-up from the stern as the hull grows.
+        let start=deck.world(vec2(deck.hull()[0].0 + 53.3,0.));
         g.player.pos=start;
         b.fighters[0].as_mut().unwrap().pos=start;
         let med=DropItem::Med(crate::inventory::Medicine::Bandage,1);
@@ -888,7 +891,7 @@ mod tests {
                 for other in &ships[..i] {
                     let d=a.pos().distance(other.pos());
                     hull=hull.min(d);
-                    assert!(d>300.,"tick {tick} {:?} {:?} gap {d}",a.line,other.line);
+                    assert!(d>2.*crate::editor::deck::HULL_RADIUS,"tick {tick} {:?} {:?} gap {d}",a.line,other.line);
                 }
             }
         }

@@ -139,6 +139,9 @@ async fn main() {
         let ice = ruin == Ruin::Frost;
         let ferry = out.contains("ferry") || cargo;
         let swim = out.contains("splash");
+        let mut jumped_off=false;
+        let mut track = std::fs::File::create(format!("{out}/combat.csv")).unwrap();
+        writeln!(track,"step,aboard,lift,dive,interact,shot,hp,cover").unwrap();
         let b = g.battle.as_mut().unwrap();
         b.set_human_spawn_choice(SpawnChoice::Point(0));
         b.request_human_respawn();
@@ -303,9 +306,9 @@ async fn main() {
                 aim_at: aim,
                 attack: ferry && matches!(tick, 540 | 580 | 640 | 780 | 810 | 840),
                 attack_pressed: ferry && matches!(tick, 540 | 580 | 640 | 780 | 810 | 840),
-                jump: ferry && (tick == 500 || swim && tick == 207),
+                jump: ferry && (tick == 500 || swim && tick == 263),
                 dive: swim && tick > 302,
-                pick_up: (!ice && !ferry && tick == 24) || leave,
+                pick_up: (!ice && !ferry && tick == 24) || leave || (swim && matches!(tick,348|375|389)),
                 ..Default::default()
             };
             g.update_step(1. / 60., controls, false, false);
@@ -318,7 +321,17 @@ async fn main() {
                     assert_eq!(b.vessel(i).unwrap().pos(), p);
                 }
             }
+            if ferry {
+                let b=g.battle.as_ref().unwrap();
+                let aboard=b.aboard(g.player.pos);
+                let foe=b.fighters[3].as_ref().unwrap();
+                let cover=!editor::fog::has_line_of_sight(&b.board,g.player.pos,foe.pos,false);
+                writeln!(track,"{tick},{aboard},{},{},{},{},{},{cover}",g.player.height,g.player.diving,controls.pick_up,controls.attack,foe.hp).unwrap();
+                if swim && !aboard && g.player.height>0. && b.board.water(g.player.pos) {jumped_off=true;}
+                if jumped_off {assert!(!aboard);}
+            }
             if swim && tick == 409 {
+                assert!(jumped_off);
                 assert!(!g.battle.as_ref().unwrap().aboard(g.player.pos) && g.player.diving);
             }
             if ferry && !swim && tick>=if cargo {1650} else {1230} {let b=g.battle.as_ref().unwrap();assert!(b.aboard(g.player.pos)||!b.board.water(g.player.pos),"stepped off ramp at {tick}");}
@@ -384,7 +397,7 @@ async fn main() {
                     | 156
                     | 172
                     | 184
-                    | 236
+                    | 236 | 268 | 276 | 280 | 292 | 348 | 388
                     | 300
                     | 364
                     | 720
@@ -443,6 +456,12 @@ async fn main() {
             "headland",
             "cargo",
             "liner",
+            "liner-normal",
+            "cargo-normal",
+            "cargo-beam",
+            "liner-running",
+            "cargo-running",
+            "liner-cutaway",
             "ferry",
             "launch",
             "landing",
@@ -473,6 +492,7 @@ async fn main() {
         g.update(1./60.,Default::default());
     }
     for name in shots {
+        let vessel=name.starts_with("cargo")||name.starts_with("liner");
         let station=name.strip_prefix("berth-").and_then(|s| s.parse::<usize>().ok()).map(|n|n-1);
         set_camera(&camera);
         clear_background(color_u8!(14, 23, 31, 255));
@@ -567,6 +587,8 @@ async fn main() {
                 "farms" => 0.4,
                 "paddy" => 0.8,
                 "liner" | "cargo" => 0.76,
+                "liner-running" | "cargo-running" => 0.54,
+                "cargo-beam" => 0.8,
                 "launch" => 1.35,
                 "ore" | "logging" | "piste" | "village-center" => 0.61,
                 _ => 1.,
@@ -590,11 +612,17 @@ async fn main() {
                     b.step_fleet(1./60.);
                 }
                 shot.expect("missed berth")
-            } else if matches!(name, "liner" | "cargo") {
-                b.step_fleet(0.);
-                b.survival.as_ref().unwrap().boats[if name == "liner" { 0 } else { 5 }]
+            } else if vessel {
+                if name=="liner-running" {
+                    for _ in 0..810 { b.step_fleet(1./60.); }
+                } else if name=="cargo-running" {
+                    for _ in 0..480 { b.step_fleet(1./60.); }
+                } else {
+                    b.step_fleet(0.);
+                }
+                b.survival.as_ref().unwrap().boats[if name.starts_with("liner") { 0 } else if matches!(name,"cargo-running"|"cargo-beam") {4} else {5}]
                     .deck()
-                    .world(vec2(0., 53.))
+                    .world(if name=="liner-cutaway" {vec2(125.,-40.)}else{vec2(0.,53.)})
             } else if b.board.blocked(center(at), 5.) {
                 center(
                     (-4..=4)
@@ -607,7 +635,7 @@ async fn main() {
                 center(at)
             };
             assert!(!b.board.blocked(pos, 5.), "blocked review pose {at:?}");
-            if station.is_some() || matches!(name,"liner"|"cargo"){assert!(b.aboard(pos));}
+            if station.is_some() || vessel{assert!(b.aboard(pos));}
             g.player.pos = pos;
             b.fighters[0].as_mut().unwrap().pos = pos;
             b.time = 96.;

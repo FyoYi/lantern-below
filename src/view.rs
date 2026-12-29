@@ -617,7 +617,15 @@ pub fn draw_world(
             }
             if let Some(r)=b.survival.as_ref().filter(|r|!r.boats.is_empty()){
                 fleet::ports(visible);
-                for boat in &r.boats{if visible.overlaps(&Rect::new(boat.pos().x-240.,boat.pos().y-240.,480.,480.)) && (boat.line.is_some() || vision_mask.is_none_or(|v|v.is_world_visible(boat.pos()))){fleet::ship(boat,game.time);}}
+                let eye = if free_cam { None } else if game.has_live_player() {
+                    Some(game.player.pos)
+                } else { b.observed().map(|(_,f)|f.pos) };
+                for boat in &r.boats {
+                    if visible.overlaps(&Rect::new(boat.pos().x-370.,boat.pos().y-370.,740.,740.))
+                        && (boat.line.is_some() || vision_mask.is_none_or(|v|v.is_world_visible(boat.pos()))) {
+                        fleet::ship(boat,game.time,eye);
+                    }
+                }
             }
             if !b.zones.is_empty() {
                 draw_control_zones(b, game.time);
@@ -957,6 +965,21 @@ pub fn draw_world(
     if active_fog.is_none() && let Some(b) = &game.battle {
         air::cargo_layer(b, visible, true);
     }
+    // Paint the rail under a jumping actor, over the feet of someone
+    // standing against it, and always before fog masks unexplored water.
+    let deck_rails = |under: bool| {
+        let Some(b) = game.battle.as_ref() else { return; };
+        for v in b.survival.iter().flat_map(|r| &r.boats) {
+            if !visible.overlaps(&Rect::new(v.pos().x-266.,v.pos().y-266.,532.,532.))
+                || (v.line.is_none() && vision_mask.is_some_and(|m|!m.is_world_visible(v.pos()))) {
+                continue;
+            }
+            let jumping = v.line.is_some() && active && player.height > 6.
+                && player.pos.distance_squared(v.pos()) < 266.*266.;
+            if under == jumping {fleet::rail(v);}
+        }
+    };
+    deck_rails(true);
     actors.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, actor) in actors {
         match actor {
@@ -1131,6 +1154,7 @@ pub fn draw_world(
         damage_popup(popup, popup_max_x);
     }
 
+    deck_rails(false);
     if let Some(fog) = active_fog {
         fog_renderer.draw(fog);
         if let Some(b) = &game.battle {
@@ -1219,11 +1243,6 @@ pub fn draw_world(
                     target_console(game.can_use_target_console());
                 }
             }
-        }
-    }
-    if let Some(b)=game.battle.as_ref(){
-        for v in b.survival.iter().flat_map(|r|&r.boats){
-            if visible.overlaps(&Rect::new(v.pos().x-130.,v.pos().y-130.,260.,260.)) && (v.line.is_some() || vision_mask.is_none_or(|m|m.is_world_visible(v.pos()))) { fleet::rail(v); }
         }
     }
     for t in crowns {

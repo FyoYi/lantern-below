@@ -438,6 +438,20 @@ def shipping(a):
         gangways=[quays[k] for e in links for k in e],timetable=timetable)
 
 isles=islands()
+# Dredge a small pocket ahead of each cargo bow and inside the two tightest bends.
+# Keep the western footpath connected around the expanded basin.
+isles[178,87:94]='p'
+isles[177,88:94]='s'
+for y,x0,x1 in [
+    (129,55,57),(146,47,47),(147,47,47),(148,47,47),(149,47,47),
+    (150,47,47),(151,46,46),(176,89,94),(177,90,93),
+    (175,199,205),(176,200,204),(260,125,125),(261,124,124),
+    (257,132,137),(311,132,134),(261,147,147),(262,147,148),
+    (263,147,148),(264,147,148),(265,147,147)
+]:
+    band = isles[y,x0:x1+1]
+    assert keys(band,'s~W').all(),(x0,y,band)
+    band[:]='W'
 vales=valley()
 winter=frost()
 fleet=shipping(isles)

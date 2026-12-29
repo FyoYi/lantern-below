@@ -463,7 +463,13 @@ impl Battle {
             if b.line.is_none() {
                 for other in traffic {
                     let d = b.pos() - other.pos();
-                    let separation = if other.line.is_some() { 198. } else { 82. };
+                    // Round the elongated ferry to a capsule only for small-boat
+                    // avoidance. A bounding circle would push moored launches ashore.
+                    let d = if other.line.is_some() {
+                        let axis = other.deck().axis();
+                        d - axis * d.dot(axis).clamp(-143., 160.)
+                    } else { d };
+                    let separation = if other.line.is_some() { 141. } else { 82. };
                     if d.length_squared() >= separation * separation {
                         continue;
                     }
@@ -471,7 +477,7 @@ impl Battle {
                     let outward = d.try_normalize().unwrap_or(axis);
                     for dir in [outward, axis, -axis, -outward] {
                         let p = b.pos() + dir * (separation - d.length()).min(700. * dt);
-                        if clear(&self.board, p) && p.distance(other.pos()) > d.length() {
+                        if clear(&self.board, p) && (p-b.pos()+d).length_squared() > d.length_squared() {
                             b.xy = p.to_array();
                             break;
                         }
@@ -514,6 +520,7 @@ fn landscapes_all_crossings() {
     }
     let start = std::time::Instant::now();
     let mut longest = 0f32;
+    let mut minimum = f32::INFINITY;
     for v in &mut boats {
         if v.line.is_none() {
             for n in 0..8 {
@@ -546,9 +553,13 @@ fn landscapes_all_crossings() {
                 assert!(!v.deck().walkway(tip + axis));
             }
             let t = cell(v.pos());
-            // Clearance of the entire turning circle, including the pointed bow.
-            for y in -6..=6 {
-                for x in -6..=6 {
+            // Keep the original clear 150 px turning basin. Beyond it,
+            // test the actual hull and a margin against each dry tile.
+            let d = v.deck();
+            let f = d.axis();
+            let hull = d.hull();
+            for y in -9..=9 {
+                for x in -9..=9 {
                     let q = center(t + ivec2(x, y));
                     if ((q - v.pos()).abs() - Vec2::splat(16.))
                         .max(Vec2::ZERO)
@@ -557,6 +568,26 @@ fn landscapes_all_crossings() {
                     {
                         assert!(b.water(q), "sweep {:?} {q:?}", v.line);
                     }
+                    if b.water(q) || q.distance(v.pos()) > 268. { continue; }
+                    let local = d.local(q);
+                    // Separating-axis theorem, including both tile normals.
+                    let delta = q - v.pos();
+                    let mut gap = f32::NEG_INFINITY;
+                    for axis in [Vec2::X, Vec2::Y] {
+                        let n = axis * axis.dot(delta).signum();
+                        let support = hull.iter().map(|&p| n.dot(f.rotate(p.into())))
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        gap = gap.max(delta.dot(n) - support - 16.);
+                    }
+                    for j in 0..hull.len() {
+                        let a = Vec2::from(hull[j]);
+                        let e = Vec2::from(hull[(j + 1) % hull.len()]) - a;
+                        let n = -e.normalize().perp();
+                        let half = f.rotate(n).abs() * 16.;
+                        gap = gap.max((local-a).dot(n) - half.x - half.y);
+                    }
+                    minimum = minimum.min(gap);
+                    assert!(gap > 8., "line {:?} leg {} back {} {:?} margin {gap}",v.line,v.leg,v.back,cell(q));
                 }
             }
             assert!(
@@ -611,7 +642,7 @@ fn landscapes_all_crossings() {
         assert_eq!(stops, expected);
     }
     println!(
-        "4 circuits and 4 round trips, max crossing {longest:.2}s, 120 helm bearings, {:?}",
+        "4 circuits and 4 round trips, max crossing {longest:.2}s, shore margin {minimum:.2}px, 120 helm bearings, {:?}",
         start.elapsed()
     );
 }
