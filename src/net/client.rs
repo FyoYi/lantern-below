@@ -312,7 +312,7 @@ impl NetClient {
                     if bytes.len() >= 6 && bytes[..4] == super::protocol::PROTOCOL_MAGIC.to_le_bytes()
                         && bytes[4..6] != super::protocol::PROTOCOL_VERSION.to_le_bytes()
                     {
-                        self.last_error = Some("联机版本不兼容，请将双方更新至 v34".into());
+                        self.last_error = Some(format!("联机版本不兼容，请将双方更新至 v{}",super::protocol::PROTOCOL_VERSION));
                         self.entering = None;
                         continue;
                     }

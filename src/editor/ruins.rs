@@ -322,6 +322,10 @@ impl Ruin {
 }
 
 #[cfg(all(test, feature = "client"))]
+#[path="ruins/lag.rs"]
+mod lag;
+
+#[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
     use crate::editor::{
@@ -561,6 +565,17 @@ mod tests {
         }
     }
     fn exercise_transport(survival:bool,full:bool,islands:bool,berth:Option<IVec2>,insertion:Option<Ruin>) {
+        transport_link(survival, full, islands, berth, insertion, false);
+    }
+
+    #[test]
+    fn airlift_udp_delayed_and_reordered() {
+        for map in [Ruin::Delta, Ruin::Archipelago, Ruin::Frost] {
+            transport_link(true, false, true, None, Some(map), true);
+        }
+    }
+
+    fn transport_link(survival:bool,full:bool,islands:bool,berth:Option<IVec2>,insertion:Option<Ruin>,impaired:bool) {
         use crate::{
             authority,
             net::{client::NetClient, protocol::*},
@@ -593,8 +608,13 @@ mod tests {
             socket.set_nonblocking(true).unwrap();
             let addr = socket.local_addr().unwrap().to_string();
             let mut cs: Vec<_> = (0..3).map(|_| NetClient::connect(&addr).unwrap()).collect();
-            let owner =
-                SocketAddr::from(([127, 0, 0, 1], cs[0].socket.local_addr().unwrap().port()));
+            let (relay, owner) = if impaired {
+                let (link, client, owner) = lag::Relay::start(socket.local_addr().unwrap());
+                cs[0] = client;
+                (Some(link), owner)
+            } else {
+                (None, SocketAddr::from(([127, 0, 0, 1], cs[0].socket.local_addr().unwrap().port())))
+            };
             let (tx, rx) = std::sync::mpsc::channel();
             let worker = thread::Builder::new()
                 .stack_size(32 << 20)
@@ -692,8 +712,13 @@ mod tests {
                         }else{ assert_eq!(f.crew.len(),players); }
                     }
                     until(&mut cs,|c|c[0].latest_snapshot.as_ref().unwrap().transport.as_ref().unwrap().clock>=1.);
-                    cs[0].send_input(NetInput{flags:INPUT_JUMP|INPUT_PRESSED|INPUT_INTERACT,..Default::default()});
+                    let first_edge = cs[0].send_input(NetInput{flags:INPUT_JUMP|INPUT_PRESSED|INPUT_INTERACT,..Default::default()});
+                    let mut last_sent = Instant::now();
                     until(&mut cs,|c|{
+                        if impaired && last_sent.elapsed() >= Duration::from_millis(16) {
+                            c[0].send_input(NetInput::default());
+                            last_sent = Instant::now();
+                        }
                         let snap=c[players].latest_snapshot.as_ref().unwrap();
                         let r=snap.transport.as_ref().unwrap();
                         r.rider(0).is_some_and(|a|a.phase==Phase::Freefall) && r.rider(1).unwrap().phase==Phase::Cabin
@@ -711,6 +736,17 @@ mod tests {
                             c[0].send_input(NetInput{flags:INPUT_RUN|INPUT_HELD|INPUT_INTERACT,..Default::default()});
                             let snap=c[players].latest_snapshot.as_ref().unwrap();
                             let r=snap.transport.as_ref().unwrap();
+                            if impaired {
+                                assert_eq!(snap.local_shots, 0);
+                                if r.clock >= 2. && r.clock < 4. {
+                                    assert_eq!(r.rider(0).unwrap().phase, Phase::Freefall);
+                                }
+                                let local = c[0].latest_snapshot.as_ref().unwrap();
+                                if r.clock > 2. {
+                                    assert!(local.ack_input_seq >= first_edge);
+                                    assert_eq!(local.local_shots, 0);
+                                }
+                            }
                             r.clock>=cutoff
                         });
                     }
@@ -739,6 +775,12 @@ mod tests {
                     }).collect();
                     assert!(positions[0].distance(positions[1])>400.);
                     println!("airlift UDP {ruin:?} lan={lan}, {positions:?}");
+                    if let Some(link) = relay {
+                        let stats = link.finish();
+                        println!("impaired {ruin:?} LAN={lan} {stats:?}");
+                        assert_eq!(stats.lost_edges, 3);
+                        assert!(stats.lost > 0 && stats.repeated > 0 && stats.reordered > 0);
+                    }
                     cs[1].leave_room();
                     cs[1].join_as(code.clone(),"returning".into(),1,true);
                     until(&mut cs,|c|c[1].pending_match_start.as_ref().is_some_and(|m|m.spectator));

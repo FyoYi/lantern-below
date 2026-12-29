@@ -2,6 +2,153 @@
 //! actors, indoor loot, laser sights and attack previews are never rendered.
 use super::*;
 use crate::editor::combat::survival::airlift::{ALTITUDE, DURATION, Flight, Jumper, Phase};
+use crate::editor::combat::survival::airlift::{
+    ARM_DELAY,
+    navigation::{Course, Strategy},
+};
+fn advice(course: &Course, a: &Jumper, lang: Language) -> (String, Color) {
+    let teal = col(0x8bf9df);
+    if a.guide.is_some() {
+        return (lang.text("Final approach", "着陆修正").into(), teal);
+    }
+    if a.phase != Phase::Cabin && course.range < 2. * 32. {
+        return (
+            lang.text("At pin · brake", "已接近 · 松开方向").into(),
+            teal,
+        );
+    }
+    let (action, color) = match course.strategy {
+        Strategy::Dive if a.phase == Phase::Canopy => (lang.text("Descend", "加速下降"), teal),
+        Strategy::Dive => (lang.text("Dive", "俯冲"), teal),
+        Strategy::Standard if a.phase == Phase::Canopy => (lang.text("Glide", "平飞"), teal),
+        Strategy::Standard => (lang.text("Auto chute", "自动开伞"), teal),
+        Strategy::Glide => (lang.text("Open early", "提早开伞"), ACCENT_GOLD),
+        Strategy::Beyond => {
+            return (
+                lang.text("Beyond glide range", "预计滑翔距离不足").into(),
+                col(0xff987b),
+            );
+        }
+    };
+    if a.phase != Phase::Cabin {
+        return (action.into(), color);
+    }
+    let when = if course.wait > 0.05 {
+        format!("{} {:.1}s", lang.text("Wait", "再等"), course.wait)
+    } else {
+        lang.text("Exit now", "现在离机").into()
+    };
+    (format!("{when}  /  {action}"), color)
+}
+
+fn course_panel(course: Option<&Course>, a: &Jumper, lang: Language, water: bool) {
+    let x = 362.;
+    let y = 34.;
+    let dark = Color::new(0.03, 0.09, 0.14, 0.94);
+    let title = lang.text("PERSONAL PIN", "个人航标");
+    let fit = |text: &str, dy: f32, c: Color| {
+        label(
+            text,
+            x + 7.,
+            y + dy,
+            (96. / width(text, 1.).max(1.)).min(0.59),
+            c,
+        );
+    };
+    let Some(course) = course else {
+        draw_rectangle(x, y, 111., 39., dark);
+        fit(title, 6., ACCENT_GOLD);
+        fit(
+            lang.text("Pin to plan an exit", "标点后显示离机建议"),
+            22.,
+            WHITE,
+        );
+        return;
+    };
+    draw_rectangle(x, y, 111., 119., dark);
+    draw_rectangle(x, y, 2., 119., ACCENT_GOLD);
+    fit(title, 6., ACCENT_GOLD);
+    let (text, ink) = advice(course, a, lang);
+    fit(&text, 21., ink);
+    let unit = lang.text("tiles", "格");
+    fit(
+        &format!(
+            "{} {:.0} {unit}",
+            lang.text("Range", "标点距离"),
+            course.range / 32.
+        ),
+        36.,
+        WHITE,
+    );
+    line(
+        vec2(x + 7., y + 49.),
+        vec2(x + 102., y + 49.),
+        0.8,
+        col(0x496478),
+    );
+    fit(lang.text("EST. REACH", "预计可飞距离"), 55., col(0x98afbf));
+    for (i, title) in [
+        lang.text("Dive", "俯冲"),
+        lang.text("Auto", "常规"),
+        lang.text("Early", "早开伞"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i == 2 && a.phase == Phase::Canopy {
+            break;
+        }
+        let dist = course.reach[i] / 32.;
+        let dy = 69. + i as f32 * 12.;
+        fit(&format!("{title}  {dist:.0} {unit}"), dy, WHITE);
+        let left = x + 73.;
+        draw_rectangle(left, y + dy + 4., 29., 2., col(0x344859));
+        draw_rectangle(
+            left,
+            y + dy + 4.,
+            29. * (dist / (course.reach[2] / 32.).max(1.)).min(1.),
+            2.,
+            ink,
+        );
+    }
+    if water {
+        fit(
+            lang.text("Water · aim ashore", "水上标点 · 请向岸修正"),
+            106.,
+            col(0xff987b),
+        );
+    } else if a.phase == Phase::Cabin {
+        fit(
+            lang.text("Diamond: exit", "菱形为建议离机点"),
+            106.,
+            col(0x87ddda),
+        );
+    }
+}
+
+fn course_line(c: &Course, j: &Jumper, origin: Vec2, unit: f32) {
+    let at = origin + c.entry.unwrap_or_else(|| j.pos()) * unit;
+    let aim = origin + c.target * unit;
+    let color = if c.strategy == Strategy::Beyond {
+        col(0xff987b)
+    } else {
+        col(0x8bf9df)
+    };
+    let len = aim.distance(at);
+    let dir = (aim - at).normalize_or_zero();
+    for i in 1..(len / 6.) as i32 {
+        let q = at + dir * (i as f32 * 6.);
+        line(q, q + dir * 3., 2.5, col(0x113445));
+        line(q, q + dir * 3., 1., color);
+    }
+    if c.entry.is_some() {
+        for axis in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+            line(at + axis * 6., at + axis.perp() * 6., 3., col(0x103143));
+            line(at + axis * 6., at + axis.perp() * 6., 1.4, color);
+        }
+    }
+}
+
 fn col(n: u32) -> Color {
     Color::from_hex(n)
 }
@@ -405,6 +552,7 @@ pub(super) fn show(
     mid: Vec2,
 ) {
     let r = b.flight().unwrap();
+    let course = b.marks[slot].map(|mark| Course::plan(r, *a, mark));
     let p = a.pos();
     let z = a.altitude / ALTITUDE;
     let focus = vec2(WIDTH * 0.5, HEIGHT * 0.54);
@@ -476,6 +624,15 @@ pub(super) fn show(
         }
     }
     atlas::marks(b, origin, extent, None);
+    if let Some(point) = a.guide {
+        let q = origin + Vec2::from_array(point) * zoom;
+        let radius = 5. + 1.5 * (t * 8.).sin();
+        for dir in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+            let start = q + dir * radius;
+            line(start, start + dir*4., 3., col(0x112a3b));
+            line(start, start + dir*4., 1.5, col(0x8bf9df));
+        }
+    }
     if a.phase == Phase::Cabin {
         for s in [-1., 1.] {
             for j in 0..18 {
@@ -556,7 +713,7 @@ pub(super) fn show(
     }
     // Compass tick points at the personal navigation pin, never at another
     // player. Read range even when the pin has scrolled off the camera.
-    if let Some(mark) = b.marks[slot] {
+    if !map && let Some(mark) = b.marks[slot] {
         let diff = mark - p;
         let dir = diff.normalize_or_zero();
         let angle = (dir.to_angle().to_degrees() + 90.).rem_euclid(360.);
@@ -571,6 +728,12 @@ pub(super) fn show(
         let w = width(&text, 0.56);
         draw_rectangle(WIDTH * 0.5 - w * 0.5 - 7., 9., w + 14., 15., navy);
         center_label(&text, 12., 0.56, col(0x8bf9df));
+        if let Some(hint) = &course {
+            let (message, ink) = advice(hint, a, lang);
+            let width = width(&message, 0.57);
+            draw_rectangle(WIDTH * 0.5 - width * 0.5 - 7., 24., width + 14., 15., navy);
+            center_label(&message, 27., 0.57, ink);
+        }
         if distance > 2. {
             let point = focus + dir * 66.;
             draw_triangle(
@@ -616,7 +779,7 @@ pub(super) fn show(
             lang.text("Jump", "离机"),
             lang.text("Route and marker", "航线与标点")
         ),
-        Phase::Freefall if a.elapsed < 0.45 => {
+        Phase::Freefall if a.elapsed < ARM_DELAY => {
             lang.text("Clear of the aircraft", "已离机").to_string()
         }
         Phase::Freefall => format!(
@@ -666,9 +829,18 @@ pub(super) fn show(
             draw_rectangle(p.x - 2., p.y - 2., 4., 4., col(0x80eddf));
         }
     }
+    if map && let Some(hint) = &course {
+        course_line(hint, a, bounds.point(), unit);
+    }
     track(r, bounds.point(), unit, slot);
     atlas::marks_in_clip(b, bounds.point(), bounds.w, Some(field), None);
     if map {
         atlas::clip(None);
+        course_panel(
+            course.as_ref(),
+            a,
+            lang,
+            course.as_ref().is_some_and(|h| b.board.water(h.target)),
+        );
     }
 }

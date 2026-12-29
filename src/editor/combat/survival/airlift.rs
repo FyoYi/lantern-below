@@ -7,6 +7,24 @@ use serde::{Deserialize, Serialize};
 pub const ALTITUDE: f32 = 720.;
 pub const AUTO_OPEN: f32 = 126.;
 pub const DURATION: f32 = 28.;
+pub const ARM_DELAY: f32 = 0.45;
+const FINAL: f32 = 10.;
+#[cfg(any(feature = "client", test))]
+pub(crate) mod navigation;
+
+fn rates(open: bool, dive: bool) -> (f32, f32) {
+    match (open, dive) {
+        (false, true) => (165., 137.),
+        (false, false) => (314., 66.),
+        (true, true) => (117., 34.),
+        (true, false) => (184., 18.),
+    }
+}
+
+fn acceleration(open: bool) -> f32 {
+    if open { 760. } else { 995. }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
     Cabin,
@@ -47,6 +65,21 @@ fn safe(b: &Board, t: IVec2) -> bool {
         && !b.on_cruise(p)
         && !matches!(b.material(t.x, t.y), b'i' | b'd' | b'G' | b'=')
 }
+// While over a roof, canal or inlet, don't turn a pilot back toward the
+// nearest bank if the current heading can still clear it. Use only stick
+// direction and public terrain. A private map pin never steers the pilot.
+fn clear_ahead(b: &Board, pos: Vec2, axis: Vec2, reach: f32) -> bool {
+    let Some(dir) = axis.try_normalize() else { return false };
+    let mut distance = reach;
+    while distance > 0. {
+        if safe(b, cell(pos + dir * distance)) {
+            return true;
+        }
+        distance -= TILE * 0.4;
+    }
+    false
+}
+
 fn approach(b: &Board, p: Vec2, avoid: &[Vec2]) -> Vec2 {
     let t = cell(p);
     for r in 0i32..384 {
@@ -147,29 +180,26 @@ impl Jumper {
         }
         self.elapsed += dt;
         if self.phase == Phase::Freefall
-            && (self.altitude <= AUTO_OPEN || (self.elapsed >= 0.45 && input.jump))
+            && (self.altitude <= AUTO_OPEN || (self.elapsed >= ARM_DELAY && input.jump))
         {
             self.phase = Phase::Canopy;
         }
         let opened = self.phase == Phase::Canopy;
-        let (speed, sink): (f32, f32) = match (opened, input.dive) {
-            (false, true) => (165., 137.),
-            (false, false) => (314., 66.),
-            (true, true) => (117., 34.),
-            (true, false) => (184., 18.),
-        };
+        let (speed, sink) = rates(opened, input.dive);
         let p = self.pos();
         let mut desired = input.axis.clamp_length_max(1.) * speed;
         let mut sink = sink;
         if opened
             && self.guide.is_none()
             && self.altitude < 105.
-            && (!safe(b, cell(p)) || self.altitude < 10.)
+            && (self.altitude < FINAL
+                || (!safe(b, cell(p))
+                    && !clear_ahead(b, p, input.axis, (self.altitude - FINAL) * speed / sink)))
         {
             let q = approach(b, p, avoid);
             // Preserve steering over obstacles that can be cleared before
             // touchdown. Commit earlier over the open sea, at a finite speed.
-            if self.altitude < 10. || q.distance(p) + 68. > self.altitude * speed / sink {
+            if self.altitude < FINAL || q.distance(p) + 68. > self.altitude * speed / sink {
                 self.guide = Some(q.to_array());
             }
         }
@@ -194,7 +224,7 @@ impl Jumper {
             sink = sink.min((self.altitude * limit / (delta.length() + 8.)).max(1.));
             v = desired;
         } else {
-            v += (desired - v).clamp_length_max(dt * if opened { 760. } else { 995. });
+            v += (desired - v).clamp_length_max(dt * acceleration(opened));
         }
         let pos = (p + v * dt).clamp(Vec2::splat(4.5 * TILE), Vec2::splat(board_limit(b)));
         self.xy = pos.to_array();

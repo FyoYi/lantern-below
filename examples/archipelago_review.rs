@@ -43,7 +43,8 @@ async fn main() {
     let Map::Skirmish(mut s) = survival::solo_on(ruin) else {
         unreachable!()
     };
-    s.seed = 137;
+    let inlet = out.contains("airlift-inlet");
+    s.seed = if inlet {13} else {137};
     let cargo = out.contains("movie-cargo");
     let ship = if cargo { 4 } else { 0 };
     let crew = if out.contains("airlift") || !movie || ruin == Ruin::Frost {
@@ -69,6 +70,13 @@ async fn main() {
         let end=Vec2::from_array(route.to);
         let dir=route.axis();
         let release=std::env::var("DROP_TICK").ok().and_then(|s|s.parse().ok()).unwrap_or(540);
+        let release = if inlet {
+            // Recorded early bank correction, seed 13, navigation replay.
+            let mark = center(ivec2(317,186));
+            let off = (mark-start).perp_dot(dir);
+            let lead = ((33. * TILE).powi(2)-off*off).max(0.).sqrt();
+            (((mark-start).dot(dir)-lead)/start.distance(end)*1680.).round() as i32
+        } else {release};
         let exit=start.lerp(end,release as f32/1680.);
         let door=b.board.house_doors().iter().copied().filter(|t|{
             [IVec2::X,-IVec2::X,IVec2::Y,-IVec2::Y].iter().any(|&u| {
@@ -80,7 +88,8 @@ async fn main() {
             let q=door+u;
             !b.board.blocked(center(q),10.) && !b.board.water(center(q)) && b.board.material(q.x,q.y)!=b'i'
         }).unwrap();
-        let target=center(door+side);
+        let target=if inlet {center(ivec2(317,186))} else {center(door+side)};
+        writeln!(log,"exit {release} {exit:?}").unwrap();
         let loot=b.drops.iter().min_by_key(|d|d.pos.distance_squared(center(door-side)) as i32).unwrap().pos;
         let glide=out.contains("glide");
         let race=glide||out.contains("dive");
@@ -98,11 +107,12 @@ async fn main() {
             if let Some(a)=a {
                 control.jump=tick==release || (glide && tick==release+42);
                 control.movement=if race {dir.perp()} else {(target-a.pos()-Vec2::from_array(a.velocity)*0.10).clamp_length_max(52.)/52.};
-                control.run=if race {!glide} else {a.pos().distance(target)<380.};
+                control.run=inlet || if race {!glide} else {a.pos().distance(target)<380.};
             } else {
                 let touch=*landed.get_or_insert(tick);
+                if inlet && tick>=touch+90 {break;}
                 if race && tick>=touch+45 {break;}
-                if !race {
+                if !race && !inlet {
                     entered|=pos.distance(center(door-side))<7.;
                     let dest=if entered {loot} else {center(door-side)};
                     control.movement=(dest-pos).clamp_length_max(10.)/10.;
@@ -118,7 +128,7 @@ async fn main() {
             let air=g.battle.as_ref().unwrap().flight().and_then(|r|r.rider(0));
             writeln!(log,"{tick},{:.2},{:.2},{:.1},{:?},{:?}",pos.x/32.,pos.y/32.,air.map_or(0.,|a|a.altitude),air.map(|a|a.phase),found).unwrap();
             let full=(112..=260).contains(&tick);
-            let keep=matches!(tick,60|160|360|540|640|740|820|880|920|960|1000|1080|1160|1200|1440|1600|1800|2200|2500)||landed.is_some_and(|u|tick-u<120&&tick%28==0);
+            let keep=air.is_some_and(|a|a.altitude<8.)||matches!(tick,60|160|360|540|640|740|820|880|920|960|1000|1080|1160|1200|1440|1600|1800|2200|2500)||landed.is_some_and(|u|tick-u<120&&tick%28==0);
             if out.contains("check-only")||(!movie&&!keep) {continue;}
             let v=MapView{offset:pos-c,rotation:0.,zoom:1.};
             draw_match(&mut camera,z,c,&hero,&gear,&mut fog,&g,&weapons,false,(None,Vec2::ZERO),v,settings.language,(full,&settings.keybinds),&Default::default(),(false,1.),&mut cache,Default::default());

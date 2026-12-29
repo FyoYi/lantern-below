@@ -1511,10 +1511,12 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                         continue;
                     }
                     let Some(pkt) = decode_packet::<ClientPacket>(&recv_buf[..len]) else {
-                        // v23..=v27 share the error envelope. Reject before decoding inventory.
+                        // Since v23 the error envelope has been stable. Send only
+                        // the version tag and never parse an older gameplay payload.
+                        let current = crate::net::protocol::PROTOCOL_VERSION;
                         if len >= 21 && recv_buf[..4] == crate::net::protocol::PROTOCOL_MAGIC.to_le_bytes()
-                            && matches!(u16::from_le_bytes([recv_buf[4],recv_buf[5]]),23|24|25|26|27)
-                            && let Some(mut reply) = encode_packet(&ServerPacket::Error("v33".into()))
+                            && (23..current).contains(&u16::from_le_bytes([recv_buf[4],recv_buf[5]]))
+                            && let Some(mut reply) = encode_packet(&ServerPacket::Error(format!("v{current}")))
                         {
                             reply[4..6].copy_from_slice(&recv_buf[4..6]);
                             let _ = socket.send_to(&reply, src);
@@ -2617,6 +2619,41 @@ fn close_lan(socket: &UdpSocket, players: &HashMap<SocketAddr, String>) {
 }
 
 #[test]
+fn airlift_version_rejection_udp() {
+    use crate::net::protocol::{PROTOCOL_MAGIC, PROTOCOL_VERSION, WirePacket};
+    let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let client = UdpSocket::bind("127.0.0.1:0").unwrap();
+    client.connect(server.local_addr().unwrap()).unwrap();
+    client.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+    let (tx,rx) = std::sync::mpsc::channel();
+    let worker = std::thread::Builder::new().stack_size(32 << 20)
+        .spawn(move || serve_loop(server, None, Some(rx))).unwrap();
+    let mut buf = [0; 1500];
+    for version in 23..PROTOCOL_VERSION {
+        let request = WirePacket {
+            magic: PROTOCOL_MAGIC,
+            version,
+            payload: ClientPacket::JoinRoom {
+                spectate: false, code: "TEST".into(), nickname: "legacy".into(), skin: 0,
+            },
+        };
+        let raw = bincode::serialize(&request).unwrap();
+        client.send(&raw).unwrap();
+        let n = client.recv(&mut buf).unwrap();
+        assert!(n <= raw.len());
+        let reply: WirePacket<ServerPacket> = bincode::deserialize(&buf[..n]).unwrap();
+        assert_eq!((reply.magic,reply.version),(PROTOCOL_MAGIC,version));
+        assert!(matches!(reply.payload,ServerPacket::Error(msg) if msg==format!("v{PROTOCOL_VERSION}")));
+    }
+    client.send(&encode_packet(&ClientPacket::Ping { client_time_ms: 51 }).unwrap()).unwrap();
+    let n = client.recv(&mut buf).unwrap();
+    assert!(matches!(decode_packet::<ServerPacket>(&buf[..n]),Some(ServerPacket::Pong {client_time_ms:51})));
+    tx.send(()).unwrap();
+    worker.join().unwrap();
+}
+
+#[test]
 fn airlift_private_snapshot() {
     use crate::{arena::Map,editor::combat::survival};
     let Map::Skirmish(mut setup)=survival::solo() else { unreachable!() };
@@ -2716,7 +2753,8 @@ fn air_loopback(rm: &mut RunningMatch, h: &HumanMember) {
         use crate::net::protocol::{WorldAssembly, world_datagrams};
         let frames = world_datagrams(&packet);
         println!(
-            "v33 snapshot {} bytes {} drops {} frames {} wire bytes",
+            "v{} snapshot {} bytes {} drops {} frames {} wire bytes",
+            crate::net::protocol::PROTOCOL_VERSION,
             packet.len(),
             snap.drops.len(),
             frames.len(),
