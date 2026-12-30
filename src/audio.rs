@@ -49,6 +49,7 @@ pub struct GameAudio {
     pub sfx_volume: u8,
     pub muted: bool,
     catalog_shots: Vec<SoundBank>,
+    catalog_suppressed: Vec<Sound>,
     pistol_release: Sound,
     pistol_seat: Sound,
     sniper_open: Sound,
@@ -138,11 +139,14 @@ pub struct GameAudio {
 impl GameAudio {
     pub async fn load() -> Self {
         let mut catalog_shots = Vec::new();
+        let mut catalog_suppressed = Vec::new();
         for asset in &crate::weapon::FIREARMS {
             let mut samples = Vec::new();
             for bytes in asset.shots {
                 samples.push(load(bytes).await);
             }
+            let supp = suppress_wav(asset.shots[0], asset.group);
+            catalog_suppressed.push(load(&supp).await);
             catalog_shots.push(SoundBank::new(samples));
         }
         let volume=std::fs::read_to_string(crate::localization::settings_dir().join("volume.cfg")).ok()
@@ -207,6 +211,7 @@ impl GameAudio {
             smg_insert: load(include_bytes!("../assets/audio/smg_insert.wav")).await,
             smg_seat: load(include_bytes!("../assets/audio/smg_seat.wav")).await,
             catalog_shots,
+            catalog_suppressed,
             shots: SoundBank::new([
                 load(SHOT_1).await,
                 load(SHOT_2).await,
@@ -393,6 +398,12 @@ impl GameAudio {
                 self.catalog_shots[weapon.unwrap().asset_index().unwrap()].next(),
                 0.66,
             ),
+            CarbineSound::SuppressedShot if weapon.and_then(WeaponKind::asset_index).is_some() => {
+                emit(
+                    &self.catalog_suppressed[weapon.unwrap().asset_index().unwrap()],
+                    0.42,
+                )
+            }
             CarbineSound::SuppressedShot => emit(self.suppressed_shots.next(), 0.36),
             CarbineSound::BoltOpen => emit(&self.sniper_open, 0.69),
             CarbineSound::BoltClose => emit(&self.sniper_close, 0.72),
@@ -931,6 +942,42 @@ pub(crate) fn synth_feedback_wavs() -> [Vec<u8>; 2] {
     [hit_confirm, kill_confirm]
 }
 
+fn suppress_wav(raw: &[u8], group: &str) -> Vec<u8> {
+    let src = decode_wav_mono(raw);
+    let sr = 44100.0f32;
+    let (dur, lp_a, decay) = match group {
+        "pistols" | "smgs" => (0.145, 0.14, 24.0),
+        "shotguns" => (0.22, 0.09, 15.0),
+        "snipers" | "dmrs" => (0.20, 0.11, 17.0),
+        _ => (0.17, 0.125, 20.0),
+    };
+    let len = ((sr * dur) as usize).min(src.len().max(1));
+    let mut out = vec![0.0f32; len];
+    let mut lp1 = 0.0f32;
+    let mut lp2 = 0.0f32;
+    let mut prev = 0.0f32;
+    for i in 0..len {
+        let t = i as f32 / sr;
+        let x = src.get(i).copied().unwrap_or(0.0);
+        // Two-pole low-pass muffles the supersonic muzzle blast while preserving each gun's timbre.
+        lp1 += lp_a * (x - lp1);
+        lp2 += (lp_a * 0.85) * (lp1 - lp2);
+        // Brief high-frequency gas-baffle puff & bolt action snap in the first 18 ms.
+        let hp = x - prev * 0.90;
+        prev = x;
+        let puff = hp * (-t * 145.0).exp() * 0.32;
+        let body = lp2 * (-t * decay).exp() * 1.45;
+        let env = (t / 0.0012).min(1.0) * (((len - 1 - i) as f32) / 600.0).min(1.0);
+        out[i] = (body + puff) * env;
+    }
+    let peak = out.iter().fold(0.0f32, |m, &v| m.max(v.abs())).max(1e-4);
+    let scale = 0.82 / peak;
+    for v in &mut out {
+        *v = (*v * scale).clamp(-1.0, 1.0);
+    }
+    encode_mono_wav(&out)
+}
+
 fn synth_suppressed_wavs() -> [Vec<u8>; 4] {
     let sr = 22050.0f32;
     let tau = std::f32::consts::TAU;
@@ -1148,6 +1195,27 @@ mod tests {
         ("defeat.wav", DEFEAT),
         ("ui_click.wav", UI_CLICK),
     ];
+
+    #[test]
+    fn all_firearms_have_valid_unique_pcm_and_suppressed_wavs() {
+        let mut seen = std::collections::HashSet::new();
+        for asset in &crate::weapon::FIREARMS {
+            assert!(!asset.shots.is_empty(), "{} missing shots", asset.id);
+            for (idx, bytes) in asset.shots.iter().enumerate() {
+                assert_valid_pcm_wav(&format!("{}/{}-{idx}", asset.group, asset.id), bytes);
+            }
+            assert!(
+                seen.insert(asset.shots[0]),
+                "duplicate gunshot wav for {}/{}",
+                asset.group,
+                asset.id
+            );
+            let supp = super::suppress_wav(asset.shots[0], asset.group);
+            assert_valid_pcm_wav(&format!("supp-{}/{}", asset.group, asset.id), &supp);
+        }
+        assert!(seen.insert(SHOT_1), "carbine shares gunshot wav");
+        assert!(seen.insert(SHOTGUN_BLAST), "shotgun shares gunshot wav");
+    }
 
     #[test]
     fn valley_alarm_stages(){

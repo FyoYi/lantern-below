@@ -141,13 +141,17 @@ fn emit_firearms(manifest_dir: &Path, out_dir: &Path) {
         }
     }
 
+    let mut frost_shots = collect_shots(&firearms_root.join("snipers"), "frost");
+    if frost_shots.is_empty() {
+        frost_shots.push(firearms_root.join("snipers/sniper.wav"));
+    }
     variants.push("Frost".into());
     firearms.push(FirearmSpec {
         kind_variant: "Frost".into(),
         id: "frost".into(),
         group: "snipers".into(),
         image: firearms_root.join("snipers/frost.png"),
-        shots: vec![firearms_root.join("snipers/sniper.wav")],
+        shots: frost_shots,
     });
 
     for &(group, id, variant) in appended_weapons {
