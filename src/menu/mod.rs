@@ -266,6 +266,7 @@ pub struct MenuSystem {
     pub status: [String; 2],
     pub selection: usize,
     pub landscape: usize,
+    pub map_picker_open: bool,
     mix: [f32; 3],
     hover_mode: Option<usize>,
     pub weapon: usize,
@@ -299,7 +300,8 @@ impl MenuSystem {
             profile_name: String::new(),
             status: ["尚未发现房间".into(), "等待连接".into()],
             selection: 0,
-            landscape:0,
+            landscape: 0,
+            map_picker_open: false,
             mix: [0.; 3],
             hover_mode: None,
             weapon: crate::weapon::WeaponKind::Carbine as usize,
@@ -898,6 +900,11 @@ impl MenuSystem {
             self.code_focused = false;
             return MenuCommand::None;
         }
+        if esc_pressed && self.map_picker_open {
+            self.map_picker_open = false;
+            sfx_queue.push(UiSfx::Cancel);
+            return MenuCommand::None;
+        }
         if (expanded || network) && esc_pressed {
             self.stack.pop();
             return MenuCommand::None;
@@ -906,17 +913,26 @@ impl MenuSystem {
             self.stack.open_confirm(ConfirmAction::QuitGame)
         }
 
+        if self.selection != 0 || expanded {
+            self.map_picker_open = false;
+        }
+        let show_map_btn = self.selection == 0 && !expanded && !self.map_picker_open;
+
         // Strict Parent -> Child Bottom-Left Control Module
         // Top-level `单人 | 多人` segmented switcher ALWAYS anchors the TOP of this module,
-        // and BOTH Solo & Multi share the exact same 3-mode visual thumbnail selector & live backdrop!
+        // and BOTH Solo & Multi share the exact same 3-mode visual thumbnail selector & dedicated Survival map selector!
         let panel_rect = if self.multi {
-            if expanded {
-                Rect::new(10., 92., 136., 170.)
+            if expanded || self.map_picker_open {
+                Rect::new(10., 84., 136., 178.)
+            } else if show_map_btn {
+                Rect::new(10., 96., 136., 166.)
             } else {
                 Rect::new(10., 116., 136., 146.)
             }
-        } else if expanded {
-            Rect::new(10., 111., 136., 151.)
+        } else if expanded || self.map_picker_open {
+            Rect::new(10., 100., 136., 162.)
+        } else if show_map_btn {
+            Rect::new(10., 132., 136., 130.)
         } else {
             Rect::new(10., 156., 136., 106.)
         };
@@ -940,6 +956,7 @@ impl MenuSystem {
         ) {
             self.multi = false;
             self.code_focused = false;
+            self.map_picker_open = false;
             if expanded || network {
                 self.stack.pop();
             }
@@ -958,14 +975,15 @@ impl MenuSystem {
             sfx_queue,
         ) {
             self.multi = true;
+            self.map_picker_open = false;
             if expanded {
                 self.stack.pop();
             }
         }
 
-        let islands=if self.multi {0}else{self.landscape};
+        let islands = self.landscape.min(2);
         let titles = [
-            if islands==2 {tr("Frost Lake","霜镜雪原")}else if islands==1 {tr("Azure Archipelago","苍溟群岛")}else{tr("Mist Valley", "雾汀河谷")},
+            tr("Survival", "生存模式"),
             tr("Custom", "自定义对战"),
             tr("Training", "综合训练基地"),
         ];
@@ -977,9 +995,9 @@ impl MenuSystem {
             ]
         } else {
             [
-                tr("Survival", "生存演练"),
+                tr("Battle Royale", "三图自由跳伞"),
                 tr("Editor", "战术编辑器"),
-                tr("Practice", "自由练习"),
+                tr("Practice", "五区自由练习"),
             ]
         };
         let selected = self.selection;
@@ -999,28 +1017,28 @@ impl MenuSystem {
             }
             let img_h = (r.h - 5.).clamp(16., 22.);
             let img_w = (img_h * 39. / 22.).round();
-            if i==0 {
-                tactical_thumbnail(r,islands);
-            }else{backdrop::picture(
-                i,
-                Rect::new(r.x + 6., (r.center().y - img_h * 0.5).round(), img_w, img_h),
-                1.,
-            );}
+            if i == 0 {
+                tactical_thumbnail(r, islands);
+            } else {
+                backdrop::picture(
+                    i,
+                    Rect::new(r.x + 6., (r.center().y - img_h * 0.5).round(), img_w, img_h),
+                    1.,
+                );
+            }
             let tx = r.x + img_w + 10.;
             let tw = r.w - img_w - 13.;
             center(
                 Rect::new(tx, r.y + 1., tw, r.h * 0.56),
                 titles[i],
                 if is_active { ACCENT_GOLD } else { TEXT_PRIMARY },
-                0.66f32.min(tw/width(titles[i],1.).max(1.)),
+                0.66f32.min(tw / width(titles[i], 1.).max(1.)),
             );
-            if id==16 && i==0 && !self.multi {
-                survey_actions(r,language,pointer);
-            }else if id == 16 {
+            if id == 16 {
                 let sub_lbl = if expanded {
                     tr("Hide", "收起")
                 } else {
-                    tr("Switch", "切换")
+                    tr("Switch Mode", "切换模式")
                 };
                 let sc = 0.50f32.min((tw - 10.) / width(sub_lbl, 1.).max(1.));
                 let sw = width(sub_lbl, sc);
@@ -1046,6 +1064,29 @@ impl MenuSystem {
                 );
             }
             let hit = over && allow_click;
+            if hit {
+                sfx.push(UiSfx::Click);
+            }
+            hit
+        };
+
+        let draw_picker_header = |y: f32, title_txt: &str, sfx: &mut Vec<UiSfx>| -> bool {
+            label_shadow(title_txt, 16., y + 1., 0.54, TEXT_SECONDARY);
+            let close_r = Rect::new(110., y, 32., 11.);
+            let hot = close_r.contains(pointer);
+            label_shadow(
+                tr("Hide", "收起"),
+                close_r.x + 2.,
+                y + 1.,
+                0.50,
+                if hot { ACCENT_GOLD } else { TEXT_MUTED },
+            );
+            draw_micro_icon(
+                MicroIcon::ChevronUp,
+                vec2(close_r.right() - 5., close_r.center().y),
+                if hot { ACCENT_GOLD } else { TEXT_MUTED },
+            );
+            let hit = hot && allow_click;
             if hit {
                 sfx.push(UiSfx::Click);
             }
@@ -1096,8 +1137,11 @@ impl MenuSystem {
                 }
             }
 
-            // Child 2: Exact same Visual Mode Thumbnail Card / 3-card selector as Singleplayer!
+            // Child 2: Mode Selector OR Dedicated Survival Map Selector
             if expanded {
+                if draw_picker_header(126., tr("SELECT MODE", "选择游戏模式"), sfx_queue) {
+                    self.stack.pop();
+                }
                 for i in 0..3 {
                     let r = card(i);
                     if r.contains(pointer) {
@@ -1105,12 +1149,44 @@ impl MenuSystem {
                     }
                     if tile(r, i, 50 + i as u64, selected == i, sfx_queue) {
                         self.selection = i;
+                        self.map_picker_open = false;
                         self.stack.pop();
                     }
                 }
+            } else if self.map_picker_open {
+                if draw_picker_header(126., tr("SELECT MAP", "选择生存地图"), sfx_queue) {
+                    self.map_picker_open = false;
+                }
+                for m in 0..3 {
+                    let r = card(m);
+                    if draw_survival_map_card(r, m, islands == m, language, pointer) && allow_click {
+                        self.landscape = m;
+                        self.map_picker_open = false;
+                        sfx_queue.push(UiSfx::Click);
+                    }
+                }
             } else {
-                if tile(Rect::new(14., 162., 128., 35.), self.selection, 16, false, sfx_queue) {
+                let mode_r = if show_map_btn {
+                    Rect::new(14., 141., 128., 31.)
+                } else {
+                    Rect::new(14., 162., 128., 35.)
+                };
+                if tile(mode_r, self.selection, 16, false, sfx_queue) {
+                    self.map_picker_open = false;
                     self.stack.push(MenuPage::Solo);
+                }
+                if show_map_btn
+                    && draw_survival_map_button(
+                        Rect::new(14., 176., 128., 22.),
+                        islands,
+                        language,
+                        pointer,
+                        true,
+                    )
+                    && allow_click
+                {
+                    self.map_picker_open = true;
+                    sfx_queue.push(UiSfx::Click);
                 }
 
                 // Child 3: Compact Room-code quick join bar (focus-gated, paste-friendly)
@@ -1242,6 +1318,9 @@ impl MenuSystem {
             }
         } else {
             if expanded {
+                if draw_picker_header(125., tr("SELECT MODE", "选择游戏模式"), sfx_queue) {
+                    self.stack.pop();
+                }
                 for i in 0..3 {
                     let r = card(i);
                     if r.contains(pointer) {
@@ -1249,11 +1328,45 @@ impl MenuSystem {
                     }
                     if tile(r, i, 50 + i as u64, selected == i, sfx_queue) {
                         self.selection = i;
+                        self.map_picker_open = false;
                         self.stack.pop();
                     }
                 }
-            } else if tile(Rect::new(14., 184., 128., 38.), self.selection, 16, false, sfx_queue) {
-                if self.selection==0 && pointer.x<102. {self.landscape=(self.landscape+1)%3;}else{self.stack.push(MenuPage::Solo);}
+            } else if self.map_picker_open {
+                if draw_picker_header(125., tr("SELECT MAP", "选择生存地图"), sfx_queue) {
+                    self.map_picker_open = false;
+                }
+                for m in 0..3 {
+                    let r = card(m);
+                    if draw_survival_map_card(r, m, islands == m, language, pointer) && allow_click {
+                        self.landscape = m;
+                        self.map_picker_open = false;
+                        sfx_queue.push(UiSfx::Click);
+                    }
+                }
+            } else {
+                let mode_r = if show_map_btn {
+                    Rect::new(14., 159., 128., 35.)
+                } else {
+                    Rect::new(14., 184., 128., 38.)
+                };
+                if tile(mode_r, self.selection, 16, false, sfx_queue) {
+                    self.map_picker_open = false;
+                    self.stack.push(MenuPage::Solo);
+                }
+                if show_map_btn
+                    && draw_survival_map_button(
+                        Rect::new(14., 198., 128., 25.),
+                        islands,
+                        language,
+                        pointer,
+                        true,
+                    )
+                    && allow_click
+                {
+                    self.map_picker_open = true;
+                    sfx_queue.push(UiSfx::Click);
+                }
             }
 
             if flat_btn(
@@ -1513,26 +1626,130 @@ pub(crate) fn tactical_thumbnail(r: Rect, islands: usize) {
         )
     });
 }
-pub(crate) fn survey_actions(r: Rect, lang: Language, pointer: Vec2) {
-    let y = r.bottom() - 14.;
-    let split = r.x + 88.;
-    draw_rectangle(split, y, 1., 11., BORDER_SUBTLE);
-    for (x, text, hot) in [
-        (r.x + 49., lang.text("Map >", "换图 >"), pointer.x < split),
-        (split + 6., lang.text("Mode", "模式"), pointer.x >= split),
-    ] {
-        label_shadow(
-            text,
-            x,
-            y + 1.,
-            0.52,
-            if hot && r.contains(pointer) {
-                TEXT_PRIMARY
-            } else {
-                ACCENT_GOLD
+pub(crate) fn survival_map_meta(idx: usize, lang: Language) -> (&'static str, &'static str) {
+    match idx.min(2) {
+        1 => (
+            lang.text("Azure Archipelago", "苍溟群岛"),
+            lang.text("Islands · Ships & Boats", "群岛海战 · 邮轮快艇"),
+        ),
+        2 => (
+            lang.text("Frost Mirror", "霜镜雪原"),
+            lang.text("Snow · Ice Drift", "极寒雪原 · 冰面滑行"),
+        ),
+        _ => (
+            lang.text("Mist Valley", "雾汀河谷"),
+            lang.text("River · Rice Paddies", "河谷村镇 · 稻田潜行"),
+        ),
+    }
+}
+
+pub(crate) fn draw_survival_map_button(
+    r: Rect,
+    map_idx: usize,
+    lang: Language,
+    pointer: Vec2,
+    interactive: bool,
+) -> bool {
+    let over = interactive && r.contains(pointer);
+    draw_flat_panel(
+        r,
+        if over { SURFACE_HOVER } else { SURFACE_2 },
+        if over { ACCENT_GOLD } else { BORDER_SUBTLE },
+    );
+    draw_rectangle(r.x + 1., r.y + 3., 2., r.h - 6., ACCENT_GOLD);
+    let thumb = (r.h - 6.).clamp(12., 18.);
+    thread_local! {static MAPS:[Texture2D;3]=[survey(0),survey(3),survey(4)];}
+    MAPS.with(|maps| {
+        draw_texture_ex(
+            &maps[map_idx.min(2)],
+            r.x + 6.,
+            (r.center().y - thumb * 0.5).round(),
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(Vec2::splat(thumb)),
+                ..Default::default()
             },
+        )
+    });
+    let (name, _) = survival_map_meta(map_idx, lang);
+    let badge = if interactive {
+        lang.text("Map", "选图")
+    } else {
+        lang.text("Map", "地图")
+    };
+    let bsc = 0.50;
+    let bw = width(badge, bsc) + if interactive { 9. } else { 2. };
+    let tx = r.x + 6. + thumb + 5.;
+    let tw = (r.right() - bw - 6. - tx).max(20.);
+    let nsc = (tw / width(name, 1.).max(1.)).min(0.60);
+    label_shadow(
+        name,
+        tx,
+        (r.center().y - height(name, nsc) * 0.5).round(),
+        nsc,
+        TEXT_PRIMARY,
+    );
+    let bx = (r.right() - bw - 4.).round();
+    label_shadow(
+        badge,
+        bx,
+        (r.center().y - height(badge, bsc) * 0.5).round(),
+        bsc,
+        if over { TEXT_PRIMARY } else { ACCENT_GOLD },
+    );
+    if interactive {
+        draw_micro_icon(
+            MicroIcon::ChevronDown,
+            vec2(r.right() - 7., r.center().y),
+            if over { TEXT_PRIMARY } else { ACCENT_GOLD },
         );
     }
+    over
+}
+
+pub(crate) fn draw_survival_map_card(
+    r: Rect,
+    map_idx: usize,
+    is_active: bool,
+    lang: Language,
+    pointer: Vec2,
+) -> bool {
+    let over = r.contains(pointer);
+    draw_flat_panel(
+        r,
+        if over { SURFACE_HOVER } else { SURFACE_2 },
+        if is_active {
+            ACCENT_GOLD
+        } else if over {
+            BORDER_ACTIVE
+        } else {
+            BORDER_SUBTLE
+        },
+    );
+    if is_active {
+        draw_rectangle(r.x + 1., r.y + 3., 2., r.h - 6., ACCENT_GOLD);
+    }
+    tactical_thumbnail(r, map_idx.min(2));
+    let (name, sub) = survival_map_meta(map_idx, lang);
+    let tx = r.x + 41.;
+    let tw = r.w - 44.;
+    let ns = (tw / width(name, 1.).max(1.)).min(0.62);
+    label_shadow(
+        name,
+        (tx + (tw - width(name, ns)) * 0.5).round(),
+        (r.y + 2. + (r.h * 0.52 - height(name, ns)) * 0.5).round(),
+        ns,
+        if is_active { ACCENT_GOLD } else { TEXT_PRIMARY },
+    );
+    let ss = (tw / width(sub, 1.).max(1.)).min(0.46);
+    label_shadow(
+        sub,
+        (tx + (tw - width(sub, ss)) * 0.5).round(),
+        (r.bottom() - 11. + (9. - height(sub, ss)) * 0.5).round(),
+        ss,
+        TEXT_SECONDARY,
+    );
+    over
 }
 
 fn survey_image(i: usize) -> Image {

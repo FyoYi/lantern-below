@@ -104,6 +104,83 @@ impl Game {
                 let d = self.drill_mut().unwrap();
                 d.throws = !d.throws;
             }
+            (_, 8 | 9) => {
+                // Quick-cycle through all 20 weapons from any zone in the Training Base
+                let list = facility::ARMORY_WEAPONS;
+                let cur = self
+                    .player
+                    .weapon
+                    .and_then(|w| list.iter().position(|&k| k == w))
+                    .unwrap_or(0);
+                let next_idx = if index == 8 {
+                    (cur + list.len() - 1) % list.len()
+                } else {
+                    (cur + 1) % list.len()
+                };
+                let kind = list[next_idx];
+                let slot = if crate::grenade::is_sidearm_weapon(kind) {
+                    crate::grenade::SLOT_SIDEARM
+                } else {
+                    crate::grenade::SLOT_PRIMARY_1
+                };
+                self.player.loadout.slots[slot] = Some(crate::grenade::SlotEntry::weapon(kind));
+                self.player.loadout.active = slot;
+                self.player.loadout.thrown = false;
+                self.player.equip_fresh(kind);
+                if let Some(caliber) = AmmoCaliber::for_weapon(kind) {
+                    match kind {
+                        WeaponKind::Shotgun => {
+                            self.player.shotgun.rounds = self.player.shotgun.settings.capacity();
+                        }
+                        WeaponKind::Crossbow => {
+                            self.player.crossbow.rounds = self.player.crossbow.settings.capacity();
+                        }
+                        _ => {
+                            self.player
+                                .carbine
+                                .set_rounds(self.player.carbine.settings.capacity());
+                        }
+                    }
+                    self.player.save_active_ammo();
+                    if self.player.inventory.ammo_count(caliber) < caliber.pickup_box_count() {
+                        self.player.inventory.add_item(InvItemKind::Ammo {
+                            caliber,
+                            count: (caliber.pickup_box_count() * 2).max(60),
+                        });
+                    }
+                    self.player.sync_inventory_reserve();
+                }
+                if let Some(b) = self.battle.as_mut()
+                    && let Some(f) = b.fighters[0].as_mut()
+                {
+                    f.loadout = self.player.loadout;
+                    f.slot.weapon = kind;
+                }
+            }
+            (0, 3) => {
+                // Auto-kit active weapon with recommended compatible attachments
+                let slot = self.player.loadout.active;
+                if let Some(kind) = self.player.weapon {
+                    use crate::attachments::AttachmentKind::*;
+                    let preferred = [
+                        Choke, MuzzleBrake, Suppressor,
+                        Scope4, RedDot,
+                        VerticalGrip, AngledGrip,
+                        Extended, Quick,
+                        Stock, LightStock,
+                        Laser,
+                    ];
+                    let mut filled = [false; crate::attachments::ATTACHMENT_SLOTS];
+                    for att in preferred {
+                        let s_idx = att.slot().index();
+                        if !filled[s_idx] && self.player.profiles.allows(kind, att) {
+                            let _ = self.inv_install_attachment(slot, att);
+                            filled[s_idx] = true;
+                        }
+                    }
+                    self.exercise_action(0);
+                }
+            }
             (0, 0) => {
                 if let Some(caliber) = self.player.weapon.and_then(AmmoCaliber::for_weapon) {
                     match self.player.weapon.unwrap() {

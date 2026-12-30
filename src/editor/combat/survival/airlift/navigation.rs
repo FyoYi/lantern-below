@@ -175,6 +175,7 @@ mod tests {
                             axis: (pin - j.pos() - Vec2::from_array(j.velocity) * 0.1)
                                 .clamp_length_max(52.)
                                 / 52.,
+                            aim: None,
                         };
                         done = j.advance(1. / 60., entry, false, stick, &board, &[]);
                         if done {

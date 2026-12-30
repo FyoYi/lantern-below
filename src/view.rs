@@ -582,7 +582,7 @@ pub mod facility;
 mod fleet;
 #[cfg(feature="review")]
 pub use fleet::timetable::review_pier_route;
-mod airlift;
+pub(crate) mod airlift;
 mod pickup;
 mod bore;
 mod touchdown;

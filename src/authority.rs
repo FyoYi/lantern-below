@@ -113,52 +113,7 @@ struct RunningMatch {
 }
 
 fn build_training_racks() -> Vec<(Vec2, crate::editor::combat::DropItem)> {
-    use crate::ammo::AmmoCaliber;
-    use crate::armor::ArmorState;
-    use crate::attachments::AttachmentKind;
-    use crate::editor::combat::DropItem;
-    use crate::grenade::{GrenadeKind, SlotEntry};
-    use crate::inventory::{BackpackKind, Medicine};
-
-    let mut racks = Vec::with_capacity(56);
-    // All 20 weapons in two tidy rows of 10 (Room 0 Armory north half)
-    for (i, &w) in WeaponKind::ALL.iter().enumerate() {
-        let col = (i % 10) as f32;
-        let row = (i / 10) as f32;
-        racks.push((
-            vec2(76.0 + col * 60.0, 72.0 + row * 36.0),
-            DropItem::Slot(SlotEntry::weapon(w)),
-        ));
-    }
-    // All 6 ammo calibers (generous stacks)
-    for (i, &caliber) in AmmoCaliber::ALL.iter().enumerate() {
-        let count = (caliber.pickup_box_count() * 2).max(60);
-        racks.push((vec2(76.0 + i as f32 * 52.0, 152.0), DropItem::Ammo { caliber, count }));
-    }
-    // Armor Lv1/Lv2/Lv3
-    for (i, &lv) in ArmorLevel::ALL_VESTS.iter().enumerate() {
-        racks.push((vec2(420.0 + i as f32 * 48.0, 152.0), DropItem::Armor(ArmorState::from_level(lv))));
-    }
-    // Backpack Lv1/Lv2/Lv3
-    for (i, &bp) in BackpackKind::ALL.iter().enumerate() {
-        racks.push((vec2(568.0 + i as f32 * 48.0, 152.0), DropItem::Backpack(bp)));
-    }
-    // Grenades Frag/Smoke/Incendiary
-    for (i, &gk) in GrenadeKind::ALL.iter().enumerate() {
-        racks.push((vec2(120.0 + i as f32 * 68.0, 296.0), DropItem::Slot(SlotEntry::throwable(gk, 2))));
-    }
-    // Medicine Bandage/Kit/Drink
-    for (i, &med) in Medicine::ALL.iter().enumerate() {
-        racks.push((vec2(400.0 + i as f32 * 68.0, 296.0), DropItem::Med(med, 5)));
-    }
-    // All attachments (Room 0 Armory south wall)
-    for (i, &att) in AttachmentKind::ALL.iter().enumerate() {
-        racks.push((
-            vec2(76.0 + (i % 8) as f32 * 78.0, 352.0 + (i / 8) as f32 * 56.0),
-            DropItem::Attachment(att),
-        ));
-    }
-    racks
+    crate::editor::combat::facility::armory_racks()
 }
 
 impl RunningMatch {
@@ -2118,7 +2073,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     }
                                     if rm.battle.airborne(slot) {
                                         let a=net_input_to_seat(ni);
-                                        rm.battle.set_slot_input(slot,BotInput{movement:a.movement,run:a.run,jump:a.jump,..Default::default()});
+                                        rm.battle.set_slot_input(slot,BotInput{movement:a.movement,aim:a.aim,run:a.run,jump:a.jump,..Default::default()});
                                         continue;
                                     }
                                     if ni.flags & INPUT_CYCLE_MODE != 0 {

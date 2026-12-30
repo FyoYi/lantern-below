@@ -27,6 +27,10 @@ fn acceleration(open: bool) -> f32 {
     if open { 760. } else { 995. }
 }
 
+fn wrap_angle(a: f32) -> f32 {
+    (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
     Cabin,
@@ -42,6 +46,8 @@ pub struct Jumper {
     pub altitude: f32,
     pub elapsed: f32,
     pub guide: Option<[f32; 2]>,
+    pub heading: f32,
+    pub bank: f32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Flight {
@@ -53,6 +59,7 @@ pub struct Flight {
 #[derive(Default, Clone, Copy)]
 pub struct Stick {
     pub axis: Vec2,
+    pub aim: Option<Vec2>,
     pub jump: bool,
     pub dive: bool,
 }
@@ -147,6 +154,7 @@ impl Flight {
         self.crew.iter().find(|a| a.slot as usize == i)
     }
     pub fn board(&mut self, i: usize) {
+        let heading = self.axis().to_angle();
         self.crew.push(Jumper {
             slot: i as u8,
             phase: Phase::Cabin,
@@ -155,6 +163,8 @@ impl Flight {
             altitude: ALTITUDE,
             elapsed: 0.,
             guide: None,
+            heading,
+            bank: 0.,
         });
     }
 }
@@ -175,6 +185,10 @@ impl Jumper {
     ) -> bool {
         if self.phase == Phase::Cabin {
             self.xy = plane.to_array();
+            self.bank = 0.;
+            if let Some(dir) = input.aim.and_then(|v| v.try_normalize()) {
+                self.heading = dir.to_angle();
+            }
             if input.jump || end {
                 self.phase = Phase::Freefall;
             }
@@ -187,16 +201,75 @@ impl Jumper {
             self.phase = Phase::Canopy;
         }
         let opened = self.phase == Phase::Canopy;
-        let (speed, sink) = rates(opened, input.dive);
+        let (speed, mut sink) = rates(opened, input.dive);
         let p = self.pos();
-        let mut desired = input.axis.clamp_length_max(1.) * speed;
-        let mut sink = sink;
+        let (mut desired, steer_dir, accel) =
+            if let Some(mouse_dir) = input.aim.and_then(|v| v.try_normalize()) {
+                // Mouse controls facing heading; W accelerates forward, S air-brakes/flares,
+                // A/D rolls the body/canopy to induce a smooth natural banking curve.
+                let forward_in = (-input.axis.y).clamp(0., 1.);
+                let brake_in = input.axis.y.clamp(0., 1.);
+                let roll_in = input.axis.x.clamp(-1., 1.);
+
+                let target_heading = mouse_dir.to_angle();
+                let err = wrap_angle(target_heading - self.heading);
+                let max_yaw = if opened { 3.4 } else { 4.8 } * dt;
+                self.heading = wrap_angle(self.heading + err.clamp(-max_yaw, max_yaw));
+
+                let target_bank = if roll_in.abs() > 0.01 {
+                    roll_in
+                } else {
+                    (err / 0.95).clamp(-0.32, 0.32)
+                };
+                let roll_rate = if opened { 4.2 } else { 5.4 };
+                self.bank = (self.bank
+                    + (target_bank - self.bank).clamp(-roll_rate * dt, roll_rate * dt))
+                    .clamp(-1., 1.);
+
+                let max_deflect = if opened { 0.92 } else { 0.82 };
+                let flight_dir = Vec2::from_angle(self.heading + self.bank * max_deflect);
+
+                let speed_ratio = if brake_in > 0.01 {
+                    let neutral = if opened { 0.42 } else { 0.30 };
+                    let min_ratio = if opened { 0.06 } else { 0.10 };
+                    if opened {
+                        sink *= 1.0 - 0.14 * brake_in;
+                    }
+                    neutral + (min_ratio - neutral) * brake_in
+                } else if forward_in > 0.01 {
+                    let neutral = if opened { 0.42 } else { 0.30 };
+                    let full = 1.0 - 0.08 * self.bank.abs();
+                    neutral + (full - neutral) * forward_in
+                } else if roll_in.abs() > 0.01 {
+                    0.72 * (1.0 - 0.06 * self.bank.abs())
+                } else if opened {
+                    0.42
+                } else {
+                    0.30
+                };
+
+                let dyn_accel = if brake_in > 0.01 {
+                    acceleration(opened) * 1.35
+                } else if self.bank.abs() > 0.15 {
+                    if opened { 520. } else { 680. }
+                } else {
+                    acceleration(opened)
+                };
+                (flight_dir * (speed * speed_ratio), flight_dir, dyn_accel)
+            } else {
+                let d = input.axis.clamp_length_max(1.) * speed;
+                if d.length_squared() >= 1. {
+                    self.heading = d.to_angle();
+                }
+                self.bank += (0. - self.bank).clamp(-5. * dt, 5. * dt);
+                (d, input.axis, acceleration(opened))
+            };
         if opened
             && self.guide.is_none()
             && self.altitude < 105.
             && (self.altitude < FINAL
                 || (!safe(b, cell(p))
-                    && !clear_ahead(b, p, input.axis, (self.altitude - FINAL) * speed / sink)))
+                    && !clear_ahead(b, p, steer_dir, (self.altitude - FINAL) * speed / sink)))
         {
             let q = approach(b, p, avoid);
             // Preserve steering over obstacles that can be cleared before
@@ -225,8 +298,12 @@ impl Jumper {
             desired = delta.normalize_or_zero() * limit.min(delta.length() / dt.max(0.001));
             sink = sink.min((self.altitude * limit / (delta.length() + 8.)).max(1.));
             v = desired;
+            if v.length_squared() >= 1. {
+                self.heading = v.to_angle();
+            }
+            self.bank += (0. - self.bank).clamp(-5. * dt, 5. * dt);
         } else {
-            v += (desired - v).clamp_length_max(dt * acceleration(opened));
+            v += (desired - v).clamp_length_max(dt * accel);
         }
         let pos = (p + v * dt).clamp(Vec2::splat(4.5 * TILE), Vec2::splat(board_limit(b)));
         self.xy = pos.to_array();
@@ -305,6 +382,7 @@ impl Battle {
             let input = self.human_inputs[i].take().unwrap_or_default();
             let stick = Stick {
                 axis: input.movement,
+                aim: input.aim.try_normalize(),
                 jump: input.jump,
                 dive: input.run,
             };
@@ -320,6 +398,7 @@ impl Battle {
                     i,
                     BotInput {
                         movement: input.movement,
+                        aim: input.aim,
                         run: input.run,
                         ..Default::default()
                     },
@@ -358,6 +437,7 @@ mod tests {
             jump: false,
             dive: true,
             axis: Vec2::ZERO,
+            aim: None,
         };
         assert!(!pilot.advance(1. / 60., Vec2::ZERO, false, input, &board, &[]));
         assert!(contact.distance(pilot.pos()) < 0.01);
@@ -396,6 +476,7 @@ mod tests {
                         let input = Stick {
                             jump: (mode != 4 && tick == 0) || mode == 2 && tick == 40,
                             axis: if mode >= 3 { Vec2::ZERO } else { dir },
+                            aim: None,
                             dive: mode == 0,
                         };
                         let last = a.pos();
@@ -556,5 +637,103 @@ mod tests {
             }
             assert!(landed);
         }
+    }
+
+    #[test]
+    fn airlift_mouse_roll_and_brake_dynamics() {
+        let board = Ruin::Delta.board();
+        let mut route = Flight::new(&board, 42);
+        route.board(0);
+        let mut j = route.crew[0];
+        let dt = 1. / 60.;
+        let north = -Vec2::Y;
+
+        // 1. Exit cabin facing north (mouse straight up) and press W to accelerate forward.
+        for tick in 0..45 {
+            j.advance(
+                dt,
+                route.plane(),
+                false,
+                Stick {
+                    axis: vec2(0., -1.),
+                    aim: Some(north),
+                    jump: tick == 0,
+                    dive: false,
+                },
+                &board,
+                &[],
+            );
+        }
+        assert_eq!(j.phase, Phase::Freefall);
+        let v_fwd = Vec2::from_array(j.velocity);
+        assert!(v_fwd.length() > 260., "W should reach strong forward speed: {v_fwd:?}");
+        assert!(
+            v_fwd.normalize().dot(north) > 0.96,
+            "W with mouse north should fly north: {v_fwd:?}"
+        );
+
+        // 2. Press D (roll right): bank builds gradually (not instant snap) and curves velocity right-forward.
+        j.advance(
+            dt,
+            route.plane(),
+            false,
+            Stick {
+                axis: vec2(1., -1.),
+                aim: Some(north),
+                jump: false,
+                dive: false,
+            },
+            &board,
+            &[],
+        );
+        assert!(
+            j.bank > 0.01 && j.bank < 0.35,
+            "first tick of D should roll gradually, got bank={}",
+            j.bank
+        );
+        for _ in 0..30 {
+            j.advance(
+                dt,
+                route.plane(),
+                false,
+                Stick {
+                    axis: vec2(1., -1.),
+                    aim: Some(north),
+                    jump: false,
+                    dive: false,
+                },
+                &board,
+                &[],
+            );
+        }
+        assert!(j.bank > 0.95, "sustained D should bank fully right: {}", j.bank);
+        let v_banked = Vec2::from_array(j.velocity);
+        assert!(
+            v_banked.x > 120. && v_banked.y < -120.,
+            "banked right turn should carve northeast, not pure strafe: {v_banked:?}"
+        );
+
+        // 3. Release A/D and hold S (brake): bank levels out and speed drops sharply.
+        for _ in 0..45 {
+            j.advance(
+                dt,
+                route.plane(),
+                false,
+                Stick {
+                    axis: vec2(0., 1.),
+                    aim: Some(north),
+                    jump: false,
+                    dive: false,
+                },
+                &board,
+                &[],
+            );
+        }
+        assert!(j.bank.abs() < 0.05, "bank should level out when A/D released: {}", j.bank);
+        let v_braked = Vec2::from_array(j.velocity);
+        assert!(
+            v_braked.length() < 60.,
+            "holding S should decelerate sharply: {v_braked:?}"
+        );
     }
 }

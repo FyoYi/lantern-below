@@ -209,6 +209,7 @@ fn airlift_quay_pins_and_transfer_windows() {
                         axis: (goal - a.pos() - Vec2::from_array(a.velocity) * 0.1)
                             .clamp_length_max(52.)
                             / 52.,
+                        aim: None,
                     };
                     if a.advance(1. / 60., entry, false, input, &b.board, &[]) {
                         let error = (eta - c.wait - tick as f32 / 60.).abs();

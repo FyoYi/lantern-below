@@ -40,17 +40,22 @@ fn lane() -> Rect {
     Rect::new(base.x + 23. * step, base.y + 27. * step, 3. * step, 10. * step)
 }
 fn option(i: usize) -> Rect {
-    let y = if i >= 6 {
-        204. + (i - 6) as f32 * 17.
-    } else {
-        88. + i as f32 * 16.5
-    };
-    Rect::new(362., y, 108., 14.5)
+    match i {
+        8 => Rect::new(362., 241., 22., 15.),
+        9 => Rect::new(448., 241., 22., 15.),
+        6 | 7 => Rect::new(362., 204. + (i - 6) as f32 * 17., 108., 14.5),
+        _ => Rect::new(362., 88. + i as f32 * 16.5, 108., 14.5),
+    }
 }
 fn choices(d: &Facility) -> Vec<String> {
     let e = &d.ear;
     match d.room {
-        0 => vec!["补满弹药".into(), "清空背包".into(), "满血满甲".into()],
+        0 => vec![
+            "补满弹药".into(),
+            "清空背包".into(),
+            "满血满甲".into(),
+            "一键满配".into(),
+        ],
         1 => vec![
             format!("远射甲 {}", d.tier),
             if d.breakable {
@@ -101,7 +106,7 @@ pub fn hit(d: &Facility, p: Vec2, map: bool) -> Option<(bool, usize)> {
         .map(|i| (true, i))
         .or_else(|| {
             (0..choices(d).len())
-                .chain(6..8)
+                .chain(6..10)
                 .find(|&i| option(i).contains(p))
                 .map(|i| (false, i))
         })
@@ -168,7 +173,12 @@ fn choices_lang(d: &Facility, lang: Language) -> Vec<String> {
         return choices(d);
     }
     match d.room {
-        0 => vec!["Refill Ammo".into(), "Clear Bag".into(), "Full HP/Armor".into()],
+        0 => vec![
+            "Refill Ammo".into(),
+            "Clear Bag".into(),
+            "Full HP/Armor".into(),
+            "Auto-Kit".into(),
+        ],
         1 => vec![
             format!("Range Vest {}", d.tier),
             if d.breakable { "Breakable" } else { "Auto-Repair" }.into(),
@@ -363,6 +373,25 @@ pub fn hud(game: &Game, d: &Facility, p: Vec2, map: bool, _v: MapView, lang: Lan
                 p,
             );
         }
+        // Quick Weapon Switcher: cycle through all 20 weapons from any zone
+        chip(option(8), "<", ACCENT_GOLD, p);
+        chip(option(9), ">", ACCENT_GOLD, p);
+        let mid_r = Rect::new(386., 241., 60., 15.);
+        draw_flat_panel(mid_r, SURFACE_1, BORDER_SUBTLE);
+        let cur_w = game
+            .player
+            .weapon
+            .map(|w| game.player.profiles.name(w, lang))
+            .unwrap_or(lang.text("Weapon", "快捷换枪"));
+        let ws = ((mid_r.w - 4.) / width(cur_w, 1.).max(1.)).min(0.60);
+        let wth = crate::pixel_text::height(cur_w, ws);
+        label(
+            cur_w,
+            (mid_r.x + (mid_r.w - width(cur_w, ws)) * 0.5).round(),
+            (mid_r.y + (mid_r.h - wth) * 0.5).round(),
+            ws,
+            TEXT_PRIMARY,
+        );
         return;
     }
     plan(game, false, lang);
@@ -447,7 +476,7 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
     for i in 0..5 {
         let name = room_name(i, language);
         let p = match i {
-            0 => vec2(365., 244.),
+            0 => vec2(296., 182.),
             3 => vec2(217., 985.),
             4 => vec2(932., 1210.),
             _ => dock(i) + vec2(-36., 35.),
@@ -497,34 +526,49 @@ pub fn floor(game: &Game, d: &Facility, visible: Rect, language: Language) {
                     );
                 }
             }
-            rect(p.x - 18., p.y - 12., 36., 1., IVORY);
-            rect(p.x - 21., p.y + 8., 42., 1., AQUA);
+            let is_airdrop = matches!(
+                item,
+                DropItem::Slot(s)
+                    if matches!(
+                        s.item,
+                        SlotItem::Weapon(
+                            crate::weapon::WeaponKind::Groza
+                                | crate::weapon::WeaponKind::Mk14
+                                | crate::weapon::WeaponKind::Frost
+                        )
+                    )
+            );
+            rect(p.x - 18., p.y - 12., 36., 1., if is_airdrop { GOLD } else { IVORY });
+            rect(p.x - 21., p.y + 8., 42., 1., if is_airdrop { GOLD } else { AQUA });
             let scale = (41. / width(name, 1.).max(1.)).min(0.62);
             outlined_label(
                 name,
                 p.x - width(name, scale) * 0.5,
                 p.y + 12.,
                 scale,
-                IVORY,
+                if is_airdrop { GOLD } else { IVORY },
             );
         }
         for (x, y, en, zh) in [
-            (65., 60., "Melee", "近战"),
-            (266., 60., "Pistols / SMG", "手枪 / 冲锋"),
-            (390., 60., "Rifles / Shotgun", "步枪 / 霰弹"),
-            (519., 60., "Sniper / Bow", "狙击 / 弩"),
-            (64., 138., "Ammo", "口径补给"),
-            (470., 138., "Armor", "防护"),
-            (88., 226., "Throwables", "投掷物"),
-            (470., 226., "Backpacks", "背包"),
-            (65., 329., "Muzzle", "枪口"),
-            (130., 329., "Optics", "倍镜"),
-            (318., 329., "Grip", "握把"),
-            (386., 329., "Mag", "弹匣"),
-            (578., 329., "Stock", "枪托"),
-            (642., 329., "Rail", "下挂"),
+            (46., 44., "Melee", "近战"),
+            (238., 44., "Pistol / SMG", "手枪 / 冲锋枪"),
+            (478., 44., "Shotguns", "霰弹枪"),
+            (46., 102., "Assault Rifles", "突击步枪"),
+            (302., 102., "DMRs", "射手步枪"),
+            (494., 102., "Snipers / Bow", "狙击 / 弩"),
+            (46., 214., "Ammo", "口径补给"),
+            (370., 214., "Armor", "防护"),
+            (534., 214., "Backpacks", "背包"),
+            (86., 270., "Throwables", "投掷物"),
+            (406., 270., "Medicine", "医疗补给"),
+            (62., 326., "Muzzle", "枪口"),
+            (374., 326., "Optics", "倍镜"),
+            (62., 382., "Grip", "握把"),
+            (296., 382., "Mag", "弹匣"),
+            (452., 382., "Stock", "枪托"),
+            (608., 382., "Rail", "下挂"),
         ] {
-            outlined_label(language.text(en, zh), x, y, 0.72, AQUA)
+            outlined_label(language.text(en, zh), x, y, 0.70, AQUA)
         }
     }
     if d.room == 1 {

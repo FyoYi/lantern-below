@@ -64,6 +64,7 @@ pub enum AimTarget {
 pub struct Controls {
     pub movement: Vec2,
     pub aim_at: Option<AimTarget>,
+    pub air_aim: Option<Vec2>,
     pub run: bool,
     pub jump: bool,
     pub dive: bool,
@@ -2113,6 +2114,7 @@ impl Game {
         if flying && let Some(b)=self.battle.as_mut() && let Some(i)=b.inventory_owner() {
             let mut stick=b.human_inputs[i].take().unwrap_or_default();
             stick.movement=controls.movement;
+            stick.aim=controls.air_aim.unwrap_or(Vec2::ZERO);
             stick.jump=controls.jump;
             stick.run=controls.run;
             b.human_inputs[i]=Some(stick);

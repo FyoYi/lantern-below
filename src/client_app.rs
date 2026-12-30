@@ -91,6 +91,7 @@ struct PlaySession {
     match_recorded: bool,
     mouse_aim: bool,
     last_pointer_target: Option<Vec2>,
+    last_air_aim: Option<Vec2>,
     atk_was_down: bool,
     atlas:view::atlas::MapInput,
     ui_holds_trigger: bool,
@@ -133,6 +134,7 @@ impl PlaySession {
             match_recorded: false,
             mouse_aim: false,
             last_pointer_target: None,
+            last_air_aim: None,
             atk_was_down,
             ui_holds_trigger,
             atlas:Default::default(),
@@ -1030,6 +1032,12 @@ pub async fn run_client() {
                             },
                         )));
                         let cfg = room_config_for_mode(mode_idx);
+                        let survival_map = (mode_idx == 0).then(|| match menu_sys.landscape {
+                            1 => editor::ruins::Ruin::Archipelago,
+                            2 => editor::ruins::Ruin::Frost,
+                            _ => editor::ruins::Ruin::Delta,
+                        });
+                        online.set_pending_survival_map(survival_map);
                         online.quick_with_config(local, selected_player_skin, cfg);
                         screen = AppScreen::Online;
                         menu_sys.stack.clear();
@@ -1868,7 +1876,24 @@ pub async fn run_client() {
                 0
             };
             let mut input = if flying {
-                combat_input(&settings.keybinds,false)
+                if !show_map {
+                    let delta = pointer - view::airlift::FOCUS;
+                    if delta.length_squared() >= 16.0 {
+                        session.last_air_aim = Some(delta.normalize());
+                    }
+                }
+                let air_aim = session.last_air_aim.or_else(|| {
+                    session
+                        .game
+                        .battle
+                        .as_ref()
+                        .and_then(|b| b.flight())
+                        .map(|r| r.axis())
+                });
+                Controls {
+                    air_aim,
+                    ..combat_input(&settings.keybinds, false)
+                }
             } else if show_map || session.map_used {
                 Controls::default()
             } else {

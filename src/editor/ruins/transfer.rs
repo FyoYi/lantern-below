@@ -157,6 +157,7 @@ fn airlift_quay_plans() {
                         axis: (goal - a.pos() - Vec2::from_array(a.velocity) * 0.12)
                             .clamp_length_max(52.)
                             / 52.,
+                        aim: None,
                     };
                     if a.advance(1. / 60., f.plane(), false, input, &b, &landed) {
                         done = true;

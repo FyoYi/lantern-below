@@ -71,7 +71,8 @@ fn airlift_prediction_delayed_and_repeated_frames() {
     for seq in 1..=300 {
         let u = Stick {
             jump: seq == 28 || seq == 122,
-            axis: if seq < 150 { Vec2::Y } else { -Vec2::X },
+            axis: if seq < 150 { Vec2::new(0.0, -1.0) } else { Vec2::new(1.0, -1.0) },
+            aim: Some(if seq < 150 { Vec2::Y } else { -Vec2::X }),
             dive: seq > 185,
         };
         let old = auth.clone();

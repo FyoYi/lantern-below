@@ -384,45 +384,103 @@ pub struct Facility {
     pub(super) fire: f32,
     restore: f32,
 }
+pub const ARMORY_WEAPONS: [WeaponKind; 20] = [
+    // Row 1: Close-quarters & CQB (Melee · Pistol/SMG · Shotguns)
+    WeaponKind::Dagger,
+    WeaponKind::Saber,
+    WeaponKind::Spear,
+    WeaponKind::Pistol,
+    WeaponKind::Catalog2,
+    WeaponKind::Pp19Bizon,
+    WeaponKind::Mp5,
+    WeaponKind::Shotgun,
+    WeaponKind::S686,
+    WeaponKind::S12K,
+    // Row 2: Mid-Long Range & Airdrop (AR · DMR · Sniper/Crossbow)
+    WeaponKind::Carbine,
+    WeaponKind::Akm,
+    WeaponKind::M16A4,
+    WeaponKind::Groza,
+    WeaponKind::Mini14,
+    WeaponKind::Slr,
+    WeaponKind::Mk14,
+    WeaponKind::Rifle,
+    WeaponKind::Frost,
+    WeaponKind::Crossbow,
+];
+
+pub const ARMORY_ATTACHMENTS: [AttachmentKind; 16] = [
+    // Row 1: Muzzles (4) + Optics (4)
+    AttachmentKind::MuzzleBrake,
+    AttachmentKind::FlashHider,
+    AttachmentKind::Suppressor,
+    AttachmentKind::Choke,
+    AttachmentKind::RedDot,
+    AttachmentKind::Scope2,
+    AttachmentKind::Scope4,
+    AttachmentKind::Scope8,
+    // Row 2: Foregrips (3) + Magazines (2) + Stocks (2) + Tactical (1)
+    AttachmentKind::VerticalGrip,
+    AttachmentKind::AngledGrip,
+    AttachmentKind::LightGrip,
+    AttachmentKind::Extended,
+    AttachmentKind::Quick,
+    AttachmentKind::Stock,
+    AttachmentKind::LightStock,
+    AttachmentKind::Laser,
+];
+
+pub fn armory_racks() -> Vec<(Vec2, DropItem)> {
+    use crate::inventory::Medicine;
+    let mut racks = Vec::with_capacity(54);
+    // All 20 weapons in 2 categorized rows of 10 (64px horizontal, 56px vertical spacing)
+    for (i, &w) in ARMORY_WEAPONS.iter().enumerate() {
+        let col = (i % 10) as f32;
+        let row = (i / 10) as f32;
+        racks.push((
+            vec2(64. + col * 64., 70. + row * 56.),
+            DropItem::Slot(SlotEntry::weapon(w)),
+        ));
+    }
+    // Row 3 (y=240): All 6 ammo calibers + Lv1-3 Armor + Lv1-3 Backpacks (54-56px spacing)
+    for (i, caliber) in AmmoCaliber::ALL.into_iter().enumerate() {
+        let count = (caliber.pickup_box_count() * 2).max(60);
+        racks.push((vec2(60. + i as f32 * 54., 240.), DropItem::Ammo { caliber, count }));
+    }
+    for i in 0..3 {
+        racks.push((
+            vec2(386. + i as f32 * 54., 240.),
+            DropItem::Armor(ArmorState::from_level(ArmorLevel::ALL_VESTS[i])),
+        ));
+        racks.push((
+            vec2(550. + i as f32 * 54., 240.),
+            DropItem::Backpack(BackpackKind::ALL[i]),
+        ));
+    }
+    // Row 4 (y=296): Throwables (3) + Medicine (3)
+    for i in 0..3 {
+        racks.push((
+            vec2(104. + i as f32 * 80., 296.),
+            DropItem::Slot(SlotEntry::throwable(GrenadeKind::ALL[i], 1)),
+        ));
+        racks.push((
+            vec2(424. + i as f32 * 80., 296.),
+            DropItem::Med(Medicine::ALL[i], 5),
+        ));
+    }
+    // Rows 5-6 (y=352, 408): All 16 attachments grouped cleanly by slot
+    for (i, &att) in ARMORY_ATTACHMENTS.iter().enumerate() {
+        racks.push((
+            vec2(80. + (i % 8) as f32 * 78., 352. + (i / 8) as f32 * 56.),
+            DropItem::Attachment(att),
+        ));
+    }
+    racks
+}
+
 impl Facility {
     pub fn new(targets: TargetSettings) -> Self {
-        let mut racks = vec![];
-        for (i, w) in [0, 1, 2, 4, 8, 5, 7, 6, 9, 3].into_iter().enumerate() {
-            racks.push((
-                vec2(80. + i as f32 * 64., 96.),
-                DropItem::Slot(SlotEntry::weapon(WeaponKind::ALL[w])),
-            ))
-        }
-        for (i, caliber) in AmmoCaliber::ALL.into_iter().enumerate() {
-            racks.push((
-                vec2(80. + i as f32 * 60., 172.),
-                DropItem::Ammo {
-                    caliber,
-                    count: caliber.pickup_box_count(),
-                },
-            ))
-        }
-        for i in 0..3 {
-            let x = 488. + i as f32 * 80.;
-            racks.push((
-                vec2(x, 172.),
-                DropItem::Armor(ArmorState::from_level(ArmorLevel::ALL_VESTS[i])),
-            ));
-            racks.push((vec2(x, 260.), DropItem::Backpack(BackpackKind::ALL[i])));
-            racks.push((
-                vec2(108. + i as f32 * 104., 260.),
-                DropItem::Slot(SlotEntry::throwable(GrenadeKind::ALL[i], 1)),
-            ))
-        }
-        for (i, a) in [0, 2, 10, 11, 3, 12, 4, 5, 1, 13, 14, 6, 7, 8, 15, 9]
-            .into_iter()
-            .enumerate()
-        {
-            racks.push((
-                vec2(80. + (i % 8) as f32 * 80., 324. + (i / 8) as f32 * 64.),
-                DropItem::Attachment(AttachmentKind::ALL[a]),
-            ))
-        }
+        let racks = armory_racks();
         Self {
             room: 0,
             station: 5,
@@ -821,7 +879,17 @@ mod training_facility {
                 .board
                 .connected_spawns(&[0, 1, 2, 3, 4].map(|i| cell(dock(i))))
         );
-        assert_eq!(g.drill().unwrap().racks.len(), 41);
+        assert_eq!(g.drill().unwrap().racks.len(), 54);
+        for w in WeaponKind::ALL {
+            assert!(
+                g.drill()
+                    .unwrap()
+                    .racks
+                    .iter()
+                    .any(|(_, item)| matches!(item, DropItem::Slot(e) if e.item == SlotItem::Weapon(w))),
+                "missing weapon {w:?} from armory racks"
+            );
+        }
         for n in 0..=1050 {
             let p = datum() + Vec2::Y * n as f32;
             assert_eq!(zone(p), 1);
@@ -1541,7 +1609,7 @@ mod training_facility {
                 .collect::<Vec<_>>()
         };
         let first = ids(&g);
-        assert_eq!(first.len(), 41);
+        assert_eq!(first.len(), 54);
         for frame in 1..=1805 {
             if frame == 700 {
                 g.teleport(1);
@@ -1584,20 +1652,20 @@ mod training_facility {
             assert!(b.take_ground_drop(id) == Some(item));
             b.refund_pickup(pos, item);
             b.drill_tick(DT);
-            assert_eq!(b.drops.len(), 41);
+            assert_eq!(b.drops.len(), 54);
         }
         for _ in 0..80 {
             b.push_ground_drop(pos, item);
         }
-        assert_eq!(b.drops.len(), 41 + 64);
-        assert_eq!(b.drops.iter().filter(|d| d.rack()).count(), 41);
+        assert_eq!(b.drops.len(), 54 + 64);
+        assert_eq!(b.drops.iter().filter(|d| d.rack()).count(), 54);
         b.update_step(None, 11., false);
-        assert_eq!(b.drops.len(), 41);
+        assert_eq!(b.drops.len(), 54);
         pickup(&mut g, WeaponKind::Frost);
-        assert_eq!(ids(&g).len(), 41);
+        assert_eq!(ids(&g).len(), 54);
         g.teleport(2);
         g.teleport(0);
-        assert_eq!(ids(&g).len(), 41);
+        assert_eq!(ids(&g).len(), 54);
     }
     #[test]
     fn training_classic_bullseyes() {

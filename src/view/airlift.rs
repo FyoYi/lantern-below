@@ -9,6 +9,8 @@ use crate::editor::combat::survival::airlift::{
     ARM_DELAY,
     navigation::{Course, Strategy},
 };
+pub(crate) const FOCUS: Vec2 = Vec2::new(WIDTH * 0.5, HEIGHT * 0.54);
+
 fn advice(course: &Course, a: &Jumper, lang: Language) -> (String, Color) {
     let teal = col(0x8bf9df);
     if a.guide.is_some() {
@@ -16,7 +18,7 @@ fn advice(course: &Course, a: &Jumper, lang: Language) -> (String, Color) {
     }
     if a.phase != Phase::Cabin && course.range < 2. * 32. {
         return (
-            lang.text("At pin · brake", "已接近 · 松开方向").into(),
+            lang.text("At pin · hold S to brake", "已接近 · 按 S 减速着陆").into(),
             teal,
         );
     }
@@ -493,7 +495,7 @@ pub(super) fn show(
     let velocity = canopy::drift(a, b.board.size());
     let spread = canopy::inflation(&mut cache.last_freefall, a);
     let z = a.altitude / ALTITUDE;
-    let focus = vec2(WIDTH * 0.5, HEIGHT * 0.54);
+    let focus = FOCUS;
     let zoom = 1. / (1. + z * 10.5);
     let extent = b.board.size() * zoom;
     let origin = focus - p * zoom;
@@ -600,14 +602,10 @@ pub(super) fn show(
         }
         canopy::pilot(a, focus, t, velocity, b.slot_skins[slot], spread);
     }
-    let movement = [
-        BindAction::MoveUp,
-        BindAction::MoveLeft,
-        BindAction::MoveDown,
-        BindAction::MoveRight,
-    ]
-    .map(|action| keys.get(action).label(lang))
-    .join("");
+    let fwd_key = keys.get(BindAction::MoveUp).label(lang);
+    let left_key = keys.get(BindAction::MoveLeft).label(lang);
+    let brake_key = keys.get(BindAction::MoveDown).label(lang);
+    let right_key = keys.get(BindAction::MoveRight).label(lang);
     let jump = keys.get(BindAction::Jump).label(lang);
     let run = keys.get(BindAction::Run).label(lang);
     let atlas_key = keys.get(BindAction::Map).label(lang);
@@ -617,7 +615,13 @@ pub(super) fn show(
         Phase::Canopy if a.guide.is_some() => lang.text("FINAL APPROACH", "着陆修正"),
         Phase::Canopy => lang.text("CANOPY", "伞降滑翔"),
     };
-    let heading = if a.phase == Phase::Cabin { f } else { velocity };
+    let heading = if a.phase == Phase::Cabin {
+        f
+    } else if velocity.length_squared() >= 16. {
+        velocity
+    } else {
+        Vec2::from_angle(a.heading)
+    };
     let bearing = canopy::heading(heading)
         .map_or_else(|| "---".to_string(), |degrees| format!("{degrees:03}°"));
     let navy = Color::new(0.03, 0.09, 0.14, 0.91);
@@ -723,18 +727,24 @@ pub(super) fn show(
             lang.text("Clear of the aircraft", "已离机").to_string()
         }
         Phase::Freefall => format!(
-            "{movement} {}    [{run}] {}    [{jump}] {}",
-            lang.text("Steer", "转向"),
+            "{}  [{fwd_key}] {}  [{left_key}/{right_key}] {}  [{brake_key}] {}  [{run}] {}  [{jump}] {}",
+            lang.text("Mouse Aim", "鼠标朝向"),
+            lang.text("Forward", "前进"),
+            lang.text("Roll", "滚转偏转"),
+            lang.text("Brake", "减速"),
             lang.text("Dive", "俯冲"),
-            lang.text("Open chute", "开伞")
+            lang.text("Chute", "开伞")
         ),
         Phase::Canopy if a.guide.is_some() => lang
             .text("Guiding to clear terrain", "正在引导至安全着陆点")
             .to_string(),
         Phase::Canopy => format!(
-            "{movement} {}    [{run}] {}    [{atlas_key}] {}",
-            lang.text("Glide", "滑翔"),
-            lang.text("Descend", "加速下降"),
+            "{}  [{fwd_key}] {}  [{left_key}/{right_key}] {}  [{brake_key}] {}  [{run}] {}  [{atlas_key}] {}",
+            lang.text("Mouse Aim", "鼠标朝向"),
+            lang.text("Glide", "前进"),
+            lang.text("Bank", "滚转偏转"),
+            lang.text("Flare", "减速"),
+            lang.text("Descend", "加速降落"),
             lang.text("Map", "地图")
         ),
     };

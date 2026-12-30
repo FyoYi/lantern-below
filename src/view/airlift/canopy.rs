@@ -33,24 +33,29 @@ fn limb(a: Vec2, b: Vec2, c: Vec2, ink: u32) {
     stroke(c + (b - c) * 0.32, c, 2., 0x42506d);
 }
 
-fn fall(p: Vec2, v: Vec2, t: f32, theme: u32) {
-    let f = if v.length_squared() >= 1. {
-        v.normalize()
-    } else {
-        -Vec2::Y
-    };
+fn fall(p: Vec2, heading: f32, v: Vec2, bank: f32, t: f32, theme: u32) {
+    let f = Vec2::from_angle(heading + bank * 0.42);
     let side = f.perp();
     let reach = (v.length() / 310.).min(1.);
-    let at = |x: f32, y: f32| p + side * x - f * y;
-    // Straight legs and a narrower arm span at high horizontal speed.
+    let roll_sq = 1.0 - bank.abs() * 0.28;
+    let at = |x: f32, y: f32| p + side * (x * roll_sq) - f * (y - x * bank * 0.22);
+    // Straight legs and a narrower arm span at high horizontal speed;
+    // banking rolls one wing forward/down and flares the opposite shoulder.
     for s in [-1., 1.] {
+        let wing_dip = s * bank;
         let shake = (5.4 * t + s * 1.6).sin();
-        let knee = at(s * (5.5 - reach * 2.), 6.);
-        let boot = at(s * (8. - reach * 4.5 + shake), 10. + reach * 3.);
+        let knee = at(s * (5.5 - reach * 2.), 6. + wing_dip * 1.5);
+        let boot = at(
+            s * (8. - reach * 4.5 + shake),
+            10. + reach * 3. + wing_dip * 2.5,
+        );
         limb(at(s * 2., 2.), knee, boot, 0x34466b);
         stroke(boot, boot + side * s * 2., 3., INK);
-        let elbow = at(s * 9., 1. + shake);
-        let glove = at(s * (14. - reach * 3.), -5. + shake + reach * 7.);
+        let elbow = at(s * (9. - wing_dip * 1.2), 1. + shake + wing_dip * 2.2);
+        let glove = at(
+            s * (14. - reach * 3. - wing_dip * 1.8),
+            -5. + shake + reach * 7. + wing_dip * 3.6,
+        );
         limb(at(s * 4., -3.), elbow, glove, theme);
         stroke(elbow, elbow + (glove - elbow) * 0.32, 3., 0xffd396);
     }
@@ -104,18 +109,20 @@ pub(super) fn inflation(last: &mut Option<(u8, f32)>, a: &Jumper) -> f32 {
     0.
 }
 
-fn canopy(foot: Vec2, v: Vec2, t: f32, theme: u32, spread: f32) {
-    let bank = (v.x / 184.).clamp(-1., 1.);
+fn canopy(foot: Vec2, v: Vec2, roll: f32, t: f32, theme: u32, spread: f32) {
+    let bank = (roll * 0.85 + (v.x / 220.) * 0.35).clamp(-1.2, 1.2);
     let lift = (v.y / 184.).clamp(-1., 1.);
-    let top = foot + vec2(bank * 6., -34. - 7. * spread + lift * 3. + (t * 3.8).sin());
+    let flaring = v.length() < 42.;
+    let top = foot + vec2(bank * 7.5, -34. - 7. * spread + lift * 2.5 + (t * 3.8).sin());
     let rib = |x: f32| {
         top + vec2(
             x * (0.16 + spread * 0.84),
-            (x * x / 121.).round() * spread + bank * x * 0.16,
+            (x * x / 121.).round() * spread + bank * x * 0.24,
         )
     };
     for s in [-1., 1.] {
-        let hand = foot + vec2(s * 8., -16. + s * bank * 2.);
+        let toggle_pull = if flaring { 3.5 } else { (s * roll).max(0.) * 3.5 };
+        let hand = foot + vec2(s * 8., -16. + s * bank * 2. + toggle_pull);
         for k in [6., 18., 29., 36.] {
             let node = rib(s * k) + Vec2::Y * 4.;
             stroke(hand, node, 1.65, 0x243748);
@@ -123,10 +130,10 @@ fn canopy(foot: Vec2, v: Vec2, t: f32, theme: u32, spread: f32) {
         }
         stroke(hand, hand + Vec2::Y * 4., 2., 0xf2be48);
         limb(foot + vec2(0., -10.), foot + vec2(s * 6., -8.), hand, theme);
-        let boot = foot + vec2(s * 4. - bank * 2., -1. + (t * 4. + s).sin());
+        let boot = foot + vec2(s * 4. - bank * 3.2, -1. + (t * 4. + s).sin());
         limb(
             foot + vec2(0., -7.),
-            foot + vec2(5. * s, -5.),
+            foot + vec2(5. * s - bank * 1.2, -5.),
             boot,
             0x445573,
         );
@@ -194,14 +201,21 @@ pub(super) fn pilot(
     );
     let foot = p - Vec2::Y * (a.altitude * 0.7).min(14.);
     if a.phase == Phase::Freefall {
-        fall(foot - Vec2::Y * 8., v, t, theme);
+        fall(foot - Vec2::Y * 8., a.heading, v, a.bank, t, theme);
     } else {
-        canopy(foot, v, t, theme, spread);
+        canopy(foot, v, a.bank, t, theme, spread);
+    }
+    if a.guide.is_none() {
+        // Subtle heading tick showing mouse-aimed nose direction even when braking.
+        let nose = Vec2::from_angle(a.heading);
+        let nose_tip = p + nose * 24.;
+        stroke(p + nose * 17., nose_tip, 2.6, INK);
+        stroke(p + nose * 18., nose_tip, 1.2, 0x8bf9df);
     }
     if v.length_squared() >= 16. * 16. && a.guide.is_none() {
         let f = v.normalize();
         // Separate from the character even when travelling north.
-        let tip = p + f * 18. + Vec2::Y * 14.;
+        let tip = p + f * 20. + Vec2::Y * 14.;
         for (w, c) in [(4., INK), (2., 0xffcb66)] {
             for s in [-1., 1.] {
                 stroke(tip, tip - f * 5. + f.perp() * s * 4., w, c);
@@ -220,6 +234,8 @@ fn airlift_drift_stops_at_edges_and_wraps_bearing() {
         altitude: 300.,
         elapsed: 3.,
         guide: None,
+        heading: 0.,
+        bank: 0.,
     };
     let mut last = None;
     assert_eq!(inflation(&mut last, &j), 0.);

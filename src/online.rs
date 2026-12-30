@@ -194,6 +194,7 @@ struct OnlineMatchState {
     motion: motion::Prediction,
     deck_elapsed:f32,
     flight_prediction:airlift::Prediction,
+    last_air_aim: Option<Vec2>,
     local_hurt_flash: f32,
     local_prev_hp: f32,
     aim_dir: Vec2,
@@ -378,6 +379,7 @@ impl OnlineMatchState {
             motion: Default::default(),
             deck_elapsed:0.,
             flight_prediction:Default::default(),
+            last_air_aim: None,
             local_hurt_flash: 0.0,
             local_prev_hp: max_hp(),
             aim_dir: Vec2::X,
@@ -1452,6 +1454,8 @@ pub struct OnlineController {
     browser_page: RoomPage,
     pub drawer:bool,seats_open:bool,seat_scroll:usize,copied_until:f32,kick_confirm:Option<(u8,f32)>,
     mode_picker_open: bool,
+    map_picker_open: bool,
+    pending_survival_map: Option<crate::editor::ruins::Ruin>,
     pending_code:Option<(String,f32)>,
     pending_match_record: Option<OnlineMatchRecord>,
     recorded_match_id: u64,
@@ -1621,7 +1625,7 @@ impl OnlineController {
             map_editor: None,
             preset: 0,
             match_state: None,
-            browser_page: RoomPage::default(),drawer:false,seats_open:false,seat_scroll:0,copied_until:0.,kick_confirm:None,mode_picker_open:false,pending_code:None,
+            browser_page: RoomPage::default(),drawer:false,seats_open:false,seat_scroll:0,copied_until:0.,kick_confirm:None,mode_picker_open:false,map_picker_open:false,pending_survival_map:None,pending_code:None,
             pending_match_record: None,
             recorded_match_id: 0,
             open_character_requested: false,
@@ -1659,6 +1663,9 @@ impl OnlineController {
     pub fn quick_join(&mut self,local:bool,skin:HeroSkin,code:String){
         if local{self.enter_lan(skin);self.pending_code=Some((code,5.));self.lan.as_mut().unwrap().scan(true);}
         else{self.enter(skin);self.room_code_text=code.clone();if let Some(c)=&mut self.client{c.join_room(code,sanitize_nickname(&self.nickname_text),skin_to_u8(skin));}}
+    }
+    pub fn set_pending_survival_map(&mut self, map: Option<crate::editor::ruins::Ruin>) {
+        self.pending_survival_map = map;
     }
     pub fn quick_with_config(&mut self, local: bool, skin: HeroSkin, config: RoomConfig) {
         self.room_config = config;
@@ -2392,6 +2399,8 @@ impl OnlineController {
             } else if esc_pressed {
                 if self.profile_diff_open {
                     self.profile_diff_open = false;
+                } else if self.map_picker_open {
+                    self.map_picker_open = false;
                 } else if self.mode_picker_open {
                     self.mode_picker_open = false;
                 } else if self.seats_open {
@@ -2417,6 +2426,15 @@ impl OnlineController {
             }
             if hit_opt(Rect::new(238.,7.,44.,18.),lang.text("Copy","复制"),9123,ButtonStyle::Normal,false,true){macroquad::miniquad::window::clipboard_set(&lobby.code);self.copied_until=now+1.6;}
 
+            if lobby.is_host
+                && lobby.config.is_survival()
+                && let Some(ruin) = self.pending_survival_map.take()
+                && let Some(c) = &self.client
+            {
+                c.send(&crate::net::protocol::ClientPacket::HostSetCustomMap(
+                    ruin.packet(),
+                ));
+            }
             // Bottom-left Room Mode Control Module — 100% visually & structurally aligned with Singleplayer Lobby!
             let stage_mode = if lobby.config.is_training() {
                 2usize
@@ -2425,9 +2443,18 @@ impl OnlineController {
             } else {
                 1usize
             };
-            let islands=lobby.custom_map.as_ref().map_or(0,|m|if m.is_frost(){2}else{m.is_archipelago() as usize});
+            if stage_mode != 0 {
+                self.map_picker_open = false;
+            }
+            let islands = lobby.custom_map.as_ref().map_or(0, |m| {
+                if m.is_frost() {
+                    2
+                } else {
+                    m.is_archipelago() as usize
+                }
+            });
             let mode_titles = [
-                if islands==2 {lang.text("Frost Lake","霜镜雪原")}else if islands==1 {lang.text("Azure Archipelago","苍溟群岛")}else{lang.text("Mist Valley", "雾汀河谷")},
+                lang.text("Survival", "生存模式"),
                 lang.text("Custom", "自定义对战"),
                 lang.text("Training", "综合训练基地"),
             ];
@@ -2437,8 +2464,11 @@ impl OnlineController {
                 lang.text("Co-op Range", "五区自由训练"),
             ];
             let picker_open = self.mode_picker_open && lobby.is_host;
-            let stage_panel = if picker_open {
+            let map_open = !picker_open && self.map_picker_open && lobby.is_host && stage_mode == 0;
+            let stage_panel = if picker_open || map_open {
                 Rect::new(10., 118., 136., 144.)
+            } else if stage_mode == 0 {
+                Rect::new(10., 120., 136., 142.)
             } else {
                 Rect::new(10., 144., 136., 118.)
             };
@@ -2460,11 +2490,15 @@ impl OnlineController {
                 }
                 let img_h = (r.h - 5.).clamp(16., 22.);
                 let img_w = (img_h * 39. / 22.).round();
-                if idx==0 {crate::menu::tactical_thumbnail(r,islands);}else{crate::menu::backdrop::picture(
-                    idx,
-                    Rect::new(r.x + 4., (r.center().y - img_h * 0.5).round(), img_w, img_h),
-                    1.,
-                );}
+                if idx == 0 {
+                    crate::menu::tactical_thumbnail(r, islands);
+                } else {
+                    crate::menu::backdrop::picture(
+                        idx,
+                        Rect::new(r.x + 4., (r.center().y - img_h * 0.5).round(), img_w, img_h),
+                        1.,
+                    );
+                }
                 let tx = r.x + img_w + 8.;
                 let tw = r.w - img_w - 11.;
                 let t_str = mode_titles[idx];
@@ -2476,10 +2510,8 @@ impl OnlineController {
                     ts,
                     if is_active { ACCENT_GOLD } else { TEXT_PRIMARY },
                 );
-                if show_switch && lobby.is_host && idx==0 {
-                    crate::menu::survey_actions(r,lang,pointer);
-                }else if show_switch && lobby.is_host {
-                    let sw_lbl = lang.text("Switch", "切换");
+                if show_switch && lobby.is_host {
+                    let sw_lbl = lang.text("Switch Mode", "切换模式");
                     let sc = 0.50f32.min((tw - 10.) / width(sw_lbl, 1.).max(1.));
                     let sw = width(sw_lbl, sc);
                     let total_w = sw + 8.;
@@ -2538,17 +2570,60 @@ impl OnlineController {
                             c.host_set_config(next_cfg);
                         }
                         self.mode_picker_open = false;
+                        self.map_picker_open = false;
+                        audio.play_ui_sfx(UiSfx::Click, now);
+                    }
+                }
+            } else if map_open {
+                let hdr_r = Rect::new(14., 121., 128., 14.);
+                label_shadow(lang.text("SELECT MAP", "选择生存地图"), hdr_r.x + 2., hdr_r.y + 2., 0.54, TEXT_SECONDARY);
+                let close_r = Rect::new(hdr_r.right() - 32., hdr_r.y, 32., 14.);
+                let close_hot = close_r.contains(pointer);
+                label_shadow(lang.text("Hide", "收起"), close_r.x + 2., close_r.y + 2., 0.50, if close_hot { ACCENT_GOLD } else { TEXT_MUTED });
+                draw_micro_icon(MicroIcon::ChevronUp, vec2(close_r.right() - 5., close_r.center().y), if close_hot { ACCENT_GOLD } else { TEXT_MUTED });
+                if close_hot && click {
+                    self.map_picker_open = false;
+                }
+                let ruins = [
+                    crate::editor::ruins::Ruin::Delta,
+                    crate::editor::ruins::Ruin::Archipelago,
+                    crate::editor::ruins::Ruin::Frost,
+                ];
+                for (m, ruin) in ruins.into_iter().enumerate() {
+                    let r = Rect::new(14., 138. + m as f32 * 27., 128., 25.);
+                    if crate::menu::draw_survival_map_card(r, m, islands == m, lang, pointer) && click {
+                        if let Some(c) = &self.client {
+                            c.send(&crate::net::protocol::ClientPacket::HostSetCustomMap(
+                                ruin.packet(),
+                            ));
+                        }
+                        self.map_picker_open = false;
                         audio.play_ui_sfx(UiSfx::Click, now);
                     }
                 }
             } else {
                 // Collapsed Visual Mode Thumbnail Card (identical to Singleplayer!)
-                if draw_mode_card(Rect::new(14., 148., 128., 36.), stage_mode, false, true) {
-                    if stage_mode==0 && pointer.x<102. {
-                        use crate::editor::ruins::Ruin;
-                        let next=[Ruin::Archipelago,Ruin::Frost,Ruin::Delta][islands];
-                        if let Some(c)=&self.client {c.send(&crate::net::protocol::ClientPacket::HostSetCustomMap(next.packet()));}
-                    }else{self.mode_picker_open = true;}
+                let mode_r = if stage_mode == 0 {
+                    Rect::new(14., 124., 128., 34.)
+                } else {
+                    Rect::new(14., 148., 128., 36.)
+                };
+                if draw_mode_card(mode_r, stage_mode, false, true) {
+                    self.map_picker_open = false;
+                    self.mode_picker_open = true;
+                    audio.play_ui_sfx(UiSfx::Click, now);
+                }
+                if stage_mode == 0
+                    && crate::menu::draw_survival_map_button(
+                        Rect::new(14., 162., 128., 22.),
+                        islands,
+                        lang,
+                        pointer,
+                        lobby.is_host,
+                    )
+                    && click
+                {
+                    self.map_picker_open = true;
                     audio.play_ui_sfx(UiSfx::Click, now);
                 }
 
@@ -3580,9 +3655,22 @@ impl OnlineController {
         if let Some(b)=ms.game.battle.as_mut()
             && let Some(route)=b.survival.as_mut().and_then(|r|r.flight.as_mut()) {
             if flying {
+                if !show_map && controlling {
+                    let delta = pointer - view::airlift::FOCUS;
+                    if delta.length_squared() >= 16.0 {
+                        ms.last_air_aim = Some(delta.normalize());
+                    }
+                }
+                let air_aim = ms.last_air_aim.unwrap_or_else(|| route.axis());
+                ms.last_air_aim = Some(air_aim);
                 let seq=self.client.as_ref().map_or(0,|c|c.input_seq.wrapping_add(1));
                 ms.flight_prediction.frame(route,ls_idx,&b.board,seq,dt,
-                    crate::editor::combat::survival::airlift::Stick{axis:input.movement,jump:input.jump,dive:input.run});
+                    crate::editor::combat::survival::airlift::Stick{
+                        axis:input.movement,
+                        aim: Some(air_aim),
+                        jump:input.jump,
+                        dive:input.run,
+                    });
                 if let Some(a)=route.rider(ls_idx) {
                     ms.local_pred_pos=a.pos();
                     ms.game.player.pos=a.pos();
@@ -3748,10 +3836,14 @@ impl OnlineController {
         }
         if flying && controlling {
             let flags=if input.jump {INPUT_JUMP} else {0} | if input.run {INPUT_RUN} else {0};
+            let air_aim = ms.last_air_aim.unwrap_or(Vec2::X);
             if let Some(c)=self.client.as_mut() {
                 submit_input(c,&mut ms.input_accum,dt,input.jump,NetInput{
                     waypoint,flags,move_x:(input.movement.x*100.).round() as i8,
-                    move_y:(input.movement.y*100.).round() as i8,switch_slot:255,..Default::default()
+                    move_y:(input.movement.y*100.).round() as i8,
+                    aim_x: air_aim.x,
+                    aim_y: air_aim.y,
+                    switch_slot:255,..Default::default()
                 });
             }
             ms.predicted.interrupt();
