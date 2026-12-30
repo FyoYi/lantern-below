@@ -43,8 +43,59 @@ pub(super) fn inflation(last: &mut Option<(u8, f32)>, a: &Jumper) -> f32 {
 
 const INK: u32 = 0x111728;
 
+/// Render-rate interpolated visual state so canopy tilt, ribbons, facing, and
+/// character hair animation stay silky smooth at any monitor refresh rate.
+#[derive(Default)]
+pub(crate) struct VisualState {
+    initialized: bool,
+    heading: f32,
+    bank: f32,
+    vel: Vec2,
+    facing_left: bool,
+    anim_phase: f32,
+}
+
+impl VisualState {
+    pub(super) fn reset(&mut self) {
+        self.initialized = false;
+        self.bank = 0.0;
+        self.vel = Vec2::ZERO;
+        self.anim_phase = 0.0;
+    }
+
+    fn update(&mut self, a: &Jumper, raw_vel: Vec2, dt: f32) {
+        if !self.initialized {
+            self.initialized = true;
+            self.heading = a.heading;
+            self.bank = a.bank;
+            self.vel = raw_vel;
+            self.facing_left = Vec2::from_angle(a.heading).x < 0.0;
+            return;
+        }
+        let k = 1.0 - (-16.0 * dt).exp();
+        let err = ((a.heading - self.heading + std::f32::consts::PI)
+            .rem_euclid(std::f32::consts::TAU))
+            - std::f32::consts::PI;
+        self.heading += err * k;
+        self.bank += (a.bank - self.bank) * (1.0 - (-14.0 * dt).exp());
+        self.vel += (raw_vel - self.vel) * k;
+
+        let dir = if self.vel.length_squared() > 25.0 * 25.0 {
+            self.vel.normalize()
+        } else {
+            Vec2::from_angle(self.heading)
+        };
+        // Hysteresis prevents rapid left/right sprite flipping near pure north/south.
+        if dir.x < -0.22 {
+            self.facing_left = true;
+        } else if dir.x > 0.22 {
+            self.facing_left = false;
+        }
+    }
+}
+
 fn stroke(a: Vec2, b: Vec2, w: f32, ink: u32) {
-    line(a.round(), b.round(), w, col(ink));
+    line(a, b, w, col(ink));
 }
 
 #[derive(Clone, Copy)]
@@ -159,7 +210,7 @@ fn theme_for(skin: HeroSkin) -> SkinTheme {
     }
 }
 
-/// Draw a fluttering 4-segment pixel ribbon streaming along `trail_dir`.
+/// Draw a silky 9-segment flowing ribbon streaming along `trail_dir` with smooth alpha taper.
 fn draw_ribbon(anchor: Vec2, trail_dir: Vec2, len: f32, t: f32, phase: f32, color: u32) {
     let dir = trail_dir.normalize_or_zero();
     if dir.length_squared() < 0.01 {
@@ -167,13 +218,15 @@ fn draw_ribbon(anchor: Vec2, trail_dir: Vec2, len: f32, t: f32, phase: f32, colo
     }
     let perp = dir.perp();
     let mut prev = anchor;
-    for seg in 1..=5 {
-        let u = seg as f32 / 5.0;
-        let wave = (t * 14.0 - u * 4.4 + phase).sin() * (2.2 + u * 3.8);
+    const SEGS: usize = 9;
+    for seg in 1..=SEGS {
+        let u = seg as f32 / SEGS as f32;
+        let wave = (t * 11.5 - u * 4.8 + phase).sin() * (1.4 + u * 4.2);
         let next = anchor + dir * (len * u) + perp * wave;
-        let w = (2.6 - u * 1.4).max(1.0);
-        line(prev, next, w + 1.4, Color::from_hex(INK));
-        line(prev, next, w, Color::from_hex(color));
+        let w = (2.5 - u * 1.5).max(0.85);
+        let alpha = (1.0 - u * 0.55).clamp(0.35, 1.0);
+        line(prev, next, w + 1.2, with_alpha(col(INK), alpha * 0.85));
+        line(prev, next, w, with_alpha(col(color), alpha));
         prev = next;
     }
 }
@@ -188,11 +241,11 @@ fn draw_sky_particles(origin: Vec2, trail_dir: Vec2, t: f32, theme: SkinTheme, c
     let perp = dir.perp();
     for i in 0..count {
         let fi = i as f32;
-        let life = (t * (1.35 + (i % 3) as f32 * 0.22) + fi * 0.37).fract();
+        let life = (t * (1.25 + (i % 3) as f32 * 0.20) + fi * 0.37).fract();
         let dist = 8.0 + life * 34.0;
-        let lateral = ((fi * 2.31 + t * 2.2).sin()) * (spread_w * (0.35 + life * 0.65));
-        let p = (origin + dir * dist + perp * lateral).round();
-        let alpha = ((1.0 - life) * (life * 5.0).min(1.0) * 0.92).clamp(0.0, 1.0);
+        let lateral = ((fi * 2.31 + t * 2.0).sin()) * (spread_w * (0.35 + life * 0.65));
+        let p = origin + dir * dist + perp * lateral;
+        let alpha = ((1.0 - life) * (life * 5.0).min(1.0) * 0.90).clamp(0.0, 1.0);
         let hex = if i % 2 == 0 {
             theme.particle_a
         } else {
@@ -201,25 +254,21 @@ fn draw_sky_particles(origin: Vec2, trail_dir: Vec2, t: f32, theme: SkinTheme, c
         let c = with_alpha(col(hex), alpha);
         match theme.style {
             CanopyStyle::NeonStar | CanopyStyle::HydrogenPrism => {
-                // Crisp 4-point pixel sparkle star
                 draw_rectangle(p.x - 2.0, p.y, 5.0, 1.0, c);
                 draw_rectangle(p.x, p.y - 2.0, 1.0, 5.0, c);
                 draw_rectangle(p.x, p.y, 1.0, 1.0, with_alpha(WHITE, alpha));
             }
             CanopyStyle::AstraBlossom => {
-                // Tumbling 3x2 blossom petal
-                let rot_flip = ((t * 6.0 + fi) as i32) % 2 == 0;
+                let rot_flip = ((t * 5.0 + fi) as i32) % 2 == 0;
                 let (w, h) = if rot_flip { (3.0, 2.0) } else { (2.0, 3.0) };
                 draw_rectangle(p.x, p.y, w, h, c);
                 draw_rectangle(p.x, p.y, 1.0, 1.0, with_alpha(WHITE, alpha * 0.8));
             }
             CanopyStyle::AntlerLantern => {
-                // Glowing warm lantern ember
                 draw_rectangle(p.x - 1.0, p.y - 1.0, 3.0, 3.0, with_alpha(col(hex), alpha * 0.35));
                 draw_rectangle(p.x, p.y, 2.0, 2.0, c);
             }
             CanopyStyle::MaidLace => {
-                // Soft diamond lace mote
                 draw_rectangle(p.x, p.y - 1.0, 1.0, 3.0, c);
                 draw_rectangle(p.x - 1.0, p.y, 3.0, 1.0, c);
             }
@@ -233,8 +282,8 @@ fn draw_pack(center: Vec2, facing_left: bool, rotation: f32, theme: SkinTheme) {
     let perp = dir.perp();
     let back_sign = if facing_left { 1.0 } else { -1.0 };
     let p = center + dir * (back_sign * 5.5) - perp * 1.0;
-    let bx = (p.x - 4.0).round();
-    let by = (p.y - 5.0).round();
+    let bx = p.x - 4.0;
+    let by = p.y - 5.0;
     draw_rectangle(bx - 1.0, by - 1.0, 10.0, 11.0, col(INK));
     draw_rectangle(bx, by, 8.0, 9.0, col(theme.pack_body));
     draw_rectangle(bx + 1.0, by + 1.0, 6.0, 2.0, col(theme.pack_trim));
@@ -243,20 +292,22 @@ fn draw_pack(center: Vec2, facing_left: bool, rotation: f32, theme: SkinTheme) {
 
 fn fall(
     hero: &HeroArt,
+    vis: &mut VisualState,
     skin: HeroSkin,
     p: Vec2,
-    heading: f32,
-    v: Vec2,
-    bank: f32,
     t: f32,
+    dt: f32,
     theme: SkinTheme,
 ) {
+    let heading = vis.heading;
+    let bank = vis.bank;
+    let v = vis.vel;
     let f = Vec2::from_angle(heading + bank * 0.42);
     let trail = -f;
     let speed = v.length();
     let speed_norm = (speed / 310.0).clamp(0.0, 1.0);
     let flaring = speed < 70.0;
-    let facing_left = f.x < -0.08;
+    let facing_left = vis.facing_left;
 
     // 1. Character-specific sky particles & trailing wind ribbons behind the diver
     draw_sky_particles(p, trail, t, theme, 8, 12.0);
@@ -286,15 +337,16 @@ fn fall(
     } else {
         (dive_lean + bank * 0.26).clamp(-0.62, 0.62)
     };
-    let bob = (t * 9.5).sin() * 1.4;
+    let bob = (t * 8.0).sin() * 1.3;
     let feet = p + vec2(0.0, 14.0 + bob);
 
     // 3. Skydiving pack behind shoulders
     draw_pack(p + vec2(0.0, bob), facing_left, rotation, theme);
 
-    // 4. Crisp billowing-hair chibi character sprite!
-    let fps = if flaring { 6.5 } else { 10.5 + speed_norm * 5.0 };
-    let col_idx = ((t * fps) as usize % 6) as u8;
+    // 4. Monotonically integrated billowing-hair animation (zero frame-skip on speed changes!)
+    let fps = if flaring { 6.5 } else { 10.0 + speed_norm * 4.5 };
+    vis.anim_phase = (vis.anim_phase + dt * fps).rem_euclid(6.0);
+    let col_idx = (vis.anim_phase as usize % 6) as u8;
     let row = if flaring { 0 } else { 2 }; // Row 2 = Run (wildly billowing hair & tails!)
     let base_scale = if skin == HeroSkin::GeminiSmall { 0.96 } else { 1.04 };
     let scale = vec2(base_scale * (1.0 - bank.abs() * 0.12), base_scale);
@@ -312,7 +364,7 @@ fn fall(
     // 5. Slipstream arc in front when diving fast, or braking air-cushion when holding S
     if flaring {
         let arc_y = p.y + 13.0;
-        let pulse = (t * 10.0).sin() * 1.5;
+        let pulse = (t * 9.0).sin() * 1.5;
         line(
             vec2(p.x - 11.0 - pulse, arc_y),
             vec2(p.x + 11.0 + pulse, arc_y),
@@ -335,9 +387,8 @@ fn draw_canopy_crest(top: Vec2, bank: f32, t: f32, spread: f32, theme: SkinTheme
     let c = top + vec2(0.0, -11.0);
     match theme.style {
         CanopyStyle::MaidLace => {
-            // Cute sapphire & pearl maid ribbon bow pinned at canopy crown
-            let x = c.x.round();
-            let y = (c.y - 2.0).round();
+            let x = c.x;
+            let y = c.y - 2.0;
             draw_rectangle(x - 7.0, y - 2.0, 14.0, 5.0, col(INK));
             draw_rectangle(x - 6.0, y - 1.0, 4.0, 3.0, col(theme.mid.1));
             draw_rectangle(x + 2.0, y - 1.0, 4.0, 3.0, col(theme.mid.1));
@@ -348,10 +399,9 @@ fn draw_canopy_crest(top: Vec2, bank: f32, t: f32, spread: f32, theme: SkinTheme
             draw_rectangle(x + 2.0, y + 2.0, 2.0, 3.0, col(theme.mid.1));
         }
         CanopyStyle::NeonStar => {
-            // Glowing 4-point Gemini star emblem pulsing at canopy center
-            let pulse = 0.72 + 0.28 * (t * 6.5).sin();
-            let x = c.x.round();
-            let y = (c.y + 4.0).round();
+            let pulse = 0.72 + 0.28 * (t * 6.0).sin();
+            let x = c.x;
+            let y = c.y + 4.0;
             let glow = with_alpha(col(theme.trim), 0.45 * pulse);
             draw_rectangle(x - 5.0, y - 1.0, 11.0, 3.0, glow);
             draw_rectangle(x - 1.0, y - 5.0, 3.0, 11.0, glow);
@@ -360,19 +410,17 @@ fn draw_canopy_crest(top: Vec2, bank: f32, t: f32, spread: f32, theme: SkinTheme
             draw_rectangle(x - 1.0, y - 1.0, 3.0, 3.0, WHITE);
         }
         CanopyStyle::HydrogenPrism => {
-            // Twin golden star pins flanking the racing stripe
             for s in [-1.0, 1.0] {
-                let x = (c.x + s * 11.0).round();
-                let y = (c.y + 3.0 + bank * s * 2.0).round();
+                let x = c.x + s * 11.0;
+                let y = c.y + 3.0 + bank * s * 2.0;
                 draw_rectangle(x - 2.0, y, 5.0, 1.0, col(theme.trim));
                 draw_rectangle(x, y - 2.0, 1.0, 5.0, col(theme.trim));
                 draw_rectangle(x, y, 1.0, 1.0, WHITE);
             }
         }
         CanopyStyle::AstraBlossom => {
-            // Delicate pearl-and-gold star-flower ornament on top of the blossom wing
-            let x = c.x.round();
-            let y = c.y.round();
+            let x = c.x;
+            let y = c.y;
             draw_rectangle(x - 4.0, y - 1.0, 9.0, 3.0, col(INK));
             draw_rectangle(x - 1.0, y - 4.0, 3.0, 9.0, col(INK));
             draw_rectangle(x - 3.0, y, 7.0, 1.0, col(theme.center.0));
@@ -380,7 +428,6 @@ fn draw_canopy_crest(top: Vec2, bank: f32, t: f32, spread: f32, theme: SkinTheme
             draw_rectangle(x - 1.0, y - 1.0, 3.0, 3.0, col(theme.trim));
         }
         CanopyStyle::AntlerLantern => {
-            // Iconic branching crimson pixel antlers rising from canopy shoulders!
             for s in [-1.0, 1.0] {
                 let base = top + vec2(s * 16.0, -7.0 + bank * s * 3.0);
                 let mid = base + vec2(s * 4.0, -6.0);
@@ -391,7 +438,7 @@ fn draw_canopy_crest(top: Vec2, bank: f32, t: f32, spread: f32, theme: SkinTheme
                     stroke(mid, tip_a, w, hex);
                     stroke(mid, tip_b, w, hex);
                 }
-                draw_rectangle(tip_a.x.round(), tip_a.y.round(), 2.0, 2.0, col(theme.mid.0));
+                draw_rectangle(tip_a.x, tip_a.y, 2.0, 2.0, col(theme.mid.0));
             }
         }
     }
@@ -399,32 +446,34 @@ fn draw_canopy_crest(top: Vec2, bank: f32, t: f32, spread: f32, theme: SkinTheme
 
 fn canopy(
     hero: &HeroArt,
+    vis: &mut VisualState,
     skin: HeroSkin,
     foot: Vec2,
-    heading: f32,
-    v: Vec2,
-    roll: f32,
     t: f32,
+    dt: f32,
     theme: SkinTheme,
     spread: f32,
 ) {
+    let roll = vis.bank;
+    let v = vis.vel;
     let bank = (roll * 0.85 + (v.x / 220.0) * 0.35).clamp(-1.2, 1.2);
     let lift = (v.y / 184.0).clamp(-1.0, 1.0);
     let speed = v.length();
     let flaring = speed < 42.0;
-    let face_vec = if speed > 18.0 { v } else { Vec2::from_angle(heading) };
-    let facing_left = face_vec.x < -0.1;
+    let facing_left = vis.facing_left;
 
-    // Gentle pendulum sway of hero below the arched canopy
-    let swing = -bank * 5.0 + (t * 2.8).sin() * 1.2;
-    let hero_feet = foot + vec2(swing, 5.0 + (t * 3.8).sin() * 0.9);
-    let hero_rot = (-bank * 0.22 + (t * 2.8).sin() * 0.04).clamp(-0.34, 0.34);
+    // Gentle pendulum sway of hero below the arched canopy (sub-pixel smooth!)
+    let sway_sin = (t * 2.6).sin();
+    let bob_sin = (t * 3.4).sin();
+    let swing = -bank * 5.0 + sway_sin * 1.1;
+    let hero_feet = foot + vec2(swing, 5.0 + bob_sin * 0.85);
+    let hero_rot = (-bank * 0.22 + sway_sin * 0.035).clamp(-0.34, 0.34);
 
-    let top = foot + vec2(bank * 7.5, -43.0 - 7.0 * spread + lift * 2.2 + (t * 3.8).sin());
+    let top = foot + vec2(bank * 7.5, -43.0 - 7.0 * spread + lift * 2.2 + bob_sin);
     let rib = |x: f32| {
         top + vec2(
             x * (0.16 + spread * 0.84),
-            (x * x / 128.0).round() * spread + bank * x * 0.24,
+            (x * x / 128.0) * spread + bank * x * 0.24,
         )
     };
 
@@ -468,10 +517,11 @@ fn canopy(
         }
     }
 
-    // 4. Authentic chibi pixel-art character hanging beneath the parachute!
-    let fps = if flaring { 5.0 } else { 7.5 + (speed / 184.0).min(1.0) * 4.5 };
-    let row = if speed > 75.0 { 2 } else { 0 }; // Hair & tail billow in fast glide, sway softly on brake
-    let col_idx = ((t * fps) as usize % 6) as u8;
+    // 4. Authentic chibi pixel-art character with monotonic smooth frame cadence!
+    let fps = if flaring { 5.0 } else { 7.2 + (speed / 184.0).min(1.0) * 4.0 };
+    vis.anim_phase = (vis.anim_phase + dt * fps).rem_euclid(6.0);
+    let row = if speed > 65.0 { 2 } else { 0 };
+    let col_idx = (vis.anim_phase as usize % 6) as u8;
     let base_scale = if skin == HeroSkin::GeminiSmall { 0.96 } else { 1.04 };
     hero.draw_airborne_skin(
         skin,
@@ -492,11 +542,11 @@ fn canopy(
         stroke(sh, hip, 0.85, theme.trim);
     }
 
-    // 5. Bespoke 13-cell arched pixel-art parachute canopy
+    // 5. Sub-pixel smooth 13-cell arched parachute canopy (zero pixel-crawl jitter!)
     for j in -6i32..=6 {
         let u = rib(j as f32 * 6.0) - vec2(3.0, 12.0);
         let panel = |x: f32, y: f32, w: f32, h: f32, c| {
-            draw_rectangle((u.x + x).round(), (u.y + y).round(), w, h, col(c))
+            draw_rectangle(u.x + x, u.y + y, w, h, col(c))
         };
         let (hi, base, lo) = match (theme.style, j.abs()) {
             (CanopyStyle::MaidLace, 0 | 2 | 4) => theme.center,
@@ -520,7 +570,6 @@ fn canopy(
             (CanopyStyle::AntlerLantern, _) => theme.mid,
         };
 
-        // Main inflated cell body + crisp outline + 3-tone shading
         panel(-1.0, 0.0, 8.0, 17.0, INK);
         panel(0.0, -1.0, 6.0, 2.0, INK);
         panel(0.0, 0.0, 6.0, 15.0, lo);
@@ -530,37 +579,31 @@ fn canopy(
         panel(1.0, 12.0, 4.0, 3.0, 0x1b2538);
         panel(1.0, 12.0, 3.0, 1.0, lo);
 
-        // Style-specific trailing edge craft
         match theme.style {
             CanopyStyle::MaidLace => {
-                // Scalloped pearl-white lace ruffle along bottom edge
                 panel(0.0, 14.0, 6.0, 2.0, theme.trim);
                 panel(1.0, 16.0, 4.0, 1.0, theme.trim);
             }
             CanopyStyle::NeonStar => {
-                // Glowing cyan neon under-rim
                 panel(0.0, 14.0, 6.0, 1.0, theme.trim);
             }
             CanopyStyle::AstraBlossom => {
-                // Soft curved petal scallop
                 panel(1.0, 14.0, 4.0, 2.0, if j % 2 == 0 { theme.center.0 } else { theme.mid.0 });
             }
             CanopyStyle::HydrogenPrism => {
-                // Gold accent piping along trailing edge
                 if j.abs() <= 4 {
                     panel(0.0, 14.0, 6.0, 1.0, theme.trim);
                 }
             }
             CanopyStyle::AntlerLantern => {
-                // Gold lantern hem + dangling wingtip tassels
                 panel(0.0, 14.0, 6.0, 1.0, theme.trim);
                 if j.abs() == 6 && spread > 0.7 {
-                    let sway = (t * 8.0 + j as f32).sin() * 2.0 - bank * 2.5;
+                    let sway = (t * 7.2 + j as f32).sin() * 2.0 - bank * 2.5;
                     let a = vec2(u.x + 3.0, u.y + 16.0);
                     let b = a + vec2(sway, 7.0);
                     stroke(a, b, 2.2, INK);
                     stroke(a, b, 1.2, theme.ribbon_l);
-                    draw_rectangle(b.x.round() - 1.0, b.y.round(), 3.0, 2.0, col(theme.trim));
+                    draw_rectangle(b.x - 1.0, b.y, 3.0, 2.0, col(theme.trim));
                 }
             }
         }
@@ -570,15 +613,19 @@ fn canopy(
     draw_canopy_crest(top, bank, t, spread, theme);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn pilot(
     hero: &HeroArt,
+    vis: &mut VisualState,
     a: &Jumper,
     p: Vec2,
     t: f32,
+    dt: f32,
     v: Vec2,
     skin: HeroSkin,
     spread: f32,
 ) {
+    vis.update(a, v, dt);
     let theme = theme_for(skin);
     let shade = p + vec2(6.0, 8.0) * (a.altitude / 48.0).min(1.0);
     draw_ellipse(
@@ -591,20 +638,18 @@ pub(super) fn pilot(
     );
     let foot = p - Vec2::Y * (a.altitude * 0.7).min(14.0);
     if a.phase == Phase::Freefall {
-        fall(hero, skin, foot - Vec2::Y * 8.0, a.heading, v, a.bank, t, theme);
+        fall(hero, vis, skin, foot - Vec2::Y * 8.0, t, dt, theme);
     } else {
-        canopy(hero, skin, foot, a.heading, v, a.bank, t, theme, spread);
+        canopy(hero, vis, skin, foot, t, dt, theme, spread);
     }
     if a.guide.is_none() {
-        // Subtle heading tick showing mouse-aimed nose direction even when braking.
-        let nose = Vec2::from_angle(a.heading);
+        let nose = Vec2::from_angle(vis.heading);
         let nose_tip = p + nose * 26.0;
         stroke(p + nose * 19.0, nose_tip, 2.6, INK);
         stroke(p + nose * 20.0, nose_tip, 1.2, 0x8bf9df);
     }
-    if v.length_squared() >= 16.0 * 16.0 && a.guide.is_none() {
-        let f = v.normalize();
-        // Separate from the character even when travelling north.
+    if vis.vel.length_squared() >= 16.0 * 16.0 && a.guide.is_none() {
+        let f = vis.vel.normalize();
         let tip = p + f * 22.0 + Vec2::Y * 15.0;
         for (w, c) in [(4.0, INK), (2.0, 0xffcb66)] {
             for s in [-1.0, 1.0] {

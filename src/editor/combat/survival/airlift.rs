@@ -203,7 +203,7 @@ impl Jumper {
         let opened = self.phase == Phase::Canopy;
         let (speed, mut sink) = rates(opened, input.dive);
         let p = self.pos();
-        let (mut desired, steer_dir, accel) =
+        let (mut desired, steer_dir, vel_rate) =
             if let Some(mouse_dir) = input.aim.and_then(|v| v.try_normalize()) {
                 // Mouse controls facing heading; W accelerates forward, S air-brakes/flares,
                 // A/D rolls the body/canopy to induce a smooth natural banking curve.
@@ -213,17 +213,20 @@ impl Jumper {
 
                 let target_heading = mouse_dir.to_angle();
                 let err = wrap_angle(target_heading - self.heading);
-                let max_yaw = if opened { 3.4 } else { 4.8 } * dt;
-                self.heading = wrap_angle(self.heading + err.clamp(-max_yaw, max_yaw));
+                let yaw_k = if opened { 5.8 } else { 7.8 };
+                let yaw_step = err * (1.0 - (-yaw_k * dt).exp());
+                let max_yaw = if opened { 4.2 } else { 5.8 } * dt;
+                self.heading = wrap_angle(self.heading + yaw_step.clamp(-max_yaw, max_yaw));
 
                 let target_bank = if roll_in.abs() > 0.01 {
                     roll_in
                 } else {
                     (err / 0.95).clamp(-0.32, 0.32)
                 };
-                let roll_rate = if opened { 4.2 } else { 5.4 };
-                self.bank = (self.bank
-                    + (target_bank - self.bank).clamp(-roll_rate * dt, roll_rate * dt))
+                let bank_k = if opened { 6.8 } else { 8.8 };
+                let bank_step = (target_bank - self.bank) * (1.0 - (-bank_k * dt).exp());
+                let max_bank_step = if opened { 5.0 } else { 6.4 } * dt;
+                self.bank = (self.bank + bank_step.clamp(-max_bank_step, max_bank_step))
                     .clamp(-1., 1.);
 
                 let max_deflect = if opened { 0.92 } else { 0.82 };
@@ -248,21 +251,23 @@ impl Jumper {
                     0.30
                 };
 
-                let dyn_accel = if brake_in > 0.01 {
-                    acceleration(opened) * 1.35
+                let vel_k = if brake_in > 0.01 {
+                    if opened { 5.8 } else { 6.5 }
                 } else if self.bank.abs() > 0.15 {
-                    if opened { 520. } else { 680. }
+                    if opened { 3.8 } else { 4.4 }
+                } else if opened {
+                    4.6
                 } else {
-                    acceleration(opened)
+                    5.4
                 };
-                (flight_dir * (speed * speed_ratio), flight_dir, dyn_accel)
+                (flight_dir * (speed * speed_ratio), flight_dir, Some(vel_k))
             } else {
                 let d = input.axis.clamp_length_max(1.) * speed;
                 if d.length_squared() >= 1. {
                     self.heading = d.to_angle();
                 }
-                self.bank += (0. - self.bank).clamp(-5. * dt, 5. * dt);
-                (d, input.axis, acceleration(opened))
+                self.bank *= (-6.0 * dt).exp();
+                (d, input.axis, None)
             };
         if opened
             && self.guide.is_none()
@@ -301,9 +306,12 @@ impl Jumper {
             if v.length_squared() >= 1. {
                 self.heading = v.to_angle();
             }
-            self.bank += (0. - self.bank).clamp(-5. * dt, 5. * dt);
+            self.bank *= (-6.0 * dt).exp();
+        } else if let Some(vel_k) = vel_rate {
+            let blend = 1.0 - (-vel_k * dt).exp();
+            v += (desired - v) * blend;
         } else {
-            v += (desired - v).clamp_length_max(dt * accel);
+            v += (desired - v).clamp_length_max(dt * acceleration(opened));
         }
         let pos = (p + v * dt).clamp(Vec2::splat(4.5 * TILE), Vec2::splat(board_limit(b)));
         self.xy = pos.to_array();

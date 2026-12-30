@@ -245,7 +245,7 @@ fn plane(p: Vec2, f: Vec2, t: f32, scale: f32) {
     plate(1., -4., 3., 8., 0xf7f9e0);
     plate(-1., -2., 7., 3., 0xf7f9e0);
 }
-mod canopy;
+pub(super) mod canopy;
 fn track(b: &Battle, route: &Flight, origin: Vec2, unit: f32, slot: usize) {
     let start = origin + Vec2::from_array(route.from) * unit;
     let end = origin + Vec2::from_array(route.to) * unit;
@@ -501,7 +501,7 @@ pub(super) fn show(
     let extent = b.board.size() * zoom;
     let origin = focus - p * zoom;
     clear_background(col(0x142d40));
-    let blend = ((0.39 - zoom) / 0.16).clamp(0., 1.);
+    let blend = ((0.62 - zoom) / 0.20).clamp(0., 1.);
     if blend < 1. {
         camera.zoom = base * zoom;
         camera.target = p + (mid - focus) / zoom;
@@ -510,7 +510,7 @@ pub(super) fn show(
             .floor()
             .as_ivec2()
             .max(IVec2::ZERO);
-        let hi = ((p + mid * 1.2 / zoom) / 32.)
+        let hi = ((p + (vec2(WIDTH, HEIGHT) - focus) / zoom) / 32. + Vec2::ONE)
             .ceil()
             .as_ivec2()
             .min(ivec2(384, 384));
@@ -548,10 +548,12 @@ pub(super) fn show(
     );
     let f = r.axis();
     let t = r.clock;
+    let vis_t = get_time() as f32;
+    let vis_dt = get_frame_time().clamp(0.0, 0.05);
     if z > 0.16 {
         for i in 0..16 {
             let c = (vec2((i * 917 % 613) as f32, (i * 331 % 389) as f32) - p * zoom * 1.4
-                + Vec2::X * t * 2.)
+                + Vec2::X * vis_t * 3.5)
                 .rem_euclid(vec2(620., 410.))
                 - vec2(70., 76.);
             for j in 0..4 {
@@ -568,7 +570,7 @@ pub(super) fn show(
     if !map { atlas::marks(b, origin, extent, None); }
     if let Some(point) = a.guide {
         let q = origin + Vec2::from_array(point) * zoom;
-        let radius = 5. + 1.5 * (t * 8.).sin();
+        let radius = 5. + 1.5 * (vis_t * 8.).sin();
         for dir in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
             let start = q + dir * radius;
             line(start, start + dir*4., 3., col(0x112a3b));
@@ -576,6 +578,7 @@ pub(super) fn show(
         }
     }
     if a.phase == Phase::Cabin {
+        cache.canopy_vis.reset();
         for s in [-1., 1.] {
             for j in 0..18 {
                 let a = focus - f * (16. + j as f32 * 8.) + f.perp() * (s * 26.);
@@ -587,21 +590,31 @@ pub(super) fn show(
                 );
             }
         }
-        plane(focus, f, t, 1.18);
+        plane(focus, f, vis_t, 1.18);
     } else {
         if a.phase == Phase::Freefall {
-            for i in 0..26 {
+            for i in 0..24 {
                 let v = Vec2::from_angle(i as f32 * 2.4);
-                let d = (t * 135. + (i * 87) as f32) % 133.;
+                let d = (vis_t * 145. + (i * 87) as f32) % 133.;
                 line(
                     focus + v * (38. + d),
                     focus + v * (41. + d * 1.08),
                     1.,
-                    Color::new(0.9, 0.96, 1., 0.38),
+                    Color::new(0.9, 0.96, 1., 0.36),
                 );
             }
         }
-        canopy::pilot(hero, a, focus, t, velocity, b.slot_skins[slot], spread);
+        canopy::pilot(
+            hero,
+            &mut cache.canopy_vis,
+            a,
+            focus,
+            vis_t,
+            vis_dt,
+            velocity,
+            b.slot_skins[slot],
+            spread,
+        );
     }
     let fwd_key = keys.get(BindAction::MoveUp).label(lang);
     let left_key = keys.get(BindAction::MoveLeft).label(lang);
