@@ -709,6 +709,72 @@ impl HeroArt {
             depth.max(0.0),
         );
     }
+    pub fn draw_airborne_skin(
+        &self,
+        skin: HeroSkin,
+        row: u8,
+        col: u8,
+        feet: Vec2,
+        facing_left: bool,
+        rotation: f32,
+        scale: Vec2,
+        rim_tint: Option<Color>,
+    ) {
+        let clip = match row {
+            1 => animation::Clip::Walk,
+            2 => animation::Clip::Run,
+            3 => animation::Clip::Start,
+            4 => animation::Clip::Stop,
+            _ => animation::Clip::Idle,
+        };
+        let col = col.min((SHEET_COLS - 1) as u8);
+        let anchor_x = if facing_left {
+            FRAME_SIZE - skin.right_anchor_x()
+        } else {
+            skin.right_anchor_x()
+        };
+        let dest = vec2(FRAME_SIZE * scale.x, FRAME_SIZE * scale.y);
+        let top_left = vec2(feet.x - anchor_x * scale.x, feet.y - FOOT_BASELINE * scale.y);
+        let pivot = vec2(feet.x, feet.y - 14.0 * scale.y);
+        let src = Rect::new(
+            f32::from(col) * FRAME_SIZE,
+            f32::from(clip as u8) * FRAME_SIZE,
+            FRAME_SIZE,
+            FRAME_SIZE,
+        );
+        let set = self.set_for(skin);
+        if let Some(rim) = rim_tint {
+            draw_texture_ex(
+                &set.outline,
+                top_left.x,
+                top_left.y,
+                rim,
+                DrawTextureParams {
+                    source: Some(src),
+                    dest_size: Some(dest),
+                    flip_x: facing_left,
+                    rotation,
+                    pivot: Some(pivot),
+                    ..Default::default()
+                },
+            );
+        }
+        draw_texture_ex(
+            &set.sheet,
+            top_left.x,
+            top_left.y,
+            WHITE,
+            DrawTextureParams {
+                source: Some(src),
+                dest_size: Some(dest),
+                flip_x: facing_left,
+                rotation,
+                pivot: Some(pivot),
+                ..Default::default()
+            },
+        );
+    }
+
     pub fn draw_frame_skin(
         &self,
         skin: HeroSkin,

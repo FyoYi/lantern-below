@@ -477,6 +477,7 @@ fn draw_overhead(b: &Battle, cache: &mut MinimapCache, origin: Vec2, extent: f32
 }
 pub(super) fn show(
     game: &Game,
+    hero: &HeroArt,
     b: &Battle,
     slot: usize,
     a: &Jumper,
@@ -600,7 +601,7 @@ pub(super) fn show(
                 );
             }
         }
-        canopy::pilot(a, focus, t, velocity, b.slot_skins[slot], spread);
+        canopy::pilot(hero, a, focus, t, velocity, b.slot_skins[slot], spread);
     }
     let fwd_key = keys.get(BindAction::MoveUp).label(lang);
     let left_key = keys.get(BindAction::MoveLeft).label(lang);
