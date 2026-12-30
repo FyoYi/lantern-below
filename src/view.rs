@@ -8932,7 +8932,7 @@ pub fn draw_match(
         } else {
             None
         };
-        airlift::show(game,hero,b,i,a,minimap_cache,language,hud_binds.1,hud_binds.0,camera,base_zoom,canvas_center,pointer_ui.1);
+        airlift::show(game,b,i,a,minimap_cache,language,hud_binds.1,hud_binds.0,camera,base_zoom,canvas_center,pointer_ui.1);
         return;
     }
     camera.zoom = base_zoom * world_view.zoom;

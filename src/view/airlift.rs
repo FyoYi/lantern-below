@@ -477,7 +477,6 @@ fn draw_overhead(b: &Battle, cache: &mut MinimapCache, origin: Vec2, extent: f32
 }
 pub(super) fn show(
     game: &Game,
-    hero: &HeroArt,
     b: &Battle,
     slot: usize,
     a: &Jumper,
@@ -605,7 +604,6 @@ pub(super) fn show(
             }
         }
         canopy::pilot(
-            hero,
             &mut cache.canopy_vis,
             a,
             focus,
