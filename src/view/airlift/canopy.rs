@@ -8,11 +8,11 @@ const HANG_SHEET_BYTES: &[u8] = include_bytes!("../../../assets/airlift/divers_c
 const FALL_SHEET_BYTES: &[u8] = include_bytes!("../../../assets/airlift/divers_freefall.png");
 
 const CANOPY_W: f32 = 72.0;
-const CANOPY_H: f32 = 40.0;
-const HANG_W: f32 = 42.0;
-const HANG_H: f32 = 42.0;
-const FALL_W: f32 = 44.0;
-const FALL_H: f32 = 44.0;
+const CANOPY_H: f32 = 44.0;
+const HANG_W: f32 = 44.0;
+const HANG_H: f32 = 44.0;
+const FALL_W: f32 = 48.0;
+const FALL_H: f32 = 40.0;
 
 struct AirliftSheets {
     canopies: Texture2D,
@@ -84,6 +84,7 @@ pub(crate) struct VisualState {
     heading: f32,
     bank: f32,
     vel: Vec2,
+    facing_left: bool,
     anim_phase: f32,
 }
 
@@ -101,6 +102,7 @@ impl VisualState {
             self.heading = a.heading;
             self.bank = a.bank;
             self.vel = raw_vel;
+            self.facing_left = Vec2::from_angle(a.heading).x < 0.0;
             return;
         }
         let k = 1.0 - (-16.0 * dt).exp();
@@ -110,6 +112,13 @@ impl VisualState {
         self.heading += err * k;
         self.bank += (a.bank - self.bank) * (1.0 - (-14.0 * dt).exp());
         self.vel += (raw_vel - self.vel) * k;
+
+        let dir = Vec2::from_angle(self.heading + self.bank * 0.42);
+        if dir.x < -0.22 {
+            self.facing_left = true;
+        } else if dir.x > 0.22 {
+            self.facing_left = false;
+        }
     }
 }
 
@@ -130,6 +139,12 @@ struct SkinFx {
     particle_b: u32,
     glow: u32,
     particles: ParticleStyle,
+    /// Left & right raised-handle offsets from `HANG_W/2, HANG_H/2`.
+    hand_l: (f32, f32),
+    hand_r: (f32, f32),
+    /// Canopy underside half-span & vertical anchor offset from `CANOPY_H/2`.
+    canopy_span: f32,
+    canopy_under_y: f32,
 }
 
 fn fx_for(skin: HeroSkin) -> SkinFx {
@@ -142,6 +157,10 @@ fn fx_for(skin: HeroSkin) -> SkinFx {
             particle_b: 0x8bb8ff,
             glow: 0x9ec4ff,
             particles: ParticleStyle::LaceMote,
+            hand_l: (-10.3, -3.3),
+            hand_r: (15.0, -3.0),
+            canopy_span: 24.0,
+            canopy_under_y: 6.0,
         },
         HeroSkin::GeminiBig => SkinFx {
             cord: 0xc2f6ff,
@@ -151,6 +170,10 @@ fn fx_for(skin: HeroSkin) -> SkinFx {
             particle_b: 0xff7ad9,
             glow: 0x82f5ff,
             particles: ParticleStyle::StarSparkle,
+            hand_l: (-8.3, -3.7),
+            hand_r: (15.3, -3.7),
+            canopy_span: 28.0,
+            canopy_under_y: 8.0,
         },
         HeroSkin::GeminiSmall => SkinFx {
             cord: 0xffe8b5,
@@ -160,6 +183,10 @@ fn fx_for(skin: HeroSkin) -> SkinFx {
             particle_b: 0xff7ba8,
             glow: 0xffa6c2,
             particles: ParticleStyle::StarSparkle,
+            hand_l: (-9.8, -2.5),
+            hand_r: (12.5, -0.5),
+            canopy_span: 28.0,
+            canopy_under_y: 7.0,
         },
         HeroSkin::GptAstra => SkinFx {
             cord: 0xe0fce8,
@@ -169,6 +196,10 @@ fn fx_for(skin: HeroSkin) -> SkinFx {
             particle_b: 0xfff6c4,
             glow: 0x9bf5cb,
             particles: ParticleStyle::BlossomPetal,
+            hand_l: (-8.8, -3.5),
+            hand_r: (12.5, -0.5),
+            canopy_span: 25.0,
+            canopy_under_y: 7.0,
         },
         HeroSkin::MiniMax => SkinFx {
             cord: 0xffdba3,
@@ -178,6 +209,10 @@ fn fx_for(skin: HeroSkin) -> SkinFx {
             particle_b: 0xff5c6c,
             glow: 0xff8a7a,
             particles: ParticleStyle::LanternEmber,
+            hand_l: (-9.5, -2.5),
+            hand_r: (12.5, -0.5),
+            canopy_span: 17.5,
+            canopy_under_y: 3.0,
         },
     }
 }
@@ -310,17 +345,24 @@ fn fall(
     let col_idx = (vis.anim_phase as usize % 4) as f32;
     let row_idx = skin.index() as f32;
 
-    // 3. Dedicated 360-degree overhead skydiver sprite (head-first along flight_angle!)
-    // Banking rolls/foreshortens width; fast dive tucks sleeker; S-brake arches wider.
-    let roll_sq = 1.0 - vis.bank.abs() * 0.22;
-    let (sx, sy) = if flaring {
-        (1.06 * roll_sq, 0.94)
+    // 3. Dedicated belly-down skydiving chibi sprite (faces right natively, flips smoothly left/right
+    //    with hysteresis so her adorable face is never upside-down, and tilts naturally into dive & bank!)
+    let facing_left = vis.facing_left;
+    let h_sign = if facing_left { -1.0 } else { 1.0 };
+    let dive_pitch = (f.y * 0.34 * h_sign + h_sign * speed_norm * 0.14).clamp(-0.42, 0.42);
+    let rot = if flaring {
+        vis.bank * 0.14
     } else {
-        ((1.02 - speed_norm * 0.08) * roll_sq, 0.98 + speed_norm * 0.08)
+        (dive_pitch + vis.bank * 0.22).clamp(-0.56, 0.56)
+    };
+    let roll_sq = 1.0 - vis.bank.abs() * 0.16;
+    let (sx, sy) = if flaring {
+        (1.04 * roll_sq, 0.96)
+    } else {
+        ((1.0 + speed_norm * 0.06) * roll_sq, 1.0 - speed_norm * 0.04)
     };
     let dest = vec2(FALL_W * sx, FALL_H * sy);
-    let rot = flight_angle + std::f32::consts::FRAC_PI_2;
-    let bob = f * ((t * 7.5).sin() * 0.9);
+    let bob = vec2(0.0, (t * 7.5).sin() * 1.1);
     let center = p + bob;
 
     draw_texture_ex(
@@ -331,6 +373,7 @@ fn fall(
         DrawTextureParams {
             source: Some(Rect::new(col_idx * FALL_W, row_idx * FALL_H, FALL_W, FALL_H)),
             dest_size: Some(dest),
+            flip_x: facing_left,
             rotation: rot,
             pivot: Some(center),
             ..Default::default()
@@ -425,36 +468,37 @@ fn canopy(
         vec2(-bank * 0.25, 1.0).normalize()
     };
     if spread > 0.45 {
-        let left_tip = rotate_around(
-            can_center + vec2(-29.0 * can_sx, 9.0 * can_sy),
-            can_center,
-            can_rot,
-        );
-        let right_tip = rotate_around(
-            can_center + vec2(29.0 * can_sx, 9.0 * can_sy),
-            can_center,
-            can_rot,
-        );
+        let tip_x = (fx.canopy_span + 3.0) * can_sx;
+        let tip_y = (fx.canopy_under_y + 3.0) * can_sy;
+        let left_tip = rotate_around(can_center + vec2(-tip_x, tip_y), can_center, can_rot);
+        let right_tip = rotate_around(can_center + vec2(tip_x, tip_y), can_center, can_rot);
         let rlen = 13.0 + (speed / 184.0).min(1.0) * 11.0;
         draw_ribbon(left_tip, trail, rlen, t, 0.4, fx.ribbon_l);
         draw_ribbon(right_tip, trail, rlen, t, 2.7, fx.ribbon_r);
         draw_sky_particles(can_center + Vec2::Y * 8.0, trail, t, fx, 6, 26.0);
     }
 
-    // 5. Taut suspension risers connecting EXACT raised hands (9,9) & (33,9) up into canopy underside!
-    // In 42x42 hanging sprite centered at hero_center:
-    //   left hand  = (-12.0, -12.0), right hand = (+12.0, -12.0)
-    let lh_local = hero_center + vec2(-12.0, -12.0 + if flaring { 2.0 } else { (-roll).max(0.0) * 2.0 });
-    let rh_local = hero_center + vec2(12.0, -12.0 + if flaring { 2.0 } else { roll.max(0.0) * 2.0 });
+    // 5. Taut suspension risers connecting EXACT raised golden handles up into canopy underside!
+    let lh_local = hero_center
+        + vec2(
+            fx.hand_l.0,
+            fx.hand_l.1 + if flaring { 1.8 } else { (-roll).max(0.0) * 1.8 },
+        );
+    let rh_local = hero_center
+        + vec2(
+            fx.hand_r.0,
+            fx.hand_r.1 + if flaring { 1.8 } else { roll.max(0.0) * 1.8 },
+        );
     let lh = rotate_around(lh_local, hero_center, hero_rot);
     let rh = rotate_around(rh_local, hero_center, hero_rot);
 
-    for (hand, anchors) in [
-        (lh, [-27.0f32, -19.0, -11.0, -4.0]),
-        (rh, [4.0f32, 11.0, 19.0, 27.0]),
+    for (hand, fracs) in [
+        (lh, [-1.0f32, -0.68, -0.36, -0.14]),
+        (rh, [0.14f32, 0.36, 0.68, 1.0]),
     ] {
-        for ox in anchors {
-            let arch_y = 4.0 + (ox / 30.0).powi(2) * 6.5;
+        for fr in fracs {
+            let ox = fr * fx.canopy_span;
+            let arch_y = fx.canopy_under_y + fr * fr * 3.0;
             let top_pt = rotate_around(
                 can_center + vec2(ox * can_sx, arch_y * can_sy),
                 can_center,
