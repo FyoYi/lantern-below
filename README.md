@@ -7,7 +7,7 @@
 [![Version](https://img.shields.io/badge/version-v0.3.0--beta.1-f4b749?style=for-the-badge)](CHANGELOG.md)
 [![Status](https://img.shields.io/badge/status-Active%20Beta-3b82f6?style=for-the-badge)](#未来方向与路线图)
 [![Rust](https://img.shields.io/badge/Rust-Edition%202024-e05d44?style=for-the-badge&logo=rust&logoColor=white)](Cargo.toml)
-[![Protocol](https://img.shields.io/badge/UDP%20Protocol-v39-10b981?style=for-the-badge)](SERVER_ROOMS.md)
+[![Protocol](https://img.shields.io/badge/UDP%20Protocol-v39-10b981?style=for-the-badge)](docs/SERVER_ROOMS.md)
 
 **简体中文** · [English](README_EN.md)
 
@@ -114,8 +114,8 @@ cargo build --release --bin lantern-below
 cargo build --release --no-default-features --features server --bin lantern-server
 ```
 
-- 局域网联机说明：[`LAN_PLAY.md`](LAN_PLAY.md)
-- 公网服务器与房间列表：[`SERVER_ROOMS.md`](SERVER_ROOMS.md)
+- 局域网联机说明：[`docs/LAN_PLAY.md`](docs/LAN_PLAY.md)
+- 公网服务器与房间列表：[`docs/SERVER_ROOMS.md`](docs/SERVER_ROOMS.md)
 - 详细版本变更记录：[`CHANGELOG.md`](CHANGELOG.md)
 
 ---

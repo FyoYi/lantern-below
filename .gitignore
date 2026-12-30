@@ -9,5 +9,6 @@ Thumbs.db
 
 /config/profiles/
 /official_config.json
+/backups/
 *.pk8
 *.pending

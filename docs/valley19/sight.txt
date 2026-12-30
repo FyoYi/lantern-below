@@ -1,2 +1,0 @@
-peak_working_set_bytes 469479424 peak_pagefile_bytes 404357120
-render exit 0
