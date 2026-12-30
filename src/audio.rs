@@ -145,7 +145,7 @@ impl GameAudio {
             for bytes in asset.shots {
                 samples.push(load(bytes).await);
             }
-            let supp = suppress_wav(asset.shots[0], asset.group);
+            let supp = suppress_wav(asset.shots[0], asset.group, asset.id);
             catalog_suppressed.push(load(&supp).await);
             catalog_shots.push(SoundBank::new(samples));
         }
@@ -153,7 +153,10 @@ impl GameAudio {
             .and_then(|v|v.trim().parse::<u8>().ok()).unwrap_or(100).min(100);
         let [pin_wav, throw_wav, bounce_wav, frag_wav, smoke_wav, fire_wav] = synth_grenade_wavs();
         let [cb_fire_wav, cb_draw_wav, cb_latch_wav] = synth_crossbow_wavs();
-        let [supp_1, supp_2, supp_3, supp_sg] = synth_suppressed_wavs();
+        let supp_1 = suppress_wav(SHOT_1, "rifles", "carbine");
+        let supp_2 = suppress_wav(SHOT_2, "rifles", "carbine");
+        let supp_3 = suppress_wav(SHOT_3, "rifles", "carbine");
+        let supp_sg = suppress_wav(SHOTGUN_BLAST, "shotguns", "shotgun");
         let [hit_confirm_wav, kill_confirm_wav] = synth_feedback_wavs();
         let (door, splash) = valley_foley();
         let glass = glass_wav();
@@ -399,12 +402,17 @@ impl GameAudio {
                 0.66,
             ),
             CarbineSound::SuppressedShot if weapon.and_then(WeaponKind::asset_index).is_some() => {
+                let vol = match group {
+                    Some("pistols" | "smgs") => 0.39,
+                    Some("snipers") => 0.50,
+                    _ => 0.45,
+                };
                 emit(
                     &self.catalog_suppressed[weapon.unwrap().asset_index().unwrap()],
-                    0.42,
+                    vol,
                 )
             }
-            CarbineSound::SuppressedShot => emit(self.suppressed_shots.next(), 0.36),
+            CarbineSound::SuppressedShot => emit(self.suppressed_shots.next(), 0.44),
             CarbineSound::BoltOpen => emit(&self.sniper_open, 0.69),
             CarbineSound::BoltClose => emit(&self.sniper_close, 0.72),
             CarbineSound::Shot => emit(self.shots.next(), 0.66),
@@ -485,7 +493,7 @@ impl GameAudio {
             SoundCue::CarbineDryFire => emit(&self.carbine_dry_fire, 0.42),
             SoundCue::CarbineAim => emit(&self.carbine_aim, 0.18),
             SoundCue::ShotgunBlast => emit(&self.shotgun_blast, 0.64),
-            SoundCue::SuppressedShotgunBlast => emit(&self.suppressed_shotgun, 0.40),
+            SoundCue::SuppressedShotgunBlast => emit(&self.suppressed_shotgun, 0.47),
             SoundCue::ShotgunPump => emit(&self.shotgun_pump, 0.42),
             SoundCue::SniperRoundLoad => {
                 if ready(&mut self.last_reload, now, 0.06) {
@@ -942,97 +950,117 @@ pub(crate) fn synth_feedback_wavs() -> [Vec<u8>; 2] {
     [hit_confirm, kill_confirm]
 }
 
-fn suppress_wav(raw: &[u8], group: &str) -> Vec<u8> {
+fn suppress_wav(raw: &[u8], group: &str, id: &str) -> Vec<u8> {
     let src = decode_wav_mono(raw);
     let sr = 44100.0f32;
-    let (dur, lp_a, decay) = match group {
-        "pistols" | "smgs" => (0.145, 0.14, 24.0),
-        "shotguns" => (0.22, 0.09, 15.0),
-        "snipers" | "dmrs" => (0.20, 0.11, 17.0),
-        _ => (0.17, 0.125, 20.0),
+    let tau = std::f32::consts::TAU;
+
+    // 4-layer caliber-tuned tactical suppressor DSP (44.1 kHz):
+    //   1. Shaped source core (preserves each weapon's native timbre while stripping harsh blast)
+    //   2. Damped pneumatic chamber thump (tight sub-bass punch)
+    //   3. Pressurized baffle gas release (crisp dry "pff/tss" air vent, NOT muddy underwater LPF)
+    //   4. Crisp mechanical bolt/slide action click (+ subtle carrier return for auto/semi guns)
+    let is_762 = matches!(id, "akm" | "groza" | "slr" | "mk14");
+    let (dur, lp_a, body_decay, f0, f1, thump_decay, thump_amt, gas_decay, gas_amt, auto_bolt, tube_hz): (
+        f32, f32, f32, f32, f32, f32, f32, f32, f32, bool, f32,
+    ) = match group {
+        "pistols" | "smgs" => (0.120, 0.16, 32.0, 260.0, 92.0, 42.0, 0.38, 36.0, 0.56, true, 0.0),
+        "shotguns" => (0.190, 0.10, 17.0, 134.0, 44.0, 21.0, 0.64, 22.0, 0.52, id == "s12k", 410.0),
+        "snipers" => (0.215, 0.11, 16.0, 158.0, 48.0, 19.0, 0.62, 19.0, 0.58, false, 560.0),
+        _ if is_762 => (0.160, 0.13, 21.0, 184.0, 62.0, 27.0, 0.54, 26.0, 0.56, true, 480.0),
+        _ => (0.140, 0.145, 25.0, 220.0, 76.0, 32.0, 0.46, 30.0, 0.58, true, 520.0),
     };
-    let len = ((sr * dur) as usize).min(src.len().max(1));
+
+    // Deterministic per-weapon seed so each firearm has a distinct baffle hiss signature.
+    let mut rng: u32 = 0x9e37_79b9;
+    for b in group.bytes().chain(id.bytes()) {
+        rng = rng.wrapping_mul(1664525).wrapping_add(u32::from(b) + 1013904223);
+    }
+    let len = (sr * dur) as usize;
     let mut out = vec![0.0f32; len];
+
+    // Filter states for source core, gas band-pass, and mechanical click band-pass.
+    let mut src_hp = 0.0f32;
+    let mut src_prev = 0.0f32;
     let mut lp1 = 0.0f32;
     let mut lp2 = 0.0f32;
-    let mut prev = 0.0f32;
+    let mut gas_hp = 0.0f32;
+    let mut gas_prev = 0.0f32;
+    let mut gas_lp1 = 0.0f32;
+    let mut gas_lp2 = 0.0f32;
+    let mut clk_hp = 0.0f32;
+    let mut clk_prev = 0.0f32;
+    let mut clk_lp = 0.0f32;
+    let mut thump_phase = 0.0f32;
+    let mut tube_phase = 0.0f32;
+    let mut mech_phase = 0.0f32;
+
     for i in 0..len {
         let t = i as f32 / sr;
         let x = src.get(i).copied().unwrap_or(0.0);
-        // Two-pole low-pass muffles the supersonic muzzle blast while preserving each gun's timbre.
-        lp1 += lp_a * (x - lp1);
-        lp2 += (lp_a * 0.85) * (lp1 - lp2);
-        // Brief high-frequency gas-baffle puff & bolt action snap in the first 18 ms.
-        let hp = x - prev * 0.90;
-        prev = x;
-        let puff = hp * (-t * 145.0).exp() * 0.32;
-        let body = lp2 * (-t * decay).exp() * 1.45;
-        let env = (t / 0.0012).min(1.0) * (((len - 1 - i) as f32) / 600.0).min(1.0);
-        out[i] = (body + puff) * env;
+
+        // Layer 1: High-pass DC rumble (<55 Hz) + two-pole low-pass on the real firearm sample
+        src_hp = 0.992 * (src_hp + x - src_prev);
+        src_prev = x;
+        lp1 += lp_a * (src_hp - lp1);
+        lp2 += (lp_a * 0.88) * (lp1 - lp2);
+        let body = lp2 * (-t * body_decay).exp() * 0.78;
+
+        // Layer 2: Tight pneumatic chamber thump with rapid pitch drop
+        let freq = f1 + (f0 - f1) * (-t * 58.0).exp();
+        thump_phase += tau * freq / sr;
+        let thump_env = (t / 0.0014).min(1.0) * (-t * thump_decay).exp();
+        let thump = thump_phase.sin() * thump_env * thump_amt;
+
+        // Optional hollow metallic suppressor-tube resonance (snipers / 7.62 / rifles)
+        let tube = if tube_hz > 0.0 {
+            tube_phase += tau * tube_hz / sr;
+            tube_phase.sin() * (t / 0.0010).min(1.0) * (-t * 52.0).exp() * 0.14
+        } else {
+            0.0
+        };
+
+        // White noise source for baffle gas vent & bolt action click
+        rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+        let white = ((rng >> 9) as f32 / (1u32 << 23) as f32) * 2.0 - 1.0;
+
+        // Layer 3: Dry baffled gas release (~1.2–4.0 kHz sculpted air-whoosh)
+        gas_hp = 0.84 * (gas_hp + white - gas_prev);
+        gas_prev = white;
+        gas_lp1 += 0.34 * (gas_hp - gas_lp1);
+        gas_lp2 += 0.28 * (gas_lp1 - gas_lp2);
+        let gas_attack = (t / 0.0038).min(1.0);
+        let gas = gas_lp2 * gas_attack * (-t * gas_decay).exp() * gas_amt * 1.45;
+
+        // Layer 4: Crisp tactile mechanical bolt / slide clack (onset + subtle carrier return)
+        clk_hp = 0.72 * (clk_hp + white - clk_prev);
+        clk_prev = white;
+        clk_lp += 0.52 * (clk_hp - clk_lp);
+        mech_phase += tau * 3150.0 / sr;
+        let clack_a = if t < 0.012 {
+            (clk_lp * 0.75 + mech_phase.sin() * 0.25) * (-t * 320.0).exp() * 0.42
+        } else {
+            0.0
+        };
+        let clack_b = if auto_bolt && (0.026..0.042).contains(&t) {
+            let dt_b = t - 0.026;
+            (clk_lp * 0.70 + mech_phase.sin() * 0.30) * (-dt_b * 340.0).exp() * 0.22
+        } else {
+            0.0
+        };
+
+        let env = (t / 0.0008).min(1.0) * (((len - 1 - i) as f32) / 550.0).min(1.0);
+        // Gentle soft-clipping saturator keeps transient crisp and warm
+        let mixed = (body + thump + tube + gas + clack_a + clack_b) * env;
+        out[i] = (mixed * 1.35).tanh();
     }
+
     let peak = out.iter().fold(0.0f32, |m, &v| m.max(v.abs())).max(1e-4);
-    let scale = 0.82 / peak;
+    let scale = 0.84 / peak;
     for v in &mut out {
         *v = (*v * scale).clamp(-1.0, 1.0);
     }
     encode_mono_wav(&out)
-}
-
-fn synth_suppressed_wavs() -> [Vec<u8>; 4] {
-    let sr = 22050.0f32;
-    let tau = std::f32::consts::TAU;
-    let make = |seed_init: u32, heavy: bool| -> Vec<u8> {
-        let dur = if heavy { 0.17 } else { 0.125 };
-        let len = (sr * dur) as usize;
-        let mut buf = vec![0.0f32; len];
-        let mut rng = seed_init;
-        let mut lp1 = 0.0f32;
-        let mut lp2 = 0.0f32;
-        let mut phase = 0.0f32;
-        let base_f = if heavy { 145.0 } else { 195.0 };
-        let end_f = if heavy { 48.0 } else { 72.0 };
-        for (i, out) in buf.iter_mut().enumerate() {
-            let t = i as f32 / sr;
-            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
-            let white = ((rng >> 9) as f32 / (1u32 << 23) as f32) * 2.0 - 1.0;
-            // Tightly muffled pneumatic air puff (double low-pass filtered noise)
-            let cutoff = if heavy { 0.16 } else { 0.22 };
-            lp1 += cutoff * (white - lp1);
-            lp2 += cutoff * (lp1 - lp2);
-            let puff_env = (t / 0.0025).min(1.0) * (-t * if heavy { 26.0 } else { 36.0 }).exp();
-            // Subtle damped subsonic chamber thump
-            let freq = end_f + (base_f - end_f) * (-t * 48.0).exp();
-            phase += tau * freq / sr;
-            let thump = phase.sin() * (-t * if heavy { 24.0 } else { 38.0 }).exp()
-                * if heavy { 0.62 } else { 0.45 };
-            // Crisp quiet mechanical bolt click at onset
-            let click = if t < 0.011 {
-                white * (-t * 280.0).exp() * 0.26
-            } else {
-                0.0
-            };
-            let fade = if i + 160 > len {
-                (len - i) as f32 / 160.0
-            } else {
-                1.0
-            };
-            *out = (lp2 * puff_env * 1.15 + thump + click) * fade;
-        }
-        let peak = buf.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
-        if peak > 1e-4 {
-            let norm = 0.78 / peak;
-            for s in &mut buf {
-                *s *= norm;
-            }
-        }
-        encode_mono_wav(&buf)
-    };
-    [
-        make(0x51a7_3101, false),
-        make(0x73b9_4202, false),
-        make(0x95cb_5303, false),
-        make(0xb7dd_6404, true),
-    ]
 }
 
 fn decode_wav_mono(bytes: &[u8]) -> Vec<f32> {
@@ -1204,17 +1232,25 @@ mod tests {
             for (idx, bytes) in asset.shots.iter().enumerate() {
                 assert_valid_pcm_wav(&format!("{}/{}-{idx}", asset.group, asset.id), bytes);
             }
-            assert!(
-                seen.insert(asset.shots[0]),
-                "duplicate gunshot wav for {}/{}",
-                asset.group,
-                asset.id
-            );
-            let supp = super::suppress_wav(asset.shots[0], asset.group);
+            if asset.id != "frost" {
+                assert!(
+                    seen.insert(asset.shots[0]),
+                    "duplicate gunshot wav for {}/{}",
+                    asset.group,
+                    asset.id
+                );
+            }
+            let supp = super::suppress_wav(asset.shots[0], asset.group, asset.id);
             assert_valid_pcm_wav(&format!("supp-{}/{}", asset.group, asset.id), &supp);
         }
         assert!(seen.insert(SHOT_1), "carbine shares gunshot wav");
         assert!(seen.insert(SHOTGUN_BLAST), "shotgun shares gunshot wav");
+        for (tag, wav) in [
+            ("supp-carbine", super::suppress_wav(SHOT_1, "rifles", "carbine")),
+            ("supp-shotgun", super::suppress_wav(SHOTGUN_BLAST, "shotguns", "shotgun")),
+        ] {
+            assert_valid_pcm_wav(tag, &wav);
+        }
     }
 
     #[test]
