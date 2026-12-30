@@ -51,7 +51,8 @@ pub struct Manifest {
     pub sha256: String,
 }
 pub fn version(v: &str) -> Option<[u32; 3]> {
-    v.split('.')
+    let core = v.split_once('-').map_or(v, |(c, _)| c);
+    core.split('.')
         .map(|n| {
             if n.is_empty()
                 || n.len() > 1 && n.starts_with('0')
@@ -240,6 +241,7 @@ mod tests {
     #[test]
     fn version_and_rollback() {
         assert!(version("0.10.0") > version("0.2.0"));
+        assert_eq!(version("0.3.0-beta.1"), Some([0, 3, 0]));
         assert!(version("01.0.0").is_none());
         assert!(url("http://127.0.0.1/a/../x.exe").is_none());
         let d = std::env::temp_dir().join(format!("lantern-swap-{}", std::process::id()));
