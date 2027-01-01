@@ -308,7 +308,8 @@ impl OnlineMatchState {
         };
         rules.team_preset = team_preset_from_u8(init.config.team_preset);
         rules.teams = teams;
-        rules.spawn_point_count = init.spawn_points.len().clamp(4, 16) as u8;
+        rules.spawn_point_count =
+            init.spawn_points.len().clamp(4, crate::editor::combat::guards::FIRST) as u8;
 
         let config = MatchConfig {
             mode: MatchMode::LoadoutDeathmatch,
@@ -351,8 +352,9 @@ impl OnlineMatchState {
             for m in &init.slots {
                 let s = usize::from(m.slot);
                 if s < MAX_SLOTS {
+                    b.rules.teams[s] = m.team;
                     b.set_slot_skin(s, skin_from_u8(m.skin));
-                    if m.is_human {
+                    if m.is_human || !m.name.is_empty() {
                         b.set_slot_name(s, Some(m.name.clone()));
                     }
                 }
@@ -2248,7 +2250,12 @@ impl OnlineController {
                 audio.play_ui_sfx(UiSfx::Click, now);
             }
             let seats_r = Rect::new(365., 36., 105., 20.);
-            let seats=format!("{}  {}/16   ",lang.text("Seats","席位"),lobby.slots.len());
+            let seats = format!(
+                "{}  {}/{}   ",
+                lang.text("Seats", "席位"),
+                lobby.slots.len(),
+                crate::net::protocol::MAX_HUMAN_PLAYERS_PER_ROOM
+            );
             if hit_opt(seats_r,&seats,9121,ButtonStyle::Primary,false,allow_under){self.seats_open=!self.seats_open;}
             draw_micro_icon(
                 if self.seats_open { MicroIcon::ChevronRight } else { MicroIcon::ChevronLeft },
@@ -2256,12 +2263,19 @@ impl OnlineController {
                 if seats_r.contains(pointer) && allow_under { ACCENT_GOLD } else { TEXT_PRIMARY },
             );
             if self.seats_open{
+                let max_scroll = crate::net::protocol::MAX_HUMAN_PLAYERS_PER_ROOM.saturating_sub(10);
                 let drawer_r = Rect::new(315., 59., 155., 205.);
                 draw_flat_panel(drawer_r, SURFACE_1, BORDER_SUBTLE);
                 if allow_under && drawer_r.contains(pointer) && mouse_wheel().1 != 0. {
-                    self.seat_scroll = (self.seat_scroll as i32 - mouse_wheel().1.signum() as i32).clamp(0, 6) as usize;
+                    self.seat_scroll = (self.seat_scroll as i32 - mouse_wheel().1.signum() as i32)
+                        .clamp(0, max_scroll as i32) as usize;
                 }
-                rpg_scrollbar(Rect::new(464., 62., 4., 178.), self.seat_scroll, 10, 16);
+                rpg_scrollbar(
+                    Rect::new(464., 62., 4., 178.),
+                    self.seat_scroll,
+                    10,
+                    crate::net::protocol::MAX_HUMAN_PLAYERS_PER_ROOM,
+                );
                 let seat_click = click && allow_under;
                 for row in 0..10 {
                     let slot = (self.seat_scroll + row) as u8;
@@ -2334,18 +2348,33 @@ impl OnlineController {
                         if seat_click && Rect::new(332., y, 60., 15.).contains(pointer) && let Some(c) = &self.client {
                             c.host_add_bot(self.selected_bot_preset, slot % 4);
                         }
+                    } else if lobby.config.is_survival() {
+                        label(
+                            lang.text("Auto AI (Hard)", "开局补困难AI"),
+                            336.,
+                            y + 4.0,
+                            0.50,
+                            TEXT_MUTED,
+                        );
                     } else {
                         label("-", 336., y + 4.0, 0.54, TEXT_MUTED);
                     }
                 }
-                let hint = if self.seat_scroll < 6 {
+                let hint_str;
+                let hint = if self.seat_scroll < max_scroll {
                     lang.text("Scroll more", "滚轮更多")
                 } else {
-                    lang.text("07-16", "07-16 号")
+                    hint_str = format!(
+                        "{:02}-{:02}{}",
+                        self.seat_scroll + 1,
+                        self.seat_scroll + 10,
+                        lang.text("", " 号")
+                    );
+                    &hint_str
                 };
                 label(hint, 320., 249., 0.50, TEXT_MUTED);
                 draw_micro_icon(
-                    if self.seat_scroll < 6 { MicroIcon::ChevronDown } else { MicroIcon::ChevronUp },
+                    if self.seat_scroll < max_scroll { MicroIcon::ChevronDown } else { MicroIcon::ChevronUp },
                     vec2(320. + width(hint, 0.50) + 6., 252.),
                     TEXT_MUTED,
                 );
@@ -2459,7 +2488,7 @@ impl OnlineController {
                 lang.text("Training", "综合训练基地"),
             ];
             let mode_subs = [
-                lang.text("BR · Solo/Squad", "生存 · 单/多排"),
+                lang.text("24P · Hard AI Fill", "24人满编 · 空位补困难AI"),
                 lang.text("TDM / Control", "团竞 · 占点 · 自制图"),
                 lang.text("Co-op Range", "五区自由训练"),
             ];
@@ -3386,7 +3415,8 @@ impl OnlineController {
                     setup.fog_of_war = lobby.config.fog_of_war;
                     setup.rules.play_mode = if lobby.config.control_point { PlayMode::ControlPoint } else { PlayMode::TeamDeathmatch };
                     setup.rules.team_preset = team_preset_from_u8(lobby.config.team_preset);
-                    setup.rules.spawn_point_count = lobby.config.map_players.clamp(4, 16);
+                    setup.rules.spawn_point_count =
+                        lobby.config.map_players.clamp(4, crate::editor::combat::guards::FIRST as u8);
                     setup.config.target_kills = lobby.config.target_kills;
                     setup.config.crate_interval = lobby.config.crate_interval;
                     setup.config.crate_count = lobby.config.crate_count;
@@ -4270,7 +4300,7 @@ impl OnlineController {
                         &ms.tuning,
                         &ms.profiles,
                     );
-                    if i >= 16 && b.rules.battle().guards {
+                    if i >= crate::editor::combat::guards::FIRST && b.rules.battle().guards {
                         b.slot_skins[i] = skin_from_u8(nf.guard_skin);
                         bf.patrol.radio = nf.radio;
                         bf.patrol.treating = nf.treating;

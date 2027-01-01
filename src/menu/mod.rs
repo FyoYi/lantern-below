@@ -989,13 +989,13 @@ impl MenuSystem {
         ];
         let subs = if self.multi {
             [
-                tr("BR · Solo/Squad", "生存 · 单/多排"),
+                tr("24P · Hard AI Fill", "24人满编 · 空位补困难AI"),
                 tr("TDM / Control", "团竞 · 占点 · 自制图"),
                 tr("Co-op Range", "联机训练营"),
             ]
         } else {
             [
-                tr("Battle Royale", "三图自由跳伞"),
+                tr("24P · 23 Hard AI", "24人满编 · 23困难AI"),
                 tr("Editor", "战术编辑器"),
                 tr("Practice", "五区自由练习"),
             ]

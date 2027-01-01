@@ -9,9 +9,7 @@ pub const AUTO_OPEN: f32 = 126.;
 pub const DURATION: f32 = 28.;
 pub const ARM_DELAY: f32 = 0.45;
 const FINAL: f32 = 10.;
-#[cfg(any(feature = "client", test))]
 pub(crate) mod navigation;
-#[cfg(any(feature = "client", test))]
 pub(crate) mod sites;
 
 fn rates(open: bool, dive: bool) -> (f32, f32) {
@@ -341,11 +339,8 @@ impl Battle {
         self.selected_spawn.fill(None);
         let r = self.survival.as_mut().unwrap();
         let mut route = Flight::new(&self.board, r.seed);
-        for (i, f) in self.fighters.iter_mut().enumerate() {
-            let Some(f) = f
-                .as_mut()
-                .filter(|f| f.slot.role == Role::Human && f.hp > 0.)
-            else {
+        for (i, f) in self.fighters[..guards::FIRST].iter_mut().enumerate() {
+            let Some(f) = f.as_mut().filter(|f| f.hp > 0.) else {
                 continue;
             };
             route.board(i);
@@ -353,6 +348,14 @@ impl Battle {
             f.previous = f.pos;
             f.camera_offset = initial_camera_offset(f.pos, self.board.size());
         }
+        bots::plan_bot_drops(
+            &self.board,
+            &route,
+            &self.fighters,
+            &self.rules.teams,
+            r.seed,
+            &mut r.bot_ai,
+        );
         r.flight = Some(route);
     }
     pub fn flight(&self) -> Option<&Flight> {
@@ -382,17 +385,30 @@ impl Battle {
             })
             .collect();
         let mut requests = Vec::new();
+        let mut bot_ai = std::mem::take(&mut self.survival.as_mut().unwrap().bot_ai);
+        let route_ref = Flight {
+            from: route.from,
+            to: route.to,
+            clock: route.clock,
+            crew: Vec::new(),
+        };
         route.crew.retain_mut(|a| {
             let i = a.slot as usize;
             let Some(f) = self.fighters[i].as_mut().filter(|f| f.hp > 0.) else {
                 return false;
             };
-            let input = self.human_inputs[i].take().unwrap_or_default();
-            let stick = Stick {
-                axis: input.movement,
-                aim: input.aim.try_normalize(),
-                jump: input.jump,
-                dive: input.run,
+            let is_bot = f.slot.role.is_bot();
+            let (stick, saved_input) = if is_bot && i < guards::FIRST {
+                (bots::bot_airlift_stick(&route_ref, a, &mut bot_ai[i]), None)
+            } else {
+                let input = self.human_inputs[i].take().unwrap_or_default();
+                let stick = Stick {
+                    axis: input.movement,
+                    aim: input.aim.try_normalize(),
+                    jump: input.jump,
+                    dive: input.run,
+                };
+                (stick, Some(input))
             };
             let landed = a.advance(dt, plane, end, stick, &self.board, &avoid);
             f.pos = a.pos();
@@ -401,7 +417,9 @@ impl Battle {
             f.camera_offset = initial_camera_offset(f.pos, self.board.size());
             if landed {
                 avoid.push(f.pos);
-            } else if self.server_authoritative {
+            } else if self.server_authoritative
+                && let Some(input) = saved_input
+            {
                 requests.push((
                     i,
                     BotInput {
@@ -414,8 +432,10 @@ impl Battle {
             }
             !landed
         });
+        let round = self.survival.as_mut().unwrap();
+        round.bot_ai = bot_ai;
         if !route.crew.is_empty() {
-            self.survival.as_mut().unwrap().flight = Some(route);
+            round.flight = Some(route);
         }
         for (i, u) in requests {
             self.human_inputs[i] = Some(u);

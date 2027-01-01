@@ -29,6 +29,30 @@ pub fn seed() -> u64 {
         .expect("system entropy");
     u64::from_le_bytes(bytes)
 }
+pub fn bot_skin(slot: usize, seed: u64) -> HeroSkin {
+    let idx = (slot.wrapping_mul(3) ^ ((seed as usize) & 0xff)) % HeroSkin::ALL.len();
+    HeroSkin::ALL[idx]
+}
+
+pub fn bot_callsign(slot: usize, _seed: u64) -> String {
+    format!("AI-{:02}", slot + 1)
+}
+
+/// Fills every unoccupied Survival contestant seat (`0..guards::FIRST`, skipping `blocked`)
+/// with a Hard-difficulty Battle Royale contestant bot.
+pub fn backfill_survival_slots(slots: &mut [Slot; MAX_SLOTS], blocked: &[bool; MAX_SLOTS]) {
+    for i in 0..guards::FIRST {
+        if slots[i].role == Role::Empty && !blocked[i] {
+            slots[i] = Slot {
+                tile: ivec2(192, 192),
+                role: Role::Bot(Level::Hard),
+                weapon: WeaponKind::Carbine,
+                armor: ArmorLevel::None,
+            };
+        }
+    }
+}
+
 pub fn solo() -> Map {
     solo_on(Ruin::Delta)
 }
@@ -51,6 +75,16 @@ pub fn solo_on(ruin: Ruin) -> Map {
             ..Default::default()
         },
     })
+}
+
+/// Live Solo Survival entry: 1 human + 23 Hard rival bots = 24 full contestants
+/// (excluding up to 20 stationary guards).
+pub fn solo_filled(ruin: Ruin) -> Map {
+    let Map::Skirmish(mut setup) = solo_on(ruin) else {
+        unreachable!()
+    };
+    backfill_survival_slots(&mut setup.slots, &[false; MAX_SLOTS]);
+    Map::Skirmish(setup)
 }
 
 struct Roll(u64);
@@ -172,12 +206,14 @@ fn sectors(board: &Board, r: &mut Roll, count: usize) -> ([Vec2; 2], Vec<IVec2>)
 
 pub mod fleet;
 pub mod airlift;
+pub mod bots;
 #[cfg(test)]
 thread_local!{pub(crate) static TEST_GROUND_START:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 mod supply;
 pub use supply::*;
 pub struct Round {
     pub flight:Option<airlift::Flight>,
+    pub bot_ai: [bots::SurvivalBot; guards::FIRST],
     pub boats:Vec<fleet::Boat>,
     pub helm:Vec2,
     pub air: Airspace,
@@ -258,12 +294,7 @@ impl Round {
 impl Battle {
     pub(super) fn init_survival(&mut self, seed: u64) {
         let mut r = Roll(seed);
-        let players = self
-            .fighters
-            .iter()
-            .flatten()
-            .filter(|f| f.slot.role == Role::Human)
-            .count();
+        let players = self.fighters[..guards::FIRST].iter().flatten().count();
         let (rich, points) = sectors(&self.board, &mut r, players.max(20));
         self.spawn_points = points;
         self.selected_spawn.fill(None);
@@ -277,6 +308,10 @@ impl Battle {
                 f.inventory
                     .add_item(crate::inventory::InvItemKind::Ammo { caliber, count: 60 });
                 continue;
+            }
+            if f.slot.role.is_bot() && self.slot_names[i].is_none() {
+                self.slot_names[i] = Some(bot_callsign(i, seed));
+                self.slot_skins[i] = bot_skin(i, seed);
             }
             f.loadout = Loadout::empty();
             f.armor = ArmorState::NONE;
@@ -312,6 +347,7 @@ impl Battle {
         fleet::sync_decks(&mut self.board, &boats);
         self.survival = Some(Round {
             flight:None,
+            bot_ai: std::array::from_fn(|_| bots::SurvivalBot::default()),
             boats, helm:Vec2::ZERO,
             air: Default::default(),
             pending: vec![],

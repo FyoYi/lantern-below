@@ -3,6 +3,7 @@
 use super::*;
 use std::sync::OnceLock;
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Site {
     pub home: Vec2,
@@ -11,7 +12,7 @@ pub(crate) struct Site {
     pub walk: u8,
 }
 
-fn approaches(survey: delta::Survey) -> &'static [Site] {
+pub(crate) fn approaches(survey: delta::Survey) -> &'static [Site] {
     use delta::Survey::*;
     static TABLE: [OnceLock<Vec<Site>>; 3] = [const { OnceLock::new() }; 3];
     let index = match survey {
@@ -76,6 +77,7 @@ fn approaches(survey: delta::Survey) -> &'static [Site] {
     })
 }
 
+#[cfg(any(feature = "client", test))]
 pub(crate) fn pair(survey: delta::Survey, rich: [Vec2; 2]) -> Option<[Site; 2]> {
     let all = approaches(survey);
     let find = |p| all.iter().find(|s| s.home == p).copied();

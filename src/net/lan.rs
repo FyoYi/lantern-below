@@ -337,7 +337,10 @@ mod browser {
                 return None;
             }
             let capacity = bytes[19] & 127;
-            if bytes[18] == 0 || bytes[18] > capacity || capacity > 16 {
+            if bytes[18] == 0
+                || bytes[18] > capacity
+                || capacity > crate::net::protocol::MAX_HUMAN_PLAYERS_PER_ROOM as u8
+            {
                 return None;
             }
             Some(Entry {

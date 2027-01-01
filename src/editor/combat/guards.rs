@@ -6,7 +6,7 @@ use crate::editor::{
 };
 use std::collections::{BinaryHeap, HashMap};
 
-pub const FIRST: usize = 16;
+pub const FIRST: usize = 24;
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Post {
     #[serde(default)]

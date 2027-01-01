@@ -168,6 +168,122 @@ impl MatchRules {
     }
 
     pub fn apply_preset(&mut self, slots: &[Slot; MAX_SLOTS]) {
+        if self.play_mode == PlayMode::Survival {
+            let max_contestant_team = (MAX_SLOTS - 2) as u8; // Reserve MAX_SLOTS - 1 for stationary guards.
+            let mut humans = Vec::new();
+            let mut bots = Vec::new();
+            for i in 0..guards::FIRST {
+                match slots[i].role {
+                    Role::Human => humans.push(i),
+                    Role::Bot(_) | Role::Author(_) => bots.push(i),
+                    Role::Empty => {}
+                }
+            }
+            if bots.is_empty() {
+                let n = humans.len().max(1);
+                match self.team_preset {
+                    TeamPreset::Solo => {
+                        for (idx, &slot) in humans.iter().enumerate() {
+                            self.teams[slot] = idx as u8;
+                        }
+                    }
+                    TeamPreset::Duo => {
+                        if humans.len() >= 4 {
+                            for (idx, &slot) in humans.iter().enumerate() {
+                                self.teams[slot] = (idx / 2) as u8;
+                            }
+                        } else {
+                            self.team_preset = TeamPreset::Solo;
+                            for (idx, &slot) in humans.iter().enumerate() {
+                                self.teams[slot] = idx as u8;
+                            }
+                        }
+                    }
+                    TeamPreset::Squad => {
+                        if humans.len() >= 8 {
+                            for (idx, &slot) in humans.iter().enumerate() {
+                                self.teams[slot] = (idx / 4) as u8;
+                            }
+                        } else if humans.len() >= 4 {
+                            self.team_preset = TeamPreset::Duo;
+                            for (idx, &slot) in humans.iter().enumerate() {
+                                self.teams[slot] = (idx / 2) as u8;
+                            }
+                        } else {
+                            self.team_preset = TeamPreset::Solo;
+                            for (idx, &slot) in humans.iter().enumerate() {
+                                self.teams[slot] = idx as u8;
+                            }
+                        }
+                    }
+                    TeamPreset::Custom => {
+                        let max_team = (n as u8).saturating_sub(1).min(max_contestant_team);
+                        for &slot in &humans {
+                            self.teams[slot] = self.teams[slot].min(max_team);
+                        }
+                    }
+                }
+                return;
+            }
+            // Survival with bot backfill: NEVER assign any bot to a human player's team.
+            match self.team_preset {
+                TeamPreset::Solo => {
+                    for (idx, &slot) in humans.iter().enumerate() {
+                        self.teams[slot] = idx as u8;
+                    }
+                    let base = humans.len() as u8;
+                    for (idx, &slot) in bots.iter().enumerate() {
+                        self.teams[slot] = (base + idx as u8).min(max_contestant_team);
+                    }
+                }
+                TeamPreset::Duo => {
+                    for (idx, &slot) in humans.iter().enumerate() {
+                        self.teams[slot] = (idx / 2) as u8;
+                    }
+                    let enemy_base = if humans.is_empty() {
+                        0
+                    } else {
+                        ((humans.len() - 1) / 2 + 1) as u8
+                    };
+                    for (idx, &slot) in bots.iter().enumerate() {
+                        self.teams[slot] = (enemy_base + (idx / 2) as u8).min(max_contestant_team);
+                    }
+                }
+                TeamPreset::Squad => {
+                    for (idx, &slot) in humans.iter().enumerate() {
+                        self.teams[slot] = (idx / 4) as u8;
+                    }
+                    let enemy_base = if humans.is_empty() {
+                        0
+                    } else {
+                        ((humans.len() - 1) / 4 + 1) as u8
+                    };
+                    for (idx, &slot) in bots.iter().enumerate() {
+                        self.teams[slot] = (enemy_base + (idx / 4) as u8).min(max_contestant_team);
+                    }
+                }
+                TeamPreset::Custom => {
+                    let mut human_mask = 0u64;
+                    let mut counts = [0usize; MAX_SLOTS];
+                    let mut max_group = 1usize;
+                    for &slot in &humans {
+                        let t = self.teams[slot].min(max_contestant_team);
+                        self.teams[slot] = t;
+                        human_mask |= 1u64 << t;
+                        counts[usize::from(t)] += 1;
+                        max_group = max_group.max(counts[usize::from(t)]);
+                    }
+                    let group_size = max_group.clamp(1, 4);
+                    let enemy_teams: Vec<u8> = (0..=max_contestant_team)
+                        .filter(|&t| (human_mask & (1u64 << t)) == 0)
+                        .collect();
+                    for (idx, &slot) in bots.iter().enumerate() {
+                        self.teams[slot] = enemy_teams[(idx / group_size) % enemy_teams.len()];
+                    }
+                }
+            }
+            return;
+        }
         let active: Vec<usize> = (0..MAX_SLOTS)
             .filter(|&i| slots[i].role != Role::Empty)
             .collect();
@@ -1464,7 +1580,7 @@ impl Battle {
             for i in guards::FIRST..MAX_SLOTS {
                 if slots[i].role==Role::Empty {
                     slots[i]=Slot{tile:ivec2(192,192),weapon:WeaponKind::Carbine,role:Role::Bot(Level::Hard),armor:ArmorLevel::Lv1};
-                    rules.teams[i]=31;
+                    rules.teams[i] = (MAX_SLOTS - 1) as u8;
                 }
             }
         }
@@ -2365,10 +2481,16 @@ impl Battle {
                     event.kind,
                     event.loudness,
                 );
-                if let Some(other) = self.fighters[j].as_mut() {
-                    if self.rules.battle().guards && j >= guards::FIRST {
+                if self.rules.battle().guards && j >= guards::FIRST {
+                    if let Some(other) = self.fighters[j].as_mut() {
                         other.patrol.hear(routed, pos);
-                    } else if has_custom {
+                    }
+                } else if self.survival.is_some() && j < guards::FIRST {
+                    if let Some(round) = self.survival.as_mut() {
+                        round.bot_ai[j].on_sound(routed, pos);
+                    }
+                } else if let Some(other) = self.fighters[j].as_mut() {
+                    if has_custom {
                         if let Some(custom) = other.custom_bot.as_mut() {
                             custom.on_sound(level, pos, routed, self.time);
                         }
@@ -4643,7 +4765,11 @@ impl Battle {
                 f.last_hurt = self.time;
                 f.last_hurt_dir = from_dir.try_normalize();
                 if f.slot.role.is_bot() {
-                    if let Some(custom) = f.custom_bot.as_mut() {
+                    if let Some(round) = self.survival.as_mut()
+                        && target < guards::FIRST
+                    {
+                        round.bot_ai[target].on_hit(from_dir, f.pos);
+                    } else if let Some(custom) = f.custom_bot.as_mut() {
                         custom.on_hit(from_dir, self.time);
                     } else {
                         f.brain.on_hit(from_dir, self.time);
@@ -4850,7 +4976,7 @@ impl Battle {
             return n as usize;
         }
         self.fighters.iter().enumerate().filter(|(i,f)| f.as_ref().is_some_and(|f|
-            (f.hp>0. || self.airborne(*i)) && (!self.rules.battle().elimination || f.slot.role==Role::Human))).count()
+            (f.hp>0. || self.airborne(*i)) && (!self.rules.battle().elimination || *i < guards::FIRST))).count()
     }
 
     pub fn human(&self) -> Option<&Fighter> {
@@ -5555,6 +5681,7 @@ impl Battle {
         };
 
         let orders=self.patrol_inputs(dt);
+        let survival_orders = self.survival_bot_inputs(dt);
         let active_smokes = self.grenades.smoke_occluders();
         let mut threat_buf = [GrenadeThreat {
             pos: Vec2::ZERO,
@@ -5726,6 +5853,8 @@ impl Battle {
 
             let input = if self.rules.battle().guards && i >= guards::FIRST {
                 orders[i]
+            } else if self.survival.is_some() && i < guards::FIRST && f.slot.role.is_bot() {
+                survival_orders[i]
             } else if is_server_human {
                 let raw = self.human_inputs[i].unwrap_or_default();
                 // Keep continuous state (movement, run, aim, ads, held) between packets while
@@ -6183,6 +6312,7 @@ impl Battle {
                     f.reset_special();
                     f.slot.weapon = next_w;
                     f.arm = Arm::new_with_ammo(next_w, next_ammo, &self.tuning, &self.profiles);
+                    f.restore_mode();
                     f.switch_cooldown = 0.35;
                     self.cues
                         .push((i, WeaponCue::Action(SoundCue::Equip(next_w))));
@@ -6445,14 +6575,24 @@ impl Battle {
                     };
                 }
                 let saber = (f.slot.weapon == WeaponKind::Saber).then_some(&mut f.dagger);
-                // Ordinary bots retain virtual reserves. Scarce Magnum comes from actual loot.
-                let guard=self.rules.battle().guards && i>=guards::FIRST;
-                let magnum = if guard {AmmoCaliber::for_weapon(f.slot.weapon).unwrap_or(AmmoCaliber::Magnum)} else {AmmoCaliber::Magnum};
-                let finite = guard || AIRDROP_WEAPONS.contains(&f.slot.weapon)
-                    && AmmoCaliber::for_weapon(f.slot.weapon) == Some(magnum);
-                if guard && let Arm::Shells(g)=&mut f.arm{g.set_reserve(Some(f.inventory.ammo_count(magnum)));}
+                // Ordinary arena bots retain virtual reserves. Guards, Survival contestant bots,
+                // and scarce Magnum airdrop guns consume real looted inventory ammo.
+                let guard = self.rules.battle().guards && i >= guards::FIRST;
+                let survival_contestant = self.survival.is_some() && i < guards::FIRST;
+                let real_ammo = guard || survival_contestant;
+                let caliber = if real_ammo {
+                    AmmoCaliber::for_weapon(f.slot.weapon).unwrap_or(AmmoCaliber::Magnum)
+                } else {
+                    AmmoCaliber::Magnum
+                };
+                let finite = real_ammo
+                    || (AIRDROP_WEAPONS.contains(&f.slot.weapon)
+                        && AmmoCaliber::for_weapon(f.slot.weapon) == Some(caliber));
+                if real_ammo && let Arm::Shells(g) = &mut f.arm {
+                    g.set_reserve(Some(f.inventory.ammo_count(caliber)));
+                }
                 if finite && let Arm::Magazine(g) = &mut f.arm {
-                    g.set_reserve(Some(f.inventory.ammo_count(magnum)));
+                    g.set_reserve(Some(f.inventory.ammo_count(caliber)));
                 }
                 let mut bot_input = input;
                 if f.burn.is_burning() {
@@ -6463,11 +6603,15 @@ impl Battle {
                         Arm::Blade { .. } => {}
                     }
                 }
-                let fired = f.arm.trigger(bot_input, f.facing, f.lift > 0., dt, saber, emit);
+                let fired = if survival_contestant && f.loadout.active_weapon().is_none() {
+                    None
+                } else {
+                    f.arm.trigger(bot_input, f.facing, f.lift > 0., dt, saber, emit)
+                };
                 if finite && let Some(left) = f.reserve_ammo() {
-                    let spent = f.inventory.ammo_count(magnum).saturating_sub(left);
+                    let spent = f.inventory.ammo_count(caliber).saturating_sub(left);
                     if spent > 0 {
-                        f.inventory.consume_ammo(magnum, spent);
+                        f.inventory.consume_ammo(caliber, spent);
                     }
                 }
                 fired

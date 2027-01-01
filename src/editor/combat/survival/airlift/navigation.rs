@@ -9,6 +9,7 @@ pub(crate) enum Strategy {
     Glide,
     Beyond,
 }
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Course {
     pub strategy: Strategy,

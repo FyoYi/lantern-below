@@ -94,7 +94,7 @@ impl WorldAssembly {
         (result.len() <= MAX_WORLD).then_some(result)
     }
 }
-pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 16;
+pub const MAX_HUMAN_PLAYERS_PER_ROOM: usize = 24;
 
 /// All selectable bot presets for online lobby (index 0 = baseline, 1.. = registered author bots).
 pub fn bot_preset_count() -> usize {

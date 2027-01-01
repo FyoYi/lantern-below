@@ -93,11 +93,11 @@ struct RunningMatch {
     match_id: u64,
     battle: MatchWorld,
     starts: Vec<(SocketAddr, MatchInit)>,
-    paths: VecDeque<(NetTrail, u32)>,
+    paths: VecDeque<(NetTrail, u64)>,
     shot_count: [u32; MAX_SLOTS],
     tick: u32,
     next_event_id: u32,
-    event_ring: VecDeque<(NetEvent, u32)>,
+    event_ring: VecDeque<(NetEvent, u64)>,
     recent_sounds: Vec<SoundEvent>,
     prev_kill_count: usize,
     ended: bool,
@@ -127,12 +127,12 @@ impl RunningMatch {
             | NetEventKind::GrenadeThrow { slot, .. } => Some(usize::from(slot)),
             _ => None,
         };
-        let mask = source.map_or(u32::MAX, |slot| {
-            self.starts.iter().fold(0, |mask, (_, init)| {
+        let mask = source.map_or(u64::MAX, |slot| {
+            self.starts.iter().fold(0u64, |mask, (_, init)| {
                 let viewer = usize::from(init.local_slot);
                 if init.spectator || viewer == slot || fighter_visible_to_team(
                     &self.battle, viewer, slot, init.config.fog_of_war
-                ) { mask | (1 << viewer) } else { mask }
+                ) { mask | (1u64 << viewer) } else { mask }
             })
         });
         // Keep reliable IDs continuous, but never replay the position of
@@ -142,13 +142,30 @@ impl RunningMatch {
             && let Some(route) = self.battle.flight()
         {
             for pilot in &route.crew {
-                mask &= !(1 << pilot.slot);
+                mask &= !(1u64 << pilot.slot);
             }
         }
         self.event_ring.push_back((NetEvent { id: self.next_event_id, kind }, mask));
         while self.event_ring.len() > MAX_RETAINED_EVENTS {
             self.event_ring.pop_front();
         }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_SURVIVAL_AUTO_BACKFILL: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn survival_auto_backfill_enabled() -> bool {
+    #[cfg(test)]
+    {
+        TEST_SURVIVAL_AUTO_BACKFILL.get()
+    }
+    #[cfg(not(test))]
+    {
+        true
     }
 }
 
@@ -192,7 +209,9 @@ impl Room {
 
     fn first_free_slot(&self) -> Option<usize> {
         let used = self.occupied_slots();
-        used[..16].iter().position(|&u| !u)
+        used[..crate::editor::combat::guards::FIRST]
+            .iter()
+            .position(|&u| !u)
     }
 
     fn lobby_snapshot_for(&self, viewer: SocketAddr) -> LobbySnapshot {
@@ -417,12 +436,50 @@ impl Room {
             });
         }
 
+        // Survival auto-backfill: fill all remaining contestant slots (0..guards::FIRST,
+        // excluding spectators) with Hard-difficulty Battle Royale rival bots.
+        if is_survival && survival_auto_backfill_enabled() {
+            let mut blocked = [false; MAX_SLOTS];
+            for h in &self.humans {
+                if h.spectator && h.slot < MAX_SLOTS {
+                    blocked[h.slot] = true;
+                }
+            }
+            for i in 0..crate::editor::combat::guards::FIRST {
+                if slots[i].role == Role::Empty && !blocked[i] {
+                    let tile = spawn_tiles
+                        .get(tile_cursor % spawn_tiles.len().max(1))
+                        .copied()
+                        .unwrap_or(ivec2(192, 192));
+                    tile_cursor += 1;
+                    slots[i] = Slot {
+                        role: Role::Bot(crate::editor::Level::Hard),
+                        weapon: WeaponKind::Carbine,
+                        tile,
+                        armor: ArmorLevel::None,
+                    };
+                    let skin = crate::net::protocol::skin_to_u8(
+                        crate::editor::combat::survival::bot_skin(i, self.config.seed),
+                    );
+                    let name = crate::editor::combat::survival::bot_callsign(i, self.config.seed);
+                    meta_slots.push(MatchSlotMeta {
+                        slot: i as u8,
+                        is_human: false,
+                        name,
+                        skin,
+                        team: 0,
+                        bot_preset: 0,
+                    });
+                }
+            }
+        }
+
         // Spawn 3 live passive range dummies (Room 1) + 2 sparring bots (Room 3) in free slots
         let mut training_dummy_slots = Vec::new();
         let mut training_sparring_slots = Vec::new();
         if is_training {
-            let free_slots: Vec<usize> = (16..MAX_SLOTS)
-                .chain(0..16)
+            let free_slots: Vec<usize> = (crate::editor::combat::guards::FIRST..MAX_SLOTS)
+                .chain(0..crate::editor::combat::guards::FIRST)
                 .filter(|&i| slots[i].role == Role::Empty)
                 .collect();
             let mut free_iter = free_slots.into_iter();
@@ -508,9 +565,11 @@ impl Room {
             rules.zone_count = d.zone_count;
             rules.human_throwable = d.throwable;
         }
-        rules.spawn_point_count = (desired_players as u8).clamp(4, 16);
+        rules.spawn_point_count =
+            (desired_players as u8).clamp(4, crate::editor::combat::guards::FIRST as u8);
         if !is_training
-            && (self.config.is_control_point()
+            && (is_survival
+                || self.config.is_control_point()
                 || crate::editor::ruins::Ruin::identify(&board).is_some()
                 || rules.team_preset != crate::editor::combat::TeamPreset::Custom)
         {
@@ -577,6 +636,13 @@ impl Room {
         #[cfg(not(test))]
         let fixed=false;
         if !fixed { battle.begin_airlift(); }
+        for m in &meta_slots {
+            let s = usize::from(m.slot);
+            if s < MAX_SLOTS {
+                battle.set_slot_skin(s, skin_from_u8(m.skin));
+                battle.set_slot_name(s, Some(m.name.clone()));
+            }
+        }
         for h in &self.humans {
             battle.set_slot_skin(h.slot, skin_from_u8(h.skin));
             battle.set_slot_name(h.slot, Some(h.name.clone()));
@@ -986,7 +1052,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         .map_or(Vec2::splat(b.board.size() * 0.5), |f| f.pos);
 
     let mut trails: Vec<NetTrail> = rm.paths.iter().rev()
-        .filter(|(_, mask)| mask & (1 << ls) != 0)
+        .filter(|(_, mask)| mask & (1u64 << ls) != 0)
         .take(256).map(|(path, _)| *path).collect();
     trails.reverse();
     trails.extend(exposed);
@@ -1210,7 +1276,7 @@ fn build_snapshot_for_human(host: bool, fog_of_war: bool, rm: &RunningMatch, hum
         .event_ring
         .iter()
         .filter(|(e, _)| e.id > human.last_ack_event_id)
-        .map(|&(e, mask)| if mask & (1 << ls) != 0 { e } else {
+        .map(|&(e, mask)| if mask & (1u64 << ls) != 0 { e } else {
             NetEvent { id: e.id, kind: NetEventKind::Hidden }
         })
         .collect();
@@ -1924,7 +1990,9 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     room.custom_map.as_ref().is_some_and(|m|m.is_archipelago() || m.is_frost()) || crate::editor::combat::guards::total(&room.package.p.guards) > 0;
                                 let min_ok = if room.config.is_training() {
                                     human_count >= 1
-                                } else if room.config.is_survival() && guards_present {
+                                } else if room.config.is_survival()
+                                    && (guards_present || survival_auto_backfill_enabled())
+                                {
                                     human_count >= 1
                                 } else {
                                     human_count + room.bots.len() >= 2
@@ -1951,6 +2019,8 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                 let p = room.package.p.clone();
                                 if !room.config.is_control_point()
                                     && !room.config.is_training()
+                                    && !(room.config.is_survival()
+                                        && survival_auto_backfill_enabled())
                                     && team_preset_from_u8(room.config.team_preset) == crate::editor::TeamPreset::Custom
                                     && let Some(map) = &room.custom_map
                                     && map.decode().is_some_and(|(b,_)| crate::editor::ruins::Ruin::identify(&b).is_some())
@@ -1965,10 +2035,13 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     }
                                 }
                                 let inits = room.start_match(&p.tuning, &p.weapons);
+                                let bot_total = inits.first().map_or(room.bots.len(), |(_, init)| {
+                                    init.slots.iter().filter(|m| !m.is_human).count()
+                                });
                                 println!(
                                     "[room {code}] match started ({} humans + {} bots, seed={})",
                                     room.humans.len(),
-                                    room.bots.len(),
+                                    bot_total,
                                     room.config.seed
                                 );
                                 for (addr, init) in inits {
@@ -2254,7 +2327,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                     rm.paths.retain(|(p, _)| p.in_history(rm.tick));
                     for mut path in rm.battle.paths.iter().copied() {
                         path.tick = rm.tick;
-                        let mut mask = 0u32;
+                        let mut mask = 0u64;
                         for viewer in &room.humans {
                             if !room.config.fog_of_war
                                 || viewer.spectator
@@ -2277,7 +2350,7 @@ pub(crate) fn serve_loop(socket: UdpSocket, local: Option<Local>,
                                     vec2(path.x1, path.y1),
                                 ))
                             {
-                                mask |= 1 << viewer.slot;
+                                mask |= 1u64 << viewer.slot;
                             }
                         }
                         rm.paths.push_back((path, mask));
@@ -3136,4 +3209,127 @@ fn archipelago_snapshot() {
     assert!(!s.shut.contains(&[door.x as u16, door.y as u16]));
     assert_eq!(s.shattered[0].0, 254);
     air_loopback(&mut rm, &h);
+}
+
+#[test]
+fn online_survival_auto_backfill_24_and_team_isolation() {
+    use crate::net::client::NetClient;
+    use std::net::UdpSocket;
+
+    for (team_preset, human_count) in [(1u8, 2usize), (2u8, 3usize)] {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let addr = socket.local_addr().unwrap().to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .stack_size(32 << 20)
+            .spawn(move || {
+                TEST_SURVIVAL_AUTO_BACKFILL.set(true);
+                serve_loop(socket, None, Some(rx));
+            })
+            .unwrap();
+
+        let cfg = RoomConfig {
+            survival: true,
+            fog_of_war: true,
+            team_preset,
+            ..Default::default()
+        };
+        let mut cs: Vec<_> = (0..human_count)
+            .map(|_| NetClient::connect(&addr).unwrap())
+            .collect();
+        cs[0].create_room("Host0".into(), 0, cfg);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while cs[0].lobby.is_none() {
+            assert!(Instant::now() < deadline);
+            cs[0].poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let code = cs[0].lobby.as_ref().unwrap().code.clone();
+        cs[0].host_set_config(cfg);
+        for i in 1..human_count {
+            cs[i].join_room(code.clone(), format!("Human{i}"), (i % 5) as u8);
+        }
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            for c in &mut cs {
+                c.poll();
+            }
+            if cs
+                .iter()
+                .all(|c| c.lobby.as_ref().is_some_and(|l| l.slots.len() == human_count && l.config.survival))
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for c in &cs[1..] {
+            c.update_player(1, None, true);
+        }
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            for c in &mut cs {
+                c.poll();
+            }
+            if cs
+                .iter()
+                .all(|c| c.lobby.as_ref().is_some_and(|l| l.slots.iter().all(|s| s.ready)))
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cs[0].host_start_match();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            for c in &mut cs {
+                c.poll();
+            }
+            if cs.iter().all(|c| {
+                c.pending_match_start.is_some()
+                    && c.latest_snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.transport.is_some())
+            }) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(6));
+        }
+
+        let init = cs[0].pending_match_start.as_ref().unwrap();
+        assert_eq!(
+            init.slots.len(),
+            crate::editor::combat::guards::FIRST,
+            "preset={team_preset} expected 24 full contestant slots"
+        );
+        let human_metas: Vec<_> = init.slots.iter().filter(|m| m.is_human).collect();
+        let bot_metas: Vec<_> = init.slots.iter().filter(|m| !m.is_human).collect();
+        assert_eq!(human_metas.len(), human_count);
+        assert_eq!(bot_metas.len(), crate::editor::combat::guards::FIRST - human_count);
+        for hm in &human_metas {
+            assert_eq!(hm.team, 0, "all {human_count} humans should share team 0");
+        }
+        for bm in &bot_metas {
+            assert_ne!(
+                bm.team, 0,
+                "backfill bot slot {} must NEVER join human team 0",
+                bm.slot
+            );
+            assert!(bm.name.starts_with("AI-"), "bot callsign: {}", bm.name);
+        }
+        let snap = cs[0].latest_snapshot.as_ref().unwrap();
+        assert_eq!(snap.alive_count, crate::editor::combat::guards::FIRST as u8);
+        // Team privacy in transport: humans only see their own human teammates in cabin crew.
+        let crew = &snap.transport.as_ref().unwrap().crew;
+        assert_eq!(crew.len(), human_count);
+
+        for c in cs.iter_mut().rev() {
+            c.leave_room();
+        }
+        let _ = tx.send(());
+        worker.join().unwrap();
+    }
 }

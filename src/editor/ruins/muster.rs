@@ -132,7 +132,7 @@ fn exercise(split: bool) {
                     p.iter().all(|c| {
                         let l = c.lobby.as_ref().unwrap();
                         l.config.team_preset == 2
-                            && l.slots.len() == 16
+                            && l.slots.len() == MAX_HUMAN_PLAYERS_PER_ROOM
                             && l.slots
                                 .iter()
                                 .all(|s| s.is_human && s.ready && !s.spectator)
@@ -171,7 +171,7 @@ fn exercise(split: bool) {
                         b.survey()
                     );
                     let s = c.latest_snapshot.as_ref().unwrap();
-                    assert_eq!(s.alive_count, 16);
+                    assert_eq!(s.alive_count, MAX_HUMAN_PLAYERS_PER_ROOM as u8);
                     let r = s.transport.as_ref().unwrap();
                     assert_eq!((r.from, r.to), (plan.from, plan.to));
                     assert_eq!(r.crew.len(), 4);
@@ -208,7 +208,7 @@ fn exercise(split: bool) {
                         ..Default::default()
                     });
                 }
-                let mut arrived = vec![None; 16];
+                let mut arrived = vec![None; MAX_HUMAN_PLAYERS_PER_ROOM];
                 until(&mut cs, 40, |p| {
                     for c in p {
                         let s = c.latest_snapshot.as_ref().unwrap();
@@ -288,8 +288,8 @@ fn exercise(split: bool) {
 fn capture(cs: &mut [NetClient], init: &MatchInit, lan: bool) {
     use crate::editor::combat::survival::airlift::Phase;
     let mut frames = Vec::new();
-    let mut jump = [false; 16];
-    let mut chute = [false; 16];
+    let mut jump = [false; MAX_HUMAN_PLAYERS_PER_ROOM];
+    let mut chute = [false; MAX_HUMAN_PLAYERS_PER_ROOM];
     let mut last = 0;
     let mut mixed = false;
     let mut landed = false;

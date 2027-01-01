@@ -55,11 +55,24 @@ pub(crate) const ACCENTS: [Color; MAX_SLOTS] = [
     color_u8!(252, 148, 156, 255),
     color_u8!(154, 220, 236, 255),
     color_u8!(212, 232, 156, 255),
-    color_u8!(246, 174, 212, 255), ACCENT_GOLD, ACCENT_GOLD, ACCENT_GOLD, ACCENT_GOLD,
+    color_u8!(246, 174, 212, 255),
+    ACCENT_GOLD,
+    ACCENT_GOLD,
+    ACCENT_GOLD,
+    ACCENT_GOLD,
+    ACCENT_GOLD,
+    ACCENT_GOLD,
+    ACCENT_GOLD,
+    ACCENT_GOLD,
+    ACCENT_GOLD,
+    ACCENT_GOLD,
+    ACCENT_GOLD,
+    ACCENT_GOLD,
 ];
 pub(crate) const IDS: [&str; MAX_SLOTS] = [
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
-    "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32","33","34","35","36",
+    "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32",
+    "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44",
 ];
 
 pub(crate) fn team_color(team: u8) -> Color {
