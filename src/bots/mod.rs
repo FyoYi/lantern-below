@@ -18,6 +18,8 @@
 
 pub mod harness;
 pub mod sdk;
+pub mod survival_harness;
+pub mod survival_sdk;
 pub mod template;
 
 use sdk::{BotContext, BotController, BuiltinBot, Level, MatchMode};

@@ -2488,6 +2488,9 @@ impl Battle {
                 } else if self.survival.is_some() && j < guards::FIRST {
                     if let Some(round) = self.survival.as_mut() {
                         round.bot_ai[j].on_sound(routed, pos);
+                        if let Some(ctrl) = round.custom_bots[j].as_mut() {
+                            ctrl.on_sound(routed, pos);
+                        }
                     }
                 } else if let Some(other) = self.fighters[j].as_mut() {
                     if has_custom {
@@ -4769,6 +4772,9 @@ impl Battle {
                         && target < guards::FIRST
                     {
                         round.bot_ai[target].on_hit(from_dir, f.pos);
+                        if let Some(ctrl) = round.custom_bots[target].as_mut() {
+                            ctrl.on_hit(from_dir, f.pos, dealt);
+                        }
                     } else if let Some(custom) = f.custom_bot.as_mut() {
                         custom.on_hit(from_dir, self.time);
                     } else {

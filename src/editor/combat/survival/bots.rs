@@ -657,7 +657,7 @@ impl Battle {
             });
         }
 
-        let (zone, landed_cargos, mut bot_ai) = {
+        let (zone, landed_cargos, mut bot_ai, mut custom_bots, squad_radio_prev) = {
             let round = self.survival.as_mut().unwrap();
             let zone = round.zone(self.time);
             let cargos: Vec<Vec2> = round
@@ -668,14 +668,35 @@ impl Battle {
                 .map(|c| Vec2::from_array(c.point))
                 .collect();
             let ai = std::mem::take(&mut round.bot_ai);
-            (zone, cargos, ai)
+            let custom = std::mem::replace(
+                &mut round.custom_bots,
+                std::array::from_fn(|_| None),
+            );
+            let radio = std::mem::take(&mut round.squad_radio_prev);
+            (zone, cargos, ai, custom, radio)
         };
+        let has_any_custom = custom_bots.iter().any(Option::is_some);
+        let homes_sdk: Vec<crate::bots::survival_sdk::HouseSite> = if has_any_custom {
+            all_sites
+                .iter()
+                .enumerate()
+                .map(|(index, s)| crate::bots::survival_sdk::HouseSite {
+                    index,
+                    home: s.home,
+                    door: s.door,
+                    pad: s.pad,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut next_squad_radio: Vec<(u8, crate::bots::survival_sdk::SquadRadio)> = Vec::new();
 
         // Pre-pass 2: Fair 120° FOV + smoke + LOS vision scan for every living contestant bot
         // BEFORE building SquadPlans so Duo/Squad teammates share live contacts on the same tick!
         let mut direct_sight: [Option<ActorSnap>; guards::FIRST] = [None; guards::FIRST];
         for i in 0..guards::FIRST {
-            if airborne[i] {
+            if airborne[i] || custom_bots[i].is_some() {
                 continue;
             }
             let Some(f) = self.fighters[i]
@@ -831,6 +852,29 @@ impl Battle {
 
         for i in 0..guards::FIRST {
             if airborne[i] {
+                continue;
+            }
+            if let Some(ctrl) = custom_bots[i].as_mut() {
+                if self.fighters[i]
+                    .as_ref()
+                    .is_some_and(|f| f.alive() && f.slot.role.is_bot())
+                {
+                    out[i] = self.drive_custom_survival_bot(
+                        i,
+                        dt,
+                        survey,
+                        &zone,
+                        &homes_sdk,
+                        &smoke,
+                        &actors,
+                        &airborne,
+                        &landed_cargos,
+                        &squad_radio_prev,
+                        ctrl.as_mut(),
+                        &mut doors_to_toggle,
+                        &mut next_squad_radio,
+                    );
+                }
                 continue;
             }
             let Some((pos, facing, hp, burning, in_deep, lift, active_slot, last_hurt)) =
@@ -1580,14 +1624,512 @@ impl Battle {
             out[i] = cmd;
         }
 
-        // Restore `bot_ai` before door toggles (which emit sound events into `bot_ai`).
-        self.survival.as_mut().unwrap().bot_ai = bot_ai;
+        // Restore `bot_ai`, `custom_bots`, and next-tick squad radio before door toggles.
+        {
+            let round = self.survival.as_mut().unwrap();
+            round.bot_ai = bot_ai;
+            round.custom_bots = custom_bots;
+            round.squad_radio_prev = next_squad_radio;
+        }
         for (i, t, close) in doors_to_toggle {
             if self.board.wall(t) != close {
                 self.toggle_threshold(i, t);
             }
         }
         out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn drive_custom_survival_bot(
+        &mut self,
+        i: usize,
+        dt: f32,
+        survey: delta::Survey,
+        zone: &Zone,
+        homes: &[crate::bots::survival_sdk::HouseSite],
+        smoke: &[fog::SmokeOccluder],
+        actors: &[ActorSnap],
+        airborne: &[bool; guards::FIRST],
+        landed_airdrops: &[Vec2],
+        squad_radio_prev: &[(u8, crate::bots::survival_sdk::SquadRadio)],
+        ctrl: &mut dyn crate::bots::survival_sdk::SurvivalBotController,
+        doors_to_toggle: &mut Vec<(usize, IVec2, bool)>,
+        next_squad_radio: &mut Vec<(u8, crate::bots::survival_sdk::SquadRadio)>,
+    ) -> BotInput {
+        use crate::bots::survival_sdk::{
+            SurvivalAlly, SurvivalBullet, SurvivalDrop, SurvivalEnemy, SurvivalHazard,
+            SurvivalView, ZoneInfo,
+        };
+        let my_team = self.team_of(i);
+        let bal = crate::balance::combat_balance();
+
+        // Build fair observations for custom plugin bot `i`.
+        let (
+            pos,
+            vel,
+            facing,
+            hp,
+            armor,
+            backpack,
+            remaining_bag_capacity,
+            lift,
+            burning,
+            smoke_blind,
+            last_hurt,
+            last_hurt_dir,
+            using_med,
+            boost,
+            boost_tier,
+            loadout_slots,
+            active_slot,
+            active_weapon,
+            mag_rounds,
+            reloading,
+            ammo_by_caliber,
+            med_counts,
+            throwable_counts,
+        ) = {
+            let f = self.fighters[i].as_ref().unwrap();
+            let mag_rounds = f.arm.rounds().map(|r| {
+                let cap = f.arm.settings().map_or(r, |s| s.capacity());
+                (r, cap)
+            });
+            let mut ammo_by_caliber = [0u16; 6];
+            for cal in AmmoCaliber::ALL {
+                ammo_by_caliber[cal.index()] = f.inventory.ammo_count(cal);
+            }
+            let mut med_counts = [0u8; 3];
+            let mut throwable_counts = [0u8; 3];
+            for e in &f.inventory.items {
+                match e.kind {
+                    InvItemKind::Med(m, c) => med_counts[m as usize] = med_counts[m as usize].saturating_add(c),
+                    InvItemKind::Throwable { kind, count } => {
+                        throwable_counts[kind as usize] =
+                            throwable_counts[kind as usize].saturating_add(count);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(SlotEntry {
+                item: SlotItem::Throwable(k),
+                count,
+                ..
+            }) = f.loadout.slots[SLOT_THROWABLE]
+            {
+                throwable_counts[k as usize] = throwable_counts[k as usize].saturating_add(count);
+            }
+            (
+                f.pos,
+                f.velocity,
+                f.facing,
+                f.hp,
+                f.armor,
+                f.inventory.backpack,
+                f.inventory.remaining_capacity(),
+                f.lift,
+                f.burn.is_burning(),
+                f.smoke_blind > 0.0,
+                f.last_hurt,
+                f.last_hurt_dir,
+                f.inventory.treatment.using.map(|(_, m, _, _)| m),
+                f.inventory.treatment.boost,
+                f.inventory.treatment.boost_tier(),
+                f.loadout.slots,
+                f.loadout.active,
+                f.loadout.active_weapon(),
+                mag_rounds,
+                f.arm.is_reloading(),
+                ammo_by_caliber,
+                med_counts,
+                throwable_counts,
+            )
+        };
+
+        let sight_range = if active_weapon.is_some_and(is_long_range_weapon) {
+            580.0
+        } else {
+            480.0
+        };
+        let mut visible_enemies = Vec::new();
+        let mut teammates = Vec::new();
+        for other_slot in 0..MAX_SLOTS {
+            if other_slot == i {
+                continue;
+            }
+            let Some(of) = self.fighters[other_slot].as_ref() else {
+                continue;
+            };
+            let in_air = other_slot < guards::FIRST && airborne[other_slot];
+            if !of.alive() && !in_air {
+                continue;
+            }
+            let oteam = self.team_of(other_slot);
+            if oteam == my_team && other_slot < guards::FIRST {
+                teammates.push(SurvivalAlly {
+                    slot: other_slot,
+                    pos: of.pos,
+                    vel: of.velocity,
+                    hp: of.hp,
+                    armor: of.armor.level,
+                    weapon: of.loadout.active_weapon(),
+                    armed: self.survival_bot_has_loaded_gun(other_slot),
+                    using_med: of.inventory.treatment.using.is_some(),
+                    last_hurt: of.last_hurt,
+                    in_air,
+                });
+                continue;
+            }
+            if in_air || smoke_blind || of.concealed() {
+                continue;
+            }
+            let dist = pos.distance(of.pos);
+            if dist > sight_range {
+                continue;
+            }
+            let visible = (dist <= 62.0
+                && fog::has_los_with_smoke(&self.board, pos, of.pos, lift > 0.0, smoke))
+                || fog::can_see_with_smoke(&self.board, pos, facing, lift > 0.0, smoke, of.pos);
+            if visible {
+                visible_enemies.push(SurvivalEnemy {
+                    slot: other_slot,
+                    team: oteam,
+                    pos: of.pos,
+                    vel: of.velocity,
+                    hp: of.hp,
+                    armor: of.armor.level,
+                    weapon: of.loadout.active_weapon(),
+                    reloading: of.arm.is_reloading(),
+                    is_guard: other_slot >= guards::FIRST,
+                });
+            }
+        }
+
+        let squad_inbox: Vec<_> = squad_radio_prev
+            .iter()
+            .filter(|&&(t, r)| t == my_team && r.sender != i)
+            .map(|&(_, r)| r)
+            .collect();
+
+        let visible_drops: Vec<_> = self
+            .drops
+            .iter()
+            .filter(|d| d.landing.is_none() && d.pos.distance_squared(pos) <= 380.0 * 380.0)
+            .map(|d| SurvivalDrop {
+                id: d.id,
+                pos: d.pos,
+                item: d.item,
+                reachable: self.loot_reachable(pos, d.pos),
+                from_death_crate: d.death.is_some(),
+            })
+            .collect();
+
+        let mut hazards = Vec::new();
+        for g in &self.grenades.active {
+            if matches!(g.kind, GrenadeKind::Frag | GrenadeKind::Incendiary)
+                && g.pos.distance_squared(pos) <= 280.0 * 280.0
+            {
+                let radius = if g.kind == GrenadeKind::Frag {
+                    bal.frag_radius
+                } else {
+                    bal.fire_spread_radius
+                };
+                hazards.push(SurvivalHazard {
+                    pos: g.pos,
+                    radius,
+                    is_fire: false,
+                    fuse_left: g.fuse,
+                });
+            }
+        }
+        for fz in &self.grenades.fires {
+            for patch in fz.active_patch_positions().take(12) {
+                if patch.distance_squared(pos) <= 220.0 * 220.0 {
+                    hazards.push(SurvivalHazard {
+                        pos: patch,
+                        radius: grenade::FIRE_CELL * 1.1,
+                        is_fire: true,
+                        fuse_left: fz.remaining,
+                    });
+                }
+            }
+        }
+
+        let incoming_bullets: Vec<_> = self
+            .bullets
+            .iter()
+            .filter(|b| {
+                b.owner != i
+                    && self.team_of(b.owner) != my_team
+                    && b.pos.distance_squared(pos) <= 200.0 * 200.0
+            })
+            .map(|b| SurvivalBullet {
+                owner: b.owner,
+                pos: b.pos,
+                dir: b.dir,
+                speed: b.speed,
+            })
+            .collect();
+
+        let nearby_doors: Vec<(IVec2, bool)> = self
+            .board
+            .house_doors()
+            .iter()
+            .copied()
+            .filter(|&t| center(t).distance_squared(pos) <= 96.0 * 96.0)
+            .map(|t| (t, self.board.wall(t)))
+            .collect();
+
+        let view = SurvivalView {
+            slot: i,
+            team: my_team,
+            time: self.time,
+            dt,
+            alive_contestants: self.survivors(),
+            survey,
+            board: &self.board,
+            homes,
+            pos,
+            vel,
+            facing,
+            hp,
+            max_hp: max_hp(),
+            armor,
+            backpack,
+            remaining_bag_capacity,
+            lift,
+            burning,
+            in_deep_water: self.board.deep(pos),
+            in_shallow_water: self.board.shallow(pos),
+            on_ice: self.board.ice(cell(pos)),
+            smoke_blind,
+            last_hurt,
+            last_hurt_dir,
+            using_med,
+            boost,
+            boost_tier,
+            loadout_slots,
+            active_slot,
+            active_weapon,
+            mag_rounds,
+            reloading,
+            ammo_by_caliber,
+            med_counts,
+            throwable_counts,
+            zone: ZoneInfo {
+                stage: zone.stage,
+                center: zone.center,
+                radius: zone.radius,
+                target: zone.target,
+                next_radius: zone.next,
+                seconds_left: zone.seconds,
+                moving: zone.moving,
+                damage_dps: zone.damage,
+            },
+            visible_enemies: &visible_enemies,
+            teammates: &teammates,
+            squad_inbox: &squad_inbox,
+            visible_drops: &visible_drops,
+            landed_airdrops,
+            hazards: &hazards,
+            incoming_bullets: &incoming_bullets,
+            nearby_doors: &nearby_doors,
+            smokes: smoke,
+        };
+
+        let action = ctrl.drive_ground(&view);
+
+        // Execute custom bot actions through exact fair Survival rules!
+        let mut used_explicit_loot = false;
+        for maybe_id in action.loot_ids {
+            if let Some(drop_id) = maybe_id {
+                used_explicit_loot = true;
+                self.survival_bot_pickup_drop_id(i, pos, drop_id);
+            }
+        }
+        if !used_explicit_loot && action.auto_loot {
+            self.survival_bot_loot_nearby(i, pos);
+        }
+
+        if let Some(door_tile) = action.toggle_door
+            && self.board.material_is(door_tile, b'd')
+            && center(door_tile).distance(pos) <= 44.0
+        {
+            doors_to_toggle.push((i, door_tile, !self.board.wall(door_tile)));
+        }
+
+        if let Some((gkind, target)) = action.throw_grenade {
+            self.survival_bot_try_throw(i, gkind, target, actors);
+        }
+
+        if let Some(mut radio) = action.radio {
+            radio.sender = i;
+            next_squad_radio.push((my_team, radio));
+        }
+
+        // Medical start / cancel / boost tick
+        let still_treating = {
+            let f = self.fighters[i].as_mut().unwrap();
+            let cancel = action.cancel_med || burning;
+            if !cancel
+                && f.inventory.treatment.using.is_none()
+                && let Some(med) = action.use_med
+                && let Some(entry_id) = f.inventory.items.iter().find_map(|e| {
+                    matches!(e.kind, InvItemKind::Med(k, c) if k == med && c > 0).then_some(e.id)
+                })
+            {
+                f.inventory.start_med_for(entry_id, med, f.hp, max_hp());
+            }
+            f.inventory.tick_med_for(&mut f.hp, cancel, max_hp());
+            f.inventory.treatment.using.is_some()
+        };
+
+        if still_treating {
+            BotInput {
+                aim: action.input.aim,
+                ..BotInput::default()
+            }
+        } else {
+            action.input
+        }
+    }
+
+    fn survival_bot_pickup_drop_id(&mut self, i: usize, pos: Vec2, drop_id: u32) {
+        let Some(idx) = self.drops.iter().position(|d| d.id == drop_id) else {
+            return;
+        };
+        if self.drops[idx].landing.is_some() || !self.loot_reachable(pos, self.drops[idx].pos) {
+            return;
+        }
+        let drop_item = self.drops[idx].item;
+        let mut consume = false;
+        let mut updated: Option<DropItem> = None;
+        let mut displaced: Vec<DropItem> = Vec::new();
+        let mut equipped_weapon: Option<WeaponKind> = None;
+
+        match drop_item {
+            DropItem::Armor(vest) => {
+                let f = self.fighters[i].as_mut().unwrap();
+                let old = f.armor;
+                f.armor = vest;
+                if old.is_intact() {
+                    displaced.push(DropItem::Armor(old));
+                }
+                consume = true;
+            }
+            DropItem::Backpack(kind) => {
+                let f = self.fighters[i].as_mut().unwrap();
+                let (old, spilled) = f.inventory.equip_backpack(kind);
+                if let Some(old_bp) = old {
+                    displaced.push(DropItem::Backpack(old_bp));
+                }
+                for sp in spilled {
+                    displaced.push(sp.to_drop_item());
+                }
+                consume = true;
+            }
+            DropItem::Ammo { caliber, count } => {
+                let f = self.fighters[i].as_mut().unwrap();
+                let rem = f.inventory.add_item(InvItemKind::Ammo { caliber, count });
+                match rem {
+                    None => consume = true,
+                    Some(InvItemKind::Ammo { count: left, .. }) if left < count => {
+                        updated = Some(DropItem::Ammo { caliber, count: left });
+                    }
+                    _ => {}
+                }
+            }
+            DropItem::Med(med, count) => {
+                let f = self.fighters[i].as_mut().unwrap();
+                let rem = f.inventory.add_item(InvItemKind::Med(med, count));
+                match rem {
+                    None => consume = true,
+                    Some(InvItemKind::Med(m, left)) if left < count => {
+                        updated = Some(DropItem::Med(m, left));
+                    }
+                    _ => {}
+                }
+            }
+            DropItem::Attachment(att) => {
+                let f = self.fighters[i].as_mut().unwrap();
+                for s in [SLOT_PRIMARY_1, SLOT_PRIMARY_2] {
+                    if let Some(entry) = f.loadout.slots[s].as_mut()
+                        && let SlotItem::Weapon(w) = entry.item
+                        && self.profiles.allows(w, att)
+                    {
+                        let mut enabled = [false; 6];
+                        enabled[att.slot().index()] = true;
+                        if let Ok(prev) = entry.attachments.install(att, enabled) {
+                            if s == f.loadout.active {
+                                f.fit_active();
+                            }
+                            if let Some(old_att) = prev {
+                                displaced.push(DropItem::Attachment(old_att));
+                            }
+                            consume = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            DropItem::Slot(entry) => match entry.item {
+                SlotItem::Throwable(kind) => {
+                    let f = self.fighters[i].as_mut().unwrap();
+                    if f.loadout.slots[SLOT_THROWABLE].is_none() {
+                        f.loadout.slots[SLOT_THROWABLE] = Some(entry);
+                        consume = true;
+                    } else if let None = f.inventory.add_item(InvItemKind::Throwable {
+                        kind,
+                        count: entry.count,
+                    }) {
+                        consume = true;
+                    }
+                }
+                SlotItem::Weapon(w) => {
+                    let f = self.fighters[i].as_mut().unwrap();
+                    let target_slot = if grenade::is_sidearm_weapon(w) {
+                        SLOT_SIDEARM
+                    } else if f.loadout.slots[SLOT_PRIMARY_1].is_none() {
+                        SLOT_PRIMARY_1
+                    } else if f.loadout.slots[SLOT_PRIMARY_2].is_none() {
+                        SLOT_PRIMARY_2
+                    } else if f.loadout.active <= SLOT_PRIMARY_2 {
+                        f.loadout.active
+                    } else {
+                        SLOT_PRIMARY_1
+                    };
+                    let had_active = f.loadout.active_weapon().is_some();
+                    if target_slot == f.loadout.active
+                        && let Some(rounds) = f.arm.rounds()
+                    {
+                        f.loadout.set_active_ammo(rounds);
+                    }
+                    if let Some(old) = f.loadout.slots[target_slot].replace(entry) {
+                        displaced.push(DropItem::Slot(old));
+                    }
+                    if !had_active || target_slot == f.loadout.active {
+                        f.loadout.active = target_slot;
+                        f.reset_special();
+                        f.slot.weapon = w;
+                        f.arm = Arm::new_with_ammo(w, entry.ammo, &self.tuning, &self.profiles);
+                        f.restore_mode();
+                        equipped_weapon = Some(w);
+                    }
+                    consume = true;
+                }
+            },
+        }
+
+        if consume {
+            self.drops.swap_remove(idx);
+        } else if let Some(new_item) = updated {
+            self.drops[idx].item = new_item;
+        }
+        for item in displaced {
+            self.place_loot(pos, pos, item, None);
+        }
+        if let Some(w) = equipped_weapon {
+            self.cues.push((i, WeaponCue::Action(SoundCue::Equip(w))));
+        }
     }
 
     /// Detects an incoming hostile projectile streaking right at `pos` and returns a clean

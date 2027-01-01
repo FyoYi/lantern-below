@@ -636,11 +636,25 @@ impl Room {
         #[cfg(not(test))]
         let fixed=false;
         if !fixed { battle.begin_airlift(); }
-        for m in &meta_slots {
+        for m in &mut meta_slots {
             let s = usize::from(m.slot);
             if s < MAX_SLOTS {
-                battle.set_slot_skin(s, skin_from_u8(m.skin));
-                battle.set_slot_name(s, Some(m.name.clone()));
+                if is_survival
+                    && !m.is_human
+                    && s < crate::editor::combat::guards::FIRST
+                    && battle
+                        .survival
+                        .as_ref()
+                        .is_some_and(|r| r.custom_bots[s].is_some())
+                {
+                    m.skin = crate::net::protocol::skin_to_u8(battle.slot_skins[s]);
+                    if let Some(custom_name) = battle.slot_name(s) {
+                        m.name = custom_name.to_owned();
+                    }
+                } else {
+                    battle.set_slot_skin(s, skin_from_u8(m.skin));
+                    battle.set_slot_name(s, Some(m.name.clone()));
+                }
             }
         }
         for h in &self.humans {

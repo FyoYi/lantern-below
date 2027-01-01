@@ -435,6 +435,98 @@ fn emit_agents(manifest_dir: &Path, out_dir: &Path) {
     fs::write(&dest_path, out).expect("write generated_agents.rs");
 }
 
+fn emit_survival_agents(manifest_dir: &Path, out_dir: &Path) {
+    println!("cargo:rerun-if-changed=bots/survival");
+
+    let root = manifest_dir.join("bots").join("survival");
+    let dest_path = out_dir.join("generated_survival_agents.rs");
+
+    struct SurvivalBotMod {
+        id: String,
+        mod_ident: String,
+        path: PathBuf,
+    }
+
+    let mut used_idents = std::collections::HashSet::new();
+    let mut items: Vec<SurvivalBotMod> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if p.extension().and_then(|s| s.to_str()) != Some("rs") {
+                    continue;
+                }
+                let Some(stem) = p.file_stem().and_then(|s| s.to_str()).map(str::to_owned) else {
+                    continue;
+                };
+                if stem.starts_with('_')
+                    || stem.starts_with('.')
+                    || !is_valid_pkg_name(&stem)
+                    || is_reserved_name(&stem)
+                {
+                    continue;
+                }
+                println!("cargo:rerun-if-changed=bots/survival/{stem}.rs");
+                let abs = fs::canonicalize(&p).unwrap_or(p);
+                let mod_ident = sanitize_mod_ident(&format!("s_{stem}"), &mut used_idents);
+                items.push(SurvivalBotMod {
+                    id: stem,
+                    mod_ident,
+                    path: abs,
+                });
+            } else if p.is_dir() {
+                let Some(name) = p.file_name().and_then(|s| s.to_str()).map(str::to_owned) else {
+                    continue;
+                };
+                if name.starts_with('_')
+                    || name.starts_with('.')
+                    || !is_valid_pkg_name(&name)
+                    || is_reserved_name(&name)
+                {
+                    continue;
+                }
+                let mod_rs = p.join("mod.rs");
+                if !mod_rs.is_file() {
+                    continue;
+                }
+                println!("cargo:rerun-if-changed=bots/survival/{name}");
+                println!("cargo:rerun-if-changed=bots/survival/{name}/mod.rs");
+                let abs = fs::canonicalize(&mod_rs).unwrap_or(mod_rs);
+                let mod_ident = sanitize_mod_ident(&format!("s_{name}"), &mut used_idents);
+                items.push(SurvivalBotMod {
+                    id: name,
+                    mod_ident,
+                    path: abs,
+                });
+            }
+        }
+    }
+    items.sort_by(|a, b| {
+        a.id.to_ascii_lowercase()
+            .cmp(&b.id.to_ascii_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    let mut out = String::new();
+    out.push_str("pub mod survival_pkgs {\n");
+    for item in &items {
+        let escaped = normalize_include_path(&item.path);
+        out.push_str(&format!("    #[path = \"{escaped}\"]\n"));
+        out.push_str(&format!("    pub mod {};\n", item.mod_ident));
+    }
+    out.push_str("}\n");
+    out.push_str("pub(crate) const SURVIVAL_BOTS: &[SurvivalBotEntry] = &[\n");
+    for item in &items {
+        out.push_str(&format!(
+            "    SurvivalBotEntry {{ id: {:?}, profile: survival_pkgs::{}::profile, factory: survival_pkgs::{}::factory }},\n",
+            item.id, item.mod_ident, item.mod_ident
+        ));
+    }
+    out.push_str("];\n");
+
+    fs::write(&dest_path, out).expect("write generated_survival_agents.rs");
+}
+
 fn emit_embedded_configs(manifest_dir: &Path, out_dir: &Path) {
     let config_root = manifest_dir.join("config");
     let combat_path = config_root.join("combat.json");
@@ -515,5 +607,6 @@ fn main() {
     }
     emit_firearms(&manifest_dir, &out_dir);
     emit_agents(&manifest_dir, &out_dir);
+    emit_survival_agents(&manifest_dir, &out_dir);
     emit_embedded_configs(&manifest_dir, &out_dir);
 }

@@ -214,6 +214,8 @@ pub use supply::*;
 pub struct Round {
     pub flight:Option<airlift::Flight>,
     pub bot_ai: [bots::SurvivalBot; guards::FIRST],
+    pub custom_bots: [Option<Box<dyn crate::bots::survival_sdk::SurvivalBotController>>; guards::FIRST],
+    pub squad_radio_prev: Vec<(u8, crate::bots::survival_sdk::SquadRadio)>,
     pub boats:Vec<fleet::Boat>,
     pub helm:Vec2,
     pub air: Airspace,
@@ -299,6 +301,9 @@ impl Battle {
         self.spawn_points = points;
         self.selected_spawn.fill(None);
         self.prep_timer = 20.;
+        let survey = self.board.survey().unwrap_or(delta::Survey::Delta);
+        let mut custom_bots: [Option<Box<dyn crate::bots::survival_sdk::SurvivalBotController>>;
+            guards::FIRST] = std::array::from_fn(|_| None);
         for (i, seat) in self.fighters.iter_mut().enumerate() {
             let Some(f) = seat.as_mut() else { continue };
             if i >= guards::FIRST && f.slot.role.is_bot() {
@@ -309,9 +314,31 @@ impl Battle {
                     .add_item(crate::inventory::InvItemKind::Ammo { caliber, count: 60 });
                 continue;
             }
-            if f.slot.role.is_bot() && self.slot_names[i].is_none() {
-                self.slot_names[i] = Some(bot_callsign(i, seed));
-                self.slot_skins[i] = bot_skin(i, seed);
+            if f.slot.role.is_bot() && i < guards::FIRST {
+                let team = self.rules.teams[i];
+                if let Some(entry) = crate::bots::survival_sdk::pick_survival_bot_for_seat(
+                    i,
+                    team,
+                    self.rules.team_preset,
+                    seed,
+                ) {
+                    let ctrl = (entry.factory)(crate::bots::survival_sdk::SurvivalBotContext {
+                        slot: i,
+                        team,
+                        seed,
+                        preset: self.rules.team_preset,
+                        survey,
+                    });
+                    let prof = ctrl.profile();
+                    self.slot_skins[i] = prof.skin;
+                    if self.slot_names[i].is_none() {
+                        self.slot_names[i] = Some(format!("{}-{:02}", prof.display_name, i + 1));
+                    }
+                    custom_bots[i] = Some(ctrl);
+                } else if self.slot_names[i].is_none() {
+                    self.slot_names[i] = Some(bot_callsign(i, seed));
+                    self.slot_skins[i] = bot_skin(i, seed);
+                }
             }
             f.loadout = Loadout::empty();
             f.armor = ArmorState::NONE;
@@ -348,6 +375,8 @@ impl Battle {
         self.survival = Some(Round {
             flight:None,
             bot_ai: std::array::from_fn(|_| bots::SurvivalBot::default()),
+            custom_bots,
+            squad_radio_prev: Vec::new(),
             boats, helm:Vec2::ZERO,
             air: Default::default(),
             pending: vec![],
@@ -370,6 +399,44 @@ impl Battle {
             pulse: 0.,
         });
         self.stock_homes(&mut r, rich);
+    }
+
+    /// Explicitly assigns a pluggable Survival bot plugin (or `None` for built-in Hard AI)
+    /// to contestant seat `slot`, syncing its declared `HeroSkin` and `display_name`.
+    pub fn set_survival_bot_plugin(
+        &mut self,
+        slot: usize,
+        entry: Option<&crate::bots::survival_sdk::SurvivalBotEntry>,
+    ) {
+        if slot >= guards::FIRST {
+            return;
+        }
+        let Some(survey) = self.board.survey() else {
+            return;
+        };
+        let team = self.team_of(slot);
+        let preset = self.rules.team_preset;
+        let Some(round) = self.survival.as_mut() else {
+            return;
+        };
+        let seed = round.seed;
+        if let Some(entry) = entry {
+            let ctrl = (entry.factory)(crate::bots::survival_sdk::SurvivalBotContext {
+                slot,
+                team,
+                seed,
+                preset,
+                survey,
+            });
+            let prof = ctrl.profile();
+            self.slot_skins[slot] = prof.skin;
+            self.slot_names[slot] = Some(format!("{}-{:02}", prof.display_name, slot + 1));
+            round.custom_bots[slot] = Some(ctrl);
+        } else {
+            round.custom_bots[slot] = None;
+            self.slot_skins[slot] = bot_skin(slot, seed);
+            self.slot_names[slot] = Some(bot_callsign(slot, seed));
+        }
     }
 
     pub(super) fn deploy_survival(&mut self, dt: f32) {

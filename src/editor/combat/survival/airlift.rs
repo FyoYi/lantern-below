@@ -356,6 +356,42 @@ impl Battle {
             r.seed,
             &mut r.bot_ai,
         );
+        if let Some(survey) = self.board.survey() {
+            let homes: Vec<crate::bots::survival_sdk::HouseSite> = sites::approaches(survey)
+                .iter()
+                .enumerate()
+                .map(|(index, s)| crate::bots::survival_sdk::HouseSite {
+                    index,
+                    home: s.home,
+                    door: s.door,
+                    pad: s.pad,
+                })
+                .collect();
+            let mut team_targets: std::collections::HashMap<u8, Vec<Vec2>> =
+                std::collections::HashMap::new();
+            for i in 0..guards::FIRST {
+                if let Some(ctrl) = r.custom_bots[i].as_mut() {
+                    let team = self.rules.teams[i];
+                    let allies = team_targets.get(&team).map(Vec::as_slice).unwrap_or(&[]);
+                    let view = crate::bots::survival_sdk::AirliftPlanView {
+                        slot: i,
+                        team,
+                        seed: r.seed,
+                        survey,
+                        board: &self.board,
+                        flight: &route,
+                        homes: &homes,
+                        ally_targets: allies,
+                    };
+                    if let Some(pad) = ctrl.plan_drop(&view) {
+                        r.bot_ai[i].drop_target = Some(pad);
+                    }
+                    if let Some(pad) = r.bot_ai[i].drop_target {
+                        team_targets.entry(team).or_default().push(pad);
+                    }
+                }
+            }
+        }
         r.flight = Some(route);
     }
     pub fn flight(&self) -> Option<&Flight> {
@@ -386,6 +422,10 @@ impl Battle {
             .collect();
         let mut requests = Vec::new();
         let mut bot_ai = std::mem::take(&mut self.survival.as_mut().unwrap().bot_ai);
+        let mut custom_bots = std::mem::replace(
+            &mut self.survival.as_mut().unwrap().custom_bots,
+            std::array::from_fn(|_| None),
+        );
         let route_ref = Flight {
             from: route.from,
             to: route.to,
@@ -399,7 +439,20 @@ impl Battle {
             };
             let is_bot = f.slot.role.is_bot();
             let (stick, saved_input) = if is_bot && i < guards::FIRST {
-                (bots::bot_airlift_stick(&route_ref, a, &mut bot_ai[i]), None)
+                if let Some(ctrl) = custom_bots[i].as_mut() {
+                    let view = crate::bots::survival_sdk::AirliftView {
+                        slot: i,
+                        team: self.rules.teams[i],
+                        dt,
+                        flight: &route_ref,
+                        jumper: *a,
+                        planned_target: bot_ai[i].drop_target,
+                        board: &self.board,
+                    };
+                    (ctrl.drive_airlift(&view), None)
+                } else {
+                    (bots::bot_airlift_stick(&route_ref, a, &mut bot_ai[i]), None)
+                }
             } else {
                 let input = self.human_inputs[i].take().unwrap_or_default();
                 let stick = Stick {
@@ -434,6 +487,7 @@ impl Battle {
         });
         let round = self.survival.as_mut().unwrap();
         round.bot_ai = bot_ai;
+        round.custom_bots = custom_bots;
         if !route.crew.is_empty() {
             round.flight = Some(route);
         }
