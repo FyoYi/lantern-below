@@ -5812,7 +5812,10 @@ impl Battle {
             }
             let is_server_human = self.server_authoritative && f.slot.role == Role::Human;
             let walking_deck=self.board.on_cruise(f.pos);
-            let riding=is_server_human && self.survival.as_ref().is_some_and(|r|r.boats.iter().any(|b|b.seats.contains(&Some(i as u8))));
+            let riding = self
+                .survival
+                .as_ref()
+                .is_some_and(|r| r.boats.iter().any(|b| b.seats.contains(&Some(i as u8))));
             let level = if let Some(lvl) = f.slot.role.bot_level() {
                 lvl
             } else if is_server_human {
@@ -6492,8 +6495,8 @@ impl Battle {
                 let bal = crate::balance::combat_balance();
                 f.fit_active();
                 let was_airborne = f.lift > 0.;
-                let in_deep = !walking_deck && self.board.deep(f.pos);
-                let in_shallow = !walking_deck && self.board.shallow(f.pos);
+                let in_deep = !riding && !walking_deck && self.board.deep(f.pos);
+                let in_shallow = !riding && !walking_deck && self.board.shallow(f.pos);
                 let healing = f.inventory.treatment.using.is_some();
                 let (walk_speed, run_speed) = ai::move_speeds(level);
                 let aiming = f.arm.is_aiming();
@@ -6579,32 +6582,39 @@ impl Battle {
 
                 let old = f.pos;
                 f.previous = old;
-                let airborne = f.lift > 0.;
-                let desired_vel = if airborne {
-                    f.air_velocity
+                let airborne = !riding && f.lift > 0.;
+                if riding {
+                    f.air_velocity = Vec2::ZERO;
+                    f.ice_velocity = Vec2::ZERO;
+                    f.running = false;
                 } else {
-                    move_dir * move_speed
-                };
-                let water_vel = if !walking_deck && !airborne && self.board.deep(old) {
-                    desired_vel / 3.
-                } else {
-                    desired_vel
-                };
-                let on_ice = !airborne && self.board.ice(super::board::cell(old));
-                let step_vel = if on_ice {
-                    f.ice_velocity +=
-                        (water_vel - f.ice_velocity) * (1. - (-dt * 5.4).exp());
-                    f.ice_velocity
-                } else {
-                    f.ice_velocity = if airborne { Vec2::ZERO } else { water_vel };
-                    water_vel
-                };
-                f.pos = self.board.move_body(old, step_vel * dt);
-                if on_ice && dt > 0. {
-                    f.ice_velocity = (f.pos - old) / dt;
+                    let desired_vel = if airborne {
+                        f.air_velocity
+                    } else {
+                        move_dir * move_speed
+                    };
+                    let water_vel = if !walking_deck && !airborne && self.board.deep(old) {
+                        desired_vel / 3.
+                    } else {
+                        desired_vel
+                    };
+                    let on_ice = !airborne && self.board.ice(super::board::cell(old));
+                    let step_vel = if on_ice {
+                        let ice_k = if water_vel.length_squared() > 1.0 { 3.2 } else { 1.45 };
+                        f.ice_velocity +=
+                            (water_vel - f.ice_velocity) * (1. - (-dt * ice_k).exp());
+                        f.ice_velocity
+                    } else {
+                        f.ice_velocity = if airborne { Vec2::ZERO } else { water_vel };
+                        water_vel
+                    };
+                    f.pos = self.board.move_body(old, step_vel * dt);
+                    if on_ice && dt > 0. {
+                        f.ice_velocity = (f.pos - old) / dt;
+                    }
+                    f.velocity = (f.pos - old) / dt;
+                    f.running = running && !airborne;
                 }
-                f.velocity = (f.pos - old) / dt;
-                f.running = running && !airborne;
                 let moving = f.pos.distance_squared(old) > 0.0001;
                 let facing_x = if f.facing.x < 0.0 { -1.0 } else { 1.0 };
                 let backpedaling = moving && f.velocity.x * facing_x < -4.0;

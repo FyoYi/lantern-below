@@ -222,7 +222,7 @@ impl Boat {
         }
     }
 }
-fn clear(b: &Board, p: Vec2) -> bool {
+pub(super) fn clear(b: &Board, p: Vec2) -> bool {
     let t = cell(p);
     (-2..=2).all(|x| {
         (-2..=2).all(|y| {
@@ -383,6 +383,13 @@ impl Battle {
             .find(|b| b.seats.contains(&Some(slot as u8)))
     }
     pub fn boarding(&self, pos: Vec2, aim: Vec2) -> Option<usize> {
+        let max_dist = if self.board.deep(pos) {
+            108.
+        } else if self.board.shallow(pos) {
+            132.
+        } else {
+            144.
+        };
         self.survival
             .as_ref()?
             .boats
@@ -390,10 +397,9 @@ impl Battle {
             .enumerate()
             .filter(|(_, b)| {
                 b.line.is_none()
-                    && !self.board.water(pos)
                     && !self.board.on_cruise(pos)
                     && b.speed < 65.
-                    && b.pos().distance(pos) < 116.
+                    && b.pos().distance(pos) < max_dist
                     && b.seats[..2].contains(&None)
                     && (1..6).all(|i| !self.board.wall(cell(pos.lerp(b.pos(), i as f32 / 6.))))
             })
@@ -405,7 +411,7 @@ impl Battle {
     pub fn toggle_boat(&mut self, slot: usize) -> Option<Vec2> {
         if self.airborne(slot) {return None;}
         let f = self.fighters[slot].as_ref()?;
-        if f.hp <= 0. || self.prep_timer > 0. || f.lift > 0. {
+        if f.hp <= 0. || self.prep_timer > 0. || f.lift > 0. || f.diving {
             return None;
         }
         let pos = f.pos;
@@ -538,8 +544,15 @@ impl Battle {
                     b.seats.swap(0, 1)
                 }
                 let input = b.seats[0].map_or(Vec2::ZERO, |i| {
-                    if self.server_authoritative {
-                        self.human_inputs[i as usize].unwrap_or_default().movement
+                    let idx = usize::from(i);
+                    if idx < guards::FIRST
+                        && self.fighters[idx]
+                            .as_ref()
+                            .is_some_and(|f| f.slot.role.is_bot())
+                    {
+                        r.bot_helms[idx]
+                    } else if self.server_authoritative {
+                        self.human_inputs[idx].unwrap_or_default().movement
                     } else {
                         r.helm
                     }

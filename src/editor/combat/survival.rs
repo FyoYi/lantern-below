@@ -214,6 +214,7 @@ pub use supply::*;
 pub struct Round {
     pub flight:Option<airlift::Flight>,
     pub bot_ai: [bots::SurvivalBot; guards::FIRST],
+    pub bot_helms: [Vec2; guards::FIRST],
     pub custom_bots: [Option<Box<dyn crate::bots::survival_sdk::SurvivalBotController>>; guards::FIRST],
     pub squad_radio_prev: Vec<(u8, crate::bots::survival_sdk::SquadRadio)>,
     pub boats:Vec<fleet::Boat>,
@@ -375,6 +376,7 @@ impl Battle {
         self.survival = Some(Round {
             flight:None,
             bot_ai: std::array::from_fn(|_| bots::SurvivalBot::default()),
+            bot_helms: [Vec2::ZERO; guards::FIRST],
             custom_bots,
             squad_radio_prev: Vec::new(),
             boats, helm:Vec2::ZERO,
@@ -719,7 +721,7 @@ mod tests {
             let coast = start.distance(player.pos);
             println!("{ruin:?} coast {coast}px");
             if ruin == Ruin::Frost {
-                assert!((12.0..26.0).contains(&coast));
+                assert!((36.0..62.0).contains(&coast), "Frost coast {coast}");
             } else {
                 assert_eq!(coast, 0.);
             }
@@ -1050,7 +1052,8 @@ mod tests {
                 let [_,_,x,y,u,v]=fleet::chart().ports[ship.home as usize];
                 let pier=center(ivec2(x,y));
                 assert!(b.boarding(pier,Vec2::X).is_some(),"launch {:?}",pier);
-                assert!(b.boarding(center(ivec2(u,v)),Vec2::X).is_none());
+                // Surface swimming next to a moored small boat can also board (blocked only while diving).
+                assert!(b.boarding(center(ivec2(u,v)),Vec2::X).is_some());
                 continue;
             }
             let d=ship.deck();

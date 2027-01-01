@@ -355,7 +355,8 @@ impl Player {
         };
         let ice=!airborne && matches!(&map,Map::Skirmish(s) if s.board.ice(crate::editor::board::cell(before)));
         let velocity=if ice {
-            self.ice_velocity+=(velocity-self.ice_velocity)*(1.-(-dt*5.4).exp());
+            let ice_k = if velocity.length_squared() > 1.0 { 3.2 } else { 1.45 };
+            self.ice_velocity+=(velocity-self.ice_velocity)*(1.-(-dt*ice_k).exp());
             self.ice_velocity
         }else{self.ice_velocity=if airborne{Vec2::ZERO}else{velocity};velocity};
         self.pos = map.move_body(before, velocity * dt, PLAYER_RADIUS, self.height);
@@ -4046,9 +4047,19 @@ impl Game {
     pub fn pick_up_skirmish_item(&mut self) {
         if self.battle.as_ref().is_some_and(|b|b.local_in_air()) { return; }
         let Some(b) = &mut self.battle else { return };
-        if let Some(pos)=b.inventory_owner().and_then(|slot|b.toggle_boat(slot)) {
-            self.player.on_deck=b.inventory_owner().is_some_and(|i|b.vessel(i).is_some());
-            self.player.pos=pos;self.player.last_clear_pos=pos;self.player.diving=false;return;
+        if let Some(slot) = b.inventory_owner() {
+            if let Some(f) = b.fighters[slot].as_mut().filter(|f| f.hp > 0.) {
+                f.pos = self.player.pos;
+                f.facing = self.player.aim;
+                f.diving = self.player.diving;
+            }
+            if let Some(pos) = b.toggle_boat(slot) {
+                self.player.on_deck = b.vessel(slot).is_some();
+                self.player.pos = pos;
+                self.player.last_clear_pos = pos;
+                self.player.diving = false;
+                return;
+            }
         }
         // The slot already owns this item. Recovery only makes it usable again,
         // even when another slot is selected or the backpack has no room.

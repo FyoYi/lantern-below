@@ -849,6 +849,8 @@ impl Battle {
         }
 
         let mut doors_to_toggle: Vec<(usize, IVec2, bool)> = Vec::new();
+        let mut boat_toggles: Vec<usize> = Vec::new();
+        let mut bot_helms = [Vec2::ZERO; guards::FIRST];
 
         for i in 0..guards::FIRST {
             if airborne[i] {
@@ -902,6 +904,70 @@ impl Battle {
             ai.unstuck_timer = (ai.unstuck_timer - dt).max(0.0);
             ai.think_timer = (ai.think_timer - dt).max(0.0);
             ai.tap_phase = !ai.tap_phase;
+
+            // Archipelago small-boat piloting & passenger gunplay when already aboard a launch!
+            if survey == delta::Survey::Archipelago
+                && let Some(boat) = self.vessel(i)
+            {
+                let is_driver = boat.seats[0] == Some(i as u8);
+                let boat_pos = boat.pos();
+                let boat_speed = boat.speed;
+                let dist_zone = boat_pos.distance(zone.target);
+                let near_dry_shore = (-3..=3).any(|dy| {
+                    (-3..=3).any(|dx| {
+                        let q = cell(boat_pos) + ivec2(dx, dy);
+                        self.board.in_bounds(q)
+                            && !self.board.water(center(q))
+                            && !self.board.blocked(center(q), RADIUS)
+                            && center(q).distance(boat_pos) <= 120.0
+                    })
+                });
+                let inside_safe_shore = near_dry_shore
+                    && dist_zone <= (zone.next - 48.0).max(260.0)
+                    && boat_pos.distance(zone.center) <= zone.radius;
+                let should_leave = inside_safe_shore && (dist_zone < 340.0 || boat_speed < 25.0);
+                if is_driver {
+                    if should_leave {
+                        bot_helms[i] = Vec2::ZERO;
+                        if boat_speed < 55.0 {
+                            boat_toggles.push(i);
+                        }
+                    } else {
+                        let desired = (zone.target - boat_pos).normalize_or_zero();
+                        let base_ang = desired.to_angle();
+                        let mut best_dir = desired;
+                        for deg in [0.0f32, 28.0, -28.0, 58.0, -58.0, 92.0, -92.0, 130.0, -130.0] {
+                            let cand = Vec2::from_angle(base_ang + deg.to_radians());
+                            if fleet::clear(&self.board, boat_pos + cand * 42.0)
+                                && fleet::clear(&self.board, boat_pos + cand * 84.0)
+                            {
+                                best_dir = cand;
+                                break;
+                            }
+                        }
+                        bot_helms[i] = best_dir;
+                    }
+                }
+                let mut cmd = BotInput::default();
+                if let Some(tgt) = direct_sight[i] {
+                    let aim_dir = (tgt.pos - pos).normalize_or_zero();
+                    cmd.aim = aim_dir;
+                    if self.survival_bot_has_loaded_gun(i)
+                        && self.survival_bot_clear_of_allies(i, pos, aim_dir, pos.distance(tgt.pos), &actors)
+                    {
+                        cmd.held = true;
+                        cmd.pressed = ai.tap_phase;
+                    }
+                } else {
+                    cmd.aim = if bot_helms[i].length_squared() > 0.01 {
+                        bot_helms[i]
+                    } else {
+                        facing
+                    };
+                }
+                out[i] = cmd;
+                continue;
+            }
 
             if let Some((_, _, _, ttl)) = &mut ai.known_target {
                 *ttl -= dt;
@@ -1336,17 +1402,55 @@ impl Battle {
             let mut objective: Option<(Vec2, bool)> = None; // (world_target, sprint)
 
             if storm_urgent {
-                // Squads rotate into the same sector inside the safe zone (with per-member spread)!
-                let team_seed = if squad_plan.is_some() { usize::from(my_team) } else { i };
-                let base_angle = (team_seed as f32 * 2.39996) + (self.time * 0.01);
-                let safe_r = (zone.next * 0.52).clamp(24.0, 260.0);
-                let member_offset = match squad_role {
-                    SquadRole::Formation(_) => Vec2::from_angle(i as f32 * 1.7) * 58.0,
-                    _ => Vec2::ZERO,
-                };
-                let dest = (zone.target + Vec2::from_angle(base_angle) * safe_r + member_offset)
-                    .clamp(Vec2::splat(4.0 * TILE), Vec2::splat(self.board.size() - 4.0 * TILE));
-                objective = Some((dest, true));
+                // On Archipelago, board a nearby small boat if deep water separates us from safe zone!
+                let mut boarded_boat_goal: Option<Vec2> = None;
+                if survey == delta::Survey::Archipelago {
+                    let crosses_deep = (1..=5).any(|k| {
+                        self.board.deep(pos.lerp(zone.target, k as f32 / 6.0))
+                    });
+                    if crosses_deep {
+                        if let Some(r) = self.survival.as_ref() {
+                            let best_boat = r
+                                .boats
+                                .iter()
+                                .filter(|b| {
+                                    b.line.is_none()
+                                        && b.seats.contains(&None)
+                                        && b.speed < 65.0
+                                        && b.pos().distance(pos) <= 360.0
+                                })
+                                .min_by(|a, b| {
+                                    let a_ally = a.seats[0].is_some_and(|s| self.team_of(usize::from(s)) == my_team);
+                                    let b_ally = b.seats[0].is_some_and(|s| self.team_of(usize::from(s)) == my_team);
+                                    b_ally
+                                        .cmp(&a_ally)
+                                        .then_with(|| a.pos().distance_squared(pos).total_cmp(&b.pos().distance_squared(pos)))
+                                });
+                            if let Some(boat) = best_boat {
+                                if self.boarding(pos, facing).is_some() {
+                                    boat_toggles.push(i);
+                                } else {
+                                    boarded_boat_goal = Some(boat.pos());
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(bpos) = boarded_boat_goal {
+                    objective = Some((bpos, true));
+                } else {
+                    // Squads rotate into the same sector inside the safe zone (with per-member spread)!
+                    let team_seed = if squad_plan.is_some() { usize::from(my_team) } else { i };
+                    let base_angle = (team_seed as f32 * 2.39996) + (self.time * 0.01);
+                    let safe_r = (zone.next * 0.52).clamp(24.0, 260.0);
+                    let member_offset = match squad_role {
+                        SquadRole::Formation(_) => Vec2::from_angle(i as f32 * 1.7) * 58.0,
+                        _ => Vec2::ZERO,
+                    };
+                    let dest = (zone.target + Vec2::from_angle(base_angle) * safe_r + member_offset)
+                        .clamp(Vec2::splat(4.0 * TILE), Vec2::splat(self.board.size() - 4.0 * TILE));
+                    objective = Some((dest, true));
+                }
             } else {
                 // Priority A: Duo/Squad Active Engagement — Pincer Flank / Reinforce Distress / Cover Medic!
                 if has_firearm
@@ -1624,10 +1728,11 @@ impl Battle {
             out[i] = cmd;
         }
 
-        // Restore `bot_ai`, `custom_bots`, and next-tick squad radio before door toggles.
+        // Restore `bot_ai`, `bot_helms`, `custom_bots`, and next-tick squad radio before toggles.
         {
             let round = self.survival.as_mut().unwrap();
             round.bot_ai = bot_ai;
+            round.bot_helms = bot_helms;
             round.custom_bots = custom_bots;
             round.squad_radio_prev = next_squad_radio;
         }
@@ -1635,6 +1740,9 @@ impl Battle {
             if self.board.wall(t) != close {
                 self.toggle_threshold(i, t);
             }
+        }
+        for slot in boat_toggles {
+            self.toggle_boat(slot);
         }
         out
     }
@@ -3088,5 +3196,96 @@ mod tests {
             p2_moved > 12.0 && p3_moved > 12.0,
             "flankers must actively maneuver on shared contact (moved: {p2_moved:.1}, {p3_moved:.1}, target={human_pos:?})"
         );
+    }
+
+    #[test]
+    fn archipelago_boat_boarding_from_water_and_ai_piloting() {
+        let Map::Skirmish(mut setup) = super::super::solo_on(Ruin::Archipelago) else {
+            unreachable!()
+        };
+        setup.seed = 4242;
+        setup.slots[1] = Slot {
+            tile: ivec2(184, 174),
+            role: Role::Bot(Level::Hard),
+            weapon: WeaponKind::Carbine,
+            armor: ArmorLevel::None,
+        };
+        let mut g = Box::new(Game::for_map(Map::Skirmish(setup)));
+        let b = g.battle.as_mut().unwrap();
+        b.enable_server_authoritative();
+        b.deploy_survival(21.0);
+
+        // 1. Human can board a small boat from surface water next to the boat, but NOT while diving!
+        let launch_idx = b
+            .survival
+            .as_ref()
+            .unwrap()
+            .boats
+            .iter()
+            .position(|v| v.line.is_none())
+            .expect("Archipelago has small launches");
+        let launch_pos = b.survival.as_ref().unwrap().boats[launch_idx].pos();
+        {
+            let f0 = b.fighters[0].as_mut().unwrap();
+            f0.pos = launch_pos + vec2(28.0, 0.0);
+            f0.previous = f0.pos;
+            f0.diving = true;
+        }
+        assert!(
+            b.toggle_boat(0).is_none(),
+            "diving underwater must not board boat"
+        );
+        b.fighters[0].as_mut().unwrap().diving = false;
+        assert!(
+            b.toggle_boat(0).is_some(),
+            "surface swimmer right beside small boat must be able to board"
+        );
+        assert!(b.vessel(0).is_some());
+        assert!(b.toggle_boat(0).is_some(), "must disembark cleanly");
+        assert!(b.vessel(0).is_none());
+
+        // Move human 0 back to central island so bot 1 isn't immediately in a point-blank duel with human 0!
+        {
+            let f0 = b.fighters[0].as_mut().unwrap();
+            f0.pos = center(ivec2(184, 174));
+            f0.previous = f0.pos;
+        }
+        // 2. Survival AI bot placed near a moored launch across deep water from zone.target
+        // must board the launch and steer it across water!
+        let [_, _, px, py, _, _] = fleet::chart().ports[0];
+        let pier_pos = center(ivec2(px, py));
+        let launch0_start = b
+            .survival
+            .as_ref()
+            .unwrap()
+            .boats
+            .iter()
+            .find(|v| v.line.is_none() && v.home == 0)
+            .unwrap()
+            .pos();
+        // Push zone focus across deep water to the south-east and fast-forward into storm urgency.
+        b.survival.as_mut().unwrap().focus = center(ivec2(280, 260));
+        b.time = 110.0;
+        {
+            let f1 = b.fighters[1].as_mut().unwrap();
+            f1.pos = pier_pos;
+            f1.previous = pier_pos;
+            f1.facing = (launch0_start - pier_pos).normalize_or_zero();
+        }
+        let mut bot_boarded = false;
+        let mut bot_sailed = false;
+        for _ in 0..180 {
+            b.set_slot_input(0, BotInput::default());
+            b.update(None, SIM_STEP);
+            if let Some(v) = b.vessel(1) {
+                bot_boarded = true;
+                if v.pos().distance(launch0_start) > 40.0 {
+                    bot_sailed = true;
+                    break;
+                }
+            }
+        }
+        assert!(bot_boarded, "Archipelago Survival bot must board nearby launch to cross water");
+        assert!(bot_sailed, "Archipelago Survival bot must pilot the launch across water");
     }
 }

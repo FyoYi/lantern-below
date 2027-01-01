@@ -406,7 +406,11 @@ pub fn prompt(game: &Game, lang: Language, key: &str) {
     });
     let Some(v) = riding
         .or(liner)
-        .or_else(|| b.boarding(pos, game.player.aim).map(|i| &r.boats[i]))
+        .or_else(|| {
+            (!game.player.diving)
+                .then(|| b.boarding(pos, game.player.aim).map(|i| &r.boats[i]))
+                .flatten()
+        })
     else {
         if !b.board.water(pos)
             && let Some(stop) = chart()
