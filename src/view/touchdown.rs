@@ -17,6 +17,18 @@ pub(super) struct Approach {
     pub time: f32,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct LandingFx {
+    pub seed: u64,
+    pub slot: usize,
+    pub pos: Vec2,
+    pub vel: Vec2,
+    pub bank: f32,
+    pub skin: crate::hero::HeroSkin,
+    pub snow: bool,
+    pub time: f32,
+}
+
 const HOLD: f32 = 0.55;
 const FADE: f32 = 2.35;
 fn alpha(age: f32) -> f32 {

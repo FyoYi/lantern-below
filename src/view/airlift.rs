@@ -160,12 +160,14 @@ fn col(n: u32) -> Color {
 fn line(a: Vec2, b: Vec2, w: f32, c: Color) {
     draw_line(a.x, a.y, b.x, b.y, w, c)
 }
-fn plane(p: Vec2, f: Vec2, t: f32, scale: f32) {
+fn plane(p: Vec2, f: Vec2, t: f32, scale: f32, alpha: f32) {
     let at = |x: f32, y: f32| p + (f * x + f.perp() * y) * scale;
+    let tint = |c: u32| with_alpha(col(c), alpha);
     let plate = |x: f32, y: f32, w: f32, h: f32, c: u32| {
         let (a, b, d, e) = (at(x, y), at(x + w, y), at(x, y + h), at(x + w, y + h));
-        draw_triangle(a, b, d, col(c));
-        draw_triangle(d, b, e, col(c));
+        let col = tint(c);
+        draw_triangle(a, b, d, col);
+        draw_triangle(d, b, e, col);
     };
     for sign in [-1., 1.] {
         let wing = |x, y, w, h, c| plate(x, if sign > 0. { y } else { -y - h }, w, h, c);
@@ -207,9 +209,9 @@ fn plane(p: Vec2, f: Vec2, t: f32, scale: f32) {
                 motor - f.perp() * r * scale * 8.,
                 motor + f.perp() * r * scale * 8.,
                 1.8 * scale,
-                Color::new(0.93, 0.99, 1., 0.72),
+                Color::new(0.93, 0.99, 1., 0.72 * alpha),
             );
-            draw_circle(motor.x, motor.y, 1.75 * scale, col(0x213445));
+            draw_circle(motor.x, motor.y, 1.75 * scale, tint(0x213445));
         }
         wing(-35., 3., 10., 14., 0x132637);
         wing(-34., 4., 8., 12., 0x839da4);
@@ -494,9 +496,23 @@ pub(super) fn show(
     let p = a.pos();
     let velocity = canopy::drift(a, b.board.size());
     let spread = canopy::inflation(&mut cache.last_freefall, a);
+    let vis_t = get_time() as f32;
+    let vis_dt = get_frame_time().clamp(0.0, 0.05);
+    if a.phase == Phase::Cabin {
+        cache.canopy_vis.reset();
+    } else {
+        cache.canopy_vis.update(a, velocity, vis_dt);
+    }
+    let dive_fx = cache.canopy_vis.dive_blend();
+    let flare_fx = cache.canopy_vis.flare_blend();
+    let cam_off = if a.phase == Phase::Cabin {
+        Vec2::ZERO
+    } else {
+        cache.canopy_vis.camera_offset()
+    };
     let z = a.altitude / ALTITUDE;
-    let focus = FOCUS;
-    let zoom = 1. / (1. + z * 10.5);
+    let focus = FOCUS - cam_off;
+    let zoom = (1. / (1. + z * 10.5)) * (1.0 + dive_fx * 0.045);
     let extent = b.board.size() * zoom;
     let origin = focus - p * zoom;
     clear_background(col(0x142d40));
@@ -547,22 +563,36 @@ pub(super) fn show(
     );
     let f = r.axis();
     let t = r.clock;
-    let vis_t = get_time() as f32;
-    let vis_dt = get_frame_time().clamp(0.0, 0.05);
-    if z > 0.16 {
-        for i in 0..16 {
-            let c = (vec2((i * 917 % 613) as f32, (i * 331 % 389) as f32) - p * zoom * 1.4
-                + Vec2::X * vis_t * 3.5)
-                .rem_euclid(vec2(620., 410.))
-                - vec2(70., 76.);
-            for j in 0..4 {
-                draw_rectangle(
-                    c.x + j as f32 * 9.,
-                    c.y - ((i + j) % 4) as f32 * 4.,
-                    52. - j as f32 * 7.,
-                    9. + j as f32 * 2.,
-                    Color::new(0.92, 0.98, 1., z * 0.078),
-                );
+    // Two-layer parallax clouds so descending from 720m -> 110m feels like dropping through the sky.
+    if z > 0.12 {
+        for (layer, parallax, count, alpha_scale) in [
+            (0usize, 1.35f32, 12usize, 0.068f32),
+            (1usize, 2.05f32, 8usize, 0.055f32),
+        ] {
+            let layer_fade = if layer == 1 {
+                ((z - 0.28) / 0.25).clamp(0.0, 1.0)
+            } else {
+                ((z - 0.12) / 0.18).clamp(0.0, 1.0)
+            };
+            if layer_fade <= 0.01 {
+                continue;
+            }
+            for i in 0..count {
+                let seed = i + layer * 19;
+                let c = (vec2((seed * 917 % 613) as f32, (seed * 331 % 389) as f32)
+                    - p * zoom * parallax
+                    + Vec2::X * vis_t * (3.2 + layer as f32 * 2.4))
+                    .rem_euclid(vec2(620., 410.))
+                    - vec2(70., 76.);
+                for j in 0..4 {
+                    draw_rectangle(
+                        c.x + j as f32 * 9.,
+                        c.y - ((seed + j) % 4) as f32 * 4.,
+                        52. - j as f32 * 7.,
+                        9. + j as f32 * 2.,
+                        Color::new(0.92, 0.98, 1., z * alpha_scale * layer_fade),
+                    );
+                }
             }
         }
     }
@@ -576,43 +606,91 @@ pub(super) fn show(
             line(start, start + dir*4., 1.5, col(0x8bf9df));
         }
     }
-    if a.phase == Phase::Cabin {
-        cache.canopy_vis.reset();
+    let draw_contrails = |p_plane: Vec2, scale: f32, alpha: f32| {
         for s in [-1., 1.] {
             for j in 0..18 {
-                let a = focus - f * (16. + j as f32 * 8.) + f.perp() * (s * 26.);
+                let a_pt = p_plane
+                    - f * ((16. + j as f32 * 8.) * scale)
+                    + f.perp() * (s * 26. * scale);
                 line(
-                    a,
-                    a - f * 9.,
-                    1. + j as f32 * 0.24,
-                    Color::new(0.9, 0.99, 1., 0.65 - j as f32 * 0.035),
+                    a_pt,
+                    a_pt - f * (9. * scale),
+                    (1. + j as f32 * 0.24) * scale,
+                    Color::new(0.9, 0.99, 1., (0.65 - j as f32 * 0.035) * alpha),
                 );
             }
         }
-        plane(focus, f, vis_t, 1.18);
+    };
+    if a.phase == Phase::Cabin {
+        draw_contrails(focus, 1.0, 1.0);
+        plane(focus, f, vis_t, 1.18, 1.0);
     } else {
+        // Velocity- & dive-reactive airflow streaks: calm when flaring, intense Mach lines when diving!
         if a.phase == Phase::Freefall {
-            for i in 0..24 {
-                let v = Vec2::from_angle(i as f32 * 2.4);
-                let d = (vis_t * 145. + (i * 87) as f32) % 133.;
+            let speed_norm = (velocity.length() / 314.0).clamp(0.0, 1.0);
+            let streak_count = (14.0 + dive_fx * 18.0 + speed_norm * 6.0 - flare_fx * 6.0)
+                .clamp(8.0, 34.0) as usize;
+            let flow_speed = 115.0 + speed_norm * 55.0 + dive_fx * 155.0 - flare_fx * 55.0;
+            let streak_alpha = (0.24 + dive_fx * 0.30 + speed_norm * 0.12 - flare_fx * 0.12)
+                .clamp(0.10, 0.62);
+            let streak_len = 1.06 + dive_fx * 0.10;
+            for i in 0..streak_count {
+                let v = Vec2::from_angle(i as f32 * 2.399_963);
+                let d = (vis_t * flow_speed + (i * 87) as f32) % 145.;
+                let start = focus + v * (32. + d);
+                let end = focus + v * (36. + d * streak_len + dive_fx * 10.0);
                 line(
-                    focus + v * (38. + d),
-                    focus + v * (41. + d * 1.08),
-                    1.,
-                    Color::new(0.9, 0.96, 1., 0.36),
+                    start,
+                    end,
+                    if dive_fx > 0.4 && i % 3 == 0 { 1.35 } else { 1.0 },
+                    Color::new(0.88, 0.96, 1., streak_alpha),
+                );
+            }
+        } else if dive_fx > 0.15 {
+            // Subtle upward vertical airflow lines when holding Shift to descend quickly under canopy
+            let count = (6.0 + dive_fx * 12.0) as usize;
+            for i in 0..count {
+                let sx = ((i * 197 + 41) % 440) as f32 + 20.0;
+                let sy = HEIGHT - ((vis_t * (140.0 + dive_fx * 90.0) + (i * 73) as f32) % (HEIGHT + 40.0)) + 20.0;
+                line(
+                    vec2(sx, sy),
+                    vec2(sx, sy + 12.0 + dive_fx * 14.0),
+                    1.0,
+                    Color::new(0.90, 0.97, 1.0, dive_fx * 0.28),
                 );
             }
         }
+
         canopy::pilot(
             &mut cache.canopy_vis,
             a,
             focus,
             vis_t,
             vis_dt,
-            velocity,
             b.slot_skins[slot],
             spread,
         );
+
+        // Keep the transport plane visibly flying overhead & receding for 3.0s after jump!
+        if a.elapsed < 3.0 && r.clock <= DURATION + 1.5 {
+            let fade = if a.elapsed > 1.2 {
+                (1.0 - (a.elapsed - 1.2) / 1.8).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let plane_scale = (1.18 - a.elapsed * 0.18).clamp(0.60, 1.18);
+            // Smoothly pull ahead along flight axis + real relative world delta so the jump-out feels seamless!
+            let rel_world = (r.plane() - p) * (zoom * 1.65);
+            let plane_pos = focus + rel_world + f * (a.elapsed * 26.0);
+            if plane_pos.x > -120.0
+                && plane_pos.x < WIDTH + 120.0
+                && plane_pos.y > -120.0
+                && plane_pos.y < HEIGHT + 120.0
+            {
+                draw_contrails(plane_pos, plane_scale / 1.18, fade * 0.72);
+                plane(plane_pos, f, vis_t, plane_scale, fade);
+            }
+        }
     }
     let fwd_key = keys.get(BindAction::MoveUp).label(lang);
     let left_key = keys.get(BindAction::MoveLeft).label(lang);
@@ -719,12 +797,18 @@ pub(super) fn show(
         {
             continue;
         }
-        draw_circle(at.x, at.y, 4., col(0x132334));
-        draw_circle(at.x, at.y, 2., crate::editor::ACCENTS[ally.slot as usize]);
+        canopy::mini_ally(
+            ally,
+            at,
+            a.altitude,
+            b.slot_skins[ally.slot as usize],
+            vis_t,
+            crate::editor::ACCENTS[ally.slot as usize],
+        );
         outlined_label(
             &format!("{}  {:.0}m", ally.slot + 1, ally.altitude),
-            at.x + 5.,
-            at.y - 3.,
+            at.x + 8.,
+            at.y - 4.,
             0.52,
             WHITE,
         );

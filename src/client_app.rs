@@ -92,6 +92,7 @@ struct PlaySession {
     mouse_aim: bool,
     last_pointer_target: Option<Vec2>,
     last_air_aim: Option<Vec2>,
+    prev_airlift_phase: Option<crate::editor::combat::survival::airlift::Phase>,
     atk_was_down: bool,
     atlas:view::atlas::MapInput,
     ui_holds_trigger: bool,
@@ -135,6 +136,7 @@ impl PlaySession {
             mouse_aim: false,
             last_pointer_target: None,
             last_air_aim: None,
+            prev_airlift_phase: None,
             atk_was_down,
             ui_holds_trigger,
             atlas:Default::default(),
@@ -2062,6 +2064,28 @@ pub async fn run_client() {
             });
             if input.cycle_fire_mode {
                 view::trigger_fire_mode_toast(&session.game);
+            }
+            {
+                use crate::editor::combat::survival::airlift::Phase as AirPhase;
+                let cur_air = session.game.battle.as_ref().and_then(|b| {
+                    let slot = b.inventory_owner()?;
+                    b.flight()?.rider(slot).map(|a| a.phase)
+                });
+                match (session.prev_airlift_phase, cur_air) {
+                    (Some(AirPhase::Cabin), Some(AirPhase::Freefall)) => {
+                        game_audio.play_airlift_sfx(0);
+                    }
+                    (Some(AirPhase::Freefall), Some(AirPhase::Canopy)) => {
+                        game_audio.play_airlift_sfx(1);
+                    }
+                    (Some(AirPhase::Canopy | AirPhase::Freefall), None)
+                        if session.game.has_live_player() =>
+                    {
+                        game_audio.play_airlift_sfx(2);
+                    }
+                    _ => {}
+                }
+                session.prev_airlift_phase = cur_air;
             }
             if picking_respawn_early
                 && session.game.has_live_player()

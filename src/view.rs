@@ -464,6 +464,7 @@ fn draw_control_zones(b: &Battle, time: f32) {
 pub struct FogRenderer {
     public_ship: Option<RenderTarget>,
     touchdown: Option<(touchdown::Approach, Texture2D)>,
+    landing_fx: Option<touchdown::LandingFx>,
     image: Image,
     texture: Texture2D,
     scene_image: Image,
@@ -485,6 +486,7 @@ impl FogRenderer {
         scene_texture.set_filter(FilterMode::Nearest);
         Self {
             touchdown: None,
+            landing_fx: None,
             public_ship: None,
             image,
             texture,
@@ -1010,7 +1012,7 @@ pub fn draw_world(
     actors.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, actor) in actors {
         match actor {
-            Actor::Player => draw_player(game, hero, weapons, ring_color, false),
+            Actor::Player => draw_player(game, hero, weapons, ring_color, false, 0.0),
             Actor::Rival(i, f, regen) => {
                 people.push(f.pos);
                 let (name, accent, is_enemy) = game.battle.as_ref().map_or_else(
@@ -1204,11 +1206,33 @@ pub fn draw_world(
         } else {
             fog_renderer.touchdown = None;
         }
+        let landing_age = fog_renderer.landing_fx.and_then(|fx| {
+            let b = game.battle.as_ref()?;
+            let r = b.survival.as_ref()?;
+            let age = game.time - fx.time;
+            (active
+                && r.seed == fx.seed
+                && b.inventory_owner() == Some(fx.slot)
+                && (0.0..1.25).contains(&age))
+            .then_some((fx, age))
+        });
+        let landing_squash = if let Some((fx, age)) = landing_age {
+            airlift::canopy::draw_touchdown_canopy(fx.pos, fx.vel, fx.bank, fx.skin, fx.snow, age);
+            if age < 0.28 {
+                let u = age / 0.28;
+                (u * std::f32::consts::PI).sin() * (1.0 - u) * 5.2
+            } else {
+                0.0
+            }
+        } else {
+            fog_renderer.landing_fx = None;
+            0.0
+        };
         if let Some(b) = &game.battle {
             air::cargo_layer(b, visible, true);
         }
         let observer_pos = if active {
-            draw_player(game, hero, weapons, ring_color, true);
+            draw_player(game, hero, weapons, ring_color, true, landing_squash);
             Some(player.pos)
         } else if let Some(i) = watched
             && let Some(b) = &game.battle
@@ -1267,7 +1291,7 @@ pub fn draw_world(
     } else if let Some(vision) = active_scene {
         fog_renderer.draw_scene(vision);
         if active {
-            draw_player(game, hero, weapons, ring_color, true);
+            draw_player(game, hero, weapons, ring_color, true, 0.0);
             if game.map == Map::Combat {
                 for &obstacle in obstacles {
                     if obstacle.rect.bottom() > player.pos.y
@@ -1355,6 +1379,7 @@ fn draw_player(
     weapons: &WeaponSprites,
     ring_color: Color,
     include_base: bool,
+    landing_squash: f32,
 ) {
     let player = &game.player;
     let feet = player.pos.round();
@@ -1459,12 +1484,13 @@ fn draw_player(
         );
         valley::shallow_wake(feet, game.time);
     } else {
-        hero.draw_skin(
+        hero.draw_skin_squashed(
             game.player_skin,
             &player.animation,
             origin + Vec2::Y * GRIP_HEIGHT,
             player.facing_left,
             tint,
+            landing_squash,
         );
     }
     if player.diving {
@@ -8932,6 +8958,22 @@ pub fn draw_match(
         } else {
             None
         };
+        if b.inventory_owner() == Some(i) && a.altitude < 16. {
+            if let Some(surv) = b.survival.as_ref() {
+                fog_renderer.landing_fx = Some(touchdown::LandingFx {
+                    seed: surv.seed,
+                    slot: i,
+                    pos: a.pos(),
+                    vel: Vec2::from_array(a.velocity),
+                    bank: a.bank,
+                    skin: b.slot_skins[i],
+                    snow: b.board.snow(crate::editor::board::cell(a.pos())),
+                    time: game.time,
+                });
+            }
+        } else if b.inventory_owner() == Some(i) {
+            fog_renderer.landing_fx = None;
+        }
         airlift::show(game,b,i,a,minimap_cache,language,hud_binds.1,hud_binds.0,camera,base_zoom,canvas_center,pointer_ui.1);
         return;
     }

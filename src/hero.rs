@@ -686,6 +686,44 @@ impl HeroArt {
         );
     }
 
+    pub fn draw_skin_squashed(
+        &self,
+        skin: HeroSkin,
+        animation: &HeroAnimation,
+        feet: Vec2,
+        facing_left: bool,
+        tint: Color,
+        extra_squash: f32,
+    ) {
+        if extra_squash <= 0.01 {
+            self.draw_skin(skin, animation, feet, facing_left, tint);
+            return;
+        }
+        let mut frame = animation.frame();
+        frame.squash += extra_squash;
+        let top_left = frame_top_left(skin, frame, facing_left, feet);
+        let full_h = (FRAME_SIZE - frame.squash).max(20.0);
+        let wide_w = FRAME_SIZE + extra_squash * 0.9;
+        let dx = (wide_w - FRAME_SIZE) * 0.5;
+        draw_texture_ex(
+            &self.set_for(skin).sheet,
+            top_left.x - dx,
+            top_left.y,
+            tint,
+            DrawTextureParams {
+                source: Some(Rect::new(
+                    f32::from(frame.column) * FRAME_SIZE,
+                    f32::from(frame.row as u8) * FRAME_SIZE,
+                    FRAME_SIZE,
+                    FRAME_SIZE,
+                )),
+                dest_size: Some(vec2(wide_w, full_h)),
+                flip_x: facing_left,
+                ..Default::default()
+            },
+        );
+    }
+
     pub fn wade(&self, skin: HeroSkin, anim: &HeroAnimation, pos: Vec2, left: bool, tint: Color) {
         self.wade_depth(skin, anim, pos, left, tint, 10.0);
     }

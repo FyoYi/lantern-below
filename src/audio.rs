@@ -122,6 +122,10 @@ pub struct GameAudio {
     hit_confirm: Sound,
     kill_confirm: Sound,
 
+    airlift_jump: Sound,
+    chute_open: Sound,
+    chute_land: Sound,
+
     last_casing: f32,
     last_bullet_wall: f32,
     last_sentinel_windup: f32,
@@ -158,6 +162,7 @@ impl GameAudio {
         let supp_3 = suppress_wav(SHOT_3, "rifles", "carbine");
         let supp_sg = suppress_wav(SHOTGUN_BLAST, "shotguns", "shotgun");
         let [hit_confirm_wav, kill_confirm_wav] = synth_feedback_wavs();
+        let [airlift_jump_wav, chute_open_wav, chute_land_wav] = synth_airlift_wavs();
         let (door, splash) = valley_foley();
         let glass = glass_wav();
         let radio=alarm_wav(2);
@@ -302,6 +307,10 @@ impl GameAudio {
 
             hit_confirm: load(&hit_confirm_wav).await,
             kill_confirm: load(&kill_confirm_wav).await,
+
+            airlift_jump: load(&airlift_jump_wav).await,
+            chute_open: load(&chute_open_wav).await,
+            chute_land: load(&chute_land_wav).await,
 
             last_casing: -10.0,
             last_bullet_wall: -10.0,
@@ -606,6 +615,20 @@ impl GameAudio {
             UiSfx::Tab => emit(&self.mode_selector, 0.28 * master),
             UiSfx::Confirm => emit(&self.spear_pickup, 0.30 * master),
             UiSfx::Cancel => emit(&self.magazine_release, 0.24 * master),
+        }
+    }
+
+    /// Play tactile procedural skydiving cues: 0 = cabin exit, 1 = canopy pop, 2 = touchdown.
+    pub fn play_airlift_sfx(&self, stage: u8) {
+        let master = self.effective_gain();
+        if master <= 0.0 {
+            return;
+        }
+        match stage {
+            0 => emit(&self.airlift_jump, 0.42 * master),
+            1 => emit(&self.chute_open, 0.52 * master),
+            2 => emit(&self.chute_land, 0.44 * master),
+            _ => {}
         }
     }
 }
@@ -948,6 +971,76 @@ pub(crate) fn synth_feedback_wavs() -> [Vec<u8>; 2] {
     }
     let kill_confirm = encode_mono_wav(&buf);
     [hit_confirm, kill_confirm]
+}
+
+/// 44.1 kHz procedural skydiving cues:
+/// 0 = cabin ramp leap whoosh, 1 = 2-stage pilot-chute snatch + nylon canopy bloom, 2 = soft landing cushion.
+pub(crate) fn synth_airlift_wavs() -> [Vec<u8>; 3] {
+    let sr = 44100.0f32;
+    let tau = std::f32::consts::TAU;
+    let make = |dur: f32, mut f: Box<dyn FnMut(f32, f32) -> f32>| {
+        let n = (dur * sr) as usize;
+        let mut seed = 0x51A7_9E37u32;
+        let mut samples = Vec::with_capacity(n);
+        for i in 0..n {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let noise = ((seed >> 9) as f32 / (u32::MAX >> 9) as f32) * 2.0 - 1.0;
+            samples.push(f(i as f32 / sr, noise));
+        }
+        encode_mono_wav(&samples)
+    };
+
+    // 0: Cabin exit wind-whoosh (rising air rush + subtle fabric snap)
+    let mut lp0 = 0.0f32;
+    let mut hp0 = 0.0f32;
+    let jump = make(
+        0.44,
+        Box::new(move |t, n| {
+            let cutoff = 280.0 + 780.0 * (t * 5.2).min(1.0) * (-t * 2.8).exp();
+            let alpha = (tau * cutoff / sr).clamp(0.01, 0.35);
+            lp0 += (n - lp0) * alpha;
+            hp0 += (lp0 - hp0) * 0.018;
+            let band = lp0 - hp0;
+            let env = (t / 0.05).min(1.0) * (-((t - 0.07).max(0.0)) * 5.8).exp();
+            let snap = (t * 145.0 * tau).sin() * (-t * 26.0).exp() * 0.18;
+            (band * env * 1.45 + snap).clamp(-0.85, 0.85)
+        }),
+    );
+
+    // 1: Two-beat parachute deployment: pilot-chute zip-snatch (0..0.15s) -> deep nylon canopy billow-whoomp (0.15..0.58s)
+    let mut lp1 = 0.0f32;
+    let mut lp1_low = 0.0f32;
+    let open = make(
+        0.60,
+        Box::new(move |t, n| {
+            lp1 += (n - lp1) * 0.14;
+            lp1_low += (n - lp1_low) * 0.028;
+            let zip = (lp1 - lp1_low) * (t / 0.02).min(1.0) * (-t * 14.0).exp() * 0.95;
+            let u = (t - 0.15).max(0.0);
+            let bloom_gate = if t >= 0.15 { 1.0 } else { 0.0 };
+            let thump_f = 92.0 * (-u * 7.5).exp() + 38.0;
+            let thump = (u * thump_f * tau).sin() * (u / 0.012).min(1.0) * (-u * 10.5).exp() * 0.58;
+            let silk = lp1_low * (u / 0.025).min(1.0) * (-u * 6.2).exp() * 1.9;
+            ((zip + bloom_gate * (thump + silk)) * 0.88).clamp(-0.88, 0.88)
+        }),
+    );
+
+    // 2: Soft touchdown boot cushion + settling silk rustle
+    let mut lp2 = 0.0f32;
+    let land = make(
+        0.28,
+        Box::new(move |t, n| {
+            lp2 += (n - lp2) * 0.08;
+            let thud = (t * (105.0 * (-t * 18.0).exp() + 45.0) * tau).sin()
+                * (t / 0.006).min(1.0)
+                * (-t * 22.0).exp()
+                * 0.55;
+            let rustle = lp2 * (t / 0.02).min(1.0) * (-t * 11.5).exp() * 0.95;
+            (thud + rustle).clamp(-0.85, 0.85)
+        }),
+    );
+
+    [jump, open, land]
 }
 
 fn suppress_wav(raw: &[u8], group: &str, id: &str) -> Vec<u8> {
@@ -1570,6 +1663,23 @@ fn training_stereo_pcm() {
             assert_eq!(energy[(pan < 0.) as usize], 0);
             assert!(energy[(pan > 0.) as usize] > 0);
         }
+    }
+}
+
+#[test]
+fn airlift_procedural_wavs_valid_44100_pcm() {
+    for (idx, wav) in synth_airlift_wavs().iter().enumerate() {
+        assert!(wav.len() > 44 + 4000, "airlift wav {idx} too short");
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        let sr = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]);
+        assert_eq!(sr, 44100, "airlift wav {idx} sample rate must be 44100");
+        let peak = wav[44..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(peak > 2500, "airlift wav {idx} peak {peak} too quiet");
     }
 }
 
