@@ -449,16 +449,9 @@ pub(crate) struct Skill {
     pub hearing_noise: f32,
 }
 
-pub(crate) fn move_speeds(level: Level) -> (f32, f32) {
+pub(crate) fn move_speeds(_level: Level) -> (f32, f32) {
     let bal = crate::balance::combat_balance();
-    let walk_scale = bal.walk_speed / 74.0;
-    let run_scale = bal.run_speed / 128.0;
-    let (w, r) = match level {
-        Level::Easy => (48.0, 74.0),
-        Level::Medium => (62.0, 100.0),
-        Level::Hard => (74.0, 124.0),
-    };
-    (w * walk_scale, r * run_scale)
+    (bal.walk_speed, bal.run_speed)
 }
 
 pub(crate) fn skill_profile(level: Level) -> Skill {

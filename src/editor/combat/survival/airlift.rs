@@ -467,6 +467,8 @@ impl Battle {
             f.pos = a.pos();
             f.previous = f.pos;
             f.velocity = Vec2::ZERO;
+            f.air_velocity = Vec2::ZERO;
+            f.ice_velocity = Vec2::ZERO;
             f.camera_offset = initial_camera_offset(f.pos, self.board.size());
             if landed {
                 avoid.push(f.pos);

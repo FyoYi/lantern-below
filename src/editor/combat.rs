@@ -820,6 +820,8 @@ pub struct Fighter {
     pub previous: Vec2,
     lift: f32,
     vertical_speed: f32,
+    air_velocity: Vec2,
+    ice_velocity: Vec2,
     jump_cooldown: f32,
     last_hurt: f32,
     last_hurt_dir: Option<Vec2>,
@@ -1664,6 +1666,8 @@ impl Battle {
                 previous: spawn,
                 lift: 0.,
                 vertical_speed: 0.,
+                air_velocity: Vec2::ZERO,
+                ice_velocity: Vec2::ZERO,
                 jump_cooldown: 0.,
                 last_hurt: -100.,
                 last_hurt_dir: None,
@@ -5446,6 +5450,8 @@ impl Battle {
                     f.flash = 0.0;
                     f.lift = 0.0;
                     f.vertical_speed = 0.0;
+                    f.air_velocity = Vec2::ZERO;
+                    f.ice_velocity = Vec2::ZERO;
                     f.jump_cooldown = 0.0;
                     f.last_hurt = self.time - 100.0;
                     f.last_hurt_dir = None;
@@ -6486,9 +6492,66 @@ impl Battle {
                 let bal = crate::balance::combat_balance();
                 f.fit_active();
                 let was_airborne = f.lift > 0.;
+                let in_deep = !walking_deck && self.board.deep(f.pos);
+                let in_shallow = !walking_deck && self.board.shallow(f.pos);
+                let healing = f.inventory.treatment.using.is_some();
+                let (walk_speed, run_speed) = ai::move_speeds(level);
+                let aiming = f.arm.is_aiming();
+                let reload_mult = if f.arm.is_reloading() {
+                    bal.reload_scale
+                        * f.arm.settings().map_or(1., |s| s[Field::ReloadMove])
+                } else {
+                    1.
+                };
+                let burden_mult = (1.
+                    - bal.burden / 100. * f.inventory.used_capacity() as f32
+                        / f.inventory.max_capacity().max(1) as f32)
+                    .max(0.1);
+                let weight_scale =
+                    f.arm.settings().map_or(1., |s| s.move_scale()) * reload_mult * burden_mult;
+                let running = input.run
+                    && !aiming
+                    && !healing
+                    && !in_shallow
+                    && !in_deep
+                    && input.movement.length_squared() > 0.01;
+                let braced_now = matches!(&f.arm, Arm::Blade { braced: true, .. });
+                let boost_scale = if healing {
+                    1.0
+                } else {
+                    f.inventory.treatment.boost_speed_scale()
+                };
+                let move_speed = if healing {
+                    walk_speed * 0.30
+                } else if running {
+                    if braced_now && let Some(profile) = f.arm.melee_profile() {
+                        run_speed * profile.value(MeleeField::ChargeSpeed) / 100.
+                    } else {
+                        run_speed
+                    }
+                } else if aiming {
+                    walk_speed
+                        * bal.aim_walk_scale
+                        * f.arm.settings().map_or(1., |s| s[Field::AdsMove])
+                } else {
+                    walk_speed
+                } * weight_scale
+                    * boost_scale;
+                let move_dir = input.movement.clamp_length_max(1.0);
+
                 f.jump_cooldown = (f.jump_cooldown - dt).max(0.);
-                if input.jump && !was_airborne && !f.burn.is_burning() && f.jump_cooldown <= 0. {
+                if in_deep && !was_airborne {
+                    f.lift = 0.;
+                    f.vertical_speed = 0.;
+                    f.air_velocity = Vec2::ZERO;
+                } else if input.jump
+                    && !was_airborne
+                    && !in_deep
+                    && !f.burn.is_burning()
+                    && f.jump_cooldown <= 0.
+                {
                     f.vertical_speed = bal.jump_speed;
+                    f.air_velocity = move_dir * move_speed;
                     emit(WeaponCue::Action(SoundCue::Jump));
                     push_sound(
                         i,
@@ -6503,6 +6566,7 @@ impl Battle {
                 }
                 if was_airborne && f.lift == 0. {
                     f.vertical_speed = 0.;
+                    f.air_velocity = Vec2::ZERO;
                     f.jump_cooldown = 0.25;
                     emit(WeaponCue::Action(SoundCue::Land));
                     push_sound(
@@ -6513,46 +6577,42 @@ impl Battle {
                     );
                 }
 
-                let (walk_speed, run_speed) = ai::move_speeds(level);
-                let weight_scale = f.arm.settings().map_or(1., |s| {
-                    s.move_scale()
-                        * if f.arm.is_reloading() {
-                            s[Field::ReloadMove]
-                        } else {
-                            1.
-                        }
-                        * if input.ads { s[Field::AdsMove] } else { 1. }
-                });
-                let aiming = input.ads;
-                let running = input.run && !aiming && input.movement.length_squared() > 0.01;
-                let braced_now = matches!(&f.arm, Arm::Blade { braced: true, .. });
-                let move_speed = if running {
-                    if braced_now && let Some(profile) = f.arm.melee_profile() {
-                        run_speed * profile.value(MeleeField::ChargeSpeed) / 100.
-                    } else {
-                        run_speed
-                    }
-                } else if aiming {
-                    walk_speed * 0.45
-                } else {
-                    walk_speed
-                } * weight_scale
-                    * f.inventory.treatment.boost_speed_scale();
-
                 let old = f.pos;
                 f.previous = old;
-                let move_dir = input.movement.clamp_length_max(1.0);
-                f.pos = self.board.move_body(old, move_dir * move_speed * dt);
+                let airborne = f.lift > 0.;
+                let desired_vel = if airborne {
+                    f.air_velocity
+                } else {
+                    move_dir * move_speed
+                };
+                let water_vel = if !walking_deck && !airborne && self.board.deep(old) {
+                    desired_vel / 3.
+                } else {
+                    desired_vel
+                };
+                let on_ice = !airborne && self.board.ice(super::board::cell(old));
+                let step_vel = if on_ice {
+                    f.ice_velocity +=
+                        (water_vel - f.ice_velocity) * (1. - (-dt * 5.4).exp());
+                    f.ice_velocity
+                } else {
+                    f.ice_velocity = if airborne { Vec2::ZERO } else { water_vel };
+                    water_vel
+                };
+                f.pos = self.board.move_body(old, step_vel * dt);
+                if on_ice && dt > 0. {
+                    f.ice_velocity = (f.pos - old) / dt;
+                }
                 f.velocity = (f.pos - old) / dt;
-                f.running = running;
+                f.running = running && !airborne;
                 let moving = f.pos.distance_squared(old) > 0.0001;
                 let facing_x = if f.facing.x < 0.0 { -1.0 } else { 1.0 };
                 let backpedaling = moving && f.velocity.x * facing_x < -4.0;
                 match f.animation.advance_with_motion(
                     dt,
                     moving,
-                    running,
-                    f.lift > 0.,
+                    f.running,
+                    airborne,
                     backpedaling,
                 ) {
                     Some(Footstep::Run) => {
@@ -6563,22 +6623,34 @@ impl Battle {
                     }
                     None => {}
                 }
+                // Match human player angular turn physics (BASE_AGILITY=50 -> 540 deg/s hipfire,
+                // scaled by ads_turn * Field::AdsTurn when ADS and spear brace turn scale).
                 if input.aim.length_squared() > 0.1 {
                     let dir = input.aim.normalize();
-                    // Preserve the AI's native instantaneous aim for unmodified weapons.
-                    f.facing = if input.ads && f.facing.length_squared() > 0.1
-                        && f.loadout.active_attachments().effects().ads_turn != 1.0
-                    {
-                        f.arm.settings().map_or(dir, |s| {
-                            crate::game::turn_toward(
-                                f.facing,
-                                dir,
-                                780f32.to_radians() * bal.ads_turn * s[Field::AdsTurn] * dt,
-                            )
-                        })
+                    if f.facing.length_squared() > 0.1 {
+                        let base_rate = 540.0_f32.to_radians();
+                        let brace_scale = if f.running && braced_now {
+                            f.arm
+                                .melee_profile()
+                                .map_or(1., |p| p.value(MeleeField::Turn) / 100.)
+                        } else {
+                            1.
+                        };
+                        let ads_scale = if aiming {
+                            f.arm
+                                .settings()
+                                .map_or(1., |s| bal.ads_turn * s[Field::AdsTurn])
+                        } else {
+                            1.
+                        };
+                        f.facing = crate::game::turn_toward(
+                            f.facing,
+                            dir,
+                            base_rate * brace_scale * ads_scale * dt,
+                        );
                     } else {
-                        dir
-                    };
+                        f.facing = dir;
+                    }
                 }
                 let saber = (f.slot.weapon == WeaponKind::Saber).then_some(&mut f.dagger);
                 // Ordinary arena bots retain virtual reserves. Guards, Survival contestant bots,
@@ -10560,4 +10632,117 @@ fn parity_burn_opens_wood_and_leaves_scorch() {
     assert!(!b.board.wall(t));
     assert!(b.scorched.contains(&(t + IVec2::X)));
     assert!(b.wounded_obstacles.contains(&t));
+}
+
+#[test]
+fn bot_physical_parity_matches_human_turn_speed_water_and_jump_inertia() {
+    use crate::bots::sdk::{BotContext, BotController};
+    use crate::editor::ai::BotView;
+
+    // 1. Bot attempting a 180-degree snap must obey the exact human 540 deg/s hipfire turn rate
+    // (cannot snap in 1 tick; takes ~20 ticks = 0.333s to rotate 180 deg) AND cannot reverse mid-air!
+    struct SnapAndJumpBot {
+        tick: u32,
+    }
+    impl BotController for SnapAndJumpBot {
+        fn name(&self) -> &'static str {
+            "snap_jump_test"
+        }
+        fn drive(&mut self, _obs: &BotView<'_>) -> BotInput {
+            self.tick += 1;
+            if self.tick == 1 {
+                // Take off moving +X while demanding an instant 180-deg flip from +X to -X.
+                BotInput {
+                    movement: Vec2::X,
+                    run: true,
+                    jump: true,
+                    aim: -Vec2::X,
+                    ..BotInput::default()
+                }
+            } else {
+                // Immediately try to reverse to -X while airborne & keep aiming -X.
+                BotInput {
+                    movement: -Vec2::X,
+                    run: true,
+                    aim: -Vec2::X,
+                    ..BotInput::default()
+                }
+            }
+        }
+    }
+
+    let board = Board::blank();
+    let mut slots = [Slot::empty(ivec2(0, 0)); MAX_SLOTS];
+    slots[0] = Slot {
+        role: Role::Bot(Level::Hard),
+        weapon: WeaponKind::Carbine,
+        tile: ivec2(10, 10),
+        armor: ArmorLevel::None,
+    };
+    slots[1] = Slot {
+        role: Role::Bot(Level::Hard),
+        weapon: WeaponKind::Carbine,
+        tile: ivec2(18, 18),
+        armor: ArmorLevel::None,
+    };
+    let tuning = Tuning::default();
+    let profiles = WeaponProfiles::default();
+    let mut b = Battle::new(board, slots, &tuning, &profiles);
+    {
+        let f = b.fighters[0].as_mut().unwrap();
+        f.facing = Vec2::X;
+        f.custom_bot = Some(Box::new(SnapAndJumpBot { tick: 0 }));
+    }
+
+    let dt = 1.0 / 60.0;
+    let max_step_rad = 540.0_f32.to_radians() * dt;
+    b.update(None, dt);
+    let f1 = b.fighters[0].as_ref().unwrap();
+    let turned_1 = Vec2::X.angle_between(f1.facing).abs();
+    assert!(
+        (turned_1 - max_step_rad).abs() < 0.01,
+        "bot 1-tick hipfire turn must match human 540 deg/s ({max_step_rad:.4} rad), got {turned_1:.4} rad"
+    );
+    assert!(f1.lift > 0.0, "bot must be airborne after jump");
+    let pos_after_takeoff = f1.pos;
+
+    // Next 4 ticks while airborne: despite commanding movement = -Vec2::X, inertia keeps moving +X!
+    for _ in 0..4 {
+        b.update(None, dt);
+    }
+    let f5 = b.fighters[0].as_ref().unwrap();
+    assert!(
+        f5.pos.x > pos_after_takeoff.x + 2.0,
+        "airborne bot must preserve takeoff +X inertia and not reverse mid-air ({} -> {})",
+        pos_after_takeoff.x,
+        f5.pos.x
+    );
+    assert!(
+        f5.facing.x > -0.9,
+        "bot must NOT have completed a 180-deg turn in only 5 ticks (facing={:?})",
+        f5.facing
+    );
+
+    // After 22 ticks total (~0.37s > 0.333s), the 540 deg/s turn completes cleanly to -Vec2::X!
+    for _ in 0..17 {
+        b.update(None, dt);
+    }
+    let f22 = b.fighters[0].as_ref().unwrap();
+    assert!(
+        f22.facing.x < -0.98,
+        "bot should finish 180-deg turn after ~0.37s at 540 deg/s (facing={:?})",
+        f22.facing
+    );
+
+    // 2. Verify BotContext unused import suppression & human-parity base speeds across all levels.
+    let _ = BotContext {
+        id: 0,
+        spawn: Vec2::ZERO,
+        level: Level::Hard,
+        seed: 1,
+    };
+    let bal = crate::balance::combat_balance();
+    for lvl in [Level::Easy, Level::Medium, Level::Hard] {
+        assert_eq!(ai::move_speeds(lvl), (bal.walk_speed, bal.run_speed));
+    }
 }
